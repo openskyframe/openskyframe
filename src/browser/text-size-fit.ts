@@ -105,8 +105,8 @@ export type MonthDate = {
   number: Placed;
   /** The lists in its cell: its entries', and its meals' when the meal overlay is shown. */
   lists: Hideable[];
-  /** Its entries in order, each with whether its details are open. */
-  entries: (Hideable & { open: boolean })[];
+  /** Its entries in order, each one line. */
+  entries: Hideable[];
   /** Its "+N more", which a date with an entry has. */
   more: Hideable | null;
   /** Writes how many entries its "+N more" counts, in its words and its name. */
@@ -117,8 +117,7 @@ export type MonthDate = {
  * Fits the month view's weeks to the calendar, now and each time it changes size: each week is an equal share of the
  * room under the weekday headings, which `room` measures while every date shows its number alone, and each date
  * draws as many of its first entries as its share holds, then "+N more" for the rest, wherever the stylesheet puts it.
- * A date's entries are drawn in full or not at all, at the size they have, and an entry whose details are open, with
- * those before it, stays drawn, so that its week grows to hold it until it is closed. Where a share cannot hold even a
+ * A date's entries are drawn in full or not at all, at the size they have. Where a share cannot hold even a
  * date's number and its "+N more", as in a window much lower than the wall display's screen, or a date's meals, the
  * month is drawn as the server wrote it, with the weeks' least height, and scrolls.
  */
@@ -153,12 +152,11 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, property, whenResi
     });
     // Each round measures every date that draws too much at once, so that the page is laid out once a round, and
     // takes one more entry from each of them.
-    const kept = dates.map(({ entries }) => entries.findLastIndex(({ open }) => open) + 1);
     for (let crowded = dates.map((_, at) => at); crowded.length;) {
-      crowded = crowded.filter((at) => drawn[at] > kept[at] && needs(dates[at]) > share);
+      crowded = crowded.filter((at) => drawn[at] > 0 && needs(dates[at]) > share);
       for (const at of crowded) draw(dates[at], drawn[at] -= 1);
     }
-    if (dates.some((date, at) => kept[at] === 0 && needs(date) > share)) {
+    if (dates.some((date) => needs(date) > share)) {
       drawMonthAsWritten(dates);
       calendar.style.setProperty(property, "");
       return;

@@ -133,7 +133,7 @@ test("an appearance saved in Household administration appears on an open month v
 
 test("with the server stopped, the disconnected calendar of a wall display set to dark with reduced effects is dark, opaque and still in a browser that prefers light, with touch-sized controls that show focus, and once its snapshot is cleared it follows the browser", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin, display, stopServer } = await pairedEditingWall(t, { colorScheme: "light", viewport: referenceScreen });
-  // February 2026 has four weeks, each tall enough at the reference screen for the event with its disclosure (#134).
+  // February 2026 has four weeks, each tall enough at the reference screen for the event's entry (#134).
   const wall = await monthWithAnEvent(paired, origin, "2026-02");
   await setWallAppearance(admin, 1, { theme: "dark", effects: "reduced" });
   await waitForAppearance(wall, "dark", "reduced");
@@ -148,7 +148,8 @@ test("with the server stopped, the disconnected calendar of a wall display set t
     assert.deepEqual(await movingParts(page), []);
   };
   await assertDarkOpaqueAndStill(wall);
-  assert.ok(await wall.locator("a[href], summary").count() >= 2, "Expected Try again and an event's disclosure");
+  // The month leaves the event's disclosure to its details (#134): Try again is the page's control.
+  assert.ok(await wall.locator("a[href], summary").count() >= 1, "Expected Try again");
   await assertEveryControlIsTouchSized(wall, screen);
   await assertKeyboardReachesEveryControl(wall, screen);
 

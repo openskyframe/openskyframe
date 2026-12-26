@@ -93,3 +93,24 @@ test("the calendar revision covers the meals shown and whether the overlay is sh
   })).digest("hex");
   assert.equal(hidden, beforeMeals);
 });
+
+test("an entry of the month is one line, its start time and its title, which links to its details; its location, notes, profiles and Details are left to the event view, as the agenda still shows them (#134)", () => {
+  const profiles = [{ id: "parent", name: "Parent", colour: "sky" as const }];
+  const picnic = {
+    ...event("Picnic", "timed", "2027-06-19T14:00:00.000Z", "2027-06-19T16:00:00.000Z"),
+    location: "Riverside park", notes: "Bring a blanket", profiles: ["parent"],
+  };
+  const fair = { ...event("Fair", "all-day", "2027-06-20", "2027-06-21"), location: "Showground", profiles: ["parent"] };
+  const { calendarHtml } = wallMonth(monthPeriod("2027-06", "UTC"), "2027-06-10", { canEdit: true, events: [picnic, fair] as WallCalendarEvent[], profiles },
+    { kind: "month", date: "2027-06-01" });
+  const entry = (date: string) => calendarHtml.match(new RegExp(`datetime="${date}">\\d+</time></a>\\s*<ul class="events">(<li>.*?</li>)`, "s"))?.[1] ?? "";
+  const words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+  assert.equal(words(entry("2027-06-19")), "Picnic 2:00 PM");
+  assert.match(entry("2027-06-19"), /^<li><strong><a href="[^"]+" aria-label="Picnic, Saturday, June 19, starting 2:00 PM">/);
+  assert.equal(words(entry("2027-06-20")), "Fair All day");
+  for (const date of ["2027-06-19", "2027-06-20"]) {
+    assert.doesNotMatch(entry(date), /Riverside park|Bring a blanket|Showground|profile-label|<details|<p\b/, date);
+  }
+  assert.doesNotMatch(calendarHtml, /<details|profile-label/);
+});

@@ -58,7 +58,7 @@ test("a day with four overlapping occurrences draws no two blocks over each othe
 
 test("a day's number in the month view is a touch target apart from the event links in its cell, opens that date's day view, and Month there leads back to its month", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
-  // Two events on Wednesday June 23, 2027, the first with notes, so that its entry has a disclosure.
+  // Two events on Wednesday June 23, 2027, the first with notes, which the month leaves to its details (#134).
   const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
   try {
     database.exec(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
@@ -77,11 +77,13 @@ test("a day's number in the month view is a touch target apart from the event li
   const numberBox = await dayNumber.boundingBox();
   assert.ok(numberBox);
   assert.ok(numberBox.width >= minimumTarget && numberBox.height >= minimumTarget, `The day's number is ${numberBox.width} x ${numberBox.height}`);
-  const others = await cell.locator(".events a, .events summary").evaluateAll((controls) => controls.map((control) => {
+  assert.equal(await cell.locator("summary").count(), 0, "Expected no disclosure in the cell");
+  // What the cell draws: as many entries as its week holds, one at 1920 by 1080, and "+N more" for the rest.
+  const others = await cell.locator(".events a").evaluateAll((controls) => controls.filter((control) => control.checkVisibility()).map((control) => {
     const { left, top, right, bottom } = control.getBoundingClientRect();
     return { name: control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "", left, top, right, bottom };
   }));
-  assert.equal(others.length, 3, "Expected two event links and one disclosure in the cell");
+  assert.deepEqual(others.map(({ name }) => name), ["Swimming, Wednesday, June 23, starting 9:00 AM", "1 more event, Wednesday, June 23"]);
   for (const other of others) {
     const overlap: boolean = numberBox.x < other.right && other.left < numberBox.x + numberBox.width
       && numberBox.y < other.bottom && other.top < numberBox.y + numberBox.height;
@@ -126,20 +128,23 @@ test("\"+N more\" on a crowded date of the month view is a touch target apart fr
     assert.ok(found);
     return found;
   };
-  const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 23", exact: true });
-  assert.equal(await more.innerText(), "+5 more");
+  // The date draws as many of its entries as its week holds (#134), one at 1920 by 1080, and counts the rest.
+  const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 23$/ });
+  const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+  assert.ok(hidden >= 1 && hidden <= 6, `Expected "+N more" to count what June 23 hides, got ${hidden}`);
+  assert.equal(await more.innerText(), `+${hidden} more`);
   const moreBox = await box(more);
-  assert.ok(moreBox.width >= minimumTarget && moreBox.height >= minimumTarget, `"+5 more" is ${moreBox.width} x ${moreBox.height}`);
+  assert.ok(moreBox.width >= minimumTarget && moreBox.height >= minimumTarget, `"+${hidden} more" is ${moreBox.width} x ${moreBox.height}`);
   const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-06-23"]') });
-  const others = await cell.locator("a").filter({ hasNotText: "+5 more" }).evaluateAll((links) => links.map((link) => {
+  const others = await cell.locator("a").filter({ hasNotText: `+${hidden} more` }).evaluateAll((links) => links.filter((link) => link.checkVisibility()).map((link) => {
     const { left, top, right, bottom } = link.getBoundingClientRect();
     return { name: link.getAttribute("aria-label") ?? "", left, top, right, bottom };
   }));
-  assert.deepEqual(others.map(({ name }) => name),
-    ["Wednesday, June 23, 2027", "Errand 1, Wednesday, June 23, starting 8:00 AM", "Errand 2, Wednesday, June 23, starting 9:00 AM"]);
+  assert.deepEqual(others.map(({ name }) => name), ["Wednesday, June 23, 2027",
+    ...Array.from({ length: 7 - hidden }, (_, index) => `Errand ${index + 1}, Wednesday, June 23, starting ${8 + index}:00 AM`)]);
   for (const other of others) {
     const overlap = moreBox.x < other.right && other.left < moreBox.x + moreBox.width && moreBox.y < other.bottom && other.top < moreBox.y + moreBox.height;
-    assert.equal(overlap, false, `"+5 more" and ${other.name} overlap`);
+    assert.equal(overlap, false, `"+${hidden} more" and ${other.name} overlap`);
   }
   // The week row of June 23, whose date has seven occurrences, against that of June 9, whose fullest date has three.
   const rowOf = (date: string) => box(wall.getByRole("row").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) }));

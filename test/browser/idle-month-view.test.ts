@@ -495,8 +495,17 @@ test("a key ends the picture and does nothing else: the address, the scroll posi
   // A window as low as this scrolls, to bring the focused link clear of the bars. The page is told of it a frame later.
   await wall.setViewportSize({ width: 1280, height: 420 });
   await event.focus();
-  // The page is told of that scroll only after the focus: until it has been, it would be taken for the first key's.
+  // The page is told of that scroll only after the focus: until it has been, it would be taken for the first key's. It
+  // can take two steps, as where the link is brought clear of the toolbar after it is brought into view, each told on
+  // its own: the scroll is over once the page is told of no more of it.
   await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  const toldSoFar = () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told.length);
+  for (let before = await toldSoFar(); ;) {
+    await wall.waitForTimeout(300);
+    const after = await toldSoFar();
+    if (after === before) break;
+    before = after;
+  }
   const state = () => wall.evaluate(() => ({
     address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
     scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),

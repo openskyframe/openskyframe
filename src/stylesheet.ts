@@ -499,10 +499,10 @@ nav .add-event:active, .retry:active { background: var(--accent-pressed); }
    never shorter than what it holds: in a frame with regions, whose centre has a fixed height, an agenda taller than
    the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so
    that a month fits the centre's width. A month fits the centre's height too: the script shares the room under its
-   weekday headings among its weeks, and draws in each date as many entries as its week holds (text-size-fit.ts).
-   Only an entry's open details make a week taller, and then the centre scrolls. Where a week's share cannot hold a
-   date's number and its "+N more", as in a window much lower than the wall display's, the month is drawn as the
-   server wrote it, with the weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
+   weekday headings among its weeks, and draws in each date as many entries as its week holds (text-size-fit.ts),
+   each one line, its details left to the event view. Where a week's share cannot hold a date's number and its "+N
+   more", as in a window much lower than the wall display's, the month is drawn as the server wrote it, with the
+   weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-calendar); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -566,6 +566,19 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* An entry of the month is one line, at the text size of every entry: the time it starts, or "All day", in at most
+   half of it, then its title, each cut short with an ellipsis where its date's cell is too narrow for it, which its
+   link names in full. The title's link lies under the whole line, touch tall, and the entry's location, notes and
+   profiles are left to its details. */
+td .events { grid-template-columns: minmax(0, 1fr); }
+td .events > li { grid-template-columns: fit-content(50%) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
+td .events > li > strong { grid-area: 1 / 1 / 2 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: none; align-items: center;
+  min-height: var(--touch); padding: 0; }
+td .events > li > strong > a { grid-column: 1 / 3; grid-row: 1; display: grid; grid-template-columns: subgrid; grid-template-rows: none;
+  align-items: center; align-self: stretch; margin: 0; padding: 0; }
+td .events .event-timing { grid-area: 1 / 1; min-width: 0; padding: 0 0 0 var(--space-16); }
+td .events .event-title { grid-area: 1 / 2; min-width: 0; padding: 0 var(--space-8); }
+td .events :is(.event-timing, .event-title) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
    opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
 .events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
@@ -602,6 +615,9 @@ td > .events { margin-top: var(--space-4); }
 .calendar:has(> table) { position: relative; }
 .calendar > table ~ .empty { position: absolute; bottom: var(--space-8); left: 50%; transform: translateX(-50%); max-width: calc(100% - 2 * var(--space-16));
   padding: var(--space-8) var(--space-24); border: 0; border-radius: var(--radius-pill); background: var(--color-surface-calendar); pointer-events: none; }
+/* Its last week is never too low to hold its numbers, whose figures outgrow their touch-sized boxes at a large text
+   size, with the line under them; a week's share of the room is taller than that at the default size. */
+.calendar:has(> table ~ .empty) tbody > tr:last-child > td { height: max(var(${monthWeekProperty}), calc(max(var(--space-8) + var(--touch), var(--space-8) + var(--touch) / 2 + 0.875rem) + 2rem + var(--space-8))); }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
    down its side, and says so in words when nothing is on it. */

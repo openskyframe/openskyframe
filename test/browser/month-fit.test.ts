@@ -21,6 +21,7 @@ type Fit = {
   rows: number[];
   dates: {
     date: string; entries: number; drawn: number; more: string | null; moreName: string | null; moreHeight: number; inside: boolean; clear: boolean;
+    lines: { height: number; lines: number }[];
   }[];
   empty: { top: number; bottom: number; numbersBottom: number } | null;
 };
@@ -58,6 +59,20 @@ async function fitOf(wall: Page): Promise<Fit> {
         moreHeight: shown?.getBoundingClientRect().height ?? 0,
         inside,
         clear,
+        // Each entry it draws, as tall as it is and as many lines as its words take.
+        lines: entries.filter(drawn).map((entry) => {
+          const words = document.createRange();
+          words.selectNodeContents(entry.querySelector("strong")!);
+          // A line starts where a piece of the words lies wholly under the line before it.
+          const pieces = [...words.getClientRects()].filter((piece) => piece.width > 0).sort((one, other) => one.top - other.top);
+          let lines = 0;
+          let bottom = -Infinity;
+          for (const piece of pieces) {
+            if (piece.top >= bottom - 1) lines++;
+            bottom = Math.max(bottom, piece.bottom);
+          }
+          return { height: entry.getBoundingClientRect().height, lines };
+        }),
       };
     });
     const empty = calendar.querySelector(".empty");
@@ -86,6 +101,8 @@ function assertFits(fit: Fit, label: string, weeks: number) {
   for (const date of fit.dates) {
     assert.ok(date.inside, `${label}: ${date.date} draws past its week`);
     assert.ok(date.clear, `${label}: ${date.date} draws one thing over another`);
+    // An entry is one line, touch tall, whatever the length of its title (#134).
+    for (const line of date.lines) assert.deepEqual(line, { height: 48, lines: 1 }, `${label}: ${date.date}'s entry`);
     const hidden = date.entries - date.drawn;
     if (hidden === 0) {
       assert.equal(date.more, null, `${label}: ${date.date}`);

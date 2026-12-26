@@ -447,7 +447,6 @@ function monthDates(within: PageElement): MonthDate[] {
         get hidden() { return entry.hidden; },
         set hidden(hidden: boolean) { entry.hidden = hidden; },
         getBoundingClientRect: () => entry.getBoundingClientRect(),
-        get open() { return entry.querySelector("details[open]") !== null; },
       }));
     // On a live page "+N more" is a link named by its count; in a snapshot its words alone.
     const words = more?.querySelector("span") ?? null;

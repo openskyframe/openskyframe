@@ -234,11 +234,16 @@ export async function seriesHousehold(
     assert.equal((await post(path, fields, display)).status, 303, date);
   }
   const monthView = async (month = "2027-06", display = wall) => (await send(`/wall/calendar?month=${month}`, display)).text();
+  /**
+   * The agenda view from a date, which lists the 28 days from it with each event's whole card: its timing, its
+   * profile labels and its details, which a month entry no longer carries (#134).
+   */
+  const agendaView = async (date = "2027-06-01", display = wall) => (await send(`/wall/calendar?view=agenda&date=${date}`, display)).text();
 
   return {
     get app() { return app; },
     directory, send, post, admin, wall, pairWall, setAccess, addresses, open: open_, openSeriesForm, editSeries, changeOccurrence,
-    cancelOccurrence, monthView,
+    cancelOccurrence, monthView, agendaView,
     /** The server stops and starts again on the same household. */
     restart() {
       app.close();

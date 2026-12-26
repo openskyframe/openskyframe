@@ -130,7 +130,7 @@ test("each drawing of a kept week view watches its date headings with one size o
  */
 function laidOutDate(heights: number[], { meals = 0, weekTop = 0 } = {}) {
   const hideable = () => ({ hidden: false, getBoundingClientRect: () => ({ top: 0, bottom: 0 }) });
-  const entries = heights.map((height) => ({ ...hideable(), open: false, height }));
+  const entries = heights.map((height) => ({ ...hideable(), height }));
   const more = { ...hideable(), height: 48 };
   const list = hideable();
   const mealList = { ...hideable(), height: meals };
@@ -194,22 +194,17 @@ test("a month's weeks share the room under its headings, and each date draws as 
   assert.deepEqual([one.counted.at(-1), two.counted.at(-1), six.counted.at(-1)], [0, 0, 5]);
 });
 
-test("a date's meals take room from its entries, and an entry whose details are open stays drawn with those before it", () => {
+test("a date's meals take room from its entries", () => {
   const withMeals = laidOutDate([40, 40, 40, 40], { meals: 70 });
-  const opened = laidOutDate([40, 120, 40, 40]);
-  opened.entries[1].open = true;
   fitMonthWeeks({
     calendar: { style: { setProperty: () => {} } },
-    weeks: 6, dates: [withMeals.date, opened.date], property: "--month-week-height",
+    weeks: 6, dates: [withMeals.date], property: "--month-week-height",
     room: () => 6 * 200,
     whenResized: () => {},
   });
   // 64 + 40 + 4 + 48 + 70 + 8 = 234 px is too tall for 200; 64 + 48 + 70 + 8 = 190 px fits.
   assert.equal(withMeals.drawn(), 0);
   assert.equal(withMeals.counted.at(-1), 4);
-  // The open entry and the one before it are drawn, though the week cannot hold them.
-  assert.equal(opened.drawn(), 2);
-  assert.equal(opened.counted.at(-1), 2);
 });
 
 test("a fitted month is drawn again as the server wrote it, as its kept snapshot is: at most three entries, and \"+N more\" for the rest, hidden while it counts none", () => {

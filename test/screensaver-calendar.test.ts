@@ -48,10 +48,10 @@ test("June shows its dates in weeks from Sunday, with today and the weekends amo
   assert.deepEqual(june.days.filter(({ weekend, day }) => weekend && day).map(({ day }) => day), [5, 6, 12, 13, 19, 20, 26, 27]);
 });
 
-test("an entry has its title and its time as the month writes them, without the mark of one that repeats", () => {
+test("an entry has its title and its time as the month writes them, the time it starts (#134), without the mark of one that repeats", () => {
   const [dentist] = dayOf("month-view", "2027-06-10")?.events ?? [];
   assert.equal(dentist.title, 'Dentist & "checkup"');
-  assert.equal(dentist.time, "2:00 PM – 3:00 PM");
+  assert.equal(dentist.time, "2:00 PM");
   assert.equal(dentist.allDay, false);
   assert.deepEqual([dentist.from, dentist.to, dentist.profiles], [null, null, []]);
 
@@ -59,22 +59,20 @@ test("an entry has its title and its time as the month writes them, without the 
   assert.deepEqual([holiday.title, holiday.time, holiday.allDay], ["School holiday", "All day", true]);
 
   const [lesson] = dayOf("month-view-with-series", "2027-07-05")?.events ?? [];
-  assert.deepEqual([lesson.title, lesson.time, lesson.allDay], ["Piano lesson", "4:00 PM – 5:00 PM", false]);
+  assert.deepEqual([lesson.title, lesson.time, lesson.allDay], ["Piano lesson", "4:00 PM", false]);
   const [birthday] = dayOf("month-view-with-series", "2027-07-10")?.events ?? [];
   assert.deepEqual([birthday.title, birthday.time, birthday.allDay], ["Birthday", "All day", true]);
 
   const shift = dayOf("month-view-with-profiles", "2027-08-11")?.events.find(({ title }) => title === "Night shift");
-  assert.equal(shift?.time, "Aug 11, 10:00 PM – Aug 12, 1:00 AM");
+  assert.equal(shift?.time, "Aug 11, 10:00 PM");
 });
 
-test("an entry names whom it is for, each profile with its name and the colour it is drawn in", () => {
+test("an entry names nobody it is for, as the month leaves its profiles to its details (#134)", () => {
   const { days, profiles } = read("month-view-with-profiles");
   const camp = days.find(({ date }) => date === "2027-08-11")?.events.find(({ title }) => title === "Camp");
 
-  assert.deepEqual(camp?.profiles.map((id) => profiles.find((profile) => profile.id === id)), [
-    { id: camp?.profiles[0], name: "Grandparent", colour: "slate" },
-  ]);
-  for (const profile of profiles) assert.ok(days.some(({ events }) => events.some((entry) => entry.profiles.includes(profile.id))), profile.name);
+  assert.deepEqual(camp?.profiles, []);
+  assert.deepEqual(profiles, []);
 });
 
 test("a date with more entries than the month draws gives the count of its +N more", () => {
@@ -133,8 +131,8 @@ test("each recorded month page gives every date, today, weekend, entry and +N mo
 
 test("a screensaver is given no location, note, meal, link or identifier of an event, whatever the month shows", () => {
   const withheld = {
-    "month-view-with-meals": ["Main Street", "Bring <forms>", "Tacos", "Apples", "Dinner", "Snack"],
-    "month-view-with-series": ["Bring the blue book", "Repeats", "↻"],
+    "month-view-with-meals": ["Tacos", "Apples", "Dinner", "Snack"],
+    "month-view-with-series": ["Repeats", "↻"],
     "month-view-with-profile-hidden": ["Hidden:"],
     "month-view-with-lists-widgets": ["Milk", "Groceries"],
   };

@@ -73,10 +73,11 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       if (floating && element.closest("main")) shown = { ...shown, bottom: Math.min(shown.bottom, floating.getBoundingClientRect().top) };
       return shown.right > shown.left && shown.bottom > shown.top ? shown : null;
     };
-    // The one exemption: a block of a timed region, or a bar of the week's all-day region, may cut its text short with a
-    // visible ellipsis, as its link's name and its event's details give the text whole. The box that does so, if any.
+    // The one exemption: a block of a timed region, a bar of the week's all-day region, or an entry of the month, one
+    // line (#134), may cut its text short with a visible ellipsis, as its link's name and its event's details give the
+    // text whole. The box that does so, if any.
     const ellipsizedBy = (owner: Element) => {
-      const block = owner.closest(".blocks > li, .lanes > li");
+      const block = owner.closest(".blocks > li, .lanes > li, td .events > li");
       if (!block) return null;
       for (let element: Element | null = owner; element && element !== block; element = element.parentElement) {
         const style = getComputedStyle(element);
@@ -202,8 +203,9 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
     await wall.getByRole("combobox", { name: "Ends", exact: true }).selectOption({ label: "After a number of occurrences" });
     await wall.getByLabel("Number of occurrences", { exact: true }).fill("3");
   });
-  await wall.locator(".events summary").press("Enter");
-  await wall.getByText("Bring the reading log", { exact: true }).waitFor();
+  // The month leaves the event's details to its event view, and each entry is one line, cut short with an ellipsis
+  // where its date's cell is too narrow for it (#134).
+  assert.equal(await wall.locator(".calendar details").count(), 0);
   // Scrolled down, as pressing an entry near the window's bottom edge scrolls it, the glass toolbar lies over the
   // month by design; that is not doubled text drawing anything over anything else.
   const scrolledTop = (scrollerOf: string) => {

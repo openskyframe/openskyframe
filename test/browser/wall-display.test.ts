@@ -83,8 +83,8 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await wall.getByText("Bring the household budget").waitFor();
   await wall.getByText("West meeting room").waitFor();
   assert.match(fullDetails, /Planning &lt;session&gt;/);
-  assert.match(fullDetails, /Bring the household budget/);
-  assert.match(fullDetails, /West meeting room/);
+  // The month's entry is one line, its notes and location left to its details, which its link opens (#134).
+  assert.doesNotMatch(fullDetails, /Bring the household budget|West meeting room/);
 
   const deniedStatus = await wall.evaluate(async () => {
     const response = await fetch("/admin/calendar", {
@@ -111,9 +111,9 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   const busy = await calendarBody();
   await wall.getByText("Calendar read-only", { exact: true }).waitFor();
   await wall.getByText("Busy", { exact: true }).waitFor();
+  // The month's entry is one line, its start and "Busy" (#134).
   await wall.getByText("10:00 AM", { exact: true }).waitFor();
-  await wall.getByText("11:00 AM", { exact: true }).waitFor();
-  for (const value of eventTiming) assert.ok(busy.includes(value), value);
+  assert.ok(busy.includes(eventTiming[0]), eventTiming[0]);
   for (const value of privateDetails) assert.ok(!busy.includes(value), value);
 
   await visibility.selectOption({ label: "Hidden" });

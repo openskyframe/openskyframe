@@ -43,7 +43,7 @@ async function pressedStates(wall: Page) {
 }
 
 async function cardTitles(wall: Page) {
-  return wall.locator(".calendar .events > li > strong").allInnerTexts();
+  return wall.locator(".calendar .events > li .event-title").allInnerTexts();
 }
 
 test("a profile is hidden by a tap on its button and shown again from the keyboard, with the pressed states, the line that says what is hidden and the cards read at each step", { timeout: 120_000 }, async (t) => {
@@ -78,7 +78,7 @@ test("a profile is hidden by a tap on its button and shown again from the keyboa
   assert.deepEqual((await cardTitles(wall)).sort(), ["Bin day", "Choir practice", "Dentist"]);
 });
 
-test("a filtered wall display that loses its server shows the filtered calendar it kept: the hidden profile's events absent, the other labels and the line that says what is hidden", { timeout: 120_000 }, async (t) => {
+test("a filtered wall display that loses its server shows the filtered calendar it kept: the hidden profile's events absent, the others without their labels, which the month leaves to their details (#134), and the line that says what is hidden", { timeout: 120_000 }, async (t) => {
   const { wall, display } = await filteredWall(t);
   await wall.getByRole("button", { name: "Hide events for Teen" }).click();
   await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor();
@@ -91,7 +91,7 @@ test("a filtered wall display that loses its server shows the filtered calendar 
   assert.equal(await wall.getByText("Hidden: events for Teen.", { exact: true }).count(), 1);
   assert.equal(await wall.getByText("Choir practice", { exact: true }).count(), 0);
   assert.deepEqual((await cardTitles(wall)).sort(), ["Bin day", "Dentist"]);
-  assert.deepEqual(await wall.getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent"]);
+  assert.equal(await wall.getByRole("list", { name: "For", exact: true }).count(), 0);
   // The bar is not part of the calendar the display kept, and the disconnected calendar page has no form.
   assert.equal(await wall.locator("form").count(), 0);
 });
