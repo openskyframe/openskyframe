@@ -7,6 +7,8 @@ import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
+import { sizes } from "../../src/design-tokens.ts";
+import { prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { fingersOn, pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
 
@@ -1026,4 +1028,53 @@ test("a dark display stays wholly black as its window gets another size, and a f
   await run(wall, 1000);
   assert.equal(await wall.locator(".idle-layer").count(), 0);
   assert.deepEqual([wall.url(), sent, await title.inputValue()], [address, [], "Swimming gala"]);
+});
+
+test("a window that gets another size while the display is dark has its top region fitted by the time it wakes, and one that is hidden because the calendar changed stays hidden though the window holds it", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, dataDirectory, event, settle } = await idleWall(t, { hasTouch: true });
+  const off = { on: false, size: "wide", placements: [] } as const;
+  withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    top: { on: true, size: "short", placements: [] }, bottom: { on: false, size: "tall", placements: [] },
+    right: { ...off, placements: [] }, left: { ...off, placements: [] },
+  }));
+  // So narrow, the navigation bar wraps, and the script rather than the stylesheet hides the region.
+  await wall.setViewportSize({ width: 600, height: 1080 });
+  await wall.goto(origin + "/wall/calendar");
+  const top = wall.getByRole("complementary", { name: "Top region" });
+  await top.waitFor();
+  const { margin, gap, calendar, endRegion, navigationBar } = sizes.frame;
+  const bar = (await wall.getByRole("navigation", { name: "Navigation bar" }).boundingBox())?.height ?? 0;
+  assert.ok(bar > navigationBar);
+  const tooLow = Math.ceil(calendar.height + 2 * margin + bar + gap + endRegion.short + gap) - 1;
+  const region = wall.locator('[data-region="top"]');
+  const displayed = () => region.evaluate((region) => getComputedStyle(region).display !== "none");
+  /** The window gets another height, the script has told the region whether it fits, and the window is still black. */
+  const resizedInTheDark = async (height: number, fits: "shown" | "hidden") => {
+    await wall.setViewportSize({ width: 600, height });
+    await wall.locator(`[data-end-regions="${fits}"]`).waitFor();
+    assert.deepEqual(await lit(wall, admin), { of: 600 * height, pixels: 0 });
+  };
+
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  assert.equal(await displayed(), true);
+  await resizedInTheDark(tooLow, "hidden");
+  await wall.touchscreen.tap(300, 400);
+  assert.equal(await displayed(), false);
+  await settle();
+  assert.equal(await event.isVisible(), true);
+
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await answered(wall);
+  withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
+  await jump(wall, 16_000);
+  await wall.locator("main").waitFor({ state: "hidden" });
+  await resizedInTheDark(1080, "shown");
+  assert.equal(await displayed(), false);
+  await wall.touchscreen.tap(300, 400);
+  assert.equal(await displayed(), false);
+  await run(wall, 1000);
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  await top.waitFor();
 });

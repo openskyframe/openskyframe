@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  headingFormClasses, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks,
+  endRegionsAttribute, headingFormClasses, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks,
   weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
@@ -236,6 +236,10 @@ ${Array.from({ length: frame.rowUnits }, (_, index) => index + 1).map((count) =>
   + `${region("top")} > ${units(count)}, ${region("bottom")} > ${units(count)} { grid-column: span ${count}; }`).join("\n")}
 ${regionsHiddenBelow("width", ["left", "right"], frame.sideRegion, frame.calendar.width + 2 * frame.margin)}
 ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calendar.height + 2 * frame.margin + frame.navigationBar + frame.gap)}
+/* The rules above count the navigation bar in its one row, as it is drawn on the wall display. In a narrow window, or
+   with larger text, it wraps onto more rows, and the script hides the top and bottom regions where those rows leave
+   the calendar less than its least height (text-size-fit.ts). */
+.wall-calendar[${endRegionsAttribute}="hidden"] > :is(${region("top")}, ${region("bottom")}) { display: none; }
 @media ${low} { .wall-calendar > ${region()} { display: none; } }
 /* A widget: a frosted section headed by its title, which draws nothing outside itself but its edge and shadow. Any text on
    it in a colour besides the two text roles has a solid fill of its own. */
