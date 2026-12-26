@@ -159,10 +159,11 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 /* The navigation bar, a capsule at the top of the frame or, by default, floating at its foot over the calendar, which can
    be scrolled clear of it. The current destination is filled and heavier, so it is told by more than its colour, and
    says so to assistive technology. Its destinations keep one row on the wall display and wrap to more in a narrow
-   window, which no row of them fits. */
+   window, which no row of them fits. Its destinations and its switch are padded less than other controls, so that at the
+   calendar's least size the bar keeps one row with About among them; each stays at least as wide as a finger needs. */
 .navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; align-self: center; max-width: 100%; min-height: var(--navigation-bar);
   padding: var(--space-8); border-radius: var(--radius-capsule); }
-.navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a { padding: 0 var(--space-16); border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
@@ -175,7 +176,7 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
    calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
    text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-16); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* In a frame that scrolls the window, a navigation bar at the foot stays in sight over what scrolls and comes to rest
