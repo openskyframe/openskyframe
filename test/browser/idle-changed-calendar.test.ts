@@ -418,9 +418,10 @@ test("a wall display that lost the server and has it back while it is dark opens
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await wall.goto(origin + wallCalendarPath + "?view=week");
   await wall.locator(".week-view").waitFor();
-  await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 130; });
+  // The hours of today's events decide how far the week scrolls: 122 px at the least.
+  await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 100; });
   const left = await places(wall);
-  assert.ok(left.includes(130));
+  assert.ok(left.includes(100));
   await goesDark(wall);
   await stopServer();
   await jump(wall, 16_000);
