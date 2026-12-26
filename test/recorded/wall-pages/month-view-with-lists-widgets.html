@@ -21,15 +21,16 @@
         <a href="/wall/calendar?view=day&amp;date=2027-06-10">Day</a>
         <a href="/wall/calendar?view=agenda&amp;date=2027-06-10">Agenda</a>
         </span>
+        <form method="post" action="/wall/meals/overlay" class="meal-overlay-switch"><input type="hidden" name="overlay" value="shown"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="false" aria-label="Meals on the calendar">Meals</button></form>
         <span class="month-steps">
-        <a href="/wall/calendar?month=2027-05">Previous month</a>
+        <a class="step step-back" href="/wall/calendar?month=2027-05"><span class="visually-hidden">Previous month</span></a>
         <a href="/wall/calendar">Today</a>
-        <a href="/wall/calendar?month=2027-07">Next month</a>
+        <a class="step step-on" href="/wall/calendar?month=2027-07"><span class="visually-hidden">Next month</span></a>
         </span>
         <a class="add-event" href="/wall/events/new?month=2027-06">Add event</a>
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar="2027-06" data-refreshed-at="1812646800000" data-calendar-revision="54d6404e880c264e00b42bd5a744d02ec88a0ced859ce0a18bd74c46fe4c0904">
+    <div class="calendar" data-paired-calendar="2027-06" data-refreshed-at="1812646800000" data-household-timezone="America/Chicago" data-calendar-revision="54d6404e880c264e00b42bd5a744d02ec88a0ced859ce0a18bd74c46fe4c0904">
       <table aria-label="June 2027 calendar">
         <thead><tr><th scope="col" abbr="Sunday">Sun</th><th scope="col" abbr="Monday">Mon</th><th scope="col" abbr="Tuesday">Tue</th><th scope="col" abbr="Wednesday">Wed</th><th scope="col" abbr="Thursday">Thu</th><th scope="col" abbr="Friday">Fri</th><th scope="col" abbr="Saturday">Sat</th></tr></thead>
         <tbody><tr><td class="outside"></td><td class="outside"></td><td><a href="/wall/calendar?view=day&amp;date=2027-06-01" aria-label="Tuesday, June 1, 2027"><time class="day-number" datetime="2027-06-01">1</time></a>
@@ -70,7 +71,7 @@
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-06-30" aria-label="Wednesday, June 30, 2027"><time class="day-number" datetime="2027-06-30">30</time></a>
         </td><td class="outside"></td><td class="outside"></td><td class="outside"></td></tr></tbody>
       </table>
-      </div></main><nav class="navigation-bar" aria-label="Navigation bar"><a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists?month=2027-06">Lists</a><a href="/about?month=2027-06">About</a><form method="post" action="/wall/calendar-only" class="calendar-only-switch"><input type="hidden" name="calendarOnly" value="on"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit">Hide widgets</button></form><p class="access">Calendar editing permitted</p></nav>
+      </div></main><nav class="navigation-bar" aria-label="Navigation bar"><a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/chores?month=2027-06">Chores</a><a href="/wall/lists?month=2027-06">Lists</a><a href="/wall/meals?month=2027-06">Meals</a><a href="/about?month=2027-06">About</a><form method="post" action="/wall/calendar-only" class="calendar-only-switch"><input type="hidden" name="calendarOnly" value="on"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit">Hide widgets</button></form><p class="access">Calendar editing permitted</p></nav>
   <script></script>
 </body>
 </html>

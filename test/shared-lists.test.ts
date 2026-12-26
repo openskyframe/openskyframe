@@ -239,6 +239,29 @@ test("an item that is empty after trimming or longer than 200 characters is refu
   assert.equal((await home.addItem(address, longest)).status, 303);
 });
 
+/** The attributes of the field with a name on a page. */
+function fieldTag(page: string, name: string) {
+  return page.match(new RegExp(`<input name="${name}"[^>]*>`))?.[0] ?? "";
+}
+
+test("a refused item, and a refused list name, marks its field in error, described by the error and focused, so that the error is announced with it; a page without an error marks no field", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+
+  for (const [refused, name, help] of [
+    [await home.addItem(address, "m".repeat(201)), "text", "item-text-help"],
+    [await home.createList("   "), "name", "list-name-help"],
+  ] as const) {
+    const page = await refused.text();
+    assert.equal(refused.status, 400, name);
+    assert.match(fieldTag(page, name), new RegExp(` aria-describedby="page-error ${help}" aria-invalid="true" autofocus`), name);
+    assert.equal(page.match(/aria-invalid/g)?.length, 1, name);
+  }
+  for (const [page, name] of [[await (await home.send(address, home.wall)).text(), "text"], [await home.index(), "name"]] as const) {
+    assert.doesNotMatch(fieldTag(page, name), /aria-invalid|autofocus|page-error/, name);
+  }
+});
+
 test("the add form posted twice with one request identifier and text adds one item, and with another text is refused with status 409 and the text kept", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
@@ -420,9 +443,10 @@ test("the month view links to Lists, with the month it shows when its address na
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
-    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/about">About<\/a><form [^>]*action="\/wall\/calendar-only"/);
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><a href="\/about">About<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
-    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/about">About</a><p class="access">Calendar read-only</p>');
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
+      + '<a href="/about">About</a><p class="access">Calendar read-only</p>');
   }
 });
 
@@ -505,7 +529,8 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
 
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page),
-      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a><a href="/about">About</a><p class="access">Calendar read-only</p>');
+      '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
+        + '<a href="/wall/layout">Edit layout</a><a href="/about">About</a><p class="access">Calendar read-only</p>');
   }
 });
 
@@ -1177,6 +1202,10 @@ test("a move, a removal or a removal of the checked items posted with a revision
     assert.equal(errorOf(page), listChanged, path);
     assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Milk", "Bread", "Tea"], checked: ["Eggs"] }, path);
     assert.match(page, /<h1 data-stored-content="heading">Groceries<\/h1>/);
+    // The message comes under the list's name and before every control of the page, so that it is met first.
+    const main = page.slice(page.indexOf("<main"), page.indexOf("</main>"));
+    assert.ok(main.indexOf(listChanged) > main.indexOf("</h1>"), path);
+    assert.ok(main.indexOf(listChanged) < main.search(/<(?:a|button)\b/), path);
   }
 
   assert.deepEqual(stored(home.directory), before);
@@ -1250,8 +1279,10 @@ function navigationLinks(page: string) {
 
 test("the navigation bar of a week view leads to Lists with that week, and every address of the lists pages carries it, back to the week", async (t) => {
   const household = await listsHousehold(t);
+  // Chores (spec #85) and Meals (spec #87) carry the week too, as every destination but the calendar does.
   assert.deepEqual(navigationLinks(await household.page(weekAddress)), {
-    Calendar: "/wall/calendar", Lists: "/wall/lists?" + weekQuery, About: "/about?" + weekQuery,
+    Calendar: "/wall/calendar", Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery,
+    About: "/about?" + weekQuery,
   });
 
   const index = await household.page("/wall/lists?" + weekQuery);
@@ -1317,8 +1348,11 @@ test("on the calendar's default view of today the navigation bar carries only th
     ["/wall/calendar", ""], ["/wall/calendar?view=week", "view=week"], ["/wall/calendar?view=day", "view=day"], ["/wall/calendar?view=agenda", "view=agenda"],
   ]) {
     const listsAddress = query === "" ? "/wall/lists" : "/wall/lists?" + query;
+    const mealsAddress = query === "" ? "/wall/meals" : "/wall/meals?" + query;
+    const choresAddress = query === "" ? "/wall/chores" : "/wall/chores?" + query;
     assert.deepEqual(navigationLinks(await household.page(calendar)), {
-      Calendar: "/wall/calendar", Lists: listsAddress, About: query === "" ? "/about" : "/about?" + query,
+      Calendar: "/wall/calendar", Chores: choresAddress, Lists: listsAddress, Meals: mealsAddress,
+      About: query === "" ? "/about" : "/about?" + query,
     }, calendar);
     const index = await household.page(listsAddress);
     assert.equal(navigationLinks(index).Calendar, calendar, calendar);

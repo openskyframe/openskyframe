@@ -168,6 +168,7 @@ function openDisconnectedPage(
   // What the pages run here do not hold: the month view's snapshot holds no week view, for one.
   const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".week-view"];
   const root = { dataset: {}, ...element("html") };
+  const listeners: { type: string; listener: (event: object) => void }[] = [];
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
@@ -183,14 +184,16 @@ function openDisconnectedPage(
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
     },
-    addEventListener() {},
+    addEventListener: (type: string, listener: (event: object) => void) => { listeners.push({ type, listener }); },
     setTimeout: () => 0,
     clearTimeout() {},
     AbortSignal, URLSearchParams,
     fetch,
   });
   runInContext(script, page);
-  return { page, element, root };
+  /** The browser tells the page of something a person did, or with `isTrusted` false of what a script did. */
+  const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener({ isTrusted: true, ...event }); };
+  return { page, element, root, happens };
 }
 
 const juneSnapshot = {
@@ -199,6 +202,7 @@ const juneSnapshot = {
 };
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
+const lastTouchKey = "openskyframe.lastTouch";
 
 /**
  * Runs the wall script the way a live wall page would, on a page that has only the given elements, by selector.
@@ -210,6 +214,8 @@ function openLiveWallPage(script: string, page: {
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
+  /** The fragment of the page's address, with its "#". */
+  hash?: string;
   /** The attributes of the page's root element, as its dataset holds them. */
   root?: Record<string, string>;
 }) {
@@ -222,7 +228,7 @@ function openLiveWallPage(script: string, page: {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
     document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
-    location: { pathname: "/wall/calendar", search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
+    location: { pathname: "/wall/calendar", search: "", hash: page.hash ?? "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -258,6 +264,19 @@ test("the wall script on the connect page clears the kept snapshot and offers th
 
   assert.equal(addressField.value, origin);
   assert.equal(stored.has(snapshotKey), false);
+});
+
+test("the wall script on the connect page opened with the address the packaged client's setup screen handed over submits it at once, and otherwise waits", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  for (const [hash, submits] of [["#" + new URLSearchParams({ connect: origin }), true], ["", false], ["#" + new URLSearchParams({ connect: "https://192.0.2.1:8443" }), false]] as const) {
+    const submitted: string[] = [];
+    const addressField = { value: "", form: { requestSubmit: () => { submitted.push(addressField.value); } } };
+
+    openLiveWallPage(wallScript, { elements: { "[data-clear-calendar-snapshot]": {}, 'input[name="serverUrl"]': addressField }, hash });
+    await settled();
+
+    assert.deepEqual(submitted, submits ? [origin] : [], hash);
+  }
 });
 
 test("the wall script on the pairing code page installs the disconnected calendar page once and opens the calendar when the wall display is approved", async (t) => {
@@ -472,6 +491,29 @@ test("the script of the disconnected calendar page the service worker delivers s
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.deepEqual(JSON.parse(stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
   assert.equal(stored.get(snapshotKey + ".disconnected"), String(noon + 2_000));
+});
+
+test("the disconnected calendar page keeps when it was last touched, where the live page the wall display returns to reads it", async (t) => {
+  const { monthPage, disconnectedPage } = await servedToWallDisplay(t);
+  const stored = new Map([[lastTouchKey, String(noon)]]);
+  const clock = { now: noon + 1_000 };
+  const { happens } = openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
+  await settled();
+  // The page opens by itself, which is no touch, and what a script does is none either.
+  happens("click", { isTrusted: false });
+  assert.equal(stored.get(lastTouchKey), String(noon));
+  let at = 1;
+  for (const [type, event] of [["pointerdown", {}], ["pointermove", { screenX: 5, screenY: 5 }], ["wheel", {}], ["click", {}], ["input", {}], ["keydown", {}]] as const) {
+    clock.now = noon + ++at * 60_000;
+    happens(type, event);
+    assert.equal(stored.get(lastTouchKey), String(clock.now), type);
+  }
+  // A pointer that rests while the page moves under it is no touch.
+  const last = String(clock.now);
+  clock.now += 60_000;
+  happens("pointermove", { screenX: 5, screenY: 5 });
+  assert.equal(stored.get(lastTouchKey), last);
+  assert.match(inlineScripts(monthPage)[0], new RegExp(lastTouchKey));
 });
 
 // #47

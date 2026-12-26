@@ -211,6 +211,18 @@ test("a move or a deletion that names a profile the household does not have is a
   assert.deepEqual(listed(await profilesPage(home)), ["Parent", "Teen"]);
 });
 
+test("a move that is neither earlier nor later is refused with Invalid move, which leads back to the profiles page, and changes nothing", async (t) => {
+  const home = await householdWith(t, "Parent", "Teen");
+
+  const refused = await move(home, home.id("Parent"), "sideways");
+
+  assert.equal(refused.status, 400);
+  const page = await refused.text();
+  assert.match(page, /<h1>Invalid move<\/h1>/);
+  assert.match(page, new RegExp(`<p class="actions"><a href="${profilesPath}">Return to household profiles</a></p>`));
+  assert.deepEqual(listed(await profilesPage(home)), ["Parent", "Teen"]);
+});
+
 test("the deletion confirmation names the profile and says how many single events, series and changed occurrences it is assigned to", async (t) => {
   const home = await assignedHousehold(t);
 

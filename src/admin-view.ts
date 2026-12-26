@@ -4,6 +4,7 @@ import { aboutPath, wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
+import { choresPaths } from "./chores.ts";
 import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
@@ -69,7 +70,7 @@ export function administratorPasswordField(name: string, authorizes: string, ref
 export function setupPage(error?: string, inError?: "setupCode" | "password") {
   const { min, max } = administratorPasswordLength;
   return adminPage("Claim this installation", `
-    <p>Use the one-time setup code shown on the server console.</p>
+    <p>Use the one-time setup code that the setup-code command shows on the server.</p>
     ${errorMessage(error)}
     <form method="post" action="/setup">
       ${administratorAccount}
@@ -180,6 +181,7 @@ export function householdPage(
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
     <p><a href="${profilesPaths.page}">Household profiles</a></p>
+    <p><a href="${choresPaths.page}">Chores</a></p>
     <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
     <p><a href="${aboutPath}">About OpenSkyframe</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);

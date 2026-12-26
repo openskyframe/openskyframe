@@ -13,6 +13,8 @@ import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { dayView } from "./day-view.ts";
 import type { Period } from "./event-timing.ts";
 import type { HouseholdProfile } from "./household-profiles.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlaySwitch } from "./meals-view.ts";
 import { monthView } from "./month-view.ts";
 import { toolbarHeading } from "./toolbar-heading.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -31,9 +33,10 @@ export type CalendarViewKind = {
   /**
    * The view's heading, its calendar and the calendar's revision, from the wall calendar as it was read for the
    * view period. `today` is the household date the request read; with `linksBackTo` the full-detail occurrences
-   * link to their details, which lead back to that view. Reads no clock and no store.
+   * link to their details, which lead back to that view. With `meals`, which only the month view is given, the
+   * meal overlay is drawn. Reads no clock and no store.
    */
-  calendar(period: Period, today: string, calendar: WallCalendar, linksBackTo: CalendarViewAddress | undefined): {
+  calendar(period: Period, today: string, calendar: WallCalendar, linksBackTo: CalendarViewAddress | undefined, meals?: readonly ShownMeal[]): {
     heading: string;
     calendarHtml: string;
     calendarRevision: string;
@@ -71,7 +74,7 @@ const receipts = {
 };
 export type EventReceiptKind = keyof typeof receipts;
 
-/** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
+/** What the filter bar says after a save when the wall display's profile filter hides what was saved. */
 const hiddenByFilterNote = "It is hidden by this wall display&#39;s profile filter.";
 
 /** A receipt shown on a calendar view: what was done, and whether the display's filter hides what was saved. */
@@ -106,16 +109,23 @@ export function calendarViewPeriod(view: CalendarViewAddress, householdTimezone:
 
 /**
  * A calendar view's heading, its calendar without links, as the disconnected calendar snapshot keeps it, and the
- * calendar's revision, with the parameters that name the view in a snapshot reply.
+ * calendar's revision, with the parameters that name the view in a snapshot reply. With `meals`, the meal overlay is
+ * drawn on the month view, and on no other.
  */
-export function calendarViewSnapshot(view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar) {
-  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined);
+export function calendarViewSnapshot(
+  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, meals?: readonly ShownMeal[],
+) {
+  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined, monthOnly(view, meals));
   return { title: heading, parameters: calendarViewParameters(view), calendarHtml, calendarRevision };
 }
 
-/** A link to another view, or nothing when that view lies outside the dates a wall display can show. */
-function stepLink({ view, name }: { view: CalendarViewAddress; name: string }) {
-  return calendarViewNamed(calendarViewParameters(view)) ? `<a href="${escapeHtml(calendarViewUrl(view))}">${name}</a>` : "";
+/**
+ * A link to the view before or after, drawn as an arrow alone and named in full, or nothing when that view lies outside
+ * the dates a wall display can show.
+ */
+function stepLink(direction: "back" | "on", { view, name }: { view: CalendarViewAddress; name: string }) {
+  return calendarViewNamed(calendarViewParameters(view))
+    ? `<a class="step step-${direction}" href="${escapeHtml(calendarViewUrl(view))}"><span class="visually-hidden">${name}</span></a>` : "";
 }
 
 /**
@@ -133,13 +143,23 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
 }
 
 /**
+ * The meals a view draws: the month view's, and none for the week, day and agenda views, which carry no meal overlay
+ * and no control to show or hide it until #179 decides how they show meals, as decided in the spec #86 flow-down.
+ * Their pages and snapshots are drawn as if the overlay were hidden.
+ */
+function monthOnly(view: CalendarViewAddress, meals: readonly ShownMeal[] | undefined) {
+  return view.kind === "month" ? meals : undefined;
+}
+
+/**
  * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
  * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as
  * a form names its return view. Its pressed state says whether those events are shown, and its name holds the words
  * it shows and says what pressing it does and for whom. Its text is the profile's name and, when hidden, the word
- * hidden, so that nothing is told by colour alone. Nothing without profiles.
+ * hidden, so that nothing is told by colour alone. After a save that the filter hides, it says so at its end, where
+ * there is room for the words: the toolbar's receipt says only what was done. Nothing without profiles.
  */
-function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
+function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter, savedIsHidden: boolean) {
   if (!profiles.length) return "";
   // A hidden button's name begins with the words it shows, "Teen hidden", so that it can be spoken as it is read.
   const button = (shown: boolean, value: string, whom: string, shownName: string, text: string) => {
@@ -162,41 +182,51 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
     <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
       <input type="hidden" name="${wallFormFields.month}" value="${month}">${kind ? `
       <input type="hidden" name="${wallFormFields.view}" value="${kind}">
-      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}
+      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}${savedIsHidden ? `
+      <p class="receipt" role="status">${hiddenByFilterNote}</p>` : ""}
     </form>`;
 }
 
-/** The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
+/**
+ * The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and
+ * the regions given. The month view's toolbar holds the meal overlay's control, which returns to `returnTo`, this
+ * page's own address, and with `meals` the overlay is shown; the week, day and agenda views have neither (monthOnly).
+ */
 export function calendarViewPage(
-  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
+  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, { now: refreshedAt, householdTimezone }: { now: number; householdTimezone: string },
   receipt: ShownReceipt | undefined,
-  { layout, navigation, regions, offersEditLayout = false }: {
+  { layout, navigation, regions, offersEditLayout = false, meals, returnTo }: {
     layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
     /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
     offersEditLayout?: boolean;
+    /** The filled meal slots of the view period while the meal overlay is shown; absent while it is hidden. */
+    meals?: readonly ShownMeal[];
+    /** The calendar address the meal overlay's control returns to: by default the view's own. */
+    returnTo?: string;
   },
 ) {
   const kind = kinds[view.kind];
-  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view);
+  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, monthOnly(view, meals));
   const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>
       <div>
         ${toolbarHeading(heading, kind.shorterHeadings(period))}
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.savedIsHidden ? ` ${hiddenByFilterNote}` : ""}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${viewSelector(view, period, today)}
+        ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
         <span class="month-steps">
-        ${stepLink(kind.previous(view))}
+        ${stepLink("back", kind.previous(view))}
         <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>
-        ${stepLink(kind.next(view))}
+        ${stepLink("on", kind.next(view))}
         </span>
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
-    </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone)}
-    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
+    </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone, Boolean(receipt?.savedIsHidden))}
+    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.householdTimezone}="${escapeHtml(householdTimezone)}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
 /**
@@ -211,7 +241,9 @@ export function disconnectedCalendarPage(script: string, styles: string) {
         <p class="connection" ${wallHooks.connectionMessage} role="status">The local server is unreachable.</p>
         <p class="connection" ${wallHooks.refresh} hidden>Last refreshed <time></time></p>
       </div>
-      <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
+      <div>
+        <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
+      </div>
     </header>
     <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>` });
 }

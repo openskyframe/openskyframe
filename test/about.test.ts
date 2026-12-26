@@ -2,11 +2,12 @@
 // paired wall display and to a signed-in administrator and refused to every other request (the owner's ruling of
 // 2026-12-25). Requests to the application's handler.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
+import { assembleReleaseTree } from "../packaging/release-tree.ts";
 import { openAdministration } from "../src/administration.ts";
 import { aboutPath, sourceRepository } from "../src/about-view.ts";
 import { applicationVersion } from "../src/application-version.ts";
@@ -132,22 +133,25 @@ test("the About page of a development build that was given no build identity say
   assert.match(page, /This development build was given no build identity/);
 });
 
-test("the About page shows the content of the notices file at the root of the application tree it runs from", async (t) => {
-  // A tree as a release is assembled: the application's source directory, with the notices file beside it.
-  const tree = mkdtempSync(join(tmpdir(), "openskyframe-tree-"));
-  t.after(() => rmSync(tree, { recursive: true, force: true }));
-  cpSync(new URL("../src", import.meta.url), join(tree, "src"), { recursive: true });
-  writeFileSync(join(tree, "package.json"), JSON.stringify({ type: "module" }));
-  const notices = "OpenSkyframe\nCopyright the OpenSkyframe contributors\n\nNode.js <https://nodejs.org/> & its libraries: MIT\n";
-  writeFileSync(join(tree, "NOTICES"), notices);
+test("the About page of a server started from a release tree shows the tree's notices file, its version and the source at its version's tag", async (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "openskyframe-tree-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const tree = join(parent, "release");
+  assembleReleaseTree({
+    source: fileURLToPath(new URL("..", import.meta.url)), destination: tree, versionTag: "v1.4.2", commit: "0123456789abcdef0123456789abcdef01234567",
+  });
+  const notices = readFileSync(join(tree, "NOTICES"), "utf8");
   const fromTree: { openAdministration: typeof openAdministration } = await import(pathToFileURL(join(tree, "src", "administration.ts")).href);
   const home = await household(t, {}, fromTree.openAdministration);
 
   const page = await (await home.send(aboutPath, home.admin)).text();
 
+  assert.ok(fields(page).includes("Version: 1.4.2"), fields(page).join(" | "));
+  assert.equal(sourceLink(page), `${sourceRepository}/tree/v1.4.2`);
   assert.match(page, /<h2>Notices<\/h2>/);
   const shown = page.match(/<div class="notices">([\s\S]*?)<\/div>/)?.[1];
-  assert.equal(shown, notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
+  assert.ok(notices.length > 0);
+  assert.equal(shown, notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"));
 });
 
 test("the About page of a source directory, which holds no notices file, says the notices are in the release", async (t) => {

@@ -5,7 +5,8 @@ import type { Appearance } from "./appearance.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
-  AboutView, ListsConfirmationView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  AboutView, ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage,
+  WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -203,7 +204,9 @@ export type RenderedView =
   | EventDetailsView
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
+  | MealPlanView
   | ListsConfirmationView
+  | ChoresView
   | AboutView
   | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
@@ -293,8 +296,8 @@ export function inMemoryPage(
         form.revision = revision;
         tell("put current");
       },
-      // On the rename and item forms, which are rendered holding what they change, an empty field is a draft too once it
-      // was typed into.
+      // On the rename and item forms and a meal slot's form, which may be rendered holding what they change, an empty
+      // field is a draft too once it was typed into.
       hasDraft: () => view.subject.about === "stored" && view.subject.staysOnlyWithDraft
         ? Object.keys(form.fields).length > 0
         : Object.values(form.fields).some((value) => value.trim() !== ""),

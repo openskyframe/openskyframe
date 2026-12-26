@@ -48,6 +48,25 @@ test("the first-run form asks for the installer code without revealing it", asyn
   assert.ok(!page.includes(app.setupCode));
 });
 
+test("a connect request sent from a page of another origin is refused and asks for no pairing code, the packaged client's setup screen included", async (t) => {
+  const { app } = householdFixture(t);
+  await app.handle(form("/setup", { setupCode: app.setupCode ?? "", password, timezone: "UTC" }));
+  const fields = { serverUrl: origin };
+
+  for (const otherOrigin of ["http://127.0.0.1:47380", "https://another.example", "null"]) {
+    const refused = await app.handle(form("/wall/connect", fields, otherOrigin));
+    assert.equal(refused.status, 403, otherOrigin);
+    assert.equal(refused.headers.get("set-cookie"), null, otherOrigin);
+  }
+  const withoutOrigin = await app.handle(new Request(origin + "/wall/connect", { method: "POST", body: new URLSearchParams(fields) }));
+  assert.equal(withoutOrigin.status, 403);
+  assert.equal(withoutOrigin.headers.get("set-cookie"), null);
+  // The same request from the server's own page is answered with a pairing code.
+  const accepted = await app.handle(form("/wall/connect", fields));
+  assert.equal(accepted.status, 303);
+  assert.match(accepted.headers.get("set-cookie") ?? "", /HttpOnly/);
+});
+
 test("only a signed-in administrator can pair a wall display, and its access survives a server restart", async (t) => {
   const fixture = householdFixture(t);
   let { app } = fixture;
@@ -286,10 +305,10 @@ test("a pairing code expires and the month view follows the household date acros
   const december = await send("/wall/calendar", cookie);
   assert.match(december, /<h1 aria-label="December 2025"/);
   assert.match(december, /aria-current="date"[^>]*datetime="2025-12-31"/);
-  assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*>Next month/);
+  assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*><span class="visually-hidden">Next month<\/span>/);
   const january = await send("/wall/calendar?month=2026-01", cookie);
   assert.match(january, /<h1 aria-label="January 2026"/);
-  assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*>Previous month/);
+  assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*><span class="visually-hidden">Previous month<\/span>/);
   assert.match(january, /href="\/wall\/calendar"[^>]*>Today/);
 });
 
