@@ -38,6 +38,11 @@ jobs:
           node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
       - name: Install Node dependencies
         run: npm ci
+      # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
+      - name: Install a stock age tool
+        if: matrix.group == 'server'
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends age
       - name: Application tests of the group, and the typecheck in one group
         env:
           GROUP: ${{ matrix.group }}
@@ -153,6 +158,11 @@ jobs:
           check-latest: true
       - name: Install Node dependencies
         run: npm ci
+      # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
+      - name: Install a stock age tool
+        if: matrix.group == 'server'
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends age
       - name: Application tests of the group, and the typecheck in one group
         env:
           GROUP: ${{ matrix.group }}
@@ -368,9 +378,14 @@ jobs:
       - name: Update to a test build whose health check fails, which is rolled back
         timeout-minutes: 6
         run: test/compose-path.sh update 0.1.0-ci.4-failing-health-check rolled-back
+      - name: Restore the newest backup archive onto a fresh installation, with the documentation's commands
+        timeout-minutes: 8
+        run: test/compose-path.sh restore-check
       - name: Show the server's log
         if: always()
-        run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+        run: |
+          if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+          if [ -f "$INSTALL-fresh/compose.yaml" ]; then (cd "$INSTALL-fresh" && COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-fresh" docker compose logs openskyframe); fi
 
   # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built
   # from release trees of the checkout and the pinned Node, checked against its published checksum, and two test-only

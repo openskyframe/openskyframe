@@ -3,7 +3,10 @@
 # init is systemd, as on a machine of its own, and checks every path from outside: the setup command, the install
 # check with the service adapter, start at boot, restart after a failure, the service account and its confinement,
 # the certificate authority's key, a removal and reinstallation, a purge, the install step, and updates with the
-# update script, one completed and two rolled back. It is run from the checkout, with Node, the Node dependencies and
+# update script, one completed and two rolled back; then a restore onto the purged machine, a fresh server, and on it
+# the health and diagnostics commands, an archive copied off, a backup destination and an unfinished update ended by
+# hand, each with the commands of the backup, restore and update documentation as it shows them (#104). It is run
+# from the checkout, with Node, the Node dependencies and
 # Playwright's Firefox installed, against the packages test/server-package/build-packages.sh built.
 #
 # Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>
@@ -48,6 +51,18 @@ inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@";
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1//-/\~}"_*.deb)")"; }
 administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
+# Runs a block of commands of the backup, restore and update documentation (#104) as it shows them, as root in the
+# container's /root, with the shell variables given, which the documentation names, and this check's standard input:
+# documented native <name> [<name>=<value>...].
+documented() {
+  local runner=$1 block=$2 commands variable
+  shift 2
+  commands=$(node test/documented-commands.ts "$runner" "$block")
+  local settings=()
+  for variable in "$@"; do settings+=(--env "$variable"); done
+  printf '\n--- %s, as docs/installation/backup-restore-and-update.md shows it, with %s:\n%s\n' "$block" "${*:-no variables}" "$commands" >&2
+  timeout --signal=TERM --kill-after=10s 600s docker exec --interactive --workdir /root "${settings[@]}" "$name" sh -e -c "$commands"
+}
 
 cleanup() {
   status=$?
@@ -194,7 +209,7 @@ inside nsenter --target "$pid" --mount -- runuser -u openskyframe -- touch "$dat
 inside rm "$data/probe"
 
 log "with the backup destination set, the server writes to it under the unit's confinement"
-administration set-up-backups
+administration set-up-backups "$out/recovery-key"
 inside sh -c "echo OPENSKYFRAME_BACKUP_DESTINATION=$destination >>/etc/openskyframe/openskyframe.env"
 # Restarted with the setting but without the setup command, the unit still keeps the server from writing there.
 inside systemctl restart openskyframe.service
@@ -245,7 +260,7 @@ cache_kept_at_each_question() {
 
 log "the update script: version $second to version $third"
 record_cache_at_each_question "$second"
-inside openskyframe-update "$(installed_package "$third")" "$(installed_package "$second")" | tee "$out/update.txt"
+documented native update-first "package=$(installed_package "$third")" "installed_package=$(installed_package "$second")" | tee "$out/update.txt"
 cache_kept_at_each_question
 test "$(answering_version 5)" = "$third"
 administration updates | tee "$out/updates.txt"
@@ -257,7 +272,7 @@ test "$(inside ls "$cache")" = "openskyframe_$third.deb"
 # rolled_back <version> <reason text>: an update to a test build with an injected fault ends rolled back.
 rolled_back() {
   record_cache_at_each_question "$third"
-  if inside openskyframe-update "$(installed_package "$1")" | tee "$out/update-$1.txt"; then fail "the update to $1 was completed"; fi
+  if documented native update "package=$(installed_package "$1")" | tee "$out/update-$1.txt"; then fail "the update to $1 was completed"; fi
   cache_kept_at_each_question
   test "$(answering_version 5)" = "$third"
   administration updates | tee "$out/updates-$1.txt"
@@ -272,7 +287,57 @@ log "an update to a build that fails its health check: the update is rolled back
 rolled_back "$failing_health_check" "The new version failed its health check."
 no_npm_and_no_container_runtime
 
+log "the newest backup archive, copied off the server before it is lost"
+archive=$(inside ls -t "$destination" | grep -E '^openskyframe-[a-z-]+-[0-9TZ.-]+\.sqlite3\.gz\.age$' | head -n 1)
+test -n "$archive" || fail "the backup destination holds no backup archive"
+docker cp "$name:$destination/$archive" "$out/$archive"
+
 log "purged, the package removes the data directory"
 inside apt-get purge --yes openskyframe
 if inside test -e "$data"; then fail "the data directory is still there after the purge"; fi
+
+log "a fresh server: the package installed, and the archive restored onto it and set up as the documentation shows"
+inside apt-get install --yes --no-install-recommends "$(installed_package "$third")"
+if [ "$port" != 8443 ]; then inside sed -i "s/^OPENSKYFRAME_PORT=.*/OPENSKYFRAME_PORT=$port/" /etc/openskyframe/openskyframe.env; fi
+docker cp "$out/$archive" "$name:/root/$archive"
+documented native restore "archive=$archive" address=127.0.0.1 <"$out/recovery-key"
+docker cp "$name:/etc/openskyframe/tls/ca.pem" "$ca"
+test "$(answering_version 30)" = "$third"
+test "$(events)" = "$installed_events" || fail "the restored household does not hold the events of the archive"
+administration restored
+
+log "the health and diagnostics commands, as the documentation shows them"
+documented native health | tee "$out/health.txt"
+grep -F "OpenSkyframe $third is working" "$out/health.txt"
+documented native diagnostics | tee "$out/diagnostics.txt"
+grep -A3 -F "== Last restore ==" "$out/diagnostics.txt" | grep -F "Outcome: restored"
+
+log "an archive in the default backup destination, copied off as the documentation shows"
+administration back-up-now
+newest=$(inside ls -t "$data/backups" | head -n 1)
+documented native copy-off "archive=$newest"
+test "$(inside head -n 1 "/root/$newest")" = age-encryption.org/v1 || fail "the archive copied off is not a backup archive"
+
+log "a backup destination, set as the documentation shows, confirmed and written to"
+documented native use-destination "backup_dir=$destination" address=127.0.0.1
+administration use-destination
+administration back-up-now
+inside find "$destination" -newer "/root/$newest" -name 'openskyframe-on-demand-*.sqlite3.gz.age' -user openskyframe | grep .
+
+log "an update left unfinished, as a power cut leaves one, and completed by hand as the documentation shows"
+inside systemctl stop openskyframe.service
+inside openskyframe prepare-update
+inside systemctl start openskyframe.service
+documented native complete-update
+administration updates | tee "$out/updates-completed-by-hand.txt"
+grep -F "to version $third" "$out/updates-completed-by-hand.txt" | grep -F "was completed"
+
+log "an update left unfinished again, and rolled back by hand as the documentation shows"
+inside systemctl stop openskyframe.service
+inside openskyframe prepare-update
+documented native roll-back-update
+administration updates | tee "$out/updates-rolled-back-by-hand.txt"
+grep -F "was rolled back" "$out/updates-rolled-back-by-hand.txt" | grep -F "The update was interrupted, and the administrator rolled it back."
+test "$(answering_version 30)" = "$third"
+test "$(events)" = "$installed_events" || fail "the household's events changed in the update ended by hand"
 log "PASS"
