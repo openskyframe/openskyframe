@@ -346,7 +346,8 @@ for (const [what, then, server] of [
       const fingers = fingersOn(wall);
       await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
       // Not the disconnected calendar, which has no links and can come first after the server was gone.
-      await wall.locator(".calendar a[href]", { hasText: "Birthday" }).first().waitFor();
+      // The event that is held daily is there on every date: the month's last day shows none of the next day's.
+      await wall.locator(".calendar a[href]", { hasText: /Piano lesson|Dentist/ }).first().waitFor();
       await holdClock(wall);
       await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
       const [at, left] = [[960, 540] as const, await places(wall)];
