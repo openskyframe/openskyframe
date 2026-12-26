@@ -8,6 +8,7 @@ import * as inMemoryAdapters from "../src/browser/idle-display-memory.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
 import type { CalendarData, CalendarDay, Screensaver } from "../src/browser/screensaver.ts";
+import { stillPlace } from "../src/browser/still-calendar.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallScript } from "../src/wall-view.ts";
 
@@ -507,6 +508,27 @@ test("the still calendar is drawn once as it starts and once as each household m
   assert.notDeepEqual(stills[7].place, place);
 });
 
+test("a still calendar whose window gets another size takes the size of the page's text and the calendar's place from the page as it is then", () => {
+  const wall = still();
+  const [{ data }] = wall.layer.stills;
+  const place = { ...data.place, rem: 24 };
+  wall.page.showCalendar({ ...data, place });
+  wall.page.resize();
+  wall.clock.advance(minute);
+  assert.deepEqual(wall.layer.stills.map((drawn) => drawn.data.place.rem), [18, 24, 24]);
+});
+
+test("a display clock that is set back leaves the still calendar in no place for a second minute", () => {
+  const wall = still();
+  wall.clock.advance(minute);
+  // To where the next minute is one whose place is that of the minute on screen.
+  wall.clock.setBack(225 * minute);
+  wall.clock.advance(minute);
+  const [, before, after] = wall.layer.stills;
+  assert.deepEqual(stillPlace(Math.floor(after.now.instant / minute)), before.place);
+  assert.ok(after.place.x !== before.place.x && after.place.y !== before.place.y);
+});
+
 test("a calendar with someone new in it is drawn once, with their colour", () => {
   const page = inMemoryPage();
   const wall = still({ page: { ...page, calendarOf: (snapshot) => {
@@ -560,6 +582,8 @@ test("reduced effects that are set while a screensaver runs put the still calend
 
   page.setLessMotion(false);
   assert.deepEqual([wall.sees(), starts(wall.told), wall.layer.isDrawing()], ["screensaver", 2, true]);
+  // It is told so, and does not arrive as over the page.
+  assert.deepEqual(wall.told.filter((each) => each.startsWith("start")), ["start June 2027 12:10 PM", "start June 2027 12:11 PM in place of another picture"]);
   const drawn = wall.layer.stills.length;
   wall.clock.advance(minute);
   assert.equal(wall.layer.stills.length, drawn);

@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
+import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
 import { onStandInScreen, type StandInCanvas, type Words } from "./stand-in-canvas.ts";
@@ -24,8 +25,8 @@ const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 / 8 };
  */
 const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 / 4 }, every: Infinity };
 
-function start({ size = wallScreen, every, theme = "light", data = june }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData } = {}) {
-  const screen = onStandInScreen(fallingPieces, { size, every, data, now: noon, theme: themeOf(theme) });
+function start({ size = wallScreen, every, theme = "light", data = june, replaces }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData; replaces?: boolean } = {}) {
+  const screen = onStandInScreen(fallingPieces, { size, every, data, replaces, now: noon, theme: themeOf(theme) });
   const { running } = screen;
   let second = 0;
   /** The second at which each part of the picture that has been on screen began, by its round, the opening being round -1. */
@@ -154,6 +155,21 @@ test("it arrives over the page in less than a second, from nothing", () => {
   assert.equal(opacity(0), 0);
   assert.ok(opacity(0.45) > 0.3 && opacity(0.45) < 0.7);
   assert.equal(opacity(0.9), 1);
+});
+
+test("in place of another picture it covers the whole screen from its first frame, and is then the same as over the page", () => {
+  const [replacing, arriving] = [start({ replaces: true }), start()];
+  for (const seconds of [0, 0.45, 0.9]) {
+    replacing.at(seconds);
+    let clear = 0;
+    for (let index = 3; index < replacing.canvas.pixels.length; index += 4) if (replacing.canvas.pixels[index] < 255) clear++;
+    assert.equal(clear, 0, `at ${seconds} s`);
+  }
+  for (const seconds of [1.2, 8]) {
+    replacing.at(seconds);
+    arriving.at(seconds);
+    assertSamePicture(replacing.canvas.pixels, arriving.canvas.pixels, `at ${seconds} s`);
+  }
 });
 
 test("the same time draws the same picture, whatever was drawn before it", () => {
@@ -763,6 +779,34 @@ test("no part of the screen flashes more than twice in any second when two entri
   const at = screen.secondAt(inRound(3, 12));
   await assertFlashesLittle(t, screen, at + 22, 10, [[at, tellTheme("dark")], [at, tellCalendar(onEveryDate(fullMonth(1), 2))]]);
 });
+
+/** The still calendar for a second, with a new minute near its end, and then the screensaver in its place. */
+const afterStillCalendar = (from: Theme): Screensaver => ({
+  start(options) {
+    const draw = stillCalendarOn(options.canvas);
+    const still = (minute: number) => draw(options.size, { data: options.data, now: options.now, theme: themeOf(from), place: stillPlace(minute) });
+    let drawn = 0;
+    let running: RunningScreensaver | undefined;
+    return {
+      frame(time) {
+        if (time >= 1000) (running ??= fallingPieces.start(options)).frame(time - 1000);
+        else if (drawn < (time < 700 ? 1 : 2)) still(drawn++);
+      },
+      stop() {},
+    };
+  },
+});
+
+for (const [name, data, from, to] of [
+  ["an ordinary month, light", june, "light", "light"], ["an ordinary month, dark", june, "dark", "dark"],
+  ["a full month, light", fullMonth(3), "light", "light"], ["a full month, dark", fullMonth(3), "dark", "dark"], ["a full month whose theme changes too", fullMonth(3), "light", "dark"],
+] as const) {
+  test(`no part of the screen flashes more than twice in any second as Falling pieces takes the place of a still calendar: ${name}`, async (t) => {
+    const most = await mostFlashes(onStandInScreen(afterStillCalendar(from), { ...inDetail, data, now: noon, theme: themeOf(to), replaces: true }), 0, 5);
+    t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
+    assert.ok(most <= mostAllowed.opening, `${most}`);
+  });
+}
 
 // Drawn by lot, and kept because each came to 1.9 flashes or more in one of the earlier ways to draw a change. ADR-0025
 // has how many more were tried, how, and what came of it.

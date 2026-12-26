@@ -199,8 +199,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   }
 
   /** Has the screensaver draw on a canvas over the page. */
-  function startScreensaver({ data, now, theme }: Shown): Drawing {
-    const running = screensaver.start({ ...layer.cover(), data, now, theme, notice: { shown: false }, moved() {} });
+  function startScreensaver({ data, now, theme }: Shown, replaces: boolean): Drawing {
+    const running = screensaver.start({ ...layer.cover(), data, now, theme, notice: { shown: false }, replaces, moved() {} });
     return {
       tell({ data, now, theme, place }) {
         // Whoever is new in a calendar has a colour before it is drawn.
@@ -234,6 +234,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   function start(data: CalendarData) {
     letGoOfTouch();
     lastDark = false;
+    const replaces = picture !== undefined;
     // A picture has taken the focus already.
     if (picture) picture.end();
     else giveFocusBack = page.releaseField();
@@ -262,7 +263,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     attempt(() => {
       const { now } = page.time();
       const theme = page.theme(data);
-      const started = still ? startStillCalendar({ data, now, theme }) : startScreensaver({ data, now, theme });
+      const started = still ? startStillCalendar({ data, now, theme }) : startScreensaver({ data, now, theme }, replaces);
       drawing = started;
       picture = { still, data, theme, tell: started.tell, attempt, end };
       if (started.frame) {

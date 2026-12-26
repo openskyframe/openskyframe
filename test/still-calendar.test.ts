@@ -48,6 +48,21 @@ for (const [name, size] of [
   });
 }
 
+test("no part of the still calendar reaches the edge of the window, at any of its places", () => {
+  for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }, { width: 800, height: 480, pixelRatio: 1.5 }]) {
+    const { canvas, draw } = screen(size);
+    for (const [x, y] of [[-8, -8], [8, 8], [-8, 8], [8, -8]]) {
+      draw({ place: { x, y } });
+      // The ground is one colour, so where something is drawn is where another is.
+      const [ground] = canvas.whole;
+      const { across, down, whole } = canvas;
+      const edges = [...whole.subarray(0, across), ...whole.subarray(across * (down - 1)), ...Array.from({ length: down }, (_, row) => [whole[row * across], whole[row * across + across - 1]]).flat()];
+      assert.equal(edges.filter((pixel) => pixel !== ground).length, 0, `${size.width} by ${size.height}, at ${x}, ${y}`);
+      assert.ok(whole.some((pixel) => pixel !== ground));
+    }
+  }
+});
+
 test("the still calendar moves as a whole and by as much as it is told", () => {
   const { draw, words } = screen();
   draw();
@@ -76,6 +91,19 @@ test("the same still calendar is the same picture, whatever was drawn before it:
   assert.ok(shown.includes("Busy") && shown.includes("12:21 PM"));
   assert.deepEqual(shown.filter((text) => titles.includes(text) || text === "12:20 PM"), []);
 });
+
+for (const [name, first, last] of [
+  ["another theme", { theme: themeOf("light"), size: wallScreen }, { theme: themeOf("dark"), size: wallScreen }],
+  ["another size", { theme: themeOf("light"), size: wallScreen }, { theme: themeOf("light"), size: { width: 1280, height: 720, pixelRatio: 1 } }],
+] as const) {
+  test(`with ${name} and nothing else new, all of the still calendar is drawn anew`, () => {
+    const [used, fresh] = [screen(first.size), screen(last.size)];
+    used.draw({ theme: first.theme }, first.size);
+    used.draw({ theme: last.theme }, last.size);
+    fresh.draw({ theme: last.theme }, last.size);
+    assert.ok(same(used.canvas, fresh.canvas));
+  });
+}
 
 test("with no time and no date to tell, the still calendar draws neither, and the month as ever", () => {
   const { draw, words } = screen();

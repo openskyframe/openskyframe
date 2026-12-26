@@ -16,7 +16,7 @@ import type { Brush, CalendarData, CalendarEntry, CalendarPlace, PaintedCanvas, 
 export const openingLasts = 12;
 /** The seconds at its start in which nothing moves yet. */
 const openingStill = 1;
-/** The page gives way to the picture, which at first is the calendar where the page has it. */
+/** The page gives way to the picture, which at first is the calendar where the page has it. Another picture gives way at once. */
 const arrivesIn = 0.9;
 
 /**
@@ -63,7 +63,7 @@ function inSteps<Result>(work: Generator<void, Result>) {
 
 export const fallingPieces = { start: startFallingPieces } satisfies Screensaver;
 
-function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart) {
+function startFallingPieces({ canvas, size, data, now, theme, replaces }: ScreensaverStart) {
   let brush = brushOf(canvas);
   /** The entries that are gone from the calendar and wait, as empty cards, for the change that takes them away. */
   let wordless: ReadonlySet<string> = new Set();
@@ -563,7 +563,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       shown = momentIn(part.seconds, shownAt - partBegan());
       inEachPicture(drawMoment);
       if (before) drawBefore(before);
-      if (shownAt < arrivesIn) {
+      if (!replaces && shownAt < arrivesIn) {
         brush.globalCompositeOperation = "destination-in";
         brush.globalAlpha = eased(shownAt / arrivesIn);
         brush.setTransform(size.pixelRatio, 0, 0, size.pixelRatio, 0, 0);

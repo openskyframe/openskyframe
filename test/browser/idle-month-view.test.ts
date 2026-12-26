@@ -597,6 +597,66 @@ test("the still calendar: Reduced effects put it in place of a running picture a
   assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
 });
 
+/** The share of the pixels, one in 7 looked at, whose light goes one way by a tenth or more and back, in pictures taken one after another. The page of `reader` reads them. */
+async function thereAndBack(pictures: Buffer[], reader: Page) {
+  return reader.evaluate(async (taken) => {
+    const lights = [];
+    for (const base64 of taken) {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      context?.drawImage(image, 0, 0);
+      const { data } = context?.getImageData(0, 0, image.width, image.height) ?? { data: [] };
+      const linear = (value: number) => value <= 0.04045 * 255 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4;
+      const light = [];
+      for (let index = 0; index < data.length; index += 28) light.push(0.2126 * linear(data[index]) + 0.7152 * linear(data[index + 1]) + 0.0722 * linear(data[index + 2]));
+      lights.push(light);
+    }
+    let there = 0;
+    for (let pixel = 0; pixel < lights[0].length; pixel++) {
+      let [low, high, rose, fell] = [lights[0][pixel], lights[0][pixel], false, false];
+      for (const light of lights) {
+        if (light[pixel] - low >= 0.1 && low < 0.8) rose = true;
+        if (high - light[pixel] >= 0.1 && light[pixel] < 0.8) fell = true;
+        [low, high] = [Math.min(low, light[pixel]), Math.max(high, light[pixel])];
+      }
+      if (rose && fell) there++;
+    }
+    return there / lights[0].length;
+  }, pictures.map((picture) => picture.toString("base64")));
+}
+
+test("as effects go back to full, the screensaver takes the place of the still calendar without the page showing between them, whether the page is held or not, in either theme: no part of the screen goes one way and back", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, dataDirectory, nextCheck } = await runningPicture(t);
+  const change = async (theme: "light" | "dark") => {
+    await setWallAppearance(admin, 1, { theme });
+    await nextCheck();
+    await wall.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+  };
+  for (const [theme, held] of [["light", false], ["dark", false], ["dark", true], ["light", true]] as const) {
+    const name = `${theme}, ${held ? "held" : "not held"}`;
+    await wall.emulateMedia({ reducedMotion: "reduce" });
+    await change(theme);
+    if (held) {
+      withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
+      await nextCheck();
+      await wall.locator("main").waitFor({ state: "hidden" });
+    }
+    assert.equal(await wall.locator("main").isVisible(), !held, name);
+    const pictures = [await wall.screenshot()];
+    await wall.emulateMedia({ reducedMotion: "no-preference" });
+    await wall.waitForFunction(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
+    for (const time of [0, 100, 200, 300, 300, 300]) {
+      await wall.clock.runFor(time);
+      pictures.push(await wall.screenshot());
+      assert.equal(await wall.locator("canvas").count(), 1, name);
+    }
+    assert.equal(pictures[0].equals(pictures[6]), false, `${name}: expected the screensaver`);
+    const share = await thereAndBack(pictures, admin);
+    t.diagnostic(`${name}: ${(100 * share).toFixed(2)}% of the screen`);
+    assert.ok(share < 0.001, `${name}: ${share} of the screen goes there and back`);
+  }
+});
+
 test("in a browser that asks for less motion, ten minutes without a touch bring a still calendar over the whole window; a finger over a link ends it at once and does nothing else, also when the server answers while it is down, and the next tap follows the link", { timeout: 90_000 }, async (t) => {
   const { wall, canvas, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
   const address = wall.url();

@@ -143,8 +143,8 @@ export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "up
   const told: string[] = [];
   const failing = (call: string) => { if (call === fails) throw new Error("This screensaver fails"); };
   const screensaver: Screensaver = {
-    start({ data, now }) {
-      told.push(`start ${data.title} ${now.time}`);
+    start({ data, now, replaces }) {
+      told.push(`start ${data.title} ${now.time}${replaces ? " in place of another picture" : ""}`);
       failing("start");
       return {
         frame(time) { told.push(`frame ${Math.round(time)}`); failing(time === 0 ? "" : "frame"); },
