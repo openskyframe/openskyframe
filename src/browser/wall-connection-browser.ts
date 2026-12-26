@@ -3,7 +3,7 @@
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import {
-  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
+  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallChoreCompletionPath, wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
@@ -497,6 +497,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
+    // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
+    answersChorePress: browser.location.pathname === wallChoreCompletionPath,
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
