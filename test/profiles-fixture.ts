@@ -48,7 +48,7 @@ export function namesFor(markup: string) {
   return list && Array.from(list.matchAll(/<li[^>]*><span class="profile-label profile-[a-z]+">([^<]+)<\/span><\/li>/g), ([, name]) => name);
 }
 
-/** The cards of a month view, or of a snapshot's calendar, that have the title given, each from its start to the next card's. */
+/** The cards of a month view, a snapshot's calendar or an agenda view that have the title given, each from its start to the next card's. */
 export function cardsOf(calendar: string, title: string) {
   return calendar.split("<li>").slice(1).filter((card) => card.includes(`>${title}<`));
 }

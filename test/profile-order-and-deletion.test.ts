@@ -86,17 +86,21 @@ async function assignedHousehold(t: TestContext, options: Parameters<typeof hous
   return home;
 }
 
-/** What a deletion could change: the profiles, the stored events and exceptions, and the filter bar of the wall display. */
+/**
+ * What a deletion could change: the profiles, the stored events and exceptions, the filter bar of the wall display
+ * on its month, and the labels on the agenda's cards, which a month entry no longer carries (#134).
+ */
 async function everythingAsItIs(home: Home) {
   return {
     profiles: listed(await profilesPage(home)),
     events: storedEvents(home.directory),
     exceptions: storedExceptions(home.directory),
     month: await home.monthView(),
+    agenda: await home.agendaView(),
   };
 }
 
-test("Move earlier on the second profile makes it first on the profiles page, in the add form's checkboxes, in the labels of an event for both, and in the filter bar", async (t) => {
+test("Move earlier on the second profile makes it first on the profiles page, in the add form's checkboxes, in the labels of an event for both in the agenda and in its details, and in the filter bar", async (t) => {
   const home = await householdWith(t, "Parent", "Teen");
   await saved(home.add({ title: "Concert", profiles: [home.id("Parent"), home.id("Teen")] }));
 
@@ -106,10 +110,9 @@ test("Move earlier on the second profile makes it first on the profiles page, in
   assert.equal(moved.headers.get("location"), profilesPath);
   assert.deepEqual(listed(await profilesPage(home)), ["Teen", "Parent"]);
   assert.deepEqual(checkboxes((await home.open(newEvent)).page).map(({ name }) => name), ["Teen", "Parent"]);
-  const month = await home.monthView();
-  assert.deepEqual(namesFor(cardOf(month, "Concert")), ["Teen", "Parent"]);
+  assert.deepEqual(namesFor(cardOf(await home.agendaView(), "Concert")), ["Teen", "Parent"]);
   assert.deepEqual(namesFor(await home.details("Concert")), ["Teen", "Parent"]);
-  assert.deepEqual(filterNames(month), ["Teen", "Parent"]);
+  assert.deepEqual(filterNames(await home.monthView()), ["Teen", "Parent"]);
 
   assert.equal((await move(home, home.id("Teen"), "later")).status, 303);
   assert.deepEqual(listed(await profilesPage(home)), ["Parent", "Teen"]);
@@ -268,8 +271,11 @@ test("confirming a deletion removes the profile from the profiles page, the form
   const month = await home.monthView();
   assert.deepEqual(filterNames(month), ["Parent", "Grandparent"]);
   assert.doesNotMatch(month, />Teen</);
-  assert.equal(namesFor(cardOf(month, "Dentist")), undefined);
-  assert.deepEqual(namesFor(cardOf(month, "Concert")), ["Parent"]);
+  // The events' cards in the agenda carry their labels, which a month entry does not (#134).
+  const agenda = await home.agendaView();
+  assert.doesNotMatch(agenda, />Teen</);
+  assert.equal(namesFor(cardOf(agenda, "Dentist")), undefined);
+  assert.deepEqual(namesFor(cardOf(agenda, "Concert")), ["Parent"]);
   assert.deepEqual(namesFor(await (await home.send(home.addresses(lesson, "2027-06-17").details, home.wall)).text()), ["Parent"]);
   assert.equal(namesFor(await (await home.send(home.addresses(lesson, "2027-06-10").details, home.wall)).text()), undefined);
   assert.deepEqual(storedEvents(home.directory), events);
@@ -368,7 +374,7 @@ test("an edit form opened before a deletion and posted after it with the deleted
   const again = await home.post(postedBy(page).path, postedBy(page).fields, home.wall);
 
   assert.equal(again.status, 303);
-  assert.deepEqual(namesFor(cardOf(await home.monthView(), "Concert in the park")), ["Parent"]);
+  assert.deepEqual(namesFor(cardOf(await home.agendaView(), "Concert in the park")), ["Parent"]);
 });
 
 test("a series form whose profile is deleted while its password is being checked is refused as one posted with a removed profile, with the draft kept, and the series is as it was", async (t) => {
@@ -418,9 +424,9 @@ test("after a deletion, a profile can be added with the deleted profile's name, 
   const teen = page.match(/profile=([0-9a-f-]+)" aria-label="Edit Teen"/)?.[1];
   assert.ok(teen);
   assert.deepEqual(assignedSentence(await (await confirmation(home, teen)).text()), ["Teen", "0 single events, 0 series and 0 changed occurrences"]);
-  const month = await home.monthView();
-  assert.equal(namesFor(cardOf(month, "Dentist")), undefined);
-  assert.deepEqual(namesFor(cardOf(month, "Concert")), ["Parent"]);
+  const agenda = await home.agendaView();
+  assert.equal(namesFor(cardOf(agenda, "Dentist")), undefined);
+  assert.deepEqual(namesFor(cardOf(agenda, "Concert")), ["Parent"]);
 });
 
 /** A stand-in for a component that may refuse a deletion: the profiles it was asked about, and the reasons it gives now. */
