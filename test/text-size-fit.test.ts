@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitClock, keepToolbarClear, keepWeekHeadingsWhole } from "../src/browser/text-size-fit.ts";
+import { fitClock, keepBarClear, keepWeekHeadingsWhole } from "../src/browser/text-size-fit.ts";
 import { fitWeekHeadings, type PageElement } from "../src/browser/wall-connection-browser.ts";
 
 // A size change the browser would report, which the test makes happen.
@@ -9,13 +9,13 @@ function resizes() {
   return { whenResized: (action: () => void) => { actions.push(action); }, resize: () => { for (const action of actions) action(); } };
 }
 
-test("the centre is given its toolbar's height at once and again each time the toolbar changes size", () => {
+test("the page is given the height of a bar that floats over it at once and again each time the bar changes size", () => {
   const toolbar = { height: 158 };
   const properties = new Map<string, string>();
   const { whenResized, resize } = resizes();
-  keepToolbarClear({
-    toolbar: { getBoundingClientRect: () => ({ height: toolbar.height }) },
-    centre: { style: { setProperty: (name, value) => { properties.set(name, value); } } },
+  keepBarClear({
+    bar: { getBoundingClientRect: () => ({ height: toolbar.height }) },
+    page: { style: { setProperty: (name, value) => { properties.set(name, value); } } },
     property: "--toolbar-height",
     whenResized,
   });

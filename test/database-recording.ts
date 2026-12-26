@@ -85,6 +85,68 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);
     `,
   },
+  18: {
+    says: "18 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on\n"
+      + "-- June 10, Tacos, rice and salad, and lunch on June 10, which was filled and then cleared.",
+    rows: `
+      INSERT INTO meal_slots (date, slot, entry, revision) VALUES
+        ('2027-06-06', 'breakfast', 'Pancakes', '3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a'),
+        ('2027-06-10', 'dinner', 'Tacos, rice and salad', '5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c'),
+        ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
+    `,
+  },
+  19: {
+    says: "19 (meal overlay), with the meal overlay shown.",
+    rows: `
+      INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1);
+    `,
+  },
+  20: {
+    says: "20 (chores), with one shared chore, Feed the cat, scheduled every day from June 8, 2027 and caught up to June 10:\n"
+      + "-- its occurrence on June 8 was completed at 8:00 AM in America/Chicago, and those on June 9 and June 10 are open.",
+    rows: `
+      INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision) VALUES
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', 'Feed the cat', 'Half a scoop', '2027-06-08', '2027-06-10', '8f9a0b1c-2d3e-4f4a-9b5c-6d7e8f9a0b1c');
+      INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-08', 1812459600000),
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-09', NULL),
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-10', NULL);
+    `,
+  },
+  21: {
+    says: "21 (chore schedules), which schedules Feed the cat every day, with two more shared chores caught up to June 10, 2027:\n"
+      + "-- Take the bins out, every week on Monday and Thursday from June 8, whose occurrence on June 10 is open, and Tidy the\n"
+      + "-- spare room, once on June 13, which has no occurrence yet.",
+    rows: `
+      INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision, schedule, weekdays) VALUES
+        ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'Take the bins out', '', '2027-06-08', '2027-06-10', '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', 'weekly', 'monday,thursday'),
+        ('3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f', 'Tidy the spare room', 'Fresh sheets', '2027-06-13', '2027-06-10', '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a', 'once', '');
+      INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES
+        ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', '2027-06-10', NULL);
+    `,
+  },
+  22: {
+    says: "22 (chore archival), which leaves every chore current, with Take the bins out then archived on June 10, 2027,\n"
+      + "-- keeping its open occurrence on that date.",
+    rows: `
+      UPDATE chore_definitions SET archived_on = '2027-06-10', revision = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b'
+        WHERE id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    `,
+  },
+  23: {
+    says: "23 (skipped chore occurrences), which leaves every occurrence unskipped, with the overdue occurrence of Feed the\n"
+      + "-- cat on June 9, 2027 then skipped at 9:00 AM on June 10 in America/Chicago.",
+    rows: `
+      UPDATE chore_occurrences SET skipped_at = 1812636000000
+        WHERE definition_id = '6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a' AND due_date = '2027-06-09';
+    `,
+  },  24: {
+    says: "24 (recognized browsers), with one browser the administrator signed in from.",
+    rows: `
+      INSERT INTO recognized_browser (token_hash, issued_at) VALUES
+        ('5f1c0b6e93a7d284be40c8f2176d9ae5038b7c41f6e2d9507a13c4e8b60d72f9', 1796000800000);
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

@@ -6,8 +6,8 @@ The owner's standing rules for bringing `main` down into a spec branch (a **flow
 
 Spec PRs land on `main` in a fixed order, and migration numbers follow that order densely: each PR's migrations take the numbers after the last one on `main` when it lands. A branch's own migrations always come after `main`'s last. A merged migration never changes ([CODING_STANDARDS.md](../../CODING_STANDARDS.md), Test seams).
 
-- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration), #294 → 17.
-- **Still to land, in this order:** #304 (spec 87), #291 (spec 85).
+- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration), #294 → 17, #304 → 18–19, #291 → 20–23, #296 → 24.
+- **Still to land, in this order:** none.
 
 - **One migration-adding flow** is in flight at a time.
 - **Flow downward only.** A later spec is never merged into an earlier one. A fix found on a later branch is made again on the lowest branch that has the code, and reaches the later ones by flow-down.
@@ -53,6 +53,8 @@ and run `FONTCONFIG_FILE=<that file> npm run test:browser:pages`.
 Every test command runs under `timeout --signal=TERM --kill-after=10s <limit>`; the `package.json` scripts already carry theirs. Exit status 124 is a timeout, reported as one.
 
 **Firefox groups:** split a group when it passes about 330 s locally or about 450 s in a CI step (`ci:wait` prints each step's time). The 600 s limit stays. Every file of `test/browser/` is in exactly one group, which `test/browser-groups.test.ts` enforces.
+
+**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
 
 ## CI
 

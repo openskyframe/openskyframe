@@ -1,0 +1,307 @@
+// "Falling pieces", the screensaver that comes with OpenSkyframe: the month comes loose. Its dates and entries dangle
+// by a corner, let go, and heap up along the bottom of the screen while the time stands large above them. Then the
+// month is dealt out again in date order, in another place. A piece is in the air, in the heap or on its own date.
+// Browser source (ADR-0013). Written to the contract of screensaver.ts: it draws what a moment looks like from the
+// moment alone, on the canvas it is given, and knows no page, no clock and no timer.
+import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
+import type { Fall, Pose, Spot } from "./falling-motion.ts";
+import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
+import type { Piece } from "./month-painting.ts";
+import type { PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverStart } from "./screensaver.ts";
+
+/** The seconds before the first round: the calendar leaves its place on the page and settles in the middle of the screen. */
+export const openingLasts = 12;
+/** The page gives way to the picture, which at first is the calendar where the page has it. */
+const arrivesIn = 0.9;
+
+export const fallingPieces: Screensaver = { start: startFallingPieces };
+
+function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart): RunningScreensaver {
+  const brush = brushOf(canvas);
+  let scene = setScene();
+  let bigClock = paintBigClock();
+
+  /** Everything painted once for a size, a calendar and a theme. The time is not among it. */
+  function setScene() {
+    const { width, height, pixelRatio } = size;
+    const month = paintedMonth(data, theme);
+    // It stands a little small and high, so that its last week has room to dangle.
+    const scale = Math.min(height * 0.915 / month.height, width * 0.86 / month.width) * 0.92;
+    const density = pixelRatio * scale;
+    const home = { x: (width - month.width * scale) / 2, y: height * 0.012 };
+    return {
+      month, scale, density, home,
+      onPage: {
+        plain: month.canvas(pixelRatio, { grid: true, pieces: "plain" }) as PaintedCanvas | undefined,
+        coloured: month.canvas(pixelRatio, { grid: true, pieces: "coloured" }) as PaintedCanvas | undefined,
+      },
+      grid: month.canvas(density, { grid: true }),
+      pieces: month.canvas(density, { grid: false, pieces: "coloured" }),
+      title: paintTitle(month, density),
+      loose: new Map<Piece, ReturnType<typeof month.loosePiece>>(),
+      rounds: new Map<number, { from: Spot; to: Spot; falls: Fall[] }>(),
+      standing: piecesInPlace(month.width, month.height, density),
+      dealt: piecesInPlace(month.width, month.height, density),
+      heap: { ...pictureCanvas(width, height, pixelRatio), holds: [] as Fall[] },
+    };
+  }
+
+  function paintTitle(month: ReturnType<typeof paintedMonth>, density: number) {
+    const title = pictureCanvas(month.width, month.titleRow, density);
+    month.drawTitle(title.brush, now, 1);
+    return title.canvas;
+  }
+
+  /** The time and the date, large, as one picture that only a new minute paints again. */
+  function paintBigClock() {
+    const { width, height, pixelRatio } = size;
+    // On a narrow screen the time still fits the width.
+    const unit = Math.min(height, width * 0.9);
+    const clock = pictureCanvas(width, unit * 0.27, pixelRatio);
+    clock.brush.letterSpacing = `${-unit * 0.004}px`;
+    writeLine(clock.brush, now.time, width / 2, unit * 0.165, { size: Math.round(unit * 0.17), weight: 700, colour: theme.colours.text, align: "center" });
+    clock.brush.letterSpacing = "0px";
+    writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.secondary, align: "center" });
+    return { canvas: clock.canvas, top: height * 0.36 - unit * 0.165, width, height: unit * 0.27 };
+  }
+
+  /**
+   * A layer of the month that holds some of its pieces, each in its place: those that still stand, or those already
+   * dealt back. It is painted anew as a piece leaves it and added to as one comes, so that a frame draws one picture.
+   */
+  function piecesInPlace(width: number, height: number, density: number) {
+    const layer = pictureCanvas(width, height, density);
+    let held: ReadonlySet<Piece> = new Set();
+    layer.brush.setTransform(1, 0, 0, 1, 0, 0);
+    return {
+      canvas: layer.canvas,
+      hold(wanted: ReadonlySet<Piece>) {
+        const leaves = [...held].some((piece) => !wanted.has(piece));
+        if (leaves) layer.brush.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+        for (const piece of wanted) {
+          if (!leaves && held.has(piece)) continue;
+          // Whole px of the canvas, so that a piece is copied and not drawn anew.
+          const [x, y] = [Math.floor(piece.x * density), Math.floor(piece.y * density)];
+          const across = Math.ceil((piece.x + piece.width) * density) - x;
+          const down = Math.ceil((piece.y + piece.height) * density) - y;
+          layer.brush.clearRect(x, y, across, down);
+          layer.brush.drawImage(scene.pieces, x, y, across, down, x, y, across, down);
+        }
+        held = wanted;
+      },
+    };
+  }
+
+  /** Where the month stands in a round. It is dealt back in another place than it fell from. */
+  function placeOf(round: number): Spot {
+    const { home } = scene;
+    const next = seeded(round * 7 + 3);
+    const [aside, down] = round === 0 ? [0, 0] : [next() * 2 - 1, next() * 2 - 1];
+    // On whole px of the screen, so that its lines and its words stay sharp.
+    const whole = (length: number) => Math.round(length * size.pixelRatio) / size.pixelRatio;
+    return { x: whole(home.x + aside * Math.max(0, home.x - 40)), y: whole(home.y + down * Math.max(0, home.y - 12)) };
+  }
+
+  function roundOf(round: number) {
+    const planned = scene.rounds.get(round);
+    if (planned) return planned;
+    const { month, scale } = scene;
+    const [from, to] = [placeOf(round), placeOf(round + 1)];
+    const middle = (month: Spot, piece: Piece) => ({ x: month.x + (piece.x + piece.width / 2) * scale, y: month.y + (piece.y + piece.height / 2) * scale });
+    const falling = month.pieces.map((piece) => {
+      const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
+      return {
+        kind: piece.kind, dayIndex: piece.dayIndex, width: piece.width * scale, height: piece.height * scale,
+        from: middle(from, piece), to: middle(to, piece), lane: lane < 0 ? undefined : lane,
+      };
+    });
+    const plan = { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size }) : [] };
+    scene.rounds.clear();
+    scene.rounds.set(round, plan);
+    return plan;
+  }
+
+  /** The ground, which sinks a little as the page's calendar becomes the picture. */
+  function drawGround(seconds: number) {
+    const { width, height, pixelRatio } = size;
+    brush.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    brush.globalCompositeOperation = "source-over";
+    brush.globalAlpha = 1;
+    brush.fillStyle = theme.colours.background;
+    brush.fillRect(0, 0, width, height);
+    const [deeper, share] = theme.name === "dark" ? ["#000000", 0.34] : [theme.colours.border, 0.8];
+    brush.globalAlpha = share * eased(seconds / (openingLasts + 2));
+    brush.fillStyle = deeper;
+    brush.fillRect(0, 0, width, height);
+    brush.globalAlpha = 1;
+  }
+
+  /** The calendar leaves its place on the page, and its entries take on the colours of whom they are for. */
+  function drawOpening(seconds: number) {
+    const { month, scale, onPage } = scene;
+    const { calendar, title } = data.place;
+    const home = placeOf(0);
+    onPage.plain ??= month.canvas(size.pixelRatio, { grid: true, pieces: "plain" });
+    onPage.coloured ??= month.canvas(size.pixelRatio, { grid: true, pieces: "coloured" });
+    const settled = eased((seconds - 1.6) / (openingLasts - 1.6));
+    const coloured = eased((seconds - 4) / 7);
+    const zoom = between(1, scale, settled);
+    const x = between(calendar.x, home.x, settled);
+    const top = between(calendar.y, home.y + month.titleRow * scale, settled);
+    const above = month.titleRow * size.pixelRatio;
+    // A page that is scrolled has part of its calendar under its heading, and may have part below its end.
+    const underHeading = title.y + 3.6 * data.place.rem;
+    const hiddenAbove = calendar.y < underHeading ? between(underHeading, 0, settled) : 0;
+    brush.save();
+    brush.beginPath();
+    brush.rect(0, hiddenAbove, size.width, Math.max(0, between(calendar.bottom, size.height, settled) - hiddenAbove));
+    brush.clip();
+    for (const [picture, share] of [[onPage.plain, coloured < 1 ? 1 : 0], [onPage.coloured, coloured]] as const) {
+      if (share === 0) continue;
+      brush.globalAlpha = share;
+      brush.drawImage(picture, 0, above, picture.width, picture.height - above, x, top, month.width * zoom, (month.height - month.titleRow) * zoom);
+    }
+    brush.restore();
+    brush.save();
+    // The month's name starts where the page has its heading.
+    brush.translate(between(title.x - 33, home.x, settled), between(title.y - 0.65 * data.place.rem, home.y, settled));
+    brush.scale(zoom, zoom);
+    month.drawTitle(brush, now, eased((seconds - 3) / 4));
+    brush.restore();
+  }
+
+  /** The grid without its pieces, with the month's name over it. */
+  function drawGrid({ x, y }: Spot, share: number) {
+    const { grid, title } = scene;
+    if (share <= 0) return;
+    brush.globalAlpha = share;
+    brush.drawImage(grid, x, y, grid.width / size.pixelRatio, grid.height / size.pixelRatio);
+    brush.drawImage(title, x, y, title.width / size.pixelRatio, title.height / size.pixelRatio);
+    brush.globalAlpha = 1;
+  }
+
+  function drawInPlace(layer: ReturnType<typeof piecesInPlace>, { x, y }: Spot, wanted: ReadonlySet<Piece>) {
+    layer.hold(wanted);
+    if (wanted.size > 0) brush.drawImage(layer.canvas, x, y, layer.canvas.width / size.pixelRatio, layer.canvas.height / size.pixelRatio);
+  }
+
+  /** Draws a piece where it is: as it is in the month, and over that, by how loose it is, as a piece on its own. */
+  function drawPiece(on: typeof brush, piece: Piece, { x, y, angle, loose }: Pick<Pose, "x" | "y" | "angle" | "loose">) {
+    const { month, scale, density, pieces } = scene;
+    const [width, height] = [piece.width * scale, piece.height * scale];
+    on.save();
+    on.translate(x, y);
+    on.rotate(angle);
+    if (loose < 1) on.drawImage(pieces, piece.x * density, piece.y * density, piece.width * density, piece.height * density, -width / 2, -height / 2, width, height);
+    if (loose > 0) {
+      const sprite = scene.loose.get(piece) ?? month.loosePiece(piece, density);
+      scene.loose.set(piece, sprite);
+      const { canvas: { width: across, height: down }, room } = sprite;
+      on.globalAlpha = loose;
+      on.drawImage(sprite.canvas, -width / 2 - room * scale, -height / 2 - room * scale, across / size.pixelRatio, down / size.pixelRatio);
+    }
+    on.restore();
+  }
+
+  /** Draws the pieces that lie still in the heap as one picture, which is painted again only when one of them leaves. */
+  function drawHeap(lying: Fall[]) {
+    const { heap, month } = scene;
+    const grows = heap.holds.every((fall, index) => lying[index] === fall);
+    if (!grows) {
+      heap.brush.clearRect(0, 0, size.width, size.height);
+      heap.holds = [];
+    }
+    for (const fall of lying.slice(heap.holds.length)) drawPiece(heap.brush, month.pieces[fall.index], { ...fall.rest, loose: 1 });
+    heap.holds = lying;
+    if (lying.length > 0) brush.drawImage(heap.canvas, 0, 0, heap.canvas.width / size.pixelRatio, heap.canvas.height / size.pixelRatio);
+  }
+
+  function drawBigClock(round: number, time: number) {
+    const share = eased((time - heapFrom + 3) / 5) * eased((dealtFrom - 0.5 - time) / 5);
+    if (share <= 0) return;
+    // In another place each round, and rising a little while it shows.
+    const aside = (0.8 * (0.28 * seeded(round + 90)() - 0.14)) * size.width;
+    brush.globalAlpha = share * 0.92;
+    brush.drawImage(bigClock.canvas, aside, bigClock.top - (time - heapFrom) * 0.8, bigClock.canvas.width / size.pixelRatio, bigClock.canvas.height / size.pixelRatio);
+    brush.globalAlpha = 1;
+  }
+
+  function drawRound(round: number, time: number) {
+    const { month } = scene;
+    const { from, to, falls } = roundOf(round);
+    // The empty month fades, and is there again in its next place before the first date returns.
+    if (time < dealtFrom - 6) drawGrid(from, 1 - eased((time - roundParts.whole - 12) / 17));
+    else drawGrid(to, eased((time - dealtFrom + 5) / 9));
+    drawBigClock(round, time);
+
+    const [standing, dealt] = [new Set<Piece>(), new Set<Piece>()];
+    const lying: Fall[] = [];
+    const moving: [Fall, Pose][] = [];
+    const flying: [Fall, Pose][] = [];
+    let stillOnes = true;
+    for (const fall of falls) {
+      const pose = poseAt(fall, time);
+      if (pose.state === "standing") standing.add(month.pieces[fall.index]);
+      else if (pose.state === "home") dealt.add(month.pieces[fall.index]);
+      else if (pose.state === "flying") flying.push([fall, pose]);
+      // What came loose later lies over what came loose before: the heap is one picture up to the first that still moves.
+      else if (stillOnes && time >= stillFrom(fall)) lying.push(fall);
+      else {
+        stillOnes = false;
+        moving.push([fall, pose]);
+      }
+    }
+    drawInPlace(scene.standing, from, standing);
+    drawInPlace(scene.dealt, to, dealt);
+    drawHeap(lying);
+    for (const [fall, pose] of [...moving, ...flying]) drawPiece(brush, month.pieces[fall.index], pose);
+  }
+
+  return {
+    frame(time) {
+      const seconds = time / 1000;
+      drawGround(seconds);
+      if (seconds < openingLasts) drawOpening(seconds);
+      else {
+        // The two pictures of the page's size are not needed again.
+        scene.onPage = { plain: undefined, coloured: undefined };
+        const since = seconds - openingLasts;
+        const round = Math.floor(since / roundLasts);
+        drawRound(round, since - round * roundLasts);
+      }
+      if (seconds < arrivesIn) {
+        brush.globalCompositeOperation = "destination-in";
+        brush.globalAlpha = eased(seconds / arrivesIn);
+        brush.fillRect(0, 0, size.width, size.height);
+        brush.globalCompositeOperation = "source-over";
+        brush.globalAlpha = 1;
+      }
+    },
+    update(changed) {
+      data = changed;
+      scene = setScene();
+    },
+    clock(next) {
+      now = next;
+      bigClock = paintBigClock();
+      scene.title = paintTitle(scene.month, scene.density);
+    },
+    resize(next, place) {
+      size = next;
+      data = { ...data, place };
+      canvas.width = Math.round(size.width * size.pixelRatio);
+      canvas.height = Math.round(size.height * size.pixelRatio);
+      scene = setScene();
+      bigClock = paintBigClock();
+    },
+    theme(next) {
+      theme = next;
+      scene = setScene();
+      bigClock = paintBigClock();
+    },
+    stop() {
+      scene.loose.clear();
+      scene.rounds.clear();
+    },
+  };
+}

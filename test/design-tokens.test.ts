@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
-  drawnTypeSize, rootFontSize, rootRem, shadowColour, sizes, themes, tokenDeclarations, viewRoles, type Theme, type TypeToken,
+  drawnTypeSize, lens, reducedEffectsDeclarations, rootFontSize, rootRem, saturated, shadowColour, sizes, themes, tokenDeclarations, viewRoles, washColours, washes,
+  type Material, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
@@ -36,6 +37,107 @@ test("the colour roles of each theme are the light and the dark values of DESIGN
   assert.deepEqual(themes.light, Object.fromEntries(rows.map(([, role, light]) => [role, light])));
   assert.deepEqual(themes.dark, Object.fromEntries(rows.map(([, role, , dark]) => [role, dark])));
   assert.equal(themes.dark["color.background"], "#111827");
+});
+
+/** The rows of the table in DESIGN.md §5 whose header row is given, each as its cells. */
+function designTable(header: string) {
+  const design = readFileSync(new URL("../docs/product/DESIGN.md", import.meta.url), "utf8");
+  const [, rest] = design.split(`${header}\n`);
+  assert.ok(rest, `DESIGN.md has a table headed ${header}`);
+  return Object.fromEntries(rest.split("\n\n")[0].split("\n").slice(1).map((row) => {
+    const [name, ...cells] = row.slice(1, -1).split("|").map((cell) => cell.trim());
+    return [name, cells];
+  }));
+}
+
+test("the wash, the glass and frosted materials and the lens edge have the values DESIGN.md §5 gives them", () => {
+  const colours = (cell: string) => cell.split(", ");
+  const wash = designTable("| Wash | Light | Dark |");
+  const surfaces = designTable("| Surface | Light | Dark | Behind it |");
+  const edge = designTable("| Part | Light | Dark |");
+  for (const [column, theme] of everyTheme.entries()) {
+    assert.deepEqual([...washes[theme].base], colours(wash["Base, upper left to lower right"][column]), theme);
+    assert.equal(washes[theme].lowerLeft, wash["Lower left"][column], theme);
+    assert.equal(washes[theme].right, wash.Right[column], theme);
+    assert.equal(washes[theme].lowerRight, wash["Lower right"][column], theme);
+
+    for (const [name, row] of [["glass", "Glass"], ["frosted", "Frosted"]] as const) {
+      const { opacity, blur, saturation, surface } = materials[name];
+      assert.equal(surface, "color.surface.calendar");
+      assert.equal(`${Math.round(opacity[theme] * 100)}%`, surfaces[row][column], `${theme} ${name}`);
+      assert.equal(`${blur} px blur, ${saturation}% saturation`, surfaces[row][2], name);
+    }
+
+    // A part of the edge in DESIGN.md's words: "White; white at 35%; color.accent at 55%; white".
+    const said = ({ of, share }: { of: string; share: number }) => share === 1 ? of : `${of} at ${Math.round(share * 100)}%`;
+    const { rim, highlight, shading, hairline } = lens[theme];
+    assert.equal(rim.map(said).join("; "), edge["Rim, upper left to lower right"][column].replace("White", "white"), theme);
+    assert.equal(said(highlight), edge["Inner highlight"][column].replace("White", "white"), theme);
+    assert.equal(said(shading), edge["Inner shading"][column], theme);
+    assert.equal(said(hairline), edge.Hairline[column].replace("Black", "black"), theme);
+  }
+});
+
+test("the declaration draws each theme's wash, lens edge and materials with those values, and no lavender or orange", () => {
+  const { stated } = declarationBlocks();
+  for (const theme of everyTheme) {
+    const declared = properties(stated[theme]);
+    const drawn = declared["--wash"].match(/#[0-9A-F]{6}/g) ?? [];
+    assert.deepEqual([...new Set(drawn)].sort(), [...washColours(theme)].sort(), theme);
+    assert.match(declared["--wash"], /^radial-gradient\(.*\blinear-gradient\(115deg, /, theme);
+    assert.match(declared["--rim"], /^linear-gradient\(150deg, /, theme);
+    assert.match(declared["--lens"], /^0 0 0 1px .*inset /, theme);
+    // Every colour of the wash is a cool one: green or blue is its strongest channel and red its weakest.
+    for (const drawnColour of washColours(theme)) {
+      const [r, g, b] = [1, 3, 5].map((at) => parseInt(drawnColour.slice(at, at + 2), 16));
+      assert.ok(r < g && r < b, `${theme}: ${drawnColour}`);
+    }
+  }
+  const declaration = tokenDeclarations();
+  assert.ok(declaration.includes("--glass-backdrop: blur(14px) saturate(180%);"));
+  assert.ok(declaration.includes("--frosted-backdrop: blur(24px) saturate(160%);"));
+});
+
+test("with reduced effects the wash is gone, and the rim and the lens give way to a solid outline that stands out from the plain page and from the surface", () => {
+  const reduced = reducedEffectsDeclarations();
+  assert.match(reduced, /--wash: none;/);
+  assert.match(reduced, /--rim: none;/);
+  assert.match(reduced, /--lens: 0 0 0 2px var\(--edge-outline\);/);
+  for (const theme of everyTheme) {
+    for (const surface of ["color.background", "color.surface.calendar"] as const) {
+      const reached = contrast(colour("edge.outline", theme), themes[theme][surface]);
+      assert.ok(reached >= 3, `${theme}: the outline is ${reached.toFixed(2)}:1 against ${surface}`);
+    }
+  }
+});
+
+test("text on glass and on frosted reaches 4.5:1 over the lightest and the darkest thing that can pass beneath it, with the blur and its saturation and without, in both themes", () => {
+  // Worked by hand from the matrix of the CSS saturate() filter: 180% of #285E9F, and 160% of #1A626B, whose red falls below none.
+  assert.equal(saturated("#285E9F", 1.8), "#0263D8");
+  assert.equal(saturated("#1A626B", 1.6), "#006B79");
+  const texts = { glass: ["color.text.primary"], frosted: ["color.text.primary", "color.text.secondary"] } as const;
+  for (const theme of everyTheme) {
+    // Glass floats over the calendar, whatever it draws, and over the wash. Frosted widgets stand on the wash alone,
+    // whose fields blend into each other.
+    const wash = washColours(theme).flatMap((one) => washColours(theme).flatMap((other) =>
+      [0, 0.25, 0.5, 0.75].map((share) => composite(one, share, other))));
+    const calendar = [...Object.values(themes[theme]), ...Object.keys(mixes).map((name) => colour(name as keyof typeof mixes, theme)),
+      ...Object.values(profilePalette).map((values) => values[theme])];
+    for (const [name, beneath] of [["glass", [...wash, ...calendar]], ["frosted", wash]] as const) {
+      const { surface, opacity, saturation } = materials[name];
+      for (const text of texts[name]) {
+        for (const under of beneath) {
+          for (const drawn of [under, saturated(under, saturation / 100)]) {
+            const reached = contrast(themes[theme][text], composite(themes[theme][surface], opacity[theme], drawn));
+            assert.ok(reached >= 4.5, `${theme}: ${text} on ${name} over ${drawn} is ${reached.toFixed(2)}:1`);
+          }
+        }
+        assert.ok(pairings.some((pairing) => pairing.colour === text && pairing.on === name && pairing.atLeast === 4.5), `${text} on ${name} is declared`);
+      }
+      // Nothing declares a text on a material that DESIGN.md §5 does not allow there.
+      assert.deepEqual(pairings.filter(({ on, atLeast }) => on === name && atLeast === 4.5).map(({ colour: drawn }) => drawn).filter((drawn) => !(texts[name] as readonly string[]).includes(drawn)), []);
+    }
+  }
 });
 
 test("contrast is the WCAG ratio, and a colour over a backdrop is their weighted mean", () => {
@@ -91,15 +193,15 @@ test("every rule of the stylesheet that lays a text colour on a fill uses a pair
   assert.deepEqual(used.filter(({ pairing }) => !declared.has(pairing)), []);
 });
 
-test("a material is checked where it is weakest: over the darkest role it may lie over in the light theme, and over the lightest in the dark one", () => {
-  const glassText = pairings.find(({ colour, on }) => colour === "color.text.secondary" && on === "glass");
+test("a material is checked where it is weakest: over the darkest thing that can pass beneath it in the light theme, and over the lightest in the dark one", () => {
+  const glassText = pairings.find(({ colour, on }) => colour === "color.text.primary" && on === "glass");
   assert.ok(glassText);
-  assert.deepEqual(materialBackdrops("glass", "light"), ["#FAFCFF", "#172337"]);
-  assert.deepEqual(materialBackdrops("glass", "dark"), ["#F0F4FA", "#111827"]);
-  assert.equal(pairingContrast(glassText, "light"), contrast(themes.light["color.text.secondary"], materialExtremes("glass", "light")[1]));
-  assert.ok(pairingContrast(glassText, "light") < contrast(themes.light["color.text.secondary"], themes.light["color.surface.calendar"]));
-  assert.equal(pairingContrast(glassText, "dark"), contrast(themes.dark["color.text.secondary"], materialExtremes("glass", "dark")[0]));
-  assert.ok(pairingContrast(glassText, "dark") < contrast(themes.dark["color.text.secondary"], themes.dark["color.surface.calendar"]));
+  assert.deepEqual(materialBackdrops("glass", "light").map((under) => luminance(under) > 0.5), [true, false]);
+  assert.equal(materialBackdrops("glass", "dark")[0], themes.dark["color.text.primary"]);
+  assert.equal(pairingContrast(glassText, "light"), contrast(themes.light["color.text.primary"], materialExtremes("glass", "light")[1]));
+  assert.ok(pairingContrast(glassText, "light") < contrast(themes.light["color.text.primary"], themes.light["color.surface.calendar"]));
+  assert.equal(pairingContrast(glassText, "dark"), contrast(themes.dark["color.text.primary"], materialExtremes("glass", "dark")[0]));
+  assert.ok(pairingContrast(glassText, "dark") < contrast(themes.dark["color.text.primary"], themes.dark["color.surface.calendar"]));
 });
 
 test("the state colours are computed again from the dark roles: a hovered or pressed control moves toward the primary text colour, lighter in the dark theme", () => {
@@ -113,25 +215,17 @@ test("the state colours are computed again from the dark roles: a hovered or pre
   assert.ok(luminance(colour("accent.pressed", "dark")) > luminance(colour("accent.hover", "dark")));
 });
 
-test("in the dark theme no shadow is lighter than the surface it falls on, and the edge of a glass surface stands out from the page at least as much as in the light theme", () => {
+test("in the dark theme no shadow is lighter than the surface it falls on", () => {
   for (const theme of everyTheme) {
-    const { low, raised } = depth[theme];
+    const { low, raised, floating } = depth[theme];
     for (const surface of ["color.background", "color.surface.calendar"] as const) {
-      for (const opacity of [...low, ...raised]) {
+      for (const opacity of [...low, ...raised, ...floating]) {
         const shaded = composite(shadowColour(theme), opacity, themes[theme][surface]);
         assert.ok(luminance(shaded) <= luminance(themes[theme][surface]), `${theme}: a shadow on ${surface} is ${shaded}, lighter than the surface`);
       }
     }
   }
   assert.equal(shadowColour("dark"), "#000000");
-  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], themes[theme]["color.background"]);
-  assert.ok(edgeAgainstPage("dark") >= 2, `the dark glass edge is ${edgeAgainstPage("dark").toFixed(2)}:1 against the page`);
-  assert.ok(edgeAgainstPage("dark") >= edgeAgainstPage("light"));
-  // The frosted surface is edged by the same token (test/stylesheet.test.ts), so its edge must stand out from it too.
-  for (const material of ["glass", "frosted"] as const) {
-    const edgeAgainstMaterial = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], composite(themes[theme][materials[material].surface], materials[material].opacity, themes[theme]["color.background"]));
-    assert.ok(edgeAgainstMaterial("dark") >= edgeAgainstMaterial("light"), `the dark edge of ${material} stands out less than the light one`);
-  }
 });
 
 test("in each theme, every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
@@ -185,7 +279,7 @@ test("the border role is used for dividers only: it cannot bound a control on an
 
 test("sizes are within what DESIGN.md §6 gives", () => {
   assert.deepEqual(sizes.space, [4, 8, 12, 16, 24, 32]);
-  assert.deepEqual(sizes.radius, { compact: 8, card: 16, panel: 24, pill: 999 });
+  assert.deepEqual(sizes.radius, { compact: 8, date: 12, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 });
   // Type as drawn against the 18 px root, in CSS px.
   const drawn = (name: TypeToken) => drawnTypeSize(name);
   assert.ok(rootFontSize === 18);
@@ -201,7 +295,7 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
-    calendar: { width: 1120, height: 620 },
+    leastHeight: 33, calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },
     unit: 96, rowUnits: 12,
@@ -245,7 +339,8 @@ test("a length given in px at the default text size is declared in rem of the 18
     "--week-date-heading: 4.8889rem;", "--week-lane: 3.1111rem;", "--week-date-column: 7.5556rem;",
     "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
     "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
-    "--region-unit: 5.3333rem;", "--toolbar: calc(3.0556rem + 90px);", "--toolbar-height: var(--toolbar);",
+    "--region-unit: 5.3333rem;", "--toolbar: 72px;", "--toolbar-height: var(--toolbar);",
+    "--navigation-bar: 72px;", "--navigation-bar-height: var(--navigation-bar);",
     // The display step in a narrow window, 2 rem of the 18 px root, drawn at 36 px.
     "--type-display-narrow: 2rem;",
   ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
@@ -292,24 +387,25 @@ test("a page that states a wall display's theme is given that theme's colours, a
 
 test("with a light preference, or none, every colour is declared as it was before the dark theme", () => {
   const light = properties(tokenDeclarations().split("@media")[0]);
-  // The colours the declaration gave before this theme, and the two it adds in the colours the stylesheet drew with
-  // before: a glass surface's edge in the calendar surface's colour and a disabled control's fill in the border's.
+  // The colours the declaration gave before this theme, a disabled control's fill in the border's colour, and what
+  // the liquid glass look (DESIGN.md §5) draws its two materials and their outline with. Its gradients and shadows of
+  // many parts are held to DESIGN.md's tables above.
   const before = {
     "--color-background": "#E7EEF5", "--color-surface-calendar": "#FAFCFF", "--color-text-primary": "#172337",
     "--color-text-secondary": "#46576B", "--color-border": "#CBD6E2", "--color-accent": "#285E9F", "--color-success": "#23664B",
     "--color-warning": "#815400", "--color-error": "#AA303A", "--fill-weekend": "#F1F5FA", "--fill-accent": "#E7EEF6",
     "--fill-accent-pressed": "#D4E0EE", "--fill-success": "#E5EDED", "--fill-warning": "#EEEBE6", "--fill-error": "#F4ECEF",
     "--fill-error-pressed": "#EDDBDF", "--accent-hover": "#245188", "--accent-pressed": "#214573", "--error-hover": "#8A2D39",
-    "--error-pressed": "#6C2B39", "--glass": "rgb(250 252 255 / 0.8)", "--glass-opaque": "#FAFCFF",
-    "--frosted": "rgb(250 252 255 / 0.92)", "--frosted-opaque": "#FAFCFF",
+    "--error-pressed": "#6C2B39", "--glass": "rgb(250 252 255 / 0.66)", "--glass-opaque": "#FAFCFF",
+    "--frosted": "rgb(250 252 255 / 0.66)", "--frosted-opaque": "#FAFCFF",
     "--shadow-low": "0 1px 2px rgb(23 35 55 / 0.08), 0 6px 20px rgb(23 35 55 / 0.08)",
     "--shadow-raised": "0 2px 4px rgb(23 35 55 / 0.08), 0 18px 48px rgb(23 35 55 / 0.14)",
-    "--glass-edge": "#FAFCFF", "--fill-disabled": "#CBD6E2",
+    "--fill-disabled": "#CBD6E2", "--edge-outline": "#768494",
     // The profile palette's light values, as main declared them before the dark theme.
     "--profile-sky": "#1D6290", "--profile-teal": "#0F6B66", "--profile-violet": "#6A3D9E", "--profile-rose": "#A12E66",
     "--profile-indigo": "#3A47A3", "--profile-moss": "#4A6620", "--profile-clay": "#9C4222", "--profile-slate": "#505D6C",
   };
-  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([, value]) => /#|rgb\(/.test(value))), before);
+  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([name, value]) => /#|rgb\(/.test(value) && !["--wash", "--rim", "--lens"].includes(name))), before);
   assert.equal(light["color-scheme"], undefined);
 });
 

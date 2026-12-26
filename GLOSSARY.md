@@ -43,6 +43,13 @@ _Avoid_: Low-power mode, performance mode, accessibility mode
 A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set by the **Administrator** for that display alone.
 _Avoid_: Display settings, look (for an appearance), style (for an appearance)
 
+**Screensaver**
+The picture a **Wall display** draws over its page once nobody has touched it for a while. It never changes the page, and a touch ends it and does nothing else.
+_Avoid_: Ambient mode, idle animation
+
+**Falling pieces**
+The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
+
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
 
@@ -74,8 +81,12 @@ The step in which the **Administrator** sees the **Recurrence exceptions** that 
 _Avoid_: Review on its own; confirmation, which belongs to deleting a **Series**
 
 **Refusal period**
-The wait after repeated wrong administrator passwords at a **Wall display**, during which that display's edit or deletion of an entire **Series** is refused.
-_Avoid_: Lockout, because the **Wall display** is not locked and only that change is refused
+The wait after repeated wrong secrets, during which what the secret was asked for is refused without the secret being checked. It covers the **Administrator** password for an edit or deletion of an entire **Series** at a **Wall display**, the administrator password at the sign-in page, the administrator password for deleting an entire shared list at a wall display, and the wall PIN.
+_Avoid_: Lockout, because nothing is locked and only that action is refused; rate limit
+
+**Recognized browser**
+A browser the **Administrator** has signed in from within the last year, whose wrong passwords at the sign-in page are counted on their own. Being recognized grants no access.
+_Avoid_: Trusted device, remembered sign-in, known device
 
 **Event timezone**
 The timezone in which a **Timed event**'s clock time was chosen. A **Series** keeps its clock time in this timezone.
@@ -120,7 +131,7 @@ The **Calendar view** and date a person opened an event page from, to which that
 _Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
 
 **Disconnected calendar snapshot**
-The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
+The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server. It includes the **Meal overlay** when the calendar showed it.
 
 **Layout**
 The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
@@ -144,7 +155,7 @@ _Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
 
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
-_Avoid_: Instance, slot
+_Avoid_: Instance, slot (which belongs to meals)
 
 **Layout preset**
 One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
@@ -187,8 +198,20 @@ An overdue **Chore occurrence** the **Administrator** has marked as no longer ne
 **Archived chore**
 A **Chore definition** that the **Administrator** has retired while retaining its **Chore occurrences** through the date of archival.
 
+**Meal plan**
+The **Household**'s **Meal slots** across all dates, viewed and edited one week at a time.
+_Avoid_: Menu, meal calendar, schedule (which belongs to chores)
+
 **Meal slot**
-A place in the **Household** meal plan for breakfast, lunch, dinner, or a snack on a particular date.
+A place in the **Household**'s **Meal plan** for breakfast, lunch, dinner, or a snack on a particular date.
+
+**Meal entry**
+The one line of text a **Meal slot** holds; a slot without one is empty.
+_Avoid_: Meal on its own for the stored text, recipe, dish
+
+**Meal overlay**
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+_Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**
 A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.
@@ -315,3 +338,11 @@ _Avoid_: Beta, pre-release
 **Release evidence record**
 The per-release document listing every acceptance checklist item, non-functional target and architecture gate with its owning component, its evidence and its result, which the owner signs for one **Release candidate**.
 _Avoid_: Sign-off sheet, QA report
+
+**Soak test**
+The 72-hour run of repeated blank and wake, restarts and network interruption on the reference wall display, whose log records each interruption and whether the **Wall display** recovered from it without a touch. Its **Soak rehearsal** is the same run compressed to minutes, which CI runs.
+_Avoid_: Stress test, burn-in
+
+**Soak rehearsal**
+The compressed run of the **Soak test** that CI runs against the Compose path: each kind of interruption CI can cause, once, in a few minutes.
+_Avoid_: Mini soak, smoke soak

@@ -10,6 +10,8 @@ import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import { householdPeriod, inDayOrder, type Period } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -52,8 +54,15 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
  * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest. It draws the
  * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
+ *
+ * With `meals`, the meal overlay is shown: each date shows its filled meal slots after its events, in a list of their
+ * own outside the date's entries, so that they count neither toward `monthCell.mostEntries` nor in "+N more"; with
+ * `linksBackTo` each is a link to its slot's form, which leads back to that view. The revision covers them. Without
+ * `meals` the overlay is hidden, and the revision is what it was before meals existed.
  */
-export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+export function wallMonth(
+  period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
+) {
   const timezone = period.householdTimezone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
@@ -76,8 +85,9 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo, profiles }));
       if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
+      const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo) : "";
       return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}
-        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
+        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}${mealLines}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;
   });
@@ -91,6 +101,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...filterRevision(calendar, filtered),
+    ...(meals ? { meals } : {}),
   });
   return { heading: title, calendarHtml, calendarRevision };
 }

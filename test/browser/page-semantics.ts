@@ -48,6 +48,9 @@ type FocusStop = {
   // the keyboard: the day view's timed region. It is not a control. The wall frame's centre is not one: it takes focus
   // from the skip link alone (wall-frame.ts).
   scrolls: boolean;
+  // For a control of the page's centre taller, with its outline, than the room between the header and the navigation
+  // bar that float over the page, so that no scrolling shows it whole: whether its start is in sight under the header.
+  tallerThanRoom: { startShows: boolean } | null;
 };
 
 /**
@@ -135,6 +138,13 @@ function readFocus(page: Page, attribute: string) {
       covered,
       scrolls: !element.matches("a[href], button, summary, input, select, textarea")
         && /auto|scroll/.test(style.overflowY),
+      tallerThanRoom: (() => {
+        const header = document.querySelector(".wall-calendar > main > header")?.getBoundingClientRect();
+        const bar = document.querySelector("main ~ .navigation-bar")?.getBoundingClientRect();
+        if (!header || !bar || !element.closest("main") || element.closest("main > header")) return null;
+        const room = bar.top - header.bottom;
+        return room > 0 && box.height + 2 * (offset + width) > room ? { startShows: box.top - offset - width >= header.bottom - 0.5 } : null;
+      })(),
     };
   }, attribute);
 }
@@ -220,7 +230,13 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
     if (stop.outlineStyle === "none" || stop.outlineWidth < smallestFocusOutline || stop.outlineAlpha === 0) {
       findings.push(`${stop.control} has a ${stop.outlineWidth}px ${stop.outlineStyle} outline, needs ${smallestFocusOutline}px`);
     }
-    for (const covered of stop.covered) findings.push(`${stop.control}: ${covered}`);
+    // A box that scrolls its hours to the foot of the frame, the day view's timed region, passes beneath the
+    // navigation bar that floats there: the rest of its outline shows, and all it holds is scrolled clear of the bar
+    // (floating-bars.test.ts). So does the foot of a control too tall for the room between the bars, as an event with a
+    // long title is at doubled text size in a wide font; its start must be in sight.
+    const beneathTheBar = (covered: string) => (stop.scrolls || stop.tallerThanRoom !== null) && covered === "its bottom side is under nav.navigation-bar";
+    for (const covered of stop.covered) if (!beneathTheBar(covered)) findings.push(`${stop.control}: ${covered}`);
+    if (stop.tallerThanRoom?.startShows === false) findings.push(`${stop.control}: its start is not in sight under the header`);
     // Reading order: down the page, and along a line from left to right. A step wholly above and not wholly to
     // the right, or wholly to the left on the same line, goes back.
     const before = stops[step - 1];

@@ -17,10 +17,13 @@ import type { OperationalLog } from "./operational-log.ts";
 import {
   nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent, type WallCalendar,
 } from "./native-calendar.ts";
+import { prepareRecognizedBrowsers, recognizedBrowserTables } from "./recognized-browsers.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
+import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
+import { choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -70,7 +73,10 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...integrationSecretTables,
   ...wallLayoutTables,
   ...sharedListTables,
+  ...mealPlanTables,
+  ...choreTables,
   ...wallPinTables,
+  ...recognizedBrowserTables,
 ];
 
 /**
@@ -97,7 +103,7 @@ export function openHouseholdStore(
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
     /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
     profileDeletionChecks?: readonly ProfileDeletionCheck[];
-    /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
+    /** The clock that pairing codes and recognized browsers expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
   } = {},
 ) {
@@ -134,6 +140,7 @@ export function openHouseholdStore(
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
     const displays = prepareDisplayPairing(database, now);
+    const recognizedBrowsers = prepareRecognizedBrowsers(database, now);
     const nativeCalendar = prepareNativeCalendar(database);
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
@@ -145,6 +152,8 @@ export function openHouseholdStore(
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
+    const mealPlan = prepareMealPlan(database);
+    const chores = prepareChores(database);
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
@@ -258,6 +267,8 @@ export function openHouseholdStore(
        * nothing the calendar beside them does not. Only a calendar that shows full details is handed the household's
        * profiles, and with them the display's profile filter, which a household without profiles has no bar to change:
        * no other calendar shows any profile or obeys the filter. The widgets' views are handed them as the calendar is.
+       * With them, whether the meal overlay is shown, and when it is, the filled meal slots of the period, which no
+       * calendar visibility, profile filter or wall editing permission governs.
        */
       readWallCalendar(
         display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
@@ -273,8 +284,10 @@ export function openHouseholdStore(
           // The widgets' calendars are handed the same profiles and filter, so that they show what the calendar does.
           const withProfiles = (read: WallCalendar): WallCalendar => filter ? { ...read, profiles: listed, filter } : read;
           const layout = wallLayout.read();
+          const mealOverlayShown = mealPlan.overlayShown();
           return {
             calendar: withProfiles(calendar),
+            meals: mealOverlayShown ? mealPlan.filledSlots(period.firstDate, period.lastDate) : undefined,
             layout,
             widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: withProfiles(nativeCalendar.wallView(asked)) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
@@ -296,6 +309,80 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
         });
+      },
+      /**
+       * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
+       * may see them, or nothing when the display is not paired.
+       */
+      readWallMealWeek(display: string, date: string) {
+        return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
+      },
+      /** The household's meal plan as the meals widget reads it, beside the calendar a paired wall display was found to see. */
+      plannedMeals: { filledSlots: (first: string, last: string) => mealPlan.filledSlots(first, last) },
+      /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
+      readWallMealSlot(display: string, date: string, slot: MealSlotName) {
+        return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
+      },
+      /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
+      saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * The household's chore definitions, which administration keeps, after catching up to the household date given:
+       * reading them, adding one, editing one, archiving one, reading the overdue occurrences, skipping and undoing a
+       * skip, and reading history are each one transaction with the catching up.
+       */
+      chores: {
+        definitions(today: string) {
+          return transaction("IMMEDIATE", () => chores.definitions(today, updateHeld(directory)));
+        },
+        create(draft: ChoreDraft, today: string) {
+          return transaction("IMMEDIATE", () => chores.create(draft, today));
+        },
+        archive(id: string, today: string) {
+          return transaction("IMMEDIATE", () => chores.archive(id, today));
+        },
+        edit(id: string, revision: string, draft: ChoreDraft, today: string) {
+          return transaction("IMMEDIATE", () => chores.edit(id, revision, draft, today));
+        },
+        overdue(today: string) {
+          return transaction("IMMEDIATE", () => chores.overdue(today, updateHeld(directory)));
+        },
+        skip(definition: string, date: string, today: string, instant: number) {
+          return transaction("IMMEDIATE", () => chores.skip(definition, date, today, instant));
+        },
+        skipAll(definition: string, today: string, instant: number) {
+          return transaction("IMMEDIATE", () => chores.skipAll(definition, today, instant));
+        },
+        unskip(definition: string, date: string, today: string) {
+          return transaction("IMMEDIATE", () => chores.unskip(definition, date, today));
+        },
+        history(month: string, narrowing: { definition?: string }, today: string) {
+          return transaction("IMMEDIATE", () => chores.history(month, narrowing, today, updateHeld(directory)));
+        },
+      },
+      /**
+       * The chore occurrences a paired wall display shows on the household's current date, after catching up to it
+       * unless writes are paused, and the layout its page is drawn in, or nothing when the display is not paired.
+       */
+      readWallChores(display: string, household: HouseholdToday) {
+        return transaction("IMMEDIATE", () => displays.paired(display)
+          ? { occurrences: chores.shown(household, updateHeld(directory)), layout: wallLayout.read() } : undefined);
+      },
+      /**
+       * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and
+       * the change are one transaction.
+       */
+      setWallChoreCompletion(display: string, definition: string, date: string, state: CompletionState, household: HouseholdToday, instant: number) {
+        return transaction("IMMEDIATE", () => displays.paired(display)
+          ? chores.setCompletion(definition, date, state, household, instant) : { status: "unpaired" } as const);
+      },
+      /**
+       * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison
+       * with the stored state and the change are one transaction.
+       */
+      showWallMealOverlay(display: string, state: MealOverlayState) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
       },
       /**
        * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,
@@ -401,6 +488,21 @@ export function openHouseholdStore(
           throw new Error("The household administrator record is invalid.");
         }
         return { administrator: { passwordHash, salt }, timezone };
+      },
+      /** Whether a hash is that of the valid token of a recognized browser. */
+      recognizesBrowser(tokenHash: string) {
+        return recognizedBrowsers.recognizes(tokenHash);
+      },
+      /**
+       * Makes a browser recognized by the hash of a token issued now. A token it was issued in place of stays valid
+       * until this one is presented.
+       */
+      recognizeBrowser(tokenHash: string) {
+        transaction("IMMEDIATE", () => recognizedBrowsers.store(tokenHash));
+      },
+      /** Withdraws a recognized browser's token, once the token issued in its place has been presented. */
+      withdrawReplacedBrowserToken(tokenHash: string) {
+        recognizedBrowsers.remove(tokenHash);
       },
       claim({ administrator, timezone }: Household) {
         return claim.run(administrator.passwordHash, administrator.salt, timezone).changes === 1;

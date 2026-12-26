@@ -17,7 +17,6 @@ import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase
 import { origin, password, type Fields } from "./series-fixture.ts";
 import { testCertificates } from "./test-certificates.ts";
 
-export const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 export const updateMessage = "The household is being updated. Nothing was changed. Try again in a few minutes.";
 
 export type Options = Partial<Parameters<typeof openAdministration>[0]>;

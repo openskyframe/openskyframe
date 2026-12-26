@@ -13,14 +13,13 @@ import { householdTimezones } from "./household.ts";
 import { calendarViewShowing } from "./calendar-view.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
+import { notesLimit, titleLimit } from "./text-limits.ts";
 import { profileLabel, profileLabels } from "./profiles-view.ts";
 import {
   shownVersion, type NativeEvent, type NativeRecurrenceException, type OccurrenceReplacement, type SavedNativeEvent,
 } from "./native-calendar.ts";
 
-const titleLimit = 120;
 const locationLimit = 160;
-const notesLimit = 500;
 
 /** The form field of the profile checkboxes, posted once for each profile ticked with the profile's identity. Only the server reads it. */
 const profilesField = "profiles";

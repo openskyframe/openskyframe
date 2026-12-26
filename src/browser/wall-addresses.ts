@@ -9,6 +9,17 @@ export const wallRootPath = "/wall";
 /** Where a wall display starts: the calendar when it is paired, the connect or pairing code page when it is not. */
 export const wallPairingPath = wallRootPath;
 export const wallConnectPath = wallRootPath + "/connect";
+
+/**
+ * The fragment parameter by which the packaged client's setup screen hands the server address it tested and saved to
+ * the wall page, whose connect page then connects with it at once (ADR-0011). The fragment is never sent to the server.
+ */
+export const connectHandoverParameter = "connect";
+
+/** The wall page of the server at `origin`, opened with `origin` handed over to its connect page. */
+export function wallHandoverUrl(origin: string) {
+  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin });
+}
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
 export const wallPairingStatusPath = wallRootPath + "/pairing-status";
 export const wallCalendarPath = wallRootPath + "/calendar";
@@ -71,6 +82,67 @@ export function carriedCalendarView(query: string): CarriedCalendarView {
   const parameters = namingParameters(query);
   return calendarViewNamed(parameters) ?? calendarViewFollowingToday(parameters) ?? { kind: "month" };
 }
+/**
+ * Meals: the meal plan one week at a time, a meal slot's form, which is posted to its own address, and where the
+ * calendar's control posts whether the meal overlay is shown, which returns to the calendar it was pressed on.
+ */
+export const wallMealsPath = wallRootPath + "/meals";
+export const wallMealSlotPath = wallMealsPath + "/slot";
+export const wallMealOverlayPath = wallMealsPath + "/overlay";
+/**
+ * The query parameters of the meals pages: any date of the week a plan shows, and a meal slot's date and slot name.
+ * The slot's date is named `meal-date`, never `date`, which names the date of the calendar view the address carries.
+ * Every meals address carries that view as a lists address does (carryingCalendarView), so that Calendar, Cancel and
+ * every save lead back to it and a lost connection drops to its disconnected page. A slot's form opened from the meal
+ * overlay of a calendar view carries the mark `from=calendar` too, and its Save and its Cancel lead to that view in
+ * place of the slot's week.
+ */
+export const weekParameter = "week";
+export const mealDateParameter = "meal-date";
+export const mealSlotParameter = "slot";
+export const fromCalendarMark = { parameter: "from", value: "calendar" } as const;
+
+/**
+ * The meal plan for the week that contains a date, or with no date the current week, as This week names it, carrying
+ * the calendar view given.
+ */
+export function wallMealPlanUrl(date: string | undefined, view?: CarriedCalendarView) {
+  return carryingCalendarView(date === undefined ? wallMealsPath : wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date }), view);
+}
+
+/**
+ * The meal plan reply (meal-plan-reply.ts): the revision of a week of the plan, which an open plan page asks for to
+ * learn whether its week has changed. Asked with the week parameter it is about the week that contains that date, and
+ * without it, as the plan's own address is, about the current week.
+ */
+export const wallMealPlanReplyPath = wallMealsPath + "/reply";
+
+/** The meal plan reply about the week a plan page's address names, as written there: null names none. */
+export function wallMealPlanReplyUrl(week: string | null) {
+  return week === null ? wallMealPlanReplyPath : wallMealPlanReplyPath + "?" + new URLSearchParams({ [weekParameter]: week });
+}
+/**
+ * Chores: the chores page, and the address its completion and undo forms are posted to. Each carries the calendar
+ * view as a lists address does (carryingCalendarView), so that Calendar and every completion lead back to it and a
+ * lost connection drops to its disconnected page.
+ */
+export const wallChoresPath = wallRootPath + "/chores";
+export const wallChoreCompletionPath = wallChoresPath + "/completion";
+
+/**
+ * The form of one meal slot, carrying the calendar view given; opened from the meal overlay of that view, it carries the
+ * mark that it was, and leads back to the view.
+ */
+export function wallMealSlotUrl(date: string, slot: string, view?: CarriedCalendarView, fromCalendar = false) {
+  return carryingCalendarView(wallMealSlotPath + "?" + new URLSearchParams({
+    [mealDateParameter]: date, [mealSlotParameter]: slot, ...(fromCalendar ? { [fromCalendarMark.parameter]: fromCalendarMark.value } : {}),
+  }), view);
+}
+
+/** Whether a meal slot's address says its form was opened from the meal overlay of a calendar view: the first `from` is read. */
+export function mealSlotOpenedFromCalendar(query: string) {
+  return new URLSearchParams(query).get(fromCalendarMark.parameter) === fromCalendarMark.value;
+}
 
 /**
  * The kind of view, with no date, that parameters name when they name a kind and no date: `view` alone, or for the
@@ -85,13 +157,14 @@ function calendarViewFollowingToday({ month, view, date }: NamingParameters): Ca
 /**
  * The calendar view the disconnected calendar page's address names, besides its mark, as the page returns to it when
  * the server answers again: a view at its date, or a kind of view with no date. On the calendar's own address and
- * the lists addresses, which name the month of today by naming nothing, an address naming nothing is the month of
+ * the lists, meals and chores addresses, which name the month of today by naming nothing, an address naming nothing is the month of
  * today. Undefined when it names none of these, and the page then returns to the view of the snapshot it kept.
  */
 export function disconnectedPageReturnView(path: string, query: string): CarriedCalendarView | undefined {
   const parameters = namingParameters(query);
   const followsToday = calendarViewFollowingToday(parameters);
-  const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath && !path.startsWith(wallListsPath);
+  const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath
+    && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath) && !path.startsWith(wallChoresPath);
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
 }
 
