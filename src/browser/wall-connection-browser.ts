@@ -641,9 +641,12 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
     // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
     answersChorePress: browser.location.pathname === wallChoreCompletionPath,
     show(screen) {
+      // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
+      const place = placeOf(browser);
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
       drawRegions(browser, snapshotCalendar, screen.calendar, () => drawing === drawings);
+      scrollToPlace(browser, place);
     },
   };
 }

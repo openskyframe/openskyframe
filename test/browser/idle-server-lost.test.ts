@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, dark, jump, lit, minutes, readable, run, runningPicture, untilDark } from "./idle-wall.ts";
+import { answered, dark, idleWall, jump, lit, minutes, readable, run, runningPicture, untilDark } from "./idle-wall.ts";
 import { setWallAppearance } from "./support.ts";
 
 const label = ".idle-label";
@@ -205,3 +206,38 @@ test("a picture of the disconnected calendar page ends as the kept snapshot's 24
   await wall.locator(dark).waitFor();
   assert.equal((await lit(wall, admin)).pixels, 0);
 });
+
+for (const [view, width] of [["month", 600], ["week", 1920]] as const) {
+  test(`the ${view} on the disconnected calendar page stays where it was scrolled to as "Try again" has it drawn anew`, { timeout: 60_000 }, async (t) => {
+    const { wall, origin, stopServer } = await idleWall(t, { hasTouch: true });
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await wall.setViewportSize({ width, height: 800 });
+    await wall.goto(`${origin}${wallCalendarPath}?view=${view}`);
+    await wall.locator("[data-paired-calendar] a").first().waitFor();
+    // A month's snapshot names no view.
+    await wall.waitForFunction((view) => {
+      const kept = JSON.parse(localStorage.getItem("openskyframe.disconnectedCalendar") ?? "null");
+      return kept && (kept.view ?? "month") === view;
+    }, view);
+    await answered(wall);
+    await stopServer();
+    await jump(wall, 16_000);
+    await wall.getByText(disconnected, { exact: true }).waitFor();
+    await answered(wall);
+    const places = () => wall.evaluate(() => [document.scrollingElement, ...document.querySelectorAll("main, .week-view")].map((each) => each?.scrollTop));
+    // In so low a window both scroll further than this at every hour of the day.
+    await wall.evaluate(() => { for (const each of document.querySelectorAll("main, .week-view")) each.scrollTop = 60; });
+    const left = await places();
+    assert.ok(left.includes(60), String(left));
+    await wall.evaluate(() => {
+      const drawn: (string | null | undefined)[] = [];
+      Object.assign(globalThis, { drawn });
+      new MutationObserver(() => drawn.push(document.querySelector("[data-connection-message]")?.textContent))
+        .observe(document.querySelector("[data-snapshot-calendar]")!, { childList: true });
+    });
+    await wall.getByRole("link", { name: "Try again" }).click();
+    await wall.waitForFunction(() => (globalThis as unknown as { drawn: string[] }).drawn.length >= 2);
+    await wall.getByText(disconnected, { exact: true }).waitFor();
+    assert.deepEqual(await places(), left);
+  });
+}
