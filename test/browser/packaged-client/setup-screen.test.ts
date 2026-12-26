@@ -16,27 +16,55 @@ import {
   approveShownPairingCode, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates,
 } from "../support.ts";
 
+/** Closes something a test opened: a server, a Firefox or a database. */
+type CloseAfterTest = (close: () => unknown) => void;
+
+/**
+ * A directory for a test, removed after the test once everything given to `closeAfterTest` is closed, in the reverse
+ * of the order given. node:test runs a test's `after` hooks in the order they were added, so a directory removed by a
+ * hook of its own would be removed while the Firefox started after it still runs on a profile in it: a file Firefox
+ * writes meanwhile makes the removal fail with ENOTEMPTY, and the hooks after it, which close the Firefox and the
+ * servers, do not run.
+ */
+function testDirectory(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-packaged-client-browser-"));
+  const opened: (() => unknown)[] = [];
+  t.after(async () => {
+    const failures: unknown[] = [];
+    for (const close of opened.reverse()) {
+      try {
+        await close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    rmSync(directory, { recursive: true, force: true });
+    if (failures.length > 0) throw new AggregateError(failures, "what the test opened did not all close");
+  });
+  const closeAfterTest: CloseAfterTest = (close) => opened.push(close);
+  return { directory, closeAfterTest };
+}
+
 /**
  * A server with a claimed household and a signed-in administrator in a Firefox of its own; and the packaged client's
  * setup screen on its configuration and profile, opened in Firefox on that profile.
  */
 async function clientBeforeSetup(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), "openskyframe-packaged-client-browser-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { directory, closeAfterTest } = testDirectory(t);
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
   const server = await startAdministrationServer({ directory: join(directory, "data"), host, port: 0, ...certificates });
-  t.after(() => server.close());
+  closeAfterTest(() => server.close());
   const configuration = join(directory, "client-configuration");
   const profile = join(directory, "client-profile");
   await prepareClientProfile(profile);
   const screen = await startSetupScreen({ configuration, profile });
-  t.after(() => screen.close());
+  closeAfterTest(() => screen.close());
   const client = await firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
-  t.after(() => client.close());
+  closeAfterTest(() => client.close());
   const wall = await client.newPage();
   await wall.goto(screen.origin + "/");
-  return { server, certificates, configuration, wall, directory, screen: screen.origin };
+  return { server, certificates, configuration, wall, directory, closeAfterTest, screen: screen.origin };
 }
 
 async function testAndSave(wall: Page, address: string, certificateAuthority?: string) {
@@ -46,9 +74,9 @@ async function testAndSave(wall: Page, address: string, certificateAuthority?: s
 }
 
 /** The administrator's Firefox, signed in to a claimed household. */
-async function administrator(t: TestContext, directory: string, caPath: string, origin: string, setupCode: string) {
+async function administrator(closeAfterTest: CloseAfterTest, directory: string, caPath: string, origin: string, setupCode: string) {
   const context = await launchTrustedFirefox(join(directory, "administrator"), caPath);
-  t.after(() => context.close());
+  closeAfterTest(() => context.close());
   const admin = await context.newPage();
   await admin.goto(origin);
   await admin.getByLabel("Setup code").fill(setupCode);
@@ -76,9 +104,31 @@ function connectRequestsOf(wall: Page) {
   return sent;
 }
 
+/**
+ * Has the page store responses in its cache until its Firefox closes, each in a file of its own in the Firefox profile,
+ * as a page does that keeps writing into the profile.
+ */
+async function writeIntoProfileUntilClosed(page: Page) {
+  await page.evaluate(async () => {
+    const cache = await caches.open("written-until-closed");
+    let written = 0;
+    const write = () => void cache.put(`/written-${written++}`, new Response("x".repeat(4_096))).then(write, () => undefined);
+    for (let i = 0; i < 32; i++) write();
+  });
+}
+
+test("a test's directory is removed after the Firefox of the client and of the administrator, each writing into its profile there until it is closed, are closed", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, wall, directory, closeAfterTest } = await clientBeforeSetup(t);
+  const admin = await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  await writeIntoProfileUntilClosed(wall);
+  await writeIntoProfileUntilClosed(admin);
+  // Long enough for each cache to hold files in its profile: the test fails if its directory cannot be removed.
+  await wall.waitForTimeout(500);
+});
+
 test("the setup screen saves a reachable address whose certificate verifies against the certificate authority given, and hands over to the wall page, which shows the pairing code", { timeout: 60_000 }, async (t) => {
-  const { server, certificates, configuration, wall, directory } = await clientBeforeSetup(t);
-  const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const { server, certificates, configuration, wall, directory, closeAfterTest } = await clientBeforeSetup(t);
+  const admin = await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   const connectRequests = connectRequestsOf(wall);
   await testAndSave(wall, server.origin, certificates.caPath);
   // The wall page shows the pairing code, and nobody entered the server address on it: its connect page sent the
@@ -92,8 +142,8 @@ test("the setup screen saves a reachable address whose certificate verifies agai
 });
 
 test("after the handed-over wall page's pairing code expires, and after its display pairing is revoked, the wall page shows a new pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
-  const { server, certificates, wall, directory } = await clientBeforeSetup(t);
-  const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const { server, certificates, wall, directory, closeAfterTest } = await clientBeforeSetup(t);
+  const admin = await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   const connectRequests = connectRequestsOf(wall);
   await testAndSave(wall, server.origin, certificates.caPath);
   await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
@@ -101,7 +151,7 @@ test("after the handed-over wall page's pairing code expires, and after its disp
 
   // The code's five minutes run out, as the server keeps them.
   const database = new DatabaseSync(join(directory, "data", "household.sqlite3"));
-  t.after(() => database.close());
+  closeAfterTest(() => database.close());
   database.prepare("UPDATE wall_display SET pairing_expires_at = 0 WHERE pairing_code IS NOT NULL").run();
 
   // The wall page finds the code expired, goes back to the bare wall address and asks for a new code by itself.
@@ -123,7 +173,7 @@ test("after the handed-over wall page's pairing code expires, and after its disp
 });
 
 test("the setup screen reopened on a kiosk with a saved address offers it and the idle time, and a changed address saved there hands over to the new server's wall page, which shows its pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
-  const { server: first, configuration, wall, directory, screen } = await clientBeforeSetup(t);
+  const { server: first, configuration, wall, directory, closeAfterTest, screen } = await clientBeforeSetup(t);
   // The kiosk's configuration, as its setup screen saved it: the first server's address and the idle time chosen.
   mkdirSync(configuration, { recursive: true });
   writeFileSync(join(configuration, "client.json"), JSON.stringify({ serverAddress: first.origin, idleMinutes: 25 }));
@@ -134,8 +184,8 @@ test("the setup screen reopened on a kiosk with a saved address offers it and th
   mkdirSync(moved);
   const newCertificates = testCertificates(moved, host);
   const second = await startAdministrationServer({ directory: join(moved, "data"), host, port: 0, ...newCertificates });
-  t.after(() => second.close());
-  const admin = await administrator(t, moved, newCertificates.caPath, second.origin, second.setupCode ?? assert.fail("no setup code"));
+  closeAfterTest(() => second.close());
+  const admin = await administrator(closeAfterTest, moved, newCertificates.caPath, second.origin, second.setupCode ?? assert.fail("no setup code"));
 
   // What the kiosk's client opens at its next start after openskyframe-client-kiosk-setup: the setup screen.
   await wall.goto(`${screen}/setup`);
@@ -151,8 +201,8 @@ test("the setup screen reopened on a kiosk with a saved address offers it and th
 });
 
 test("the setup screen reopened with an address saved offers a touch-sized way back to the wall display, which leaves setup without changing anything", { timeout: 60_000 }, async (t) => {
-  const { server, certificates, configuration, wall, directory, screen } = await clientBeforeSetup(t);
-  await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const { server, certificates, configuration, wall, directory, closeAfterTest, screen } = await clientBeforeSetup(t);
+  await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   await testAndSave(wall, server.origin, certificates.caPath);
   await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
   const saved = readFileSync(join(configuration, "client.json"), "utf8");
@@ -170,10 +220,10 @@ test("the setup screen reopened with an address saved offers a touch-sized way b
 });
 
 test("a browser that opens the wall page by itself, with no address saved by a packaged client, is still asked for the server address", { timeout: 60_000 }, async (t) => {
-  const { server, certificates, directory } = await clientBeforeSetup(t);
-  await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const { server, certificates, directory, closeAfterTest } = await clientBeforeSetup(t);
+  await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   const context = await launchTrustedFirefox(join(directory, "browser"), certificates.caPath);
-  t.after(() => context.close());
+  closeAfterTest(() => context.close());
   // Opened by itself, and opened by a link that hands over an address other than the server's own, each in a new tab.
   for (const opened of ["/wall", "/wall#" + new URLSearchParams({ connect: "https://192.0.2.1:8443" })]) {
     const browser = await context.newPage();
@@ -203,8 +253,8 @@ test("the setup screen says that an address cannot be reached, and saves nothing
 });
 
 test("the setup screen says that a certificate cannot be verified and offers the certificate authority import with no way to continue without verifying, and accepts the same address once the certificate authority is imported", { timeout: 60_000 }, async (t) => {
-  const { server, certificates, configuration, wall, directory } = await clientBeforeSetup(t);
-  const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const { server, certificates, configuration, wall, directory, closeAfterTest } = await clientBeforeSetup(t);
+  const admin = await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   await testAndSave(wall, server.origin);
   await wall.getByRole("alert").filter({ hasText: `The server at ${server.origin} answered, but its certificate could not be verified.` }).waitFor();
   assert.equal(existsSync(configuration), false);
