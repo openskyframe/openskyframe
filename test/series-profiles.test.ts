@@ -1,6 +1,6 @@
 // Household profiles on a series and on one occurrence: the series form, the form that makes a single event repeat,
-// the occurrence form and the series review, and what the month view and the details show of a changed occurrence's
-// own profiles. Requests to the application's handler with the series fixture, as a wall display makes them; the
+// the occurrence form and the series review, and what the agenda view and the details show of a changed occurrence's
+// own profiles, which a month entry no longer carries (#134). Requests to the application's handler with the series fixture, as a wall display makes them; the
 // assignment rows are read only where a criterion is about what stays stored.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -22,19 +22,20 @@ async function assignedHousehold(t: TestContext) {
   return home;
 }
 
-/** Each card of a month view by the date of its cell and its title: the card's markup, up to the next card. */
+/** Each card of an agenda view by the date of its day and its title: the card's markup, up to the next card. */
 function cardsOn(page: string, title: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
+  // A day's list of cards ends where the next day starts, or the agenda does: a card's profile list ends in a list's end too.
+  const cells = page.matchAll(/<h2>(?:<a[^>]*>)?<time datetime="([^"]+)">[^<]*<\/time>(?:<\/a>)?<\/h2>\s*<ul class="events">(.*?)<\/ul><\/li>\s*(?=<li><h2>|<\/ol>)/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).find((card) => card.includes(`>${title}<`))])
     .filter((cell): cell is [string, string] => cell[1] !== undefined));
 }
 
-/** The names on each of a month view's cards with the title given, by date: none for a card with no profile list. */
+/** The names on each of an agenda view's cards with the title given, by date: none for a card with no profile list. */
 function namesByDate(page: string, title: string) {
   return Object.fromEntries(Object.entries(cardsOn(page, title)).map(([date, card]) => [date, namesFor(card) ?? []]));
 }
 
-/** What the lesson's cards in June are for, by date, when every occurrence but those given follows the series. */
+/** What the lesson's cards in the agenda from June 1, which covers every occurrence, are for, by date, when every occurrence but those given follows the series. */
 function followingSeries(names: string[], except: string[] = []) {
   return Object.fromEntries(lessonDates.filter((date) => !except.includes(date)).map((date) => [date, names]));
 }
@@ -81,7 +82,7 @@ test("a series form whose only change is its profiles, posted with the password,
 
   assert.equal(answered.status, 303);
   assert.deepEqual(storedEvents(home.directory), before);
-  assert.deepEqual(namesByDate(await home.monthView(), "Piano lesson"), followingSeries(["Parent", "Teen"]));
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), followingSeries(["Parent", "Teen"]));
   assert.deepEqual(ticked((await home.openSeriesForm()).page), ["Parent", "Teen"]);
 });
 
@@ -99,7 +100,7 @@ test("a series form whose only change is its profiles, posted with no password o
   }
 
   assert.equal(eventProfileRows(home.directory).length, 0);
-  assert.deepEqual(namesByDate(await home.monthView(), "Piano lesson"), followingSeries([]));
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), followingSeries([]));
   // The fifth wrong password started a refusal period: the correct one is refused now.
   assert.equal((await home.post(path, withFields(draft, { password }), home.wall)).status, 429);
 });
@@ -139,8 +140,7 @@ test("an occurrence form whose only change is its profiles, posted with no passw
 
   assert.equal(answered.status, 303);
   assert.deepEqual(storedExceptions(home.directory).map(({ original_date: date, cancelled }) => [date, cancelled]), [["2027-06-17", 0]]);
-  const month = await home.monthView();
-  assert.deepEqual(namesByDate(month, "Piano lesson"), { ...followingSeries(["Parent"]), "2027-06-17": ["Parent", "Teen"] });
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), { ...followingSeries(["Parent"]), "2027-06-17": ["Parent", "Teen"] });
   const details = await (await home.send(home.addresses(lesson, "2027-06-17").details, home.wall)).text();
   assert.deepEqual(namesFor(details), ["Parent", "Teen"]);
   assert.ok(details.includes(differs));
@@ -160,7 +160,7 @@ test("an occurrence form posted with its profiles and everything else as they ar
   assert.deepEqual(storedExceptions(home.directory), []);
   assert.equal(revisionOf((await home.openSeriesForm()).fields), revision);
   assert.equal((await home.editSeries({ profiles: home.id("Teen") })).status, 303);
-  assert.deepEqual(namesByDate(await home.monthView(), "Piano lesson")["2027-06-17"], ["Teen"]);
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson")["2027-06-17"], ["Teen"]);
 });
 
 test("after a series' profiles are changed, an occurrence that was changed before still shows its own", async (t) => {
@@ -168,8 +168,7 @@ test("after a series' profiles are changed, an occurrence that was changed befor
 
   assert.equal((await home.editSeries({ profiles: home.id("Grandparent") })).status, 303);
 
-  const month = await home.monthView();
-  assert.deepEqual(namesByDate(month, "Piano lesson"), { ...followingSeries(["Grandparent"]), "2027-06-14": ["Teen"] });
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), { ...followingSeries(["Grandparent"]), "2027-06-14": ["Teen"] });
   assert.deepEqual(namesFor(await (await home.send(home.addresses(lesson, "2027-06-14").details, home.wall)).text()), ["Teen"]);
 });
 
@@ -201,8 +200,7 @@ test("a series edit that leaves a changed occurrence unmatched is answered with 
   assert.deepEqual(fieldValues(postedBy(await wrong.text()).fields, "profiles"), [home.id("Grandparent")]);
 
   assert.equal((await home.post(review.path, withFields(review.fields, { password }), home.wall)).status, 303);
-  const month = await home.monthView();
-  assert.deepEqual(namesByDate(month, "Piano lesson"), { "2027-06-10": ["Grandparent"], "2027-06-17": ["Grandparent"], "2027-06-24": ["Grandparent"] });
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), { "2027-06-10": ["Grandparent"], "2027-06-17": ["Grandparent"], "2027-06-24": ["Grandparent"] });
   assert.deepEqual(exceptionProfileRows(home.directory), []);
 });
 
@@ -213,11 +211,11 @@ test("a series whose recurrence rule is removed is a single event with the profi
   assert.equal((await home.post(single.path, withFields(single.fields, { profiles: home.id("Grandparent") }), home.wall)).status, 303);
 
   assert.equal((await home.editSeries({ repeats: "none" })).status, 303);
-  assert.deepEqual(namesByDate(await home.monthView(), "Piano lesson"), { "2027-06-10": ["Parent"] });
+  assert.deepEqual(namesByDate(await home.agendaView(), "Piano lesson"), { "2027-06-10": ["Parent"] });
 
   const { path, fields } = await home.open(home.addresses(picnic, undefined, "2027-05").seriesForm);
   assert.equal((await home.post(path, withFields(fields, { repeats: "weekly", ends: "after-count", count: "3", password }), home.wall)).status, 303);
-  assert.deepEqual(namesByDate(await home.monthView("2027-05"), "Family picnic"),
+  assert.deepEqual(namesByDate(await home.agendaView("2027-05-01"), "Family picnic"),
     { "2027-05-14": ["Grandparent"], "2027-05-21": ["Grandparent"], "2027-05-28": ["Grandparent"] });
 });
 
@@ -271,10 +269,10 @@ test("a database from before occurrences had profiles is brought forward at star
 
   assert.deepEqual(storedExceptions(directory), before);
   assert.deepEqual(exceptionProfileRows(directory), []);
-  const month = await send("/wall/calendar?month=2027-06");
+  const agenda = await send("/wall/calendar?view=agenda&date=2027-06-01");
   // The series is for Parent; the recital, its changed occurrence of June 14, is for no one, and June 21 is cancelled.
-  assert.deepEqual(namesByDate(month, "Recital"), { "2027-06-18": [] });
-  assert.deepEqual(namesByDate(month, "Piano lesson"), Object.fromEntries(lessonDates.filter((date) => date !== "2027-06-14" && date !== "2027-06-21")
+  assert.deepEqual(namesByDate(agenda, "Recital"), { "2027-06-18": [] });
+  assert.deepEqual(namesByDate(agenda, "Piano lesson"), Object.fromEntries(lessonDates.filter((date) => date !== "2027-06-14" && date !== "2027-06-21")
     .map((date) => [date, ["Parent"]])));
   const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`);
   assert.match(details, /<h1>Recital<\/h1>/);
@@ -284,24 +282,26 @@ test("a database from before occurrences had profiles is brought forward at star
   assert.deepEqual(ticked(form), []);
 });
 
-test("on a busy-only calendar no occurrence card carries a profile name", async (t) => {
+test("on a busy-only calendar no occurrence card carries a profile name, on the month or in the agenda", async (t) => {
   const home = await assignedHousehold(t);
 
   await home.setAccess("busy-only", false);
 
   // The page's script is the same on every page and holds nothing of the household.
-  const month = (await home.monthView()).replace(/<script>[\s\S]*?<\/script>/g, "");
-  for (const name of ["Parent", "Teen", "profile-label"]) assert.ok(!month.includes(name), name);
+  for (const [view, page] of [["month", await home.monthView()], ["agenda", await home.agendaView()]]) {
+    const markup = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+    for (const name of ["Parent", "Teen", "profile-label"]) assert.ok(!markup.includes(name), `${name} in the ${view}`);
+  }
 });
 
 test("the assignments of a series and of its changed occurrences are read back unchanged after the server restarts, and deleting the series leaves none", async (t) => {
   const home = await assignedHousehold(t);
-  const month = await home.monthView();
+  const agenda = await home.agendaView();
 
   home.restart();
 
-  assert.equal(await home.monthView(), month);
-  assert.deepEqual(namesByDate(month, "Piano lesson"), { ...followingSeries(["Parent"]), "2027-06-14": ["Teen"] });
+  assert.equal(await home.agendaView(), agenda);
+  assert.deepEqual(namesByDate(agenda, "Piano lesson"), { ...followingSeries(["Parent"]), "2027-06-14": ["Teen"] });
   const { path, fields } = await home.open(home.addresses(lesson, "2027-06-17").seriesDeletion);
   assert.equal((await home.post(path, withFields(fields, { password }), home.wall)).status, 303);
   assert.deepEqual(exceptionProfileRows(home.directory), []);
