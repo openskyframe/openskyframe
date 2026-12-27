@@ -14,6 +14,16 @@ const groupPrefix = "test:browser:";
 const groupCommand = "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/";
 const groups = Object.keys(scripts).filter((name) => name.startsWith(groupPrefix)).map((name) => name.slice(groupPrefix.length));
 
+// test/check-groups.test.ts alone checks the lists of the application tests, and is in one of them itself, so a list that
+// lost its line would drop it unnoticed. This file is in the other list, and the two look after each other.
+test("the test of the application tests' lists is in one of them, and this test in another, so neither can drop out unnoticed", () => {
+  const listOf = (file: string) => readdirSync(new URL("groups/", import.meta.url)).filter((name) => name.endsWith(".txt") && listedFiles(name.slice(0, -".txt".length)).includes(file));
+  const [guard, own] = [listOf("test/check-groups.test.ts"), listOf("test/browser-groups.test.ts")];
+  assert.equal(guard.length, 1, "Expected test/check-groups.test.ts in exactly one list of the application tests");
+  assert.equal(own.length, 1, "Expected test/browser-groups.test.ts in exactly one list of the application tests");
+  assert.notDeepEqual(guard, own, "Expected the two in different lists");
+});
+
 const filesOf = (group: string) => listedFiles(`browser/${group}`);
 
 test("each group runs the files of its own list and stops itself after 10 minutes, and no list is without a group", () => {

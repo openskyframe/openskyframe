@@ -4,7 +4,6 @@ test/administrator-session.test.ts
 test/backup-archive.test.ts
 test/backup-destination.test.ts
 test/backups.test.ts
-test/browser-groups.test.ts
 test/certificate-setup.test.ts
 test/check-groups.test.ts
 test/check.test.ts

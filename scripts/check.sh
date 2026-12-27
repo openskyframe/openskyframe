@@ -4,16 +4,21 @@
 # by side the two groups take about two thirds of the time they take one after the other (#428). Each group's output is
 # kept in a file until the group ends and then printed whole, so that the groups' lines never mix. Every group runs to
 # its end, those that failed or ran out of time are named, and the first of them in the order given gives the status.
+# A check that is stopped prints what each group had written by its end, so that a failure already there is not lost.
 [ "$#" -gt 0 ] || { echo "Usage: sh scripts/check.sh <group>..." >&2; exit 1; }
 folder="$(mktemp -d)" || exit 1
 trap 'rm -rf "$folder"' EXIT
 running=""
+unprinted="$*"
 # A signal ends the groups too: npm passes the TERM on to the group's timeout, which check:<group> starts with
 # exec, and that to the tests.
 stop() {
   trap '' HUP INT TERM
   [ -z "$running" ] || kill -TERM $running 2>/dev/null
   wait
+  for group in $unprinted; do
+    [ ! -f "$folder/$group" ] || cat "$folder/$group"
+  done
   exit "$1"
 }
 trap 'stop 129' HUP
@@ -32,10 +37,15 @@ for group in "$@"; do
   shift
   running="$*"
   cat "$folder/$group"
+  unprinted="${unprinted#"$group"}"
+  unprinted="${unprinted# }"
   [ "$status" -ne 0 ] || continue
   [ "$result" -ne 0 ] || result=$status
   if [ "$status" -eq 124 ]; then
     echo "check: check:$group ran out of time."
+  # timeout --kill-after ends with the status of any other kill, 137, but says first that it sends the KILL (--verbose).
+  elif [ "$status" -eq 137 ] && grep -q '^timeout: sending signal KILL ' "$folder/$group"; then
+    echo "check: check:$group ran out of time and was killed, as it did not stop when asked."
   else
     echo "check: check:$group failed with exit status $status."
   fi

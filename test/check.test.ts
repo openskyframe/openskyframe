@@ -68,6 +68,20 @@ test("a group that runs out of time is named and gives the check the status 124,
   assert.match(both.output, /^check: check:two ran out of time\.$/m);
 });
 
+test("a group that its limit has to kill, as it does not stop when asked, is named as out of time, and the check fails", () => {
+  const deaf = "exec timeout --verbose --signal=TERM --kill-after=0.2s 0.2s sh -c 'trap \"\" TERM; while :; do sleep 0.1; done'";
+  const { status, output } = check("killed-late", "echo one ran", deaf);
+  assert.equal(status, 137, output);
+  assert.match(output, /^check: check:two ran out of time and was killed, as it did not stop when asked\.$/m);
+});
+
+test("a group that something other than its limit kills is not named as out of time, and the check fails", () => {
+  const { status, output } = check("killed", "echo one ran", "kill -KILL $$");
+  assert.equal(status, 137, output);
+  assert.match(output, /^check: check:two failed with exit status 137\.$/m);
+  assert.doesNotMatch(output, /ran out of time/);
+});
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   test(`${signal} ends the check with a failure, and both groups with it, their limits included`, async () => {
     const group = (name: string) => `exec timeout --signal=TERM --kill-after=10s 60s sh -c 'echo $$ >${name}.next; mv ${name}.next ${name}; exec sleep 50'`;
@@ -82,6 +96,21 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     assert.ok((await ended) !== 0);
     for (const id of processes) assert.throws(() => process.kill(id, 0), { code: "ESRCH" }, "Expected the group's process to have ended");
     assert.deepEqual(readdirSync(join(folder, "tmp")), []);
+  });
+
+  test(`${signal} prints what the groups have written so far, once each, a failure among it included, before the check ends`, async () => {
+    const folder = packageOf(`${signal}-output`, "echo 'one is done'", "echo 'not ok 1 - broken'; touch written; exec sleep 50");
+    const run = spawn("sh", [script, "one", "two"], { cwd: folder, env: env(folder), stdio: ["ignore", "pipe", "ignore"] });
+    let output = "";
+    run.stdout.on("data", (chunk) => (output += chunk));
+    const ended = new Promise<number | null>((done) => run.on("close", done));
+    // The first group's output is printed as it ends; the second's is still kept when the signal comes.
+    for (let tries = 0; !(output.includes("\none is done\n") && existsSync(join(folder, "written"))) && tries < 500; tries += 1) await new Promise((done) => setTimeout(done, 20));
+    assert.doesNotMatch(output, /not ok/);
+    run.kill(signal);
+    assert.ok((await ended) !== 0);
+    assert.equal(output.match(/^not ok 1 - broken$/gm)?.length, 1, output);
+    assert.equal(output.match(/^one is done$/gm)?.length, 1, output);
   });
 }
 

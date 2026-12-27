@@ -3,6 +3,7 @@ test/agenda-widget.test.ts
 test/all-day-event-editing.test.ts
 test/all-day-event-over-several-days.test.ts
 test/all-day-length.test.ts
+test/browser-groups.test.ts
 test/browser-script.test.ts
 test/calendar-date.test.ts
 test/calendar-snapshot.test.ts

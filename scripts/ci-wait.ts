@@ -69,8 +69,11 @@ export function browserStepSeconds(job: Job) {
   return Math.round((Date.parse(step.completedAt) - Date.parse(step.startedAt)) / 1000);
 }
 
-/** The lines that sum up a run, and whether every job of it succeeded. */
-export function runSummary(run: Run, failing: Map<string, string[]>) {
+/**
+ * The lines that sum up a run, and whether every job of it succeeded. Without the failing tests, as when the log could
+ * not be read, nothing is said of them.
+ */
+export function runSummary(run: Run, failing?: Map<string, string[]>) {
   const lines = [`CI run ${run.databaseId} for ${run.headSha.slice(0, 7)} ${run.status}: ${run.conclusion || "no conclusion"} (${run.url})`];
   for (const job of run.jobs) lines.push(`  ${(job.conclusion || job.status).padEnd(7)}  ${job.name}`);
 
@@ -84,7 +87,7 @@ export function runSummary(run: Run, failing: Map<string, string[]>) {
   }
 
   const failed = run.jobs.filter(({ conclusion }) => conclusion === "failure");
-  if (failed.length > 0) {
+  if (failing && failed.length > 0) {
     lines.push("Failing tests:");
     for (const job of failed) {
       lines.push(`  ${job.name}:`);
@@ -101,13 +104,15 @@ export function runSummary(run: Run, failing: Map<string, string[]>) {
 const noPullRequest = /^(?:GraphQL: Could not resolve to a PullRequest with the number of |no pull requests found for branch ")/;
 
 /**
- * What gh prints when it has no connection to GitHub: the request that failed with the network's reason for it, or the
- * host whose name could not be looked up. It exits 1 for these as for every other error, and an answer from GitHub, a
- * certificate that is not trusted included, reads differently.
+ * What gh prints when it has no connection to GitHub: the network's reason, after the request that failed or, when the
+ * connection is lost while the answer is read, without it; or the host whose name could not be looked up. It exits 1 for
+ * these as for every other error, and an answer from GitHub, a certificate that is not trusted included, reads
+ * differently. A bare EOF counts only after its request, as gh could also mean the end of something else by it.
  */
 const connectionLost = new RegExp(
-  '(?:Get|Post) "https://[^"]+": (?:.*: )?(?:network is unreachable|no route to host|connection refused|connection reset by peer' +
-  "|connection timed out|i/o timeout|TLS handshake timeout|EOF|unexpected EOF)$|^error connecting to ",
+  "(?:^|: )(?:network is unreachable|no route to host|connection refused|connection reset by peer|connection timed out" +
+  "|i/o timeout|TLS handshake timeout|unexpected EOF|http2: client connection lost|broken pipe" +
+  '|context deadline exceeded(?: \\([^()]*\\))?)$|(?:Get|Post) "https://[^"]+": (?:.*: )?EOF$|^error connecting to ',
 );
 
 const json = <T>(text: string) => JSON.parse(text) as T;
@@ -180,7 +185,14 @@ async function followCi(target: string, { gh: runGh, timeoutSeconds, print, slee
       const run = json<Run>(await gh(["run", "view", String(runId), "--json", "databaseId,status,conclusion,headSha,url,jobs"]));
       if (run.status === "completed") {
         const failedJob = run.jobs.some(({ conclusion }) => conclusion === "failure");
-        const failing = failedJob ? failingTests(await gh(["run", "view", String(runId), "--log-failed"])) : new Map<string, string[]>();
+        let failing = new Map<string, string[]>();
+        try {
+          if (failedJob) failing = failingTests(await gh(["run", "view", String(runId), "--log-failed"]));
+        } catch (error) {
+          // The jobs' conclusions are known, whatever became of the log.
+          for (const line of runSummary(run).lines) print(line);
+          throw error;
+        }
         const { lines, succeeded } = runSummary(run, failing);
         for (const line of lines) print(line);
         return succeeded;

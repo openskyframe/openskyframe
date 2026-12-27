@@ -19,7 +19,8 @@ const suiteFiles = [
 
 // npm hands a signal to the shell it starts, and exec puts the timeout in that shell's place, so that a check that is
 // stopped stops the tests: Debian's sh would end and leave them running.
-const limit = "exec timeout --signal=TERM --kill-after=10s 300s ";
+// --verbose has the timeout say when it has to kill the tests, which scripts/check.sh tells from another kill by that.
+const limit = "exec timeout --verbose --signal=TERM --kill-after=10s 300s ";
 const groups = Object.keys(scripts).filter((name) => /^check:[\w-]+$/.test(name)).map((name) => name.slice("check:".length));
 
 test("each group runs the files of its own list, and no list is without a group", () => {

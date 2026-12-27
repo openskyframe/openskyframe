@@ -259,6 +259,19 @@ const connectionErrors = [
   "EOF",
   "unexpected EOF",
 ].map((reason) => `failed to get run: Get "${api}/actions/runs/49084395091?exclude_pull_requests=true": ${reason}`)
+  // A connection lost after the request was sent, or while the answer was read, comes without the request.
+  .concat([
+    `failed to get run: Get "${api}/actions/runs/49084395091?exclude_pull_requests=true": http2: client connection lost`,
+    `failed to get run: Get "${api}/actions/runs/49084395091?exclude_pull_requests=true": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`,
+    "unexpected EOF",
+    "failed to get run log: unexpected EOF",
+    "failed to get run: read tcp 192.0.2.2:58246->192.0.2.1:443: read: connection reset by peer",
+    "http2: client connection lost",
+    "failed to get jobs: http2: client connection lost",
+    "failed to get jobs: context deadline exceeded",
+    "context deadline exceeded (Client.Timeout or context cancellation while reading body)",
+    "write tcp 192.0.2.2:58246->192.0.2.1:443: write: broken pipe",
+  ])
   .concat("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com");
 
 /** The answers of a wait for a branch without a pull request whose run fails, which makes every gh call a wait has. */
@@ -312,6 +325,19 @@ test("a connection that stays lost ends the wait at its timeout with gh's error,
     `Timed out after 60 s without a connection to GitHub: ${message}`,
   ]);
 });
+
+for (const [name, message] of Object.entries({ "with an error of gh's own": otherErrors["a rate limit"], "over a connection that stays lost": "failed to get run log: unexpected EOF" })) {
+  test(`a failed run whose log cannot be read, ${name}, gives each job's conclusion before gh's error, and fails`, async () => {
+    const { succeeded, printed } = await waitWith("49084395091", { "run view": JSON.stringify(failingRun), "run view --log-failed": fails(message) }, 30);
+
+    assert.equal(succeeded, false);
+    for (const { name: job, conclusion } of failingRun.jobs) {
+      assert.ok(printed.slice(0, -1).some((line) => line.endsWith(`  ${job}`) && line.includes(conclusion)), `Expected ${job} ${conclusion} in:\n${printed.join("\n")}`);
+    }
+    assert.ok(printed.at(-1)!.endsWith(message), printed.join("\n"));
+    assert.ok(!printed.includes("Failing tests:"), "Expected nothing said of failing tests, whose log was not read");
+  });
+}
 
 test("the command ends with a failure and gh's own message, without a stack trace, when gh fails", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ci-wait-"));
