@@ -484,6 +484,26 @@ function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
 }
 
+/**
+ * The colours that a picture of the calendar on a canvas has the glass look from (browser/glass-painting.ts), which
+ * cannot read them out of the gradients that the stylesheet draws with: of the wash, of glass as it looks over the three
+ * colours that the wash runs through, and of the lens edge. Firefox draws the page's glass there as if its backdrop were
+ * not saturated, so neither is this. Each is "#RRGGBB", or "#RRGGBBAA" where it lets some of what is under it through.
+ */
+export function pictureColours(theme: Theme): Record<string, string> {
+  const { base, lowerLeft, right, lowerRight } = washes[theme];
+  const { rim, highlight, shading, hairline } = lens[theme];
+  const { surface, opacity } = materials.glass;
+  const [glassStart, glassMiddle, glassEnd] = base.map((under) => composite(themes[theme][surface], opacity[theme], under));
+  const edge = ({ of, share }: EdgePart) => edgeColour(of, theme) + Math.round(share * 255).toString(16).padStart(2, "0").toUpperCase();
+  return {
+    "wash-start": base[0], "wash-middle": base[1], "wash-end": base[2], "wash-lower-left": lowerLeft, "wash-right": right, "wash-lower-right": lowerRight,
+    "glass-start": glassStart, "glass-middle": glassMiddle, "glass-end": glassEnd,
+    "rim-start": edge(rim[0]), "rim-upper": edge(rim[1]), "rim-lower": edge(rim[2]), "rim-end": edge(rim[3]),
+    highlight: edge(highlight), shading: edge(shading), hairline: edge(hairline), shadow: edge({ of: depth[theme].shadow, share: depth[theme].floating[1] }),
+  };
+}
+
 // The colours of one theme, as custom properties.
 function themeDeclarations(theme: Theme) {
   const roles = themes[theme];
@@ -507,6 +527,7 @@ function themeDeclarations(theme: Theme) {
     `--lens: 0 0 0 1px ${edge(hairline)}, inset 0 3px 4px -1px ${edge(highlight)}, inset 0 -12px 18px -10px ${edge(shading)}, `
       + `inset 10px 0 14px -12px ${edge(highlight)}, inset -10px 0 14px -12px ${edge(shading)}, `
       + `0 2px 4px ${shadow(floating[0])}, 0 12px 24px -6px ${shadow(floating[1])};`,
+    ...Object.entries(pictureColours(theme)).map(([name, value]) => `--picture-${name}: ${value};`),
     `--shadow-low: 0 1px 2px ${shadow(low[0])}, 0 6px 20px ${shadow(low[1])};`,
     `--shadow-raised: 0 2px 4px ${shadow(raised[0])}, 0 18px 48px ${shadow(raised[1])};`,
   ];

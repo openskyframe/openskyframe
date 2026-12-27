@@ -3,6 +3,7 @@
 // share the room there is, each entry is one line, and a date draws as many as its week holds, then "+N more"
 // (month-layout.ts). The dates and the entries are its pieces, which a screensaver can move.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
+import { paintGlass } from "./glass-painting.ts";
 import { heightOfDate, headingsHeight, layoutOnPage, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, PaintedCanvas, ScreensaverNow, ScreensaverTheme } from "./screensaver.ts";
 
@@ -123,7 +124,14 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     };
   }
 
-  function drawEntry(brush: Brush, entry: CalendarEntry, laid: ReturnType<typeof layOutEntry>, look: EntryLook) {
+  function drawEntry(brush: Brush, entry: CalendarEntry, laid: ReturnType<typeof layOutEntry>, look: EntryLook, loose: boolean) {
+    // On the page an entry is a card, and one that has come loose a capsule of glass.
+    const radius = loose ? lineHeight / 2 : 8;
+    const box = { x: 0, y: 0, width: entryWidth, height: lineHeight };
+    const card = (colour?: unknown) => {
+      if (loose) paintGlass(brush, box, radius, theme, { fill: colour, moves: true });
+      else fillRounded(brush, 0, 0, entryWidth, lineHeight, radius, colour);
+    };
     const inColours = look === "coloured" && entry.profiles.length > 0;
     const filled = inColours || entry.allDay;
     if (inColours) {
@@ -134,18 +142,20 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
         fill.addColorStop(Math.min(1, index * share + (index > 0 ? share * 0.25 : 0)), colourOf(id));
         fill.addColorStop(Math.min(1, (index + 1) * share - (index < entry.profiles.length - 1 ? share * 0.25 : 0)), colourOf(id));
       });
-      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, fill);
+      card(fill);
     } else if (entry.allDay) {
-      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, colours.accent);
+      card(colours.accent);
     } else {
-      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, colours.fill);
+      // The bar at its start follows its corners, as the page's does: what is left of the accent under a card 4 px further on.
+      card(loose ? undefined : colours.fill);
       brush.save();
+      // No further along than its corners reach, so that none of the accent shows round the rest of it.
       brush.beginPath();
-      brush.roundRect(0, 0, entryWidth, lineHeight, 8);
+      brush.rect(0, 0, loose ? 7 : 12, lineHeight);
       brush.clip();
-      brush.fillStyle = colours.accent;
-      brush.fillRect(0, 0, 4, lineHeight);
+      fillRounded(brush, 0, 0, entryWidth, lineHeight, radius, colours.accent);
       brush.restore();
+      if (!loose) fillRounded(brush, 4, 0, entryWidth - 4, lineHeight, radius, colours.fill);
     }
     if (wordless.has(entry.id)) return;
     writeLine(brush, laid.time, 16, middleOf(lineHeight, type.secondary), { size: type.secondary, weight: 600, colour: filled ? colours.surface : colours.secondary });
@@ -153,21 +163,24 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   }
 
   function drawDate(brush: Brush, { heading, today, weekend }: CalendarDay, taken: number, loose: boolean) {
-    if (today) fillRounded(brush, 0, 0, taken, touch, touch / 2, colours.accent);
-    // A loose date is a small card.
-    else if (loose) fillRounded(brush, 0, 0, taken, touch, 14, weekend ? colours.weekend : colours.surface);
+    // A loose date is a small capsule of its own.
+    if (loose) paintGlass(brush, { x: 0, y: 0, width: taken, height: touch }, touch / 2, theme, { moves: true, ...today && { fill: colours.accent } });
+    else if (today) fillRounded(brush, 0, 0, taken, touch, touch / 2, colours.accent);
     writeLine(brush, heading, taken / 2, touch / 2 + 0.36 * type.numeral, {
       size: type.numeral, weight: today ? 700 : weekend ? 400 : 600, colour: today ? colours.surface : weekend ? colours.secondary : colours.text, align: "center",
     });
   }
 
-  function drawMore(brush: Brush, words: string, taken: number) {
-    fillRounded(brush, 0, 0, taken, lineHeight, 8, colours.surface);
-    brush.beginPath();
-    brush.roundRect(0.75, 0.75, taken - 1.5, lineHeight - 1.5, 8);
-    brush.strokeStyle = colours.secondary;
-    brush.lineWidth = 1.5;
-    brush.stroke();
+  function drawMore(brush: Brush, words: string, taken: number, loose: boolean) {
+    if (loose) paintGlass(brush, { x: 0, y: 0, width: taken, height: lineHeight }, lineHeight / 2, theme, { moves: true });
+    else {
+      fillRounded(brush, 0, 0, taken, lineHeight, 8, colours.surface);
+      brush.beginPath();
+      brush.roundRect(0.75, 0.75, taken - 1.5, lineHeight - 1.5, 8);
+      brush.strokeStyle = colours.secondary;
+      brush.lineWidth = 1.5;
+      brush.stroke();
+    }
     writeLine(brush, words, taken / 2, middleOf(lineHeight, type.event), { size: type.event, weight: 600, colour: colours.text, align: "center" });
   }
 
@@ -207,7 +220,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
         const wide = beside ? widthOf(words, type.event, 600) + 32 : room;
         pieces.push({
           ...place, id: `${day.date} +`, kind: "more", x: place.x + entryWidth - wide, y: beside ? numberTop : y, width: wide, height: lineHeight,
-          draw: (brush) => drawMore(brush, words, wide),
+          draw: (brush, _look, loose) => drawMore(brush, words, wide, loose),
         });
         if (!beside) y += lineHeight + gap;
       };
@@ -217,7 +230,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
         const laid = layOutEntry(entry);
         pieces.push({
           ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: lineHeight, profile: entry.profiles[0],
-          draw: (brush, look) => drawEntry(brush, entry, laid, look),
+          draw: (brush, look, loose) => drawEntry(brush, entry, laid, look, loose),
         });
         y += lineHeight + gap;
       }
@@ -264,13 +277,18 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     brush.stroke();
   }
 
+  /** Where the page has the capsule of its heading, from the corner of the title's row. A page without one gives its name one here. */
+  const { heading, title: words } = data.place;
+  const capsule = heading ? { x: heading.x - words.x + 33, y: heading.y - words.y + 0.65 * rem, width: heading.width, height: heading.height }
+    : { x: 0, y: 0.15 * rem, width: Math.min(width, widthOf(data.title, type.title, 700) + 66), height: 4 * rem };
+
   function paintLoose(brush: Brush, piece: Piece, density: number) {
     brush.translate(shadowRoom, shadowRoom);
     brush.save();
     brush.shadowColor = theme.name === "dark" ? "rgb(0 0 0 / 0.55)" : "rgb(0 0 0 / 0.24)";
     brush.shadowBlur = 10 * density;
     brush.shadowOffsetY = 3 * density;
-    fillRounded(brush, 0.5, 0.5, piece.width - 1, piece.height - 1, piece.kind === "date" ? 14 : 8, colours.surface);
+    fillRounded(brush, 0.5, 0.5, piece.width - 1, piece.height - 1, piece.height / 2, colours.surface);
     brush.restore();
     piece.draw(brush, "coloured", true);
   }
@@ -309,19 +327,24 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       }
       return brush.getImageData(0, 0, canvas.width, canvas.height);
     },
-    /** The month's name, and at the other end of its row the time and the date, which show by `share`. */
-    drawTitle(brush: Brush, now: ScreensaverNow, share: number) {
-      const alpha = brush.globalAlpha;
-      brush.save();
-      brush.letterSpacing = `${-0.02 * type.title}px`;
-      writeLine(brush, fitted(data.title, type.title, 700, width - 66), 33, 1.15 * type.title, { size: type.title, weight: 700, colour: colours.text });
-      brush.restore();
-      // A narrow month has room for its name alone.
-      if (share <= 0 || widthOf(data.title, type.title, 700) + widthOf(now.date, type.label, 600) + 99 > width) return;
-      brush.globalAlpha = alpha * share;
-      writeLine(brush, now.time, width - 33, 2.2 * rem, { size: type.time, weight: 700, colour: colours.text, align: "right" });
-      writeLine(brush, now.date, width - 33, 3.65 * rem, { size: type.label, weight: 600, colour: colours.secondary, align: "right" });
-      brush.globalAlpha = alpha;
+    /** The month's name, on the capsule that the page has it on, and at the other end of its row the time and the date, where there is room, on one of their own. Or one of the two. */
+    drawTitle(brush: Brush, now: ScreensaverNow, part?: "name" | "time") {
+      const timeTakes = Math.max(widthOf(now.date, type.label, 600), widthOf(now.time, type.time, 700)) + 66;
+      const nameTakes = widthOf(data.title, type.title, 700) + 66;
+      const inside = capsule.x + capsule.width > width - timeTakes - 16;
+      if (part !== "time") {
+        paintGlass(brush, capsule, 2 * rem, theme, { atLeft: true });
+        brush.save();
+        brush.letterSpacing = `${-0.02 * type.title}px`;
+        writeLine(brush, fitted(data.title, type.title, 700, width - 66), 33, 1.15 * type.title, { size: type.title, weight: 700, colour: colours.text });
+        brush.restore();
+      }
+      if (part === "name" || !now.time && !now.date) return;
+      // On a page whose heading takes the whole row they stand on its capsule, and a narrow month has room for its name alone.
+      if (nameTakes + timeTakes > width || inside && capsule.x + capsule.width < width - 2) return;
+      if (!inside) paintGlass(brush, { ...capsule, x: width - timeTakes, width: timeTakes }, 2 * rem, theme);
+      writeLine(brush, now.time, width - 33, 2.15 * rem, { size: type.time, weight: 700, colour: colours.text, align: "right" });
+      writeLine(brush, now.date, width - 33, 3.45 * rem, { size: type.label, weight: 600, colour: colours.secondary, align: "right" });
     },
   };
 }

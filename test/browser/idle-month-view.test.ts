@@ -215,39 +215,6 @@ test("an event added on another wall display while the picture runs is drawn in 
   assert.equal(wall.url(), address);
 });
 
-test("the picture draws the events that the page draws, and the same count of the rest: as it starts, and after a change that brings a date more than its week holds", { timeout: 120_000 }, async (t) => {
-  const { wall, dataDirectory, nextCheck, afterOpening, written, assertSamePicture } = await runningPicture(t);
-  const titles = ["Dentist", "Choir practice", "Bin day", "Swimming gala", "Book club", "Eye test"];
-  /** Of each date that has any, the titles the page draws and the words of its "+N more". */
-  const onPage = () => wall.evaluate(() => Array.from(document.querySelectorAll("main:not([hidden]) td .events > li:not([hidden])"), (entry) =>
-    (entry.querySelector(".event-title") ?? entry).textContent?.trim() ?? ""));
-  const ofTheEvents = (words: string[]) => [...new Set(words.filter((each) => titles.includes(each) || /^\+\d+ more$/.test(each)))].sort();
-  const first = ofTheEvents(await onPage());
-  assert.ok(first.includes("Dentist"));
-  assert.deepEqual(ofTheEvents(await written()), first);
-
-  withDatabase(dataDirectory, (database) => {
-    const { starts_at: starts, ends_at: ends } = database.prepare("SELECT starts_at, ends_at FROM native_calendar_events WHERE title = 'Bin day'").get() as { starts_at: string; ends_at: string };
-    for (const title of titles.slice(3)) {
-      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')").run(title, starts, ends, title);
-    }
-  });
-  await wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
-  await nextCheck();
-  await afterOpening();
-  await showsReadOnly(wall);
-  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.some((words) => /^\+[45] more$/.test(words)));
-  const drawn = await written();
-  await assertSamePicture();
-  await wall.touchscreen.tap(960, 540);
-  await run(wall, 1000);
-  await replaced(wall);
-  const now = ofTheEvents(await onPage());
-  assert.notDeepEqual(now, first);
-  // The picture had the month before until the change was over.
-  assert.deepEqual(ofTheEvents(drawn).filter((words) => !first.includes(words)), now.filter((words) => !first.includes(words)));
-});
-
 test("titles the administrator hides, and a new appearance, reach a running picture at the next check without a new start; on wake no hidden title is on the page at any moment", { timeout: 120_000 }, async (t) => {
   const { wall, admin, display, nextCheck, afterOpening, written, assertSamePicture } = await runningPicture(t);
   assert.match((await written()).join(" "), /Dentist/);

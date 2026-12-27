@@ -3,8 +3,9 @@
 // module (idle-display.ts) has it drawn again as each minute begins, a few px from where it was, so that no line stays
 // in one place on the panel. No screensaver has a say in it.
 // Browser source (ADR-0013). It draws on the canvas it is given and knows no page, no clock and no timer.
+import { paintGlass, paintWash } from "./glass-painting.ts";
 import { layoutOnPage } from "./month-layout.ts";
-import { brushOf, paintedMonth, writeLine } from "./month-painting.ts";
+import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { CalendarData, PaintedCanvas, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 
 /** How far a still calendar is from its middle place on the screen, in CSS px. */
@@ -29,10 +30,12 @@ export function stillPlace(minute: number): StillPlace {
 
 /** The room round the picture when it is in its middle place, in px. */
 const roomRound = 24;
+/** The room inside its heading, at either end. */
+const inside = 28;
 
 /** Gives what draws the still calendar on a canvas, whole each time. The month is painted anew only when it is another. */
 export function stillCalendarOn(canvas: PaintedCanvas) {
-  let painted: { of: string; month: PaintedCanvas; titleRow: number; width: number } | undefined;
+  let painted: { of: string; ground: PaintedCanvas; month: PaintedCanvas; titleRow: number; width: number } | undefined;
 
   /**
    * The month as large as the room for it, with its words as large as on the page. Where that leaves a week no room for
@@ -62,7 +65,7 @@ export function stillCalendarOn(canvas: PaintedCanvas) {
     return { month: month.canvas(pixelRatio * scale, { grid: true, pieces: "plain" }), titleRow: month.titleRow * scale, width: month.width * scale };
   }
 
-  return (size: ScreenSize, { data, theme, now, place }: StillCalendar) => {
+  return (size: ScreenSize, { data, theme: { plain: _, ...theme }, now, place }: StillCalendar) => {
     const { width, height, pixelRatio } = size;
     // On a narrow screen the time and the month's name still fit beside each other.
     const unit = Math.min(height, width * 0.9);
@@ -70,21 +73,25 @@ export function stillCalendarOn(canvas: PaintedCanvas) {
     const of = JSON.stringify([size, data, theme]);
     if (painted?.of !== of) {
       const room = { width: Math.max(7, width - 2 * roomRound), height: Math.max(1, height - 2 * roomRound - heading) };
-      painted = { of, ...paintMonth(data, theme, pixelRatio, room) };
+      const ground = pictureCanvas(width, height, pixelRatio);
+      paintWash(ground.brush, size, theme);
+      painted = { of, ground: ground.canvas, ...paintMonth(data, theme, pixelRatio, room) };
     }
 
     const brush = brushOf(canvas);
     const [across, down] = [Math.round(width * pixelRatio), Math.round(height * pixelRatio)];
     if (canvas.width !== across || canvas.height !== down) [canvas.width, canvas.height] = [across, down];
     brush.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    brush.fillStyle = theme.colours.background;
-    brush.fillRect(0, 0, width, height);
+    // Neither moves with the rest: the wash has no line that could stay on the panel.
+    brush.drawImage(painted.ground, 0, 0, width, height);
 
     // On whole px of the screen, so that lines and words stay sharp, and never further from the middle than was said.
     const whole = (length: number) => Math.round(length * pixelRatio) / pixelRatio;
     const moved = (length: number) => Math.trunc(length * pixelRatio) / pixelRatio;
     const [left, top] = [moved(place.x), moved(place.y)];
-    const [start, end] = [roomRound + 8 + left, width - roomRound - 8 + left];
+    const [start, end] = [roomRound + inside + left, width - roomRound - inside + left];
+    // Its heading is a capsule of glass as wide as the month, as the page's toolbar is.
+    paintGlass(brush, { x: whole((width - painted.width) / 2) + left, y: roomRound - 8 + top, width: painted.width, height: whole(heading - 4) }, 36, theme);
     const line = (share: number) => whole(roomRound + share * unit) + top;
     writeLine(brush, data.title, start, line(0.045), { size: 0.045 * unit, weight: 700, colour: theme.colours.text });
     writeLine(brush, now.date, start, line(0.088), { size: 0.028 * unit, weight: 600, colour: theme.colours.secondary });

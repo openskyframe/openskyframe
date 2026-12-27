@@ -16,6 +16,7 @@ import type { WallHook } from "./wall-markup.ts";
 type IdleElement = ReadElement & {
   dataset: Record<string, string | undefined>;
   style: { getPropertyValue(name: string): string };
+  closest(selector: string): unknown;
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
@@ -82,6 +83,13 @@ const layerEvents = [
 const pictureColours = {
   background: "--color-background", surface: "--color-surface-calendar", text: "--color-text-primary", secondary: "--color-text-secondary",
   border: "--color-border", accent: "--color-accent", weekend: "--fill-weekend", fill: "--fill-accent",
+  // Of the glass look, for what is drawn on a canvas alone.
+  washStart: "--picture-wash-start", washMiddle: "--picture-wash-middle", washEnd: "--picture-wash-end",
+  washLowerLeft: "--picture-wash-lower-left", washRight: "--picture-wash-right", washLowerRight: "--picture-wash-lower-right",
+  glassStart: "--picture-glass-start", glassMiddle: "--picture-glass-middle", glassEnd: "--picture-glass-end",
+  rimStart: "--picture-rim-start", rimUpper: "--picture-rim-upper", rimLower: "--picture-rim-lower",
+  rimEnd: "--picture-rim-end", highlight: "--picture-highlight", shading: "--picture-shading",
+  hairline: "--picture-hairline", shadow: "--picture-shadow",
 };
 
 /**
@@ -106,6 +114,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
     const title = heading.getBoundingClientRect();
+    const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
     // The page's script keeps the height of a week on the calendar where the month fits it (text-size-fit.ts), and
     // where it does not, the stylesheet has the least one.
     const leastWeek = calendar.style.getPropertyValue(monthWeekProperty) ? undefined
@@ -114,6 +123,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
       calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom), ...leastWeek && { leastWeek } },
       title: { x: title.x, y: title.y },
+      ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
     };
   }
 
@@ -149,7 +159,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       const valueOf = (name: string) => computed.getPropertyValue(name).trim();
       const colours = Object.fromEntries(Object.entries(pictureColours).map(([name, property]) => [name, valueOf(property)]));
       for (const { colour } of profiles) colours[colour] = valueOf(`--profile-${colour}`);
-      return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours };
+      return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours, ...valueOf("--wash") === "none" && { plain: true } };
     },
     wantsLessMotion: () => root.dataset[hookDataKey(wallHooks.appearanceEffects)] === "reduced" || (lessMotion?.matches ?? false),
     releaseField() {

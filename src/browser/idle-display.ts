@@ -351,7 +351,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /** The display's theme, unless a running picture has all of it that this calendar needs. */
   function newTheme(told: Picture, data: CalendarData): Pick<News, "theme"> {
     const theme = page.theme(data);
-    if (theme.name === told.theme.name && Object.entries(theme.colours).every(([name, colour]) => told.theme.colours[name] === colour)) return {};
+    if (theme.name === told.theme.name && theme.plain === told.theme.plain && Object.entries(theme.colours).every(([name, colour]) => told.theme.colours[name] === colour)) return {};
     told.theme = theme;
     return { theme };
   }

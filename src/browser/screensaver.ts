@@ -12,8 +12,15 @@ export type ScreensaverNow = { instant: number; time: string; date: string };
 /** The theme the display is drawn in, and its colours, each as CSS writes one. */
 export type ScreensaverTheme = {
   name: "light" | "dark";
-  /** `background`, `surface`, `text`, `secondary`, `border`, `accent`, `weekend`, `fill`, and one for each `colour` of a profile. */
+  /**
+   * `background`, `surface`, `text`, `secondary`, `border`, `accent`, `weekend`, `fill`, and one for each `colour` of a profile.
+   * Those of the glass look (glass-painting.ts): of the wash `washStart`, `washMiddle`, `washEnd`, `washLowerLeft`, `washRight` and
+   * `washLowerRight`; of glass over the wash `glassStart`, `glassMiddle` and `glassEnd`; and of its lens edge `rimStart`, `rimUpper`,
+   * `rimLower`, `rimEnd`, `highlight`, `shading`, `hairline` and `shadow`, which let some of what is under them through.
+   */
   colours: Record<string, string>;
+  /** Whether the page is drawn without the glass look, on its plain background, as a browser that asks for less transparency has it. */
+  plain?: true;
 };
 
 export type CalendarEntry = {
@@ -70,6 +77,8 @@ export type CalendarPlace = {
     leastWeek?: number;
   };
   title: { x: number; y: number };
+  /** The capsule of glass that the page has its heading on, if it has one. */
+  heading?: { x: number; y: number; width: number; height: number };
 };
 
 export type ScreensaverStart = {
@@ -149,6 +158,7 @@ export type Brush = {
   fillText(text: string, x: number, y: number): void;
   measureText(text: string): { width: number };
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): Gradient;
+  createRadialGradient(x0: number, y0: number, radius0: number, x1: number, y1: number, radius1: number): Gradient;
   drawImage(image: PaintedCanvas, x: number, y: number, width: number, height: number): void;
   drawImage(
     image: PaintedCanvas, fromX: number, fromY: number, fromWidth: number, fromHeight: number,

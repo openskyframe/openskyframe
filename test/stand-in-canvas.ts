@@ -21,21 +21,32 @@ function inverse([a, b, c, d, e, f]: Matrix): Matrix {
 }
 
 function colourOf(value: string): Colour {
-  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1];
-  if (hex) return [0, 2, 4].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255).concat(1) as Colour;
+  const [, hex, opacity = "ff"] = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(value) ?? [];
+  const share = parseInt(opacity, 16) / 255;
+  // Already multiplied by its opacity.
+  if (hex) return [0, 2, 4].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255 * share).concat(share) as Colour;
   throw new Error(`The stand-in canvas does not know the colour ${value}`);
 }
 
 class Gradient {
   stops: [number, Colour][] = [];
   line: number[];
+  #colour: Colour = [0, 0, 0, 0];
+  /** A radial one, from a middle out to so far from it, has three numbers. */
   constructor(...line: number[]) { this.line = line; }
   addColorStop(offset: number, colour: string) { this.stops.push([offset, colourOf(colour)]); }
+  /** The colour at a point, good until the next is asked for: a new one for each pixel takes most of a test's time. */
   colourAt(x: number, y: number): Colour {
-    const [x0, y0, x1, y1] = this.line;
-    const share = ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2);
-    const after = this.stops.findIndex(([offset]) => offset >= share);
-    return (this.stops[Math.max(0, after)] ?? this.stops[0])[1];
+    const { stops, line } = this;
+    const [x0, y0, x1, y1] = line;
+    const share = line.length === 3 ? Math.hypot(x - x0, y - y0) / x1 : ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2);
+    let after = 0;
+    while (after < stops.length && !(stops[after][0] >= share)) after++;
+    if (after === 0 || after === stops.length) return stops[after === 0 ? 0 : after - 1][1];
+    const [before, next] = [stops[after - 1], stops[after]];
+    const way = next[0] === before[0] ? 1 : (share - before[0]) / (next[0] - before[0]);
+    for (let channel = 0; channel < 4; channel++) this.#colour[channel] = before[1][channel] + (next[1][channel] - before[1][channel]) * way;
+    return this.#colour;
   }
 }
 
@@ -114,8 +125,8 @@ export class StandInCanvas implements PaintedCanvas {
       return { ...range, exact };
     }
 
-    /** Lays a colour, or nothing, over every pixel whose middle is in a box of the brush's own space. */
-    function paint(matrix: Matrix, box: readonly number[], inside: Inside | undefined, colourAt: Colour | ((x: number, y: number) => Colour)) {
+    /** Lays a colour, or nothing, over every pixel whose middle is in a box of the brush's own space. In a `hollow` one there is nothing to lay. */
+    function paint(matrix: Matrix, box: readonly number[], inside: Inside | undefined, colourAt: Colour | ((x: number, y: number) => Colour), hollow?: readonly number[]) {
       const { pixels, every, across } = canvas;
       if (pixels.length === 0) return;
       const { fromX, toX, fromY, toY, exact } = reach(matrix, box);
@@ -127,8 +138,12 @@ export class StandInCanvas implements PaintedCanvas {
         for (let y = fromY; y < toY && fromX < toX; y++) canvas.whole.fill((255 << 24 | b << 16 | g << 8 | r) >>> 0, y * across + fromX, y * across + toX);
         return;
       }
+      // Of an outline that stands straight, the pixels well within it are passed over in one step.
+      const within = hollow && exact && hollow[0] < hollow[2] && hollow[1] < hollow[3] ? reach(matrix, hollow) : { fromX: 0, toX: 0, fromY: 0, toY: 0 };
       for (let y = fromY; y < toY; y++) {
+        const passed = y > within.fromY && y < within.toY - 1 && within.toX - within.fromX > 2;
         for (let x = fromX; x < toX; x++) {
+          if (passed && x === within.fromX + 1) x = within.toX - 1;
           const px = (x + 0.5) * every;
           const py = (y + 0.5) * every;
           const ownX = a * px + c * py + e;
@@ -137,6 +152,7 @@ export class StandInCanvas implements PaintedCanvas {
           if (inside && !inside(ownX, ownY)) continue;
           if (!exact && !clips.every(({ inside }) => inside(px, py))) continue;
           const colour = typeof colourAt === "function" ? colourAt(ownX, ownY) : colourAt;
+          if (colour[3] === 0 && mode === "source-over") continue;
           const index = (y * across + x) * 4;
           if (mode === "destination-in") for (let channel = 0; channel < 4; channel++) pixels[index + channel] *= colour[3] * globalAlpha;
           else lay(pixels, index, colour[0] * 255, colour[1] * 255, colour[2] * 255, colour[3] * 255, globalAlpha);
@@ -225,7 +241,7 @@ export class StandInCanvas implements PaintedCanvas {
         const { box: [left, top, right, bottom], matrix } = path;
         const half = state.lineWidth / 2;
         paint(matrix, [left - half, top - half, right + half, bottom + half],
-          (x, y) => x < left + half || x > right - half || y < top + half || y > bottom - half, colourer(state.strokeStyle));
+          (x, y) => x < left + half || x > right - half || y < top + half || y > bottom - half, colourer(state.strokeStyle), [left + half, top + half, right - half, bottom - half]);
       },
       fillRect(x: number, y: number, width: number, height: number) {
         const box = [x, y, x + width, y + height];
@@ -282,6 +298,7 @@ export class StandInCanvas implements PaintedCanvas {
         return { width: canvas.across, height: data.length / 4 / Math.max(1, canvas.across), data };
       },
       createLinearGradient: (...line: [number, number, number, number]) => new Gradient(...line),
+      createRadialGradient: (x: number, y: number, _from: number, _x: number, _y: number, radius: number) => new Gradient(x, y, radius),
       drawImage(image: PaintedCanvas, ...where: number[]) {
         if (!(image instanceof StandInCanvas)) throw new Error("The stand-in canvas draws only its own kind");
         const [fromX, fromY, fromWidth, fromHeight, x, y, width, height] = where.length === 4 ? [0, 0, image.width, image.height, ...where] : where;
@@ -290,6 +307,9 @@ export class StandInCanvas implements PaintedCanvas {
         if (image.opaque) {
           const box = [x, y, x + width, y + height];
           const covered = coverOf(state.matrix, box);
+          canvas.opaque ||= state.globalAlpha === 1 && covered({ x: 0, y: 0 }) && covered({ x: canvas.width, y: canvas.height });
+          // As with a fill: nothing is left of what was written off its edges either.
+          if (state.globalAlpha === 1 && covered({ x: 0, y: 0 }) && covered({ x: canvas.width, y: canvas.height })) canvas.words = [];
           canvas.words = canvas.words.map((words) => covered(words) ? { ...words, alpha: words.alpha * (1 - state.globalAlpha) } : words).filter(({ alpha }) => alpha > 0);
         }
         for (const words of image.words) {

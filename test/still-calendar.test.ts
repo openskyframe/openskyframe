@@ -1,6 +1,7 @@
 // The still calendar on a stand-in canvas: what a household sees of its month with reduced effects.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { paintWash } from "../src/browser/glass-painting.ts";
 import type { CalendarData, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace, type StillCalendar } from "../src/browser/still-calendar.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
@@ -54,14 +55,17 @@ for (const [name, size] of [
 test("no part of the still calendar reaches the edge of the window, at any of its places", () => {
   for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }, { width: 800, height: 480, pixelRatio: 1.5 }]) {
     const { canvas, draw } = screen(size);
+    const ground = new StandInCanvas(canvas.width, canvas.height);
+    const brush = ground.getContext();
+    brush.scale(size.pixelRatio, size.pixelRatio);
+    paintWash(brush, size, themeOf("light"));
     for (const [x, y] of [[-8, -8], [8, 8], [-8, 8], [8, -8]]) {
       draw({ place: { x, y } });
-      // The ground is one colour, so where something is drawn is where another is.
-      const [ground] = canvas.whole;
       const { across, down, whole } = canvas;
-      const edges = [...whole.subarray(0, across), ...whole.subarray(across * (down - 1)), ...Array.from({ length: down }, (_, row) => [whole[row * across], whole[row * across + across - 1]]).flat()];
-      assert.equal(edges.filter((pixel) => pixel !== ground).length, 0, `${size.width} by ${size.height}, at ${x}, ${y}`);
-      assert.ok(whole.some((pixel) => pixel !== ground));
+      const edges = Array.from(whole.keys()).filter((at) => at < across || at >= across * (down - 1) || at % across === 0 || at % across === across - 1);
+      // The wash alone.
+      assert.equal(edges.filter((at) => whole[at] !== ground.whole[at]).length, 0, `${size.width} by ${size.height}, at ${x}, ${y}`);
+      assert.ok(whole.some((pixel, at) => pixel !== ground.whole[at]));
     }
   }
 });

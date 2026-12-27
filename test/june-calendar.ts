@@ -1,6 +1,6 @@
 // A month as a screensaver is given it, and the display's own colours, for the tests that draw one on a stand-in canvas.
 import type { CalendarData, CalendarDay, ScreensaverTheme } from "../src/browser/screensaver.ts";
-import { colour, type Theme } from "../src/design-tokens.ts";
+import { colour, pictureColours, type Theme } from "../src/design-tokens.ts";
 
 export const themeOf = (name: Theme): ScreensaverTheme => ({
   name,
@@ -9,6 +9,7 @@ export const themeOf = (name: Theme): ScreensaverTheme => ({
     secondary: colour("color.text.secondary", name), border: colour("color.border", name), accent: colour("color.accent", name),
     weekend: colour("fill.weekend", name), fill: colour("fill.accent", name),
     teal: colour("profile.teal", name), rose: colour("profile.rose", name), violet: colour("profile.violet", name),
+    ...Object.fromEntries(Object.entries(pictureColours(name)).map(([key, value]) => [key.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase()), value])),
   },
 });
 
@@ -37,5 +38,5 @@ export const june: CalendarData = {
   }),
   profiles: [["Maren", "teal"], ["Otis", "rose"], ["Juno", "violet"]].map(([name, colour]) => ({ id: name, name, colour })),
   empty: "",
-  place: { rem: 18, calendar: { x: 24, y: 113, width: 1576, bottom: 967 }, title: { x: 57, y: 33 } },
+  place: { rem: 18, calendar: { x: 24, y: 113, width: 1576, bottom: 967 }, title: { x: 57, y: 33 }, heading: { x: 24, y: 24, width: 632, height: 72 } },
 };

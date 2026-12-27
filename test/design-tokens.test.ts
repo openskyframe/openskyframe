@@ -405,7 +405,7 @@ test("with a light preference, or none, every colour is declared as it was befor
     "--profile-sky": "#1D6290", "--profile-teal": "#0F6B66", "--profile-violet": "#6A3D9E", "--profile-rose": "#A12E66",
     "--profile-indigo": "#3A47A3", "--profile-moss": "#4A6620", "--profile-clay": "#9C4222", "--profile-slate": "#505D6C",
   };
-  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([name, value]) => /#|rgb\(/.test(value) && !["--wash", "--rim", "--lens"].includes(name))), before);
+  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([name, value]) => /#|rgb\(/.test(value) && !["--wash", "--rim", "--lens"].includes(name) && !name.startsWith("--picture-"))), before);
   assert.equal(light["color-scheme"], undefined);
 });
 
