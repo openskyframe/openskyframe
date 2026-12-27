@@ -36,6 +36,27 @@ jobs:
         with:
           node-version: ${{ matrix.node != 'pinned' && matrix.node || '' }}
           node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
+      # On the pinned Node the fast suite runs on the Node binary a supported installation runs (#250): the one in the
+      # server package, built here for the runner's architecture by the one package build, which needs no dependency,
+      # checked to be exactly the version .node-version pins, and put first on the PATH of every step that follows.
+      - name: Run the fast suite on the Node runtime of the built server package
+        if: matrix.node == 'pinned'
+        timeout-minutes: 5
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) architecture=amd64 ;;
+            ARM64) architecture=arm64 ;;
+            *) echo "No server package is built for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          node packaging/packages.ts "$RUNNER_TEMP/server-package" --architecture "$architecture" --only server
+          dpkg-deb --extract "$RUNNER_TEMP"/server-package/openskyframe_*_"$architecture".deb "$RUNNER_TEMP/server-package/root"
+          bundled="$RUNNER_TEMP/server-package/root/usr/lib/openskyframe/node/bin"
+          test "$("$bundled/node" -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
+          echo "$bundled" >> "$GITHUB_PATH"
+          echo "BUNDLED_NODE=$bundled/node" >> "$GITHUB_ENV"
+      - name: Check that the Node of the steps that follow is the server package's
+        if: matrix.node == 'pinned'
+        run: test "$(node -p process.execPath)" = "$BUNDLED_NODE"
       - name: Install Node dependencies
         run: npm ci
       # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
