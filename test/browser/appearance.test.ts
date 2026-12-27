@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
 import { assertKeyboardReachesEveryControl } from "./page-semantics.ts";
-import { pairedEditingWall, replaceWithNewPage, setWallAppearance } from "./support.ts";
+import { holdAttribute, pairedEditingWall, replaceWithNewPage, setWallAppearance } from "./support.ts";
 import { assertEveryControlIsTouchSized, effectsShown, movingParts, referenceScreen } from "./touch-target-walk.ts";
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
@@ -105,6 +106,29 @@ async function waitForAppearance(page: Page, theme: Theme | undefined, effects: 
   await page.waitForFunction(([theme, effects]) => document.documentElement.dataset.theme === theme
     && document.documentElement.dataset.effects === effects, [theme, effects], { timeout: 25_000 });
 }
+
+test("reduced effects that a test holds on a wall page stay through a check with the server, which puts back what a test only sets, on the month view and on an open event panel", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: referenceScreen });
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?month=2027-06");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  const effects = () => wall.evaluate(() => document.documentElement.dataset.effects);
+  const assertHeld = async (screen: string) => {
+    const release = await holdAttribute(wall.locator(":root"), wallHooks.appearanceEffects, "reduced");
+    assert.equal(await effects(), "reduced", screen);
+    // A theme that no household has is only set, so the next reply puts the household's back, and its effects with it.
+    await wall.evaluate(() => { document.documentElement.dataset.theme = "only set"; });
+    await wall.waitForFunction(() => document.documentElement.dataset.theme === "light", undefined, { timeout: 25_000 });
+    assert.equal(await effects(), "reduced", `${screen}, after a reply`);
+    assert.deepEqual(await movingParts(wall), [], `${screen}, after a reply`);
+    assert.deepEqual(await effectsShown(wall), [], `${screen}, after a reply`);
+    await release();
+    assert.equal(await effects(), "full", `${screen}, let go of`);
+  };
+  await assertHeld("month view");
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByRole("dialog", { name: "Add event" }).waitFor();
+  await assertHeld("add form");
+});
 
 test("an appearance saved in Household administration appears on an open month view of the wall display without a reload, and again when it is changed back", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: referenceScreen });

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { effectsShown, movingParts } from "./touch-target-walk.ts";
 import { allowWallEditing, pairedEditingWall, replaceWithNewPage, setWallAppearance, tabTo, unclaimedHousehold, claimHousehold } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
@@ -378,6 +379,41 @@ test("with reduced effects the panel is opaque and the plain background covers t
   const covered = await wall.screenshot();
   await wall.locator("[data-calendar-behind]").evaluate((frame) => { frame.remove(); });
   assert.ok(covered.equals(await wall.screenshot()));
+});
+
+test("a panel of a wall display with reduced effects never states full effects or shows any, as replies land and the calendar behind is drawn again", { timeout: 90_000 }, async (t) => {
+  const { admin, wall: paired, origin, pairAnotherWall } = await pairedEditingWall(t, { viewport: wallScreen });
+  await setWallAppearance(admin, 1, { effects: "reduced" });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await openAdd(wall);
+  // Everything the page's script does to the stated effects from here on, and what every frame would show of them.
+  await wall.evaluate(() => {
+    const root = document.documentElement;
+    const seen = Object.assign(window, { stated: new Set([root.dataset.effects]), frames: new Set<string>() });
+    new MutationObserver((records) => {
+      for (const { oldValue } of records) seen.stated.add(oldValue ?? "none");
+      seen.stated.add(root.dataset.effects);
+    }).observe(root, { attributeFilter: ["data-effects"], attributeOldValue: true });
+    const frame = () => {
+      const behind = getComputedStyle(document.querySelector("[data-calendar-behind]")!);
+      const control = getComputedStyle(document.querySelector(".panel-fields + button")!);
+      seen.frames.add(`${behind.filter}, ${control.transitionDuration}`);
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  const other = await replaceWithNewPage(await pairAnotherWall(), origin + june);
+  await addEvent(other, "Dentist", "2027-06-09");
+  await wall.locator("[data-calendar-behind]").getByText("Dentist").waitFor({ timeout: 25_000 });
+  const { stated, frames } = await wall.evaluate(() => {
+    const seen = window as unknown as { stated: Set<string>; frames: Set<string> };
+    return { stated: [...seen.stated], frames: [...seen.frames] };
+  });
+  assert.deepEqual(stated, ["reduced"]);
+  assert.equal(frames.length, 1, frames.join("; "));
+  assert.match(frames[0], /^none, 0s(, 0s)*$/);
+  assert.deepEqual(await effectsShown(wall), []);
+  assert.deepEqual(await movingParts(wall), []);
 });
 
 test("without JavaScript an event is added, edited and deleted on pages of their own, with no calendar behind them", { timeout: 90_000 }, async (t) => {

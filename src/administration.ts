@@ -85,6 +85,7 @@ import {
   wallPinSection, type StoredWallPin, type WallPinNotice,
 } from "./wall-pin.ts";
 import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
+import { choresWidget } from "./chores-widget.ts";
 import { listsWidget } from "./lists-widget.ts";
 import { mealsWidget } from "./meals-widget.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
@@ -447,9 +448,11 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
-  // The lists widget and the meals widget read the household's lists and meal plan through the store, so they are built
-  // here, beside the registered types.
-  const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals)];
+  // The lists, meals and chores widgets read the household's lists, meal plan and chores through the store, so they are
+  // built here, beside the registered types.
+  const widgetTypes = givenWidgetTypes ?? [
+    ...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals), choresWidget(store.choresShown),
+  ];
   const startedAt = now();
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
@@ -1643,7 +1646,7 @@ export function openAdministration({
    * display that was paired when the request arrived. The clock is read once, for the household date and the
    * completion time. A post is answered in this order: writes are paused (503), the display is not paired, the
    * occurrence is not one the page shows (404, with the page as it stands), it is skipped (409, with the page as it
-   * stands); otherwise it redirects to the page.
+   * stands); otherwise it redirects to the page, or to the calendar address a post from the chores widget names.
    */
   async function manageChores(request: Request, url: URL, display: string, timezone: string) {
     // The calendar view the address carries, as a lists address does: the navigation bar and every completion carry
@@ -1678,8 +1681,12 @@ export function openAdministration({
       case "unpaired": return displayAccessRequired();
       case "not-shown": return page(404, missingOccurrenceMessage);
       case "skipped": return page(409, skippedOccurrenceMessage);
+      // From the chores widget, the completion returns to the calendar address the widget is on.
       case "changed":
-      case "unchanged": return redirect(choresAddress(wallChoresPath, filter, view));
+      case "unchanged": {
+        const returnTo = form.get(wallFormFields.returnTo);
+        return redirect(returnTo === null ? choresAddress(wallChoresPath, filter, view) : wallCalendarReturnAddress(returnTo));
+      }
     }
   }
 
