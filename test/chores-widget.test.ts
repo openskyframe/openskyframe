@@ -189,7 +189,7 @@ test("the list sizes list today's open occurrences and the overdue ones, overdue
   await home.resize("Everyone", "medium");
   const medium = onlyWidget(await home.page());
   assert.equal(medium.items.length, 2);
-  assert.deepEqual(medium.links.slice(1), [{ href: "/wall/chores?month=2027-06", name: "3 more chores, open the chores page", text: "3 more" }]);
+  assert.deepEqual(medium.links.slice(1), [{ href: "/wall/chores?month=2027-06", name: "3 more in Chores: Everyone, open the chores page", text: "3 more" }]);
 });
 
 test("completing from the widget stores the completion and returns to the calendar page the widget is on, where the widget shows the new count", async (t) => {
@@ -240,6 +240,32 @@ test("the layout editor offers a chores widget for everyone, for shared chores a
   // The one set to a profile opens the chores page filtered to it.
   assert.equal(teen.titleLink, `/wall/chores?profile=${home.id("Teen")}&month=2027-06`);
   assert.equal(shared.titleLink, "/wall/chores?month=2027-06");
+});
+
+test("two chores widgets that each leave some chores out name their links to the rest apart, by whose chores each shows", async (t) => {
+  const home = await choresHousehold(t, "Teen");
+  for (const title of ["Make the bed", "Fold laundry", "Walk the dog"]) await home.create(title, "Teen");
+  await home.place({ shows: "everyone", label: "Everyone" }, { shows: home.id("Teen"), label: "Teen" });
+  assert.deepEqual(choresWidgets(await home.page()).map(({ links }) => links.at(-1)), [
+    { href: "/wall/chores?month=2027-06", name: "1 more in Chores: Everyone, open the chores page", text: "1 more" },
+    { href: `/wall/chores?profile=${home.id("Teen")}&month=2027-06`, name: "1 more in Chores: Teen, open the chores page", text: "1 more" },
+  ]);
+});
+
+test("an occurrence of today that was skipped is neither completed nor counted in today's total, and with every one of today's skipped there are no chores today", async (t) => {
+  const home = await choresHousehold(t, "Teen");
+  const bed = await home.create("Make the bed", "Teen");
+  await home.create("Feed the cat");
+  await home.place({ shows: home.id("Teen"), label: "Teen" }, { shows: "everyone", label: "Everyone" });
+  // Only an overdue occurrence can be skipped, so it is skipped a day later, and is today's again once the clock is set back.
+  await home.nextDays();
+  assert.equal((await home.post("/admin/chores/skip", { chore: bed, date: "2027-06-10" }, home.admin)).status, 303);
+  home.clock.now -= day;
+  const [teen, everyone] = choresWidgets(await home.page());
+  assert.deepEqual({ state: teen.state, counts: teen.counts, words: teen.words }, { state: "empty", counts: [], words: ["There are no chores today."] });
+  assert.deepEqual({ counts: everyone.counts, controls: everyone.controls }, {
+    counts: ["0 of 1 completed today", "No chores overdue"], controls: ["Complete Feed the cat, Household"],
+  });
 });
 
 test("a widget set to a household profile that was deleted since shows its empty state", async (t) => {

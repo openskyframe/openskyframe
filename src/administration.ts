@@ -446,8 +446,8 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
-  // The lists widget and the meals widget read the household's lists and meal plan through the store, so they are built
-  // here, beside the registered types.
+  // The lists, meals and chores widgets read the household's lists, meal plan and chores through the store, so they are
+  // built here, beside the registered types.
   const widgetTypes = givenWidgetTypes ?? [
     ...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals), choresWidget(store.choresShown),
   ];

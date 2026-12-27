@@ -5,11 +5,12 @@
 // whose chores it shows: everyone's, the shared chores, or one household profile's, which also tells its widgets
 // apart. It keeps no content while disconnected: the frame shows its title and "Unavailable while disconnected", with
 // nothing of the chores.
-import { choresAddress, carriedCalendarView, wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
+import { choresAddress, calendarViewOf, wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { householdDateAt } from "./browser/widget-entries.ts";
+import { dateWithWeekday } from "./calendar-date.ts";
 import { householdAssigneeValue, type ChoreOccurrence, type HouseholdToday } from "./chores.ts";
-import { assigneeName } from "./chores-view.ts";
+import { assigneeName, occurrenceName } from "./chores-view.ts";
 import { escapeHtml } from "./page-shell.ts";
 import type { WidgetExample, WidgetSize, WidgetType } from "./wall-widgets.ts";
 
@@ -35,10 +36,6 @@ export const deletedProfileWords = "The household profile this widget showed was
 export const noChoresWords = "There are no chores today.";
 export const everyChoreCompletedWords = "Every chore today is completed.";
 
-const fullDate = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-const shortDate = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-const dated = (format: Intl.DateTimeFormat, date: string) => format.format(new Date(`${date}T00:00:00Z`));
-
 const chores = (count: number) => `${count === 0 ? "No" : count} chore${count === 1 ? "" : "s"}`;
 
 /**
@@ -51,14 +48,13 @@ function completion(occurrence: ChoreOccurrence, today: string, action: string, 
   const { definition, title, date } = occurrence;
   const overdue = date < today;
   const assignee = escapeHtml(assigneeName(occurrence.assignee));
-  const named = `${escapeHtml(title)}, ${assignee}${overdue ? `, due ${dated(fullDate, date)}` : ""}`;
-  const detail = overdue ? `${assignee} · Overdue, due <time datetime="${date}">${dated(shortDate, date)}</time>` : assignee;
+  const detail = overdue ? `${assignee} · Overdue, due <time datetime="${date}">${dateWithWeekday(date)}</time>` : assignee;
   return `<li><form method="post" action="${escapeHtml(action)}">`
     + `<input type="hidden" name="${choreFormFields.definition}" value="${escapeHtml(definition)}">`
     + `<input type="hidden" name="${choreFormFields.date}" value="${escapeHtml(date)}">`
     + `<input type="hidden" name="${choreFormFields.state}" value="completed">`
     + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
-    + `<button type="submit" class="widget-check" aria-label="Complete ${named}"><span class="widget-check-box"></span>`
+    + `<button type="submit" class="widget-check" aria-label="Complete ${occurrenceName(occurrence, today)}"><span class="widget-check-box"></span>`
     + `<span class="widget-item-text">${escapeHtml(title)}</span></button></form><p class="widget-chore-detail">${detail}</p></li>`;
 }
 
@@ -85,7 +81,7 @@ export function choresWidget(source: ChoresWidgetSource, examples: readonly Widg
     render({ size, options, now, householdTimezone, returnTo }) {
       const shows = options[choresShownOption] ?? everyoneValue;
       const profile = source.profiles().find(({ id }) => id === shows);
-      const view = carriedCalendarView(returnTo.slice(Math.max(0, returnTo.indexOf("?"))));
+      const view = calendarViewOf(returnTo);
       const page = choresAddress(wallChoresPath, profile?.id, view);
       const label = shows === everyoneValue ? "Everyone" : shows === householdAssigneeValue ? "Shared chores" : profile?.name ?? "Deleted profile";
       const heading = { href: page, name: `${choresWidgetTitle}: ${label}, open the chores page` };
@@ -98,10 +94,11 @@ export function choresWidget(source: ChoresWidgetSource, examples: readonly Widg
         || (shows === householdAssigneeValue ? assignee.kind === "household" : assignee.kind === "profile" && assignee.id === shows);
       const shown = source.shown(household).filter(whose);
       const isOpen = ({ completedAt, skippedAt }: ChoreOccurrence) => completedAt === undefined && skippedAt === undefined;
-      const due = shown.filter(({ date }) => date === today);
+      // An occurrence of today that was skipped is no longer needed: it is neither completed nor in today's total.
+      const due = shown.filter(({ date, skippedAt }) => date === today && skippedAt === undefined);
       const overdue = shown.filter((occurrence) => occurrence.date < today && isOpen(occurrence)).sort((one, other) => one.date.localeCompare(other.date));
       if (due.length === 0 && overdue.length === 0) return { state: "empty", content: `<p class="widget-empty">${noChoresWords}</p>`, heading };
-      const completed = due.filter((occurrence) => !isOpen(occurrence)).length;
+      const completed = due.filter(({ completedAt }) => completedAt !== undefined).length;
       const counts = `<p class="widget-chores-count">${completed} of ${due.length} completed today</p>`
         + `<p class="widget-chores-count">${chores(overdue.length)} overdue</p>`;
       const count = listed[size] ?? 0;
@@ -113,7 +110,7 @@ export function choresWidget(source: ChoresWidgetSource, examples: readonly Widg
       return {
         state: "ready", heading,
         content: counts + `<ol class="widget-list-items">${open.slice(0, count).map((occurrence) => completion(occurrence, today, action, returnTo)).join("")}</ol>`
-          + (more > 0 ? `<a class="entries-more" href="${escapeHtml(page)}" aria-label="${more} more ${more === 1 ? "chore" : "chores"}, open the chores page">${more} more</a>` : ""),
+          + (more > 0 ? `<a class="entries-more" href="${escapeHtml(page)}" aria-label="${more} more in ${escapeHtml(`${choresWidgetTitle}: ${label}`)}, open the chores page">${more} more</a>` : ""),
       };
     },
   };
