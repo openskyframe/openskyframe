@@ -2,7 +2,7 @@
 // closes, whose form is given back the draft that was kept of it.
 // Browser source (ADR-0013). The page behaviours start it before those of the form's fields, and hand it to the connection
 // module's browser adapter, since the module decides whether the panel closes. The Firefox suite is what proves it.
-import { draftIn, isChanged, putDraft } from "./event-drafts.ts";
+import { draftIn, isChanged, putDraft, restoredMessages } from "./event-drafts.ts";
 import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { DraftField, DraftSubject, eventDrafts } from "./event-drafts.ts";
 import type { EventPanel, PanelDismissal } from "./wall-connection.ts";
@@ -10,11 +10,11 @@ import type { EventPanel, PanelDismissal } from "./wall-connection.ts";
 type PanelEvent = { type: string; target: unknown; key: string; defaultPrevented: boolean; isComposing: boolean; clientX: number; clientY: number; preventDefault(): void };
 type PanelElement = {
   hidden: boolean;
+  textContent: string | null;
   elements: Iterable<DraftField>;
   querySelector(selector: string): PanelElement | null;
   closest(selector: string): PanelElement | null;
   hasAttribute(name: string): boolean;
-  matches(selector: string): boolean;
   getBoundingClientRect(): { left: number; top: number; right: number; bottom: number };
   setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: PanelEvent) => void): void;
@@ -61,8 +61,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   const subject: DraftSubject = {
     event: stated(wallFormFields.event), occurrence: stated(wallFormFields.occurrence), scope: stated(wallFormFields.scope),
   };
-  // A deletion is confirmed and holds no draft, and nor does the page that asks for a second look at a series edit.
-  const deletes = form.matches(`[${wallHooks.eventMutation}="Deleting"]`);
+  // Every form holds one but a deletion's: the page that reviews a series edit does too, in fields that are not seen.
   const holdsDraft = subject.event === undefined || form.querySelector(hookSelector(wallHooks.eventDraft)) !== null;
   drafts.holdSent();
   const kept = holdsDraft ? drafts.kept(subject) : undefined;
@@ -70,9 +69,10 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   // says what of it was changed. A page the browser loaded again has its fields filled in by the browser, later than any.
   const earlier = form.hasAttribute(wallHooks.draftOpen) ? kept ?? "unknown" : undefined;
   if (kept && !earlier && !fields().some(isChanged)) {
-    putDraft(fields(), kept);
+    const restored = putDraft(fields(), kept);
     const line = form.querySelector(hookSelector(wallHooks.draftRestored));
-    if (line && fields().some(isChanged)) {
+    if (line && restored) {
+      line.textContent = restoredMessages[restored];
       line.hidden = false;
       line.setAttribute("id", restoredId);
       dialog.setAttribute("aria-describedby", restoredId);
@@ -91,7 +91,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
         keepDraft(sent) {
           if (gone) return;
           if (!holdsDraft) {
-            if (sent) drafts.markSent(subject, deletes ? "gone" : "saved");
+            if (sent) drafts.markGoneAsSent(subject);
             return;
           }
           const draft = draftIn(fields(), earlier);
@@ -102,7 +102,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
           if (because === "gone") {
             gone = true;
             drafts.forgetGone(subject);
-          } else if (!deletes) drafts.forget(subject);
+          } else if (holdsDraft) drafts.forget(subject);
         },
         onDismiss(listener: (dismissal: PanelDismissal) => void) {
           browser.addEventListener("keydown", (event) => {

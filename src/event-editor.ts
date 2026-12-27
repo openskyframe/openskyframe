@@ -309,8 +309,8 @@ function panelMessages(returnView: CalendarViewAddress, error?: string) {
     ${mutationStatus(returnView)}`;
 }
 
-/** Shown by the script when it puts back what was typed before the panel was closed. */
-const restoredDraftLine = `<p role="status" ${wallHooks.draftRestored} hidden>What you typed before is back. Cancel discards it.</p>`;
+/** Where the script says that it put back what was typed before the panel was closed (browser/event-drafts.ts). */
+const restoredDraftLine = `<p role="status" ${wallHooks.draftRestored} hidden></p>`;
 
 /**
  * What scrolls in a deletion confirmation, as it opens. It may hold nothing but words, which the keyboard scrolls only

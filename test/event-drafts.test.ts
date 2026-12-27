@@ -62,7 +62,7 @@ test("an occurrence that is gone takes its own draft with it, and an event or a 
       for (const [at, title] of ["Single", "All", "One", "Other", "New"].entries()) drafts.keep(about[at], titled(title));
       if (how === "at once") drafts.forgetGone(gone);
       else {
-        drafts.markSent(gone, "gone");
+        drafts.markGoneAsSent(gone);
         drafts.forgetSent();
       }
       assert.deepEqual(about.map((subject) => titleOf(drafts.kept(subject))), left, how);
@@ -90,12 +90,6 @@ test("a saved form's draft is forgotten and any other stays, one whose form is o
   drafts.holdSent();
   drafts.forgetSent();
   assert.equal(titleOf(drafts.kept({})), "Refused");
-  // The page that asks for a second look at a series edit holds no draft itself, and sends the one that was kept.
-  drafts.keep({ event: "7", scope: "occurrence", occurrence: "2027-06-01" }, titled("One"));
-  drafts.markSent({ event: "7" }, "saved");
-  drafts.forgetSent();
-  assert.equal(drafts.kept({ event: "7" }), undefined);
-  assert.equal(titleOf(drafts.kept(occurrence("2027-06-01"))), "One");
   drafts.forgetAll();
   assert.equal(session.getItem("openskyframe.wall.eventDrafts"), null);
 });
@@ -145,28 +139,66 @@ test("a title typed for one date is put into the form for another, which keeps i
     ["Dentist", "2027-06-20T09:00", "2027-06-20T10:00", "2027-06-20", "2027-06-20", "2027-06"]);
 });
 
-test("times and dates that were changed are there again for the same date, and for another they start on it with the length they had", () => {
-  const before = addForm("2027-06-09");
-  before.type({ startsAt: "2027-06-12T22:30", endsAt: "2027-06-13T01:00", date: "2027-06-28", lastDate: "2027-07-02", repeats: "weekly", ends: "on-date", endDate: "2027-06-19" });
-  const draft = draftIn(before.fields)!;
-  const times = ["startsAt", "endsAt", "date", "lastDate", "repeats", "ends", "endDate"];
-  const same = addForm("2027-06-09");
-  putDraft(same.fields, draft);
-  assert.deepEqual(same.values(...times), before.values(...times));
-  const other = addForm("2027-06-20");
-  putDraft(other.fields, draft);
-  // The series would have ended before it starts, so its end is asked for again.
-  assert.deepEqual(other.values(...times), ["2027-06-20T22:30", "2027-06-21T01:00", "2027-06-20", "2027-06-24", "weekly", "on-date", ""]);
+const times = ["startsAt", "endsAt", "date", "lastDate"];
+/** What a form opened for one date and typed into holds when it is opened again for another, and what the panel says of it. */
+function reopened(typed: Record<string, string>, openedFor: string, now: string, read = times) {
+  const before = addForm(openedFor);
+  before.type(typed);
+  const again = addForm(now);
+  const said = putDraft(again.fields, draftIn(before.fields)!);
+  return { values: again.values(...read), said, again };
+}
+
+test("what was typed is there again as it was for the same date, whatever it says", () => {
+  const typed = { startsAt: "2027-06-12T22:30", endsAt: "2027-06-09T10:00", date: "2027-06-28", lastDate: "2027-07-02" };
+  assert.deepEqual(reopened(typed, "2027-06-09", "2027-06-09").values, Object.values(typed));
+  assert.equal(reopened(typed, "2027-06-09", "2027-06-09").said, "as typed");
 });
 
-test("a start or an end that is not whole, or an end before its start, is not taken to another date", () => {
-  for (const typed of [{ startsAt: "" }, { endsAt: "" }, { startsAt: "2027-06-09T18:00" }] as Record<string, string>[]) {
-    const before = addForm("2027-06-09");
-    before.type({ kind: "all-day", ...typed });
-    const now = addForm("2027-06-20");
-    putDraft(now.fields, draftIn(before.fields)!);
-    assert.deepEqual(now.values("kind", "startsAt", "endsAt"), ["all-day", "2027-06-20T09:00", "2027-06-20T10:00"], JSON.stringify(typed));
+test("a start whose day was typed is there again with its end as both were typed, whatever date the form is opened for", () => {
+  const timed = { title: "Dentist", startsAt: "2027-07-15T14:30", endsAt: "2027-07-15T15:00" };
+  // From another month's view, and from the same month once the day it opens for is another, after midnight.
+  for (const now of ["2027-07-01", "2027-06-10"]) {
+    const { values, said, again } = reopened(timed, "2027-06-09", now);
+    assert.deepEqual(values, ["2027-07-15T14:30", "2027-07-15T15:00", now, now]);
+    assert.equal(said, "as typed");
+    // It stays so when the form is closed and opened once more.
+    const third = addForm("2027-08-01");
+    putDraft(third.fields, draftIn(again.fields)!);
+    assert.deepEqual(third.values("startsAt", "endsAt"), ["2027-07-15T14:30", "2027-07-15T15:00"]);
   }
+  const allDay = reopened({ kind: "all-day", date: "2027-07-15", lastDate: "2027-07-17" }, "2027-06-09", "2027-07-01");
+  assert.deepEqual([allDay.values, allDay.said], [["2027-07-01T09:00", "2027-07-01T10:00", "2027-07-15", "2027-07-17"], "as typed"]);
+});
+
+test("a changed time alone, and a last day alone, start on the date the form is opened for with the length they had", () => {
+  const time = reopened({ startsAt: "2027-06-09T14:30", endsAt: "2027-06-09T15:00" }, "2027-06-09", "2027-06-10");
+  assert.deepEqual([time.values, time.said], [["2027-06-10T14:30", "2027-06-10T15:00", "2027-06-10", "2027-06-10"], "moved"]);
+  const nights = reopened({ endsAt: "2027-06-11T10:00" }, "2027-06-09", "2027-07-31");
+  assert.deepEqual([nights.values, nights.said], [["2027-07-31T09:00", "2027-08-02T10:00", "2027-07-31", "2027-07-31"], "moved"]);
+  const days = reopened({ kind: "all-day", lastDate: "2027-06-12" }, "2027-06-09", "2027-07-01");
+  assert.deepEqual([days.values, days.said], [["2027-07-01T09:00", "2027-07-01T10:00", "2027-07-01", "2027-07-04"], "moved"]);
+  // An all-day event whose dates nobody changed is on the date the form is opened for, as the form has it.
+  const kind = reopened({ kind: "all-day" }, "2027-06-09", "2027-07-01", ["kind", "date", "lastDate"]);
+  assert.deepEqual([kind.values, kind.said], [["all-day", "2027-07-01", "2027-07-01"], "as typed"]);
+});
+
+test("a start or an end that is not whole, or an end before its start, is not taken to another date, and the panel says that a part is missing", () => {
+  for (const typed of [{ startsAt: "" }, { endsAt: "" }, { startsAt: "2027-06-09T18:00" }] as Record<string, string>[]) {
+    const { values, said } = reopened({ title: "Dentist", ...typed }, "2027-06-09", "2027-06-20", ["title", "startsAt", "endsAt"]);
+    assert.deepEqual([values, said], [["Dentist", "2027-06-20T09:00", "2027-06-20T10:00"], "in part"], JSON.stringify(typed));
+  }
+});
+
+test("a series' last day that is before its start on another date is asked for again, and one after it stays", () => {
+  const series = { repeats: "weekly", ends: "on-date", endDate: "2027-06-19" };
+  const read = ["repeats", "ends", "endDate", "startsAt"];
+  const past = reopened(series, "2027-06-09", "2027-06-20", read);
+  assert.deepEqual([past.values, past.said], [["weekly", "on-date", "", "2027-06-20T09:00"], "in part"]);
+  const ahead = reopened(series, "2027-06-09", "2027-06-10", read);
+  assert.deepEqual([ahead.values, ahead.said], [["weekly", "on-date", "2027-06-19", "2027-06-10T09:00"], "as typed"]);
+  const typedDay = reopened({ ...series, startsAt: "2027-06-12T09:00", endsAt: "2027-06-12T10:00" }, "2027-06-09", "2027-07-01", read);
+  assert.deepEqual([typedDay.values, typedDay.said], [["weekly", "on-date", "2027-06-19", "2027-06-12T09:00"], "as typed"]);
 });
 
 test("a draft of a saved event is put into the fields it names, with the revision it was made on, and any other field stays as it is now", () => {

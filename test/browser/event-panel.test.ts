@@ -180,6 +180,26 @@ test("what was typed for one date is there again for another, says so and is sav
   await wall.getByRole("link", { name: "Dentist" }).waitFor();
 });
 
+test("an event typed for a day of another month is there again as it was typed when the panel is opened from that month, and is saved on its day", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await openAdd(wall);
+  await wall.getByLabel("Title").fill("Dentist");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-07-15T14:30");
+  await wall.getByLabel("End", { exact: true }).fill("2027-07-15T15:00");
+  await wall.mouse.click(40, 500);
+  await calendarShown(wall);
+  await wall.goto(origin + "/wall/calendar?month=2027-07");
+  await openAdd(wall);
+  await wall.getByRole("status").filter({ hasText: "What you typed before is back. Cancel discards it." }).waitFor();
+  assert.equal(await wall.getByLabel("Start", { exact: true }).inputValue(), "2027-07-15T14:30");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  await wall.goto(origin + "/wall/calendar?view=day&date=2027-07-15");
+  await openEdit(wall, "Dentist");
+  assert.equal(await wall.getByLabel("Start", { exact: true }).inputValue(), "2027-07-15T14:30");
+});
+
 test("a draft is gone once its event is saved, deleted or may not be shown any more", { timeout: 90_000 }, async (t) => {
   const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
   const wall = await replaceWithNewPage(paired, origin + june);
@@ -216,10 +236,17 @@ test("with text at twice its size above an on-screen keyboard, the buttons stay 
   await wall.getByLabel("Title").fill(" ");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("alert").waitFor();
+  const foot = await wall.getByRole("link", { name: "Cancel" }).boundingBox();
+  assert.ok(foot);
+  /** Scrolls the panel until the field begins where the buttons do, or just above. */
+  const putUnderButtons = (field: Locator, above = 0) => field.evaluate((element, top) => {
+    element.closest("section")!.scrollTop += element.getBoundingClientRect().top - top;
+  }, foot.y - above);
   const wrong: string[] = [];
-  for (const label of ["Title", "Repeats", "Location", "Notes"]) {
+  for (const label of ["Repeats", "Location", "Notes"]) {
     const control = wall.getByLabel(label);
     await wall.getByRole("link", { name: "Cancel" }).focus();
+    await putUnderButtons(control);
     await control.focus();
     // Firefox scrolls to what took focus as it draws the next frame.
     await wall.evaluate(() => new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); }));
@@ -229,10 +256,8 @@ test("with text at twice its size above an on-screen keyboard, the buttons stay 
     if (field.bottom > save.top || field.top < panel.top) wrong.push(`${label}: is at ${field.top}-${field.bottom}, Save at ${save.top}`);
   }
   assert.deepEqual(wrong, []);
-  // The strip the buttons are on covers what scrolls under it: a field that is there now is not seen beside them.
-  await wall.getByLabel("Location").focus();
-  const foot = await wall.getByRole("link", { name: "Cancel" }).boundingBox();
-  assert.ok(foot);
+  // The strip the buttons are on covers what scrolls under it: the notes are there now, and are not seen beside them.
+  await putUnderButtons(wall.getByLabel("Notes"), 40);
   const strip = { x: foot.x + foot.width + 20, y: foot.y, width: 100, height: foot.height };
   const covered = await wall.screenshot({ clip: strip });
   await wall.locator(".panel-fields").evaluate((fields) => { fields.style.visibility = "hidden"; });

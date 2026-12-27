@@ -99,42 +99,66 @@ export function draftIn(all: Iterable<DraftField>, earlier?: Draft | "unknown"):
   return { units: [...units], entries, openedFor: earlier === undefined ? dateOpenedFor(fields) : earlier === "unknown" ? undefined : earlier.openedFor };
 }
 
+/** How a draft was put back: as it was typed, with its times on another date, or without some of what was typed. */
+export type Restored = "as typed" | "moved" | "in part";
+
+/** What the panel says of a draft it put back. */
+export const restoredMessages: Record<Restored, string> = {
+  "as typed": "What you typed before is back. Cancel discards it.",
+  moved: "What you typed before is back, moved to the date this was opened for. Cancel discards it.",
+  "in part": "Part of what you typed before is back. Check the date and time. Cancel discards it.",
+};
+
 /**
- * The entries of an add form's draft for the date the form is opened for now, which wins over the date in the draft: an
- * event keeps its time of day and its length, and starts on that date. A start or an end that is not whole, or an end
- * before its start, is left out with its pair, and so is a series' end date before the new start.
+ * The entries of an add form's draft for the date the form is opened for now. A start whose day was typed stays with its
+ * end as both were typed. Any other starts on the date the form is opened for, and its end moves by as many days, so that
+ * an event over several days keeps its length. A start or an end that is not whole, or an end before its start, is not
+ * moved: the form keeps its own. Nor is a last day of the series that is before the start then.
  */
-function movedTo(opened: string, entries: DraftEntries): DraftEntries {
-  const { startsAt, date, lastDate, endDate } = wallFormFields;
+function movedTo(opened: string, { entries, openedFor }: Draft, rendered: Map<string, string>): { entries: DraftEntries; restored: Restored } {
+  const { kind, startsAt, date, lastDate, repeats, ends, endDate } = wallFormFields;
   const valueOf = (name: string) => entries.find(([each]) => each === name)?.[1] ?? "";
   const moved = new Map<string, string | undefined>();
   for (const [start, end] of [[startsAt, "endsAt"], [date, lastDate]]) {
     const [from, to] = [valueOf(start), valueOf(end)];
+    const startDay = dayPart(from);
+    if (openedFor === undefined || (isCalendarDate(startDay) && startDay !== openedFor)) continue;
     const move = (value: string) => {
-      const day = dateOf(dayOf(dayPart(value)) + dayOf(opened) - dayOf(dayPart(from)));
+      const day = dateOf(dayOf(dayPart(value)) + dayOf(opened) - dayOf(startDay));
       return isCalendarDate(day) ? day + value.slice(10) : undefined;
     };
-    const whole = [from, to].every((value) => isCalendarDate(dayPart(value))) && from <= to;
+    const whole = [startDay, dayPart(to)].every(isCalendarDate) && from <= to;
     const [newStart, newEnd] = whole ? [move(from), move(to)] : [];
     moved.set(start, newEnd && newStart).set(end, newStart && newEnd);
   }
+  // The one of the two starts that the event has.
+  const [start, end] = valueOf(kind) === "all-day" ? [date, lastDate] : [startsAt, "endsAt"];
   const lastDay = valueOf(endDate);
-  if (lastDay !== "" && lastDay < opened) moved.set(endDate, undefined);
-  return entries.flatMap(([name, value]): DraftEntries => {
+  if (lastDay !== "" && (moved.has(start) || valueOf(start) === "") && lastDay < opened) moved.set(endDate, undefined);
+  const left = entries.flatMap(([name, value]): DraftEntries => {
     if (!moved.has(name)) return [[name, value]];
     const now = moved.get(name);
     return now === undefined ? [] : [[name, now]];
   });
+  const seriesEnds = !["", "none"].includes(valueOf(repeats)) && valueOf(ends) === "on-date";
+  const timingLeftOut = valueOf(kind) !== "" && moved.has(start) && moved.get(start) === undefined;
+  if (timingLeftOut || (seriesEnds && moved.has(endDate))) return { entries: left, restored: "in part" };
+  const differs = [start, end].some((name) => moved.has(name) && moved.get(name) !== rendered.get(name));
+  return { entries: left, restored: valueOf(kind) !== "" && differs ? "moved" : "as typed" };
 }
 
 /**
  * Puts a draft into a form as the server rendered it now. A field the draft does not name, as one nobody changed or one
- * that is new since, stays as it was rendered.
+ * that is new since, stays as it was rendered. Undefined when the form holds nothing else than before.
  */
-export function putDraft(all: Iterable<DraftField>, draft: Draft) {
+export function putDraft(all: Iterable<DraftField>, draft: Draft): Restored | undefined {
   const fields = Array.from(all);
   const opened = fields.some(({ name }) => name === "requestId") ? dateOpenedFor(fields) : undefined;
-  const left = opened !== undefined && isCalendarDate(opened) && opened !== draft.openedFor ? movedTo(opened, draft.entries) : [...draft.entries];
+  const isForAnotherDate = opened !== undefined && isCalendarDate(opened) && opened !== draft.openedFor;
+  const { entries, restored }: { entries: DraftEntries; restored: Restored } = isForAnotherDate
+    ? movedTo(opened, draft, new Map(fields.map((field) => [field.name, renderedValue(field)])))
+    : { entries: draft.entries, restored: "as typed" };
+  const left = [...entries];
   for (const field of fields) {
     if (!holdsDraft(field) || (field.type === "hidden" && !hiddenInDraft.has(field.name))) continue;
     if (field.type === "checkbox") {
@@ -144,6 +168,7 @@ export function putDraft(all: Iterable<DraftField>, draft: Draft) {
     const at = left.findIndex(([name]) => name === field.name);
     if (at !== -1) field.value = left.splice(at, 1)[0][1];
   }
+  return fields.some(isChanged) ? restored : undefined;
 }
 
 function isDraft(value: unknown): value is KeptDraft {
@@ -200,13 +225,9 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     forgetGone(subject: DraftSubject) {
       write(new Map([...read()].filter(([key]) => !goesWith(subject, key))));
     },
-    /**
-     * The browser is sending a form that holds no draft itself: a calendar view that says something was changed says that
-     * the draft is saved, or with "gone", for a deletion, that what every draft goes with is.
-     */
-    markSent(subject: DraftSubject, reach: "saved" | "gone") {
-      const isSent = (key: string) => reach === "gone" ? goesWith(subject, key) : key === keyOf(subject);
-      write(new Map([...read()].map(([key, draft]) => [key, isSent(key) ? { ...draft, sent: true } : draft])));
+    /** The browser is sending a deletion: a calendar view that says something was changed says that this is gone. */
+    markGoneAsSent(subject: DraftSubject) {
+      write(new Map([...read()].map(([key, draft]) => [key, goesWith(subject, key) ? { ...draft, sent: true } : draft])));
     },
     /** A form is on screen, so what was sent before it was not saved, or nobody heard that it was. */
     holdSent() {
