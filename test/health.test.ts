@@ -114,3 +114,28 @@ test("a second application opened on a data directory that a running one holds i
   app.close();
   openAdministration({ directory, origin }).close();
 });
+
+test("the README's tunnel for a hosted preview refuses /health, however the address is written, before it passes the hostname to the server, and lets the pages through", async (t) => {
+  const { send } = open(t);
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const preview = /^## Deploy a hosted preview with Coolify\n([\s\S]*?)^## /m.exec(readme)?.[1] ?? "";
+  // The setup's numbered routes, in the order they are added: the tunnel uses the first one that matches a request.
+  const routes = [...preview.matchAll(/^\d+\. \*\*(.*)$/gm)].map(([route]) => route);
+
+  assert.equal(routes.length, 2, "Expected the route that refuses /health and the route to the server");
+  const [refusing, toServer] = routes;
+  const path = /\*\*Path\*\* `([^`]+)`/.exec(refusing!)?.[1];
+  assert.ok(path, "Expected the first route to give its path");
+  assert.match(refusing!, /\*\*Service Type\*\* `HTTP_STATUS`.*`404`/);
+  assert.match(toServer!, /`https:\/\/openskyframe:8443`/);
+  assert.doesNotMatch(toServer!, /\*\*Path\*\*/);
+  // cloudflared looks for the path's regular expression in the request's decoded path, which it does not normalize.
+  const refused = (address: string) => new RegExp(path).test(decodeURIComponent(address.replace(/\?.*$/, "")));
+  for (const address of ["/health", "/health?x", "/./health", "/wall/../health", "/wall/%2e%2e/health", "/wall/..\\health"]) {
+    assert.equal(typeof (await (await send(address)).json()).version, "string", `Expected the server to answer ${address} with its health reply`);
+    assert.ok(refused(address), `Expected the tunnel to refuse ${address}`);
+  }
+  for (const address of ["/", "/wall", "/wall/calendar", "/styles.css", "/setup", "/sign-in"]) {
+    assert.ok(!refused(address), `Expected the tunnel to pass ${address} to the server`);
+  }
+});

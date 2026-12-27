@@ -102,7 +102,22 @@ Create a Docker Compose **Application** from the [OpenSkyframe Git repository](h
 
 On the deployment host, provide `server.pem`, `server.key`, and `ca.pem` in `/srv/openskyframe/tls`. The server certificate must cover the public hostname. Make the server key readable by the container's Node user (UID 1000) and keep the CA private key outside that directory.
 
-In the application's Environment Variables, set `OPENSKYFRAME_ORIGIN` to the exact public HTTPS origin and set `CLOUDFLARE_TUNNEL_TOKEN` to the tunnel token. In Cloudflare, route the public hostname to `https://openskyframe:8443`. Set **Origin Server Name** and **HTTP Host Header** to the public hostname, **Certificate Authority Pool** to `/etc/cloudflared/openskyframe-ca.pem`, and keep origin certificate verification enabled. The tunnel reaches OpenSkyframe through the Compose network. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+In the application's Environment Variables, set `OPENSKYFRAME_ORIGIN` to the exact public HTTPS origin and set `CLOUDFLARE_TUNNEL_TOKEN` to the tunnel token. The tunnel reaches OpenSkyframe through the Compose network.
+
+In the Cloudflare dashboard, open the tunnel under **Networking** > **Tunnels** and add two published application routes on its **Routes** tab, in this order. `cloudflared` checks a request against the routes from first to last and uses the first one that matches, so the other way round the first would never be used. [Cloudflare: how traffic is matched](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/#how-traffic-is-matched)
+
+1. **Refuse `/health`.** The public hostname, with **Path** `health`, **Service Type** `HTTP_STATUS` and the status code `404`. Enter the path without a slash or `^`: it is a regular expression looked for anywhere in the request's path, so it also refuses the address written in another way, such as `/wall/../health`, which the server answers too.
+2. **Pass everything else to the server.** The same public hostname, without a path, to `https://openskyframe:8443`. Set **Origin Server Name** and **HTTP Host Header** to the public hostname, **Certificate Authority Pool** to `/etc/cloudflared/openskyframe-ca.pem`, and keep origin certificate verification enabled. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+
+When the hostname is already routed to the server, first note that route's origin settings, since changing its service type may discard them. Then change it into the first route and add the second, with those settings. The preview does not answer until the second is saved.
+
+Then check from outside that this prints `404`. Anything else means that `/health` is not refused, `503` included, which is the health reply of a failing server and gives the version too. Check then that the refusing route is there with the path above, and that it comes before the route to the server:
+
+```bash
+curl --silent --output /dev/null --write-out '%{http_code}\n' 'https://<public hostname>/health'
+```
+
+The server's [health reply](#check-that-the-server-is-working) gives its version and the commit it was built from to anyone who can ask for it, and on the internet that is everyone. The catch is that a packaged client cannot be set up through the public address, because it tests a server's address by asking for `/health`. Use a browser as the wall display there.
 
 The preview's sign-in page is reachable from the internet, so a stranger's wrong passwords can keep refusing sign-in to browsers the administrator has not signed in from within the last year. A browser they have signed in from keeps its own count and is not affected. If you have no such browser, a restart alone does not help while the wrong passwords keep coming: they fill the shared count again within seconds. Block outside access first, then restart the application in Coolify, which clears the counts, and sign in. Stopping the tunnel would cut off your own route to the preview as well, so use a block that lets you through, such as a Cloudflare Access policy on the public hostname that admits only you, and remove it once you have signed in.
 
