@@ -17,6 +17,22 @@ async function openAdd(wall: Page) {
   await wall.getByLabel("Title").waitFor();
 }
 
+const storedDrafts = (wall: Page) => wall.evaluate(() => sessionStorage.getItem("openskyframe.wall.eventDrafts"));
+
+async function openEdit(wall: Page, title: string) {
+  await wall.getByRole("link", { name: title }).click();
+  await wall.getByRole("link", { name: "Edit", exact: true }).click();
+  await wall.getByLabel("Title").waitFor();
+}
+
+/** Types a title into the open form and closes it with Escape, which keeps it. */
+async function keepTyped(wall: Page, title: string) {
+  await wall.getByLabel("Title").fill(title);
+  await wall.keyboard.press("Escape");
+  await calendarShown(wall);
+  assert.match(await storedDrafts(wall) ?? "", new RegExp(title));
+}
+
 async function addEvent(wall: Page, title: string, day: string) {
   await openAdd(wall);
   await wall.getByLabel("Title").fill(title);
@@ -88,7 +104,7 @@ test("adding, editing and deleting an event each open as a panel over the blurre
   }
 });
 
-test("Escape or a press outside the panel closes it and keeps what was typed, a press that began in it does not close it, and Cancel discards it", { timeout: 90_000 }, async (t) => {
+test("Escape or a press outside the panel closes it and keeps what was typed, a press that began or ended in it does not close it, and Cancel discards it", { timeout: 90_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
   const wall = await replaceWithNewPage(paired, origin + june);
   const title = wall.getByLabel("Title");
@@ -106,14 +122,18 @@ test("Escape or a press outside the panel closes it and keeps what was typed, a 
   // The fields that belong to what was chosen are there with it.
   await wall.getByLabel("First day", { exact: true }).waitFor();
   await wall.locator('select[name="ends"]').waitFor();
-  const box = await title.boundingBox();
+  const box = await wall.getByRole("heading", { name: "Add event" }).boundingBox();
   assert.ok(box);
-  await wall.mouse.move(box.x + 20, box.y + 20);
-  await wall.mouse.down();
-  await wall.mouse.move(40, 500);
-  await wall.mouse.up();
-  await wall.waitForTimeout(300);
-  await title.waitFor();
+  const heading: [number, number] = [box.x + 20, box.y + box.height / 2];
+  const beside: [number, number] = [40, 500];
+  for (const [from, to] of [[heading, beside], [beside, heading]]) {
+    await wall.mouse.move(...from);
+    await wall.mouse.down();
+    await wall.mouse.move(...to);
+    await wall.mouse.up();
+    await wall.waitForTimeout(500);
+    assert.ok(await title.isVisible(), `a press from ${from} to ${to}`);
+  }
   await title.fill("Swim class at the lake");
   await wall.mouse.click(40, 500);
   await calendarShown(wall);
@@ -127,7 +147,96 @@ test("Escape or a press outside the panel closes it and keeps what was typed, a 
   // Nothing was typed, and nothing is kept.
   await wall.keyboard.press("Escape");
   await calendarShown(wall);
-  assert.equal(await wall.evaluate(() => sessionStorage.getItem("openskyframe.wall.eventDrafts")), null);
+  assert.equal(await storedDrafts(wall), null);
+});
+
+test("what was typed for one date is there again for another, says so and is saved on the date the panel was opened for now, and typing survives a reload", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?view=day&date=2027-06-09");
+  const restored = wall.getByRole("status").filter({ hasText: "What you typed before is back. Cancel discards it." });
+  await openAdd(wall);
+  assert.equal(await restored.count(), 0);
+  await wall.getByLabel("Title").fill("Dentist");
+  await wall.reload();
+  await wall.getByLabel("Title").waitFor();
+  assert.equal(await wall.getByLabel("Title").inputValue(), "Dentist");
+  await wall.keyboard.press("Escape");
+  await calendarShown(wall);
+
+  await wall.goto(origin + "/wall/calendar?view=day&date=2027-06-20");
+  await openAdd(wall);
+  assert.equal(await wall.getByLabel("Title").inputValue(), "Dentist");
+  await restored.waitFor();
+  assert.equal(await dialog(wall, "Add event").evaluate((panel) => document.getElementById(panel.getAttribute("aria-describedby")!)?.textContent),
+    "What you typed before is back. Cancel discards it.");
+  assert.match(await wall.getByLabel("Start", { exact: true }).inputValue(), /^2027-06-20T/);
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  assert.equal(await storedDrafts(wall), null);
+  await wall.goto(origin + "/wall/calendar?view=day&date=2027-06-09");
+  await calendarShown(wall);
+  assert.equal(await wall.getByRole("link", { name: "Dentist" }).count(), 0);
+  await wall.goto(origin + "/wall/calendar?view=day&date=2027-06-20");
+  await wall.getByRole("link", { name: "Dentist" }).waitFor();
+});
+
+test("a draft is gone once its event is saved, deleted or may not be shown any more", { timeout: 90_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await addEvent(wall, "Dentist", "2027-06-09");
+  await addEvent(wall, "Optician", "2027-06-16");
+  await openAdd(wall);
+  await keepTyped(wall, "Swim class");
+  await openAdd(wall);
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  assert.equal(await storedDrafts(wall), null, "saved");
+
+  await openEdit(wall, "Dentist");
+  await keepTyped(wall, "Typed");
+  await wall.getByRole("link", { name: "Dentist" }).click();
+  await wall.getByRole("link", { name: "Delete", exact: true }).click();
+  await wall.getByRole("button", { name: "Delete event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event deleted." }).waitFor();
+  assert.equal(await storedDrafts(wall), null, "deleted");
+
+  await openEdit(wall, "Optician");
+  await keepTyped(wall, "Typed");
+  await openEdit(wall, "Optician");
+  await admin.getByLabel("Calendar visibility").selectOption("busy-only");
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await calendarShown(wall);
+  await wall.waitForFunction(() => sessionStorage.getItem("openskyframe.wall.eventDrafts") === null, undefined, { timeout: 5_000 });
+});
+
+test("with text at twice its size above an on-screen keyboard, the buttons stay at the foot of the panel and cover no field that takes focus", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 540 }, textSize: 200 });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await openAdd(wall);
+  await wall.getByLabel("Title").fill(" ");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("alert").waitFor();
+  const wrong: string[] = [];
+  for (const label of ["Title", "Repeats", "Location", "Notes"]) {
+    const control = wall.getByLabel(label);
+    await wall.getByRole("link", { name: "Cancel" }).focus();
+    await control.focus();
+    // Firefox scrolls to what took focus as it draws the next frame.
+    await wall.evaluate(() => new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); }));
+    const [field, save, panel] = await Promise.all([control, wall.getByRole("button", { name: "Save event" }), dialog(wall, "Add event")]
+      .map((part) => part.evaluate((element) => { const { top, bottom } = element.getBoundingClientRect(); return { top, bottom }; })));
+    if (save.bottom > Math.min(540, panel.bottom) || save.top < panel.top) wrong.push(`${label}: Save is at ${save.top}-${save.bottom}`);
+    if (field.bottom > save.top || field.top < panel.top) wrong.push(`${label}: is at ${field.top}-${field.bottom}, Save at ${save.top}`);
+  }
+  assert.deepEqual(wrong, []);
+  // The strip the buttons are on covers what scrolls under it: a field that is there now is not seen beside them.
+  await wall.getByLabel("Location").focus();
+  const foot = await wall.getByRole("link", { name: "Cancel" }).boundingBox();
+  assert.ok(foot);
+  const strip = { x: foot.x + foot.width + 20, y: foot.y, width: 100, height: foot.height };
+  const covered = await wall.screenshot({ clip: strip });
+  await wall.locator(".panel-fields").evaluate((fields) => { fields.style.visibility = "hidden"; });
+  assert.ok(covered.equals(await wall.screenshot({ clip: strip })), "The fields show through beside the buttons");
 });
 
 test("focus moves into the panel and goes round in it, and returns to the control the panel was opened with", { timeout: 90_000 }, async (t) => {
@@ -188,6 +297,8 @@ test("a calendar that is changed to busy only takes its titles from behind an op
   await calendarShown(wall);
   await addEvent(wall, "Dentist", "2027-06-09");
   await openAdd(wall);
+  await keepTyped(wall, "Typed before");
+  await openAdd(wall);
   await wall.getByLabel("Title").fill("Typed");
   const behind = wall.locator("[data-calendar-behind]");
   assert.match(await behind.textContent() ?? "", /Dentist/);
@@ -198,6 +309,7 @@ test("a calendar that is changed to busy only takes its titles from behind an op
   assert.match(await behind.textContent() ?? "", /June 2027/);
   assert.equal(await wall.getByLabel("Title").inputValue(), "Typed");
 
+  assert.match(await storedDrafts(wall) ?? "", /Typed before/);
   await admin.getByRole("button", { name: /^Revoke/ }).first().click();
   await wall.getByRole("heading", { name: "Display access required" }).or(wall.getByRole("heading", { name: "Connect this wall display" })).waitFor({ timeout: 20_000 });
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("openskyframe.wall.eventDrafts")), null);
@@ -291,23 +403,18 @@ test("a draft of an event that another wall display changes while the panel is c
   const wall = await replaceWithNewPage(paired, origin + june);
   await calendarShown(wall);
   await addEvent(wall, "Dentist", "2027-06-09");
-  const openEdit = async (page: Page) => {
-    await page.getByRole("link", { name: "Dentist" }).click();
-    await page.getByRole("link", { name: "Edit", exact: true }).click();
-    await page.getByLabel("Title").waitFor();
-  };
-  await openEdit(wall);
+  await openEdit(wall, "Dentist");
   await wall.getByLabel("Title").fill("Dentist, moved");
   await wall.keyboard.press("Escape");
   await calendarShown(wall);
 
   const other = await replaceWithNewPage(await pairAnotherWall(), origin + june);
-  await openEdit(other);
+  await openEdit(other, "Dentist");
   await other.getByLabel("Location").fill("Main Street");
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
-  await openEdit(wall);
+  await openEdit(wall, "Dentist");
   assert.equal(await wall.getByLabel("Title").inputValue(), "Dentist, moved");
   await wall.locator(".panel-fields + button").click();
   await wall.getByText(/Another wall display changed this event\. Review the current event/).waitFor();

@@ -930,11 +930,16 @@ ${panel} fieldset { background: var(--color-surface-calendar); }
   ${panel} .panel-fields { padding-block: var(--space-16); }
   ${panel} > form > :is(button, .cancel) { margin-block: var(--space-8); }
 }
-/* Too low for its text size to keep anything in place, as with doubled text above a keyboard: all of it scrolls. */
+/* Too low for its text size to keep its heading in place, as with doubled text above a keyboard: all of it scrolls but the
+   buttons, which stay at the foot on an opaque strip, and what takes focus is brought clear of them. */
 @media (max-height: 18rem) {
-  ${panel} { overflow-y: auto; }
+  ${panel} { overflow-y: auto; scroll-padding-bottom: calc(var(--control) + 2 * var(--space-8) + var(--space-12)); }
   ${panel} > form { flex: none; }
-  ${panel} .panel-fields { overflow: visible; }
+  ${panel} .panel-fields { overflow: visible; border-bottom-width: 0; }
+  ${panel} > form > :is(button, .cancel) { grid-area: 2 / 1; position: sticky; bottom: var(--space-8); z-index: 2; }
+  ${panel} > form > .cancel { grid-column: 2; }
+  ${panel} > form::after { content: ""; grid-area: 2 / 1 / 3 / -1; position: sticky; bottom: 0; z-index: 1;
+    border-top: 1px solid var(--color-border); background: var(--panel-opaque); }
 }
 }
 

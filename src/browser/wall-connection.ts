@@ -245,8 +245,8 @@ export type EventPanel = {
    * it is forgotten when a calendar view says it was saved.
    */
   keepDraft(sent?: "sent"): void;
-  /** Forgets what was typed. */
-  discardDraft(): void;
+  /** Forgets what was typed, and when the event is gone, whatever was typed into any form about it. */
+  discardDraft(because?: "gone"): void;
   /** Takes the panel off the screen, and leaves the calendar behind it there, for reading only, until the next page comes. */
   close(): void;
   /** Calls the listener when the household asks to close the panel. */

@@ -34,6 +34,8 @@ export const wallHooks = {
   eventPanel: "data-event-panel",
   // On a form that the server rendered holding a draft that was posted, so that closing it keeps the draft.
   draftOpen: "data-draft-open",
+  // The line of an event form that says what was typed before is there again. The script shows it.
+  draftRestored: "data-draft-restored",
 
   // Add, edit and delete forms. The form: its value is the word used in status messages ("Saving", "Deleting").
   eventMutation: "data-event-mutation",

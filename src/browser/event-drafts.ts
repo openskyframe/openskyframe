@@ -1,8 +1,10 @@
-// What was typed into an event panel that was closed without Cancel, kept until the same form is opened again. It is
-// kept in what the browser keeps for this one window, by what the form changes, and is taken from there as the form
-// opens. A password is never kept, and nothing is kept on a display whose pairing was revoked.
+// What was changed in an event panel that was closed without Cancel, kept for the next time the same form is opened. It
+// is kept in what the browser keeps for this one window, by what the form is about, until it is saved, cancelled or a day
+// old. A password is never kept, and nothing is kept of an event that is gone or on a display whose pairing was revoked.
 // Browser source (ADR-0013).
+import { dateOf, dayOf, isCalendarDate } from "./calendar-date.ts";
 import type { WallClock, WallStorage } from "./wall-connection.ts";
+import { changeScopes } from "./wall-addresses.ts";
 import { seriesFormFields, wallFormFields } from "./wall-markup.ts";
 
 const draftsKey = "openskyframe.wall.eventDrafts";
@@ -10,20 +12,48 @@ const draftsKey = "openskyframe.wall.eventDrafts";
 /** As long as the calendar is kept without the server. */
 export const draftLifetime = 24 * 60 * 60 * 1000;
 
-/** A form control: an input of any type, a choice or a text area. A checkbox alone uses `checked`. */
-export type DraftField = { name: string; type: string; value: string; checked?: boolean };
+/** A form control: an input of any type, a choice or a text area, with what the server rendered in it. */
+export type DraftField = {
+  name: string; type: string; value: string;
+  /** Of a checkbox alone. */
+  checked?: boolean; defaultChecked?: boolean;
+  disabled?: boolean;
+  /** Of an input or a text area. */
+  defaultValue?: string;
+  /** Of a choice. */
+  options?: ArrayLike<{ value: string; defaultSelected: boolean }>;
+};
 
 /** Each field's name and value as it was left, and a checkbox's as often as one of that name was ticked. */
 export type DraftEntries = [name: string, value: string][];
+
+/**
+ * What was changed in a form. A unit is one field, or the fields that say one thing together: they are kept and put back
+ * together, so that no end is ever put back without its start.
+ */
+export type Draft = {
+  units: string[];
+  entries: DraftEntries;
+  /** The date an add form was opened for, as the server rendered it. Left out where it is not known. */
+  openedFor?: string;
+};
 
 /** What a form is about: every form about the same event, occurrence or series has the same draft. The add form names none. */
 export type DraftSubject = { event?: string; occurrence?: string; scope?: string };
 
 export type DraftKeeping = { clock: Pick<WallClock, "now">; session: Pick<WallStorage, "getItem" | "setItem" | "removeItem"> };
 
-type KeptDraft = { entries: DraftEntries; keptAt: number; sent: boolean };
+type KeptDraft = Draft & { keptAt: number; sent: boolean };
 
-/** What a form says of where it leads back to and what it is about, which the form that takes the draft says for itself. */
+const unitOfField = new Map<string, string>([
+  ...[wallFormFields.kind, wallFormFields.startsAt, "endsAt", wallFormFields.date, wallFormFields.lastDate, "timezone"]
+    .map((name) => [name, "timing"] as const),
+  ...[wallFormFields.repeats, wallFormFields.weekdays, wallFormFields.ends, wallFormFields.endDate, wallFormFields.count]
+    .map((name) => [name, "recurrence"] as const),
+]);
+const unitOf = ({ name }: DraftField) => unitOfField.get(name) ?? name;
+
+/** What a form says of where it leads back to and what it is about, which the form that is given the draft says for itself. */
 const statedByForm: ReadonlySet<string> = new Set([
   wallFormFields.month, wallFormFields.view, wallFormFields.viewDate, wallFormFields.event, wallFormFields.occurrence, wallFormFields.scope,
   seriesFormFields.password,
@@ -33,18 +63,82 @@ const hiddenInDraft: ReadonlySet<string> = new Set([wallFormFields.revision, "re
 
 const holdsDraft = ({ name, type }: DraftField) => name !== "" && !statedByForm.has(name) && !["password", "submit", "button"].includes(type);
 
-export function draftEntries(fields: Iterable<DraftField>): DraftEntries {
-  return Array.from(fields).filter((field) => holdsDraft(field) && (field.type !== "checkbox" || field.checked === true))
-    .map(({ name, value }) => [name, value]);
+/** The value the server rendered, which a browser that fills a reloaded page in again leaves as it is. */
+function renderedValue({ value, defaultValue, options }: DraftField) {
+  if (!options) return defaultValue ?? value;
+  const offered = Array.from(options);
+  return (offered.find(({ defaultSelected }) => defaultSelected) ?? offered[0])?.value ?? "";
 }
 
-/** Puts a draft into a form. A field the draft does not name, as one that is new since, stays as the server rendered it. */
-export function putDraft(fields: Iterable<DraftField>, entries: DraftEntries) {
-  const left = [...entries];
+/** Whether a field holds something else than the server rendered. A weekday the page itself ticks is disabled, and is nobody's choice. */
+export function isChanged(field: DraftField) {
+  if (!holdsDraft(field) || field.type === "hidden") return false;
+  return field.type === "checkbox" ? field.disabled !== true && field.checked !== field.defaultChecked : field.value !== renderedValue(field);
+}
+
+const dayPart = (value: string) => value.slice(0, 10);
+
+/** The date an add form was opened for: the server rendered it into both kinds of its start. */
+export function dateOpenedFor(fields: Iterable<DraftField>) {
+  const start = Array.from(fields).find(({ name }) => name === wallFormFields.startsAt);
+  return start && dayPart(renderedValue(start));
+}
+
+/**
+ * The draft in a form: what differs from what the server rendered. A form that the server answered with holds what was
+ * posted as rendered: `earlier` is then the draft that was sent, or "unknown", which takes the form as a whole.
+ */
+export function draftIn(all: Iterable<DraftField>, earlier?: Draft | "unknown"): Draft | undefined {
+  const fields = Array.from(all).filter(holdsDraft);
+  const units = new Set(fields.filter((field) => isChanged(field) || (earlier === "unknown" && !hiddenInDraft.has(field.name))).map(unitOf));
+  if (typeof earlier === "object") for (const unit of earlier.units) units.add(unit);
+  if (units.size === 0) return undefined;
+  const entries = fields.filter((field) => (hiddenInDraft.has(field.name) || units.has(unitOf(field)))
+    && (field.type !== "checkbox" || (field.checked === true && (field.disabled !== true || field.defaultChecked === true))))
+    .map(({ name, value }): DraftEntries[number] => [name, value]);
+  return { units: [...units], entries, openedFor: earlier === undefined ? dateOpenedFor(fields) : earlier === "unknown" ? undefined : earlier.openedFor };
+}
+
+/**
+ * The entries of an add form's draft for the date the form is opened for now, which wins over the date in the draft: an
+ * event keeps its time of day and its length, and starts on that date. A start or an end that is not whole, or an end
+ * before its start, is left out with its pair, and so is a series' end date before the new start.
+ */
+function movedTo(opened: string, entries: DraftEntries): DraftEntries {
+  const { startsAt, date, lastDate, endDate } = wallFormFields;
+  const valueOf = (name: string) => entries.find(([each]) => each === name)?.[1] ?? "";
+  const moved = new Map<string, string | undefined>();
+  for (const [start, end] of [[startsAt, "endsAt"], [date, lastDate]]) {
+    const [from, to] = [valueOf(start), valueOf(end)];
+    const move = (value: string) => {
+      const day = dateOf(dayOf(dayPart(value)) + dayOf(opened) - dayOf(dayPart(from)));
+      return isCalendarDate(day) ? day + value.slice(10) : undefined;
+    };
+    const whole = [from, to].every((value) => isCalendarDate(dayPart(value))) && from <= to;
+    const [newStart, newEnd] = whole ? [move(from), move(to)] : [];
+    moved.set(start, newEnd && newStart).set(end, newStart && newEnd);
+  }
+  const lastDay = valueOf(endDate);
+  if (lastDay !== "" && lastDay < opened) moved.set(endDate, undefined);
+  return entries.flatMap(([name, value]): DraftEntries => {
+    if (!moved.has(name)) return [[name, value]];
+    const now = moved.get(name);
+    return now === undefined ? [] : [[name, now]];
+  });
+}
+
+/**
+ * Puts a draft into a form as the server rendered it now. A field the draft does not name, as one nobody changed or one
+ * that is new since, stays as it was rendered.
+ */
+export function putDraft(all: Iterable<DraftField>, draft: Draft) {
+  const fields = Array.from(all);
+  const opened = fields.some(({ name }) => name === "requestId") ? dateOpenedFor(fields) : undefined;
+  const left = opened !== undefined && isCalendarDate(opened) && opened !== draft.openedFor ? movedTo(opened, draft.entries) : [...draft.entries];
   for (const field of fields) {
     if (!holdsDraft(field) || (field.type === "hidden" && !hiddenInDraft.has(field.name))) continue;
     if (field.type === "checkbox") {
-      field.checked = entries.some(([name, value]) => name === field.name && value === field.value);
+      if (draft.units.includes(unitOf(field))) field.checked = draft.entries.some(([name, value]) => name === field.name && value === field.value);
       continue;
     }
     const at = left.findIndex(([name]) => name === field.name);
@@ -54,8 +148,9 @@ export function putDraft(fields: Iterable<DraftField>, entries: DraftEntries) {
 
 function isDraft(value: unknown): value is KeptDraft {
   const draft = value as Partial<KeptDraft> | null;
-  return typeof draft === "object" && draft !== null && typeof draft.keptAt === "number" && Array.isArray(draft.entries)
-    && draft.entries.every((entry) => Array.isArray(entry) && entry.length === 2 && entry.every((part) => typeof part === "string"));
+  const isText = (part: unknown) => typeof part === "string";
+  return typeof draft === "object" && draft !== null && typeof draft.keptAt === "number" && Array.isArray(draft.units) && draft.units.every(isText)
+    && Array.isArray(draft.entries) && draft.entries.every((entry) => Array.isArray(entry) && entry.length === 2 && entry.every(isText));
 }
 
 export function eventDrafts({ clock, session }: DraftKeeping) {
@@ -82,18 +177,40 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     } catch { /* Without its session storage the browser keeps no draft. */ }
   }
 
+  /** Whether a draft was made on something that is gone with the subject: with an event or a series, every occurrence of it. */
+  function goesWith({ event, occurrence, scope }: DraftSubject, key: string) {
+    if (scope === changeScopes.occurrence) return key === keyOf({ event, occurrence, scope });
+    return key.startsWith(JSON.stringify([event ?? ""]).slice(0, -1) + ",");
+  }
+
   return {
-    /** The draft kept for the form, which is kept no more: the form holds it now. */
-    take(subject: DraftSubject): DraftEntries | undefined {
-      const drafts = read();
-      const draft = drafts.get(keyOf(subject));
-      drafts.delete(keyOf(subject));
-      write(drafts);
-      return draft?.entries;
+    kept(subject: DraftSubject): Draft | undefined {
+      return read().get(keyOf(subject));
     },
     /** `sent`: the browser is sending the form, and the page that answers says whether it was saved. */
-    keep(subject: DraftSubject, entries: DraftEntries, sent = false) {
-      write(read().set(keyOf(subject), { entries, keptAt: clock.now(), sent }));
+    keep(subject: DraftSubject, draft: Draft, sent = false) {
+      write(read().set(keyOf(subject), { ...draft, keptAt: clock.now(), sent }));
+    },
+    forget(subject: DraftSubject) {
+      const drafts = read();
+      drafts.delete(keyOf(subject));
+      write(drafts);
+    },
+    /** Forgets every draft of what is gone. */
+    forgetGone(subject: DraftSubject) {
+      write(new Map([...read()].filter(([key]) => !goesWith(subject, key))));
+    },
+    /**
+     * The browser is sending a form that holds no draft itself: a calendar view that says something was changed says that
+     * the draft is saved, or with "gone", for a deletion, that what every draft goes with is.
+     */
+    markSent(subject: DraftSubject, reach: "saved" | "gone") {
+      const isSent = (key: string) => reach === "gone" ? goesWith(subject, key) : key === keyOf(subject);
+      write(new Map([...read()].map(([key, draft]) => [key, isSent(key) ? { ...draft, sent: true } : draft])));
+    },
+    /** A form is on screen, so what was sent before it was not saved, or nobody heard that it was. */
+    holdSent() {
+      write(new Map([...read()].map(([key, draft]) => [key, { ...draft, sent: false }])));
     },
     /** A calendar view says that what was sent is saved. */
     forgetSent() {

@@ -202,7 +202,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       const names = eventNamesOf(event);
       const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
       if (reply.eventState === "restricted") {
-        panel?.discardDraft();
+        panel?.discardDraft("gone");
         return { goTo: calendarViewUrl(returnViewOf(event)) };
       }
       // What the household may see of the calendar can have changed too.
@@ -212,6 +212,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         calendarBehind = reply.revision;
       }
       if (reply.eventState === "missing") {
+        panel?.discardDraft("gone");
         show(names.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {
         show("Calendar is read-only. " + view.action + " is unavailable.", panels);
@@ -293,6 +294,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         if (reply.status >= 200 && reply.status <= 299) showServerUnavailable();
         else showRefusal(words.notAccepted);
       } else if (change.outcome === "applied") {
+        if (view.action === "Deleting") panel?.discardDraft("gone");
+        else panel?.discardDraft();
         // The calendar is there again at once, and with the change as the next page comes.
         live.leave(change.location, panel && true, panel?.close);
       } else if (change.outcome === "missing" && view.subject.about === "stored") {

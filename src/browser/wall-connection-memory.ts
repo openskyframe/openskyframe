@@ -288,6 +288,8 @@ export function inMemoryPage(
     /** The draft kept for the next time the form opens. */
     keptDraft: undefined as Record<string, string> | undefined,
     keptAsSent: false,
+    /** Why the draft was discarded last: Cancel, a save, or an event that is gone, which takes every draft about it along. */
+    discarded: undefined as "this draft" | "every draft of what is gone" | undefined,
   };
   /**
    * The form of a page whose view is one. A test types into `fields`, and reads the rest.
@@ -371,7 +373,7 @@ export function inMemoryPage(
           showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
           hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
           keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
-          discardDraft() { panel.keptDraft = undefined; },
+          discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because ? "every draft of what is gone" : "this draft" }); },
           close() { revealed = false; panel.closed = true; tell("close panel"); },
           onDismiss(listener) { dismissListeners.push(listener); },
         },

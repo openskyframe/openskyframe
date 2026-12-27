@@ -44,6 +44,8 @@ function markControls(page: Page, attribute: string) {
 type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
+  // On an event panel, whether the control is among the fields that scroll above its buttons, and where in the window it is.
+  onPanel: { scrolls: boolean; rect: { left: number; top: number; right: number; bottom: number } } | null;
   // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
   // the keyboard: the day view's timed region. It is not a control. The wall frame's centre is not one: it takes focus
   // from the skip link alone (wall-frame.ts).
@@ -136,11 +138,12 @@ function readFocus(page: Page, attribute: string) {
         return { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
       })(),
       covered,
+      onPanel: element.closest("[data-event-panel]") && { scrolls: element.closest(".panel-fields") !== null, rect: box.toJSON() as DOMRect },
       scrolls: !element.matches("a[href], button, summary, input, select, textarea")
         && /auto|scroll/.test(style.overflowY),
       tallerThanRoom: (() => {
-        const header = document.querySelector(".wall-calendar > main > header")?.getBoundingClientRect();
-        const bar = document.querySelector("main ~ .navigation-bar")?.getBoundingClientRect();
+        const header = document.querySelector(".wall-calendar:not([inert]) > main > header")?.getBoundingClientRect();
+        const bar = document.querySelector("main ~ .navigation-bar:not([inert] *)")?.getBoundingClientRect();
         if (!header || !bar || !element.closest("main") || element.closest("main > header")) return null;
         const room = bar.top - header.bottom;
         return room > 0 && box.height + 2 * (offset + width) > room ? { startShows: box.top - offset - width >= header.bottom - 0.5 } : null;
@@ -241,7 +244,9 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
     // the right, or wholly to the left on the same line, goes back.
     const before = stops[step - 1];
     if (before) {
-      const [a, b] = [before.rect, stop.rect];
+      // The fields of an event panel scroll and its buttons stay below them: between the two, what counts is where each is seen.
+      const seen = before.onPanel && stop.onPanel && before.onPanel.scrolls !== stop.onPanel.scrolls;
+      const [a, b] = seen ? [before.onPanel!.rect, stop.onPanel!.rect] : [before.rect, stop.rect];
       const above = b.bottom <= a.top + 1 && b.left < a.right - 1;
       const sameLine = b.top < a.bottom - 1 && b.bottom > a.top + 1;
       if (above || (sameLine && b.right <= a.left + 1)) findings.push(`${stop.control} comes after ${before.control} but reads before it`);

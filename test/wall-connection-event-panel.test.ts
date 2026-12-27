@@ -23,12 +23,12 @@ function snapshotReply(about: { revision?: string; title?: string; eventState?: 
 }
 
 /** An edit panel whose first snapshot request was answered, with a title typed in it. */
-async function openPanel(subject: Partial<EventFormSubject> = {}) {
+async function openPanel(subject: Partial<EventFormSubject> = {}, action: "Saving" | "Deleting" = "Saving") {
   const storage = inMemoryStorage();
   const clock = inMemoryClock(noon);
   const network = inMemoryNetwork(clock, {});
   const page = inMemoryPage({
-    kind: "form", action: "Saving", address: "/wall/events/edit", calendarBehind: "calendar-1",
+    kind: "form", action, address: "/wall/events/edit", calendarBehind: "calendar-1",
     subject: { about: "event", month: "2027-06", event: "event-7", ...subject },
   });
   connectWallDisplay({ storage, clock, network, page });
@@ -36,6 +36,8 @@ async function openPanel(subject: Partial<EventFormSubject> = {}) {
   network.requests[0].reply(200, snapshotReply());
   await settled();
   page.form.fields.title = "Typed";
+  // One that was kept before is there until something takes it away.
+  page.panel.keptDraft = { title: "Kept before" };
   const since = page.instructions.length;
   /** Lets the next snapshot request be sent, 15 seconds on. */
   const nextRequest = async () => {
@@ -59,7 +61,7 @@ test("closing the panel leaves its calendar on screen and goes to the view it le
   const discarded = await openPanel();
   discarded.page.dismiss("discards the draft");
   assert.deepEqual(discarded.told(), closed);
-  assert.equal(discarded.page.panel.keptDraft, undefined);
+  assert.deepEqual([discarded.page.panel.keptDraft, discarded.page.panel.discarded], [undefined, "this draft"]);
 
   const week = await openPanel({ returnView: { kind: "week", date: "2027-06-09" } });
   week.page.dismiss("keeps the draft");
@@ -78,7 +80,24 @@ test("a change that is on its way is not closed over, and once it is saved the p
   network.requests[2].reply(200, { outcome: "applied", location: june + "&saved=1" });
   await settled();
   assert.deepEqual(told(), ["close panel", `go to ${june}&saved=1 and keep its place`]);
-  assert.equal(page.panel.keptDraft, undefined);
+  assert.equal(page.panel.discarded, "this draft");
+});
+
+test("a deletion that is confirmed, and an event that is reported gone, take every draft about it away, and closing the panel then keeps none", async () => {
+  const deleted = await openPanel({}, "Deleting");
+  deleted.page.pressSubmit();
+  await settled();
+  deleted.network.requests[1].reply(200, snapshotReply());
+  await settled();
+  assert.equal(deleted.page.panel.discarded, undefined);
+  deleted.network.requests[2].reply(200, { outcome: "applied", location: june + "&deleted=1" });
+  await settled();
+  assert.equal(deleted.page.panel.discarded, "every draft of what is gone");
+
+  const missing = await openPanel();
+  (await missing.nextRequest()).reply(200, snapshotReply({ eventState: "missing" }));
+  await settled();
+  assert.equal(missing.page.panel.discarded, "every draft of what is gone");
 });
 
 test("a form the browser sends keeps its draft until a calendar says it was saved, and closes only once the server has said something else", async () => {
@@ -123,7 +142,7 @@ test("a revoked pairing takes the panel and the calendar behind it off the scree
   await settled();
   assert.deepEqual(restricted.told(), ["hide", "go to " + june]);
   assert.equal(restricted.page.panel.calendar, undefined);
-  assert.equal(restricted.page.panel.keptDraft, undefined);
+  assert.equal(restricted.page.panel.discarded, "every draft of what is gone");
 });
 
 test("while the server is lost the calendar stays behind the panel for no longer than it may be kept, and is there again with the server", async () => {

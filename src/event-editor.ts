@@ -309,6 +309,9 @@ function panelMessages(returnView: CalendarViewAddress, error?: string) {
     ${mutationStatus(returnView)}`;
 }
 
+/** Shown by the script when it puts back what was typed before the panel was closed. */
+const restoredDraftLine = `<p role="status" ${wallHooks.draftRestored} hidden>What you typed before is back. Cancel discards it.</p>`;
+
 /**
  * What scrolls in a deletion confirmation, as it opens. It may hold nothing but words, which the keyboard scrolls only
  * where they can take focus.
@@ -594,6 +597,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
     form: `<form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error ? ` ${wallHooks.draftOpen}` : ""} hidden>
       ${mutationFields(returnView, event, occurrence, "occurrence")}
       <div class="panel-fields">
+      ${restoredDraftLine}
       <p>Native calendar</p>
       <p>Only this occurrence changes. The rest of the series stays as it is.</p>
       <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
@@ -723,6 +727,7 @@ function eventEditorPage(
       ${mutationFields(returnView, editing?.event, entireSeries ? editing?.occurrence : undefined, entireSeries ? "series" : undefined)}
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <div class="panel-fields">
+      ${restoredDraftLine}
       <p>Native calendar</p>${entireSeries ? `
       <p>${reach}</p>` : ""}
       ${current}
