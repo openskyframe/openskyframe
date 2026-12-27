@@ -209,6 +209,75 @@ test("completing from the widget stores the completion and returns to the calend
   assert.equal((chores.match(/Completed at /g) ?? []).length, 2);
 });
 
+test("a completion whose return address is not the wall calendar's on this server is stored and leads to the calendar", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  await home.place({ shows: "everyone", label: "Everyone" });
+  for (const returnTo of ["//example.invalid/wall/calendar?month=2027-06", "https://example.invalid/wall/calendar", "/admin"]) {
+    const done = await home.post("/wall/chores/completion", { chore: cat, date: "2027-06-10", state: "completed", returnTo }, home.wall);
+    assert.equal(done.status, 303, returnTo);
+    assert.equal(done.headers.get("location"), "/wall/calendar", returnTo);
+  }
+  assert.deepEqual(onlyWidget(await home.page()).counts, ["Today: 1 of 1 completed", "No chores overdue"]);
+});
+
+test("an overdue occurrence that was completed today is no longer overdue and does not count as one of today's completed", async (t) => {
+  const home = await choresHousehold(t);
+  const plants = await home.create("Water the plants");
+  await home.nextDays();
+  await home.place({ shows: "everyone", label: "Everyone" });
+  assert.equal((await home.press(await home.page(), "Complete Water the plants, Household, due Thursday, June 10, 2027")).status, 303);
+  const widget = onlyWidget(await home.page());
+  assert.deepEqual({ counts: widget.counts, controls: widget.controls }, {
+    counts: ["Today: 0 of 1 completed", "No chores overdue"], controls: ["Complete Water the plants, Household"],
+  });
+  // Today's own completion counts.
+  assert.equal((await home.post("/wall/chores/completion", { chore: plants, date: "2027-06-11", state: "completed" }, home.wall)).status, 303);
+  assert.deepEqual(onlyWidget(await home.page()).counts, ["Today: 1 of 1 completed", "No chores overdue"]);
+});
+
+test("an overdue occurrence that was skipped today is neither counted nor listed as overdue", async (t) => {
+  const home = await choresHousehold(t);
+  const plants = await home.create("Water the plants");
+  await home.nextDays();
+  await home.place({ shows: "everyone", label: "Everyone" });
+  assert.equal((await home.post("/admin/chores/skip", { chore: plants, date: "2027-06-10" }, home.admin)).status, 303);
+  const widget = onlyWidget(await home.page());
+  assert.deepEqual({ counts: widget.counts, items: widget.items }, { counts: ["Today: 0 of 1 completed", "No chores overdue"], items: ["Water the plants Household"] });
+});
+
+test("overdue occurrences are listed oldest first, before today's", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Water the plants");
+  await home.nextDays(2);
+  await home.place({ shows: "everyone", label: "Everyone", size: "large" });
+  assert.deepEqual(onlyWidget(await home.page()).items, [
+    "Water the plants Overdue, due Thu, Jun 10 · Household", "Water the plants Overdue, due Fri, Jun 11 · Household", "Water the plants Household",
+  ]);
+});
+
+test("in the evening, when the date in UTC is already the next one, the widget still shows the occurrences of the household's date", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Feed the cat");
+  await home.place({ shows: "everyone", label: "Everyone" });
+  // 9 PM on June 10 in America/Chicago, 2 AM on June 11 in UTC.
+  home.clock.now = Date.UTC(2027, 5, 11, 2);
+  const widget = onlyWidget(await home.page());
+  assert.deepEqual({ counts: widget.counts, items: widget.items }, { counts: ["Today: 0 of 1 completed", "No chores overdue"], items: ["Feed the cat Household"] });
+});
+
+test("a chore's title and its assignee's name are shown as the text they are, never as markup, on an occurrence of today and on an overdue one", async (t) => {
+  const home = await choresHousehold(t, "Al <i>Bo</i> & Co");
+  await home.create("Wash <b>cups</b> & jugs", "Al <i>Bo</i> & Co");
+  await home.nextDays();
+  await home.place({ shows: "everyone", label: "Everyone", size: "large" });
+  const { body, items } = onlyWidget(await home.page());
+  assert.deepEqual(items, [
+    "Wash <b>cups</b> & jugs Overdue, due Thu, Jun 10 · Al <i>Bo</i> & Co", "Wash <b>cups</b> & jugs Al <i>Bo</i> & Co",
+  ]);
+  assert.equal(/<\/?[bi]>/.test(body), false, "The widget holds markup from a title or a name");
+});
+
 test("with no occurrence today and some overdue the widget says there are no chores today, above how many are overdue, in every size", async (t) => {
   const home = await choresHousehold(t);
   const plants = await home.create("Water the plants");

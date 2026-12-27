@@ -207,7 +207,7 @@ A **Chore occurrence** marked as done. It counts toward the date the chore was d
 A **Chore occurrence** of a past date that is neither a **Completed occurrence** nor a **Skipped occurrence**. It stays overdue until it becomes one of them.
 
 **Skipped occurrence**
-An overdue **Chore occurrence** the **Administrator** has marked as no longer needing completion. It remains in chore history.
+A **Chore occurrence** that was overdue when the **Administrator** marked it as no longer needing completion. It remains in chore history.
 
 **Archived chore**
 A **Chore definition** that the **Administrator** has retired while retaining its **Chore occurrences** through the date of archival.
