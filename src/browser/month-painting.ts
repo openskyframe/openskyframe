@@ -4,7 +4,7 @@
 // (month-layout.ts). The dates and the entries are its pieces, which a screensaver can move.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
 import { paintGlass } from "./glass-painting.ts";
-import { heightOfDate, headingsHeight, layoutOnPage, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
+import { entriesFrom, heightOfDate, headingsHeight, layoutInPlace, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, PaintedCanvas, ScreensaverNow, ScreensaverTheme } from "./screensaver.ts";
 
 declare const OffscreenCanvas: new (width: number, height: number) => PaintedCanvas;
@@ -171,58 +171,63 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     });
   }
 
-  function drawMore(brush: Brush, words: string, taken: number, loose: boolean) {
-    if (loose) paintGlass(brush, { x: 0, y: 0, width: taken, height: lineHeight }, lineHeight / 2, theme, { moves: true });
+  function drawMore(brush: Brush, lines: string[], taken: number, tall: number, loose: boolean) {
+    if (loose) paintGlass(brush, { x: 0, y: 0, width: taken, height: tall }, tall / 2, theme, { moves: true });
     else {
-      fillRounded(brush, 0, 0, taken, lineHeight, 8, colours.surface);
+      fillRounded(brush, 0, 0, taken, tall, 8, colours.surface);
       brush.beginPath();
-      brush.roundRect(0.75, 0.75, taken - 1.5, lineHeight - 1.5, 8);
+      brush.roundRect(0.75, 0.75, taken - 1.5, tall - 1.5, 8);
       brush.strokeStyle = colours.secondary;
       brush.lineWidth = 1.5;
       brush.stroke();
     }
-    writeLine(brush, words, taken / 2, middleOf(lineHeight, type.event), { size: type.event, weight: 600, colour: colours.text, align: "center" });
+    lines.forEach((words, index) => writeLine(brush, words, taken / 2, middleOf(tall, type.event) + (index - (lines.length - 1) / 2) * 1.25 * type.event,
+      { size: type.event, weight: 600, colour: colours.text, align: "center" }));
   }
 
   const weeks = Math.ceil(data.days.length / 7);
   const counts = data.days.map(({ events, more }) => ({ entries: events.length, more }));
-  const fit = layoutOnPage(counts, data.place);
+  // Where the page has laid this month out, everything is where it is on the page. Elsewhere it is reckoned.
+  const onPage = calendar.weeks?.length === weeks ? calendar.weeks : undefined;
+  const fit = onPage ? undefined : layoutInPlace(counts, data.place);
   const drawn = fit?.dates ?? counts;
   const beside = moreStandsBesideNumber({ width, rem });
-  // Drawn as the server wrote it, a week is as tall as its fullest date needs, and a month that leaves room on the page
-  // fills it: its headings and its weeks each take the same share more.
-  const heights = Array.from({ length: weeks }, (_, week) => fit?.week
-    ?? Math.max(calendar.leastWeek ?? monthSizes.leastWeek, ...drawn.slice(week * 7, week * 7 + 7).map((date) => heightOfDate(date, { width, rem }))));
-  const left = fit ? 0 : calendar.bottom - calendar.y - 2 - headingsHeight - heights.reduce((sum, height) => sum + height, 0);
-  const share = Math.max(0, left) / (weeks + 1);
-  const headings = headingsHeight + share;
+  const tallestMore = Math.max(0, ...calendar.more ?? []);
+  const room = { width, rem, entries: calendar.entries, more: tallestMore };
+  // In a room too low for its dates, a week is as tall as its fullest date needs.
+  const heights = Array.from({ length: weeks }, (_, week) => onPage?.[week].height ?? fit?.week
+    ?? Math.max(monthSizes.leastWeek, ...drawn.slice(week * 7, week * 7 + 7).map((date) => heightOfDate(date, room))));
+  const headings = onPage?.length ? onPage[0].y - monthSizes.border : headingsHeight;
 
   const pieces: Piece[] = [];
   const rows: { y: number; height: number; days: CalendarDay[] }[] = [];
   let top = titleRow + 1 + headings;
-  for (const [week, least] of heights.entries()) {
+  for (const [week, height] of heights.entries()) {
     const days = data.days.slice(week * 7, week * 7 + 7);
-    const height = least + share;
+    if (onPage) top = titleRow + onPage[week].y;
     days.forEach((day, index) => {
       if (day.date === null) return;
       const dayIndex = week * 7 + index;
       const { entries, more } = drawn[dayIndex];
       const place = { dayIndex, x: 1 + index * column + 8.5 };
       const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
-      const numberTop = top + padding;
+      const numberTop = top + (calendar.number ?? padding);
       pieces.push({
         ...place, id: day.date, kind: "date", y: numberTop, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
       });
-      let y = numberTop + touch + gap;
+      let y = top + entriesFrom(room);
       const addMore = () => {
-        const room = beside ? entryWidth - touch - padding : entryWidth;
-        const words = fitted(`+${more} more`, type.event, 600, room - 32);
-        const wide = beside ? widthOf(words, type.event, 600) + 32 : room;
+        const most = beside ? entryWidth - touch - padding : entryWidth;
+        const tall = Math.max(lineHeight, onPage ? calendar.more?.[dayIndex] ?? 0 : tallestMore);
+        // Its words go on to a second line where the page's do.
+        const twoLines = tall > lineHeight + 1 && widthOf(`+${more} more`, type.event, 600) > most - 32;
+        const lines = (twoLines ? [`+${more}`, "more"] : [`+${more} more`]).map((words) => fitted(words, type.event, 600, most - 32));
+        const wide = beside ? Math.max(...lines.map((words) => widthOf(words, type.event, 600))) + 32 : most;
         pieces.push({
-          ...place, id: `${day.date} +`, kind: "more", x: place.x + entryWidth - wide, y: beside ? numberTop : y, width: wide, height: lineHeight,
-          draw: (brush, _look, loose) => drawMore(brush, words, wide, loose),
+          ...place, id: `${day.date} +`, kind: "more", x: place.x + entryWidth - wide, y: beside ? top + padding : y, width: wide, height: tall,
+          draw: (brush, _look, loose) => drawMore(brush, lines, wide, tall, loose),
         });
-        if (!beside) y += lineHeight + gap;
+        if (!beside) y += tall + gap;
       };
       // It is read before the entries it stands over.
       if (more > 0) addMore();

@@ -20,15 +20,11 @@ function wordsOf(element: ReadElement | null) {
   return (element?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-/** How many entries each date of a month draws, and how many its "+N more" counts, of how many it has. Its meals, which take room from them, are told to nobody else. */
-export type DrawsOfDates = (dates: { entries: number; more: number; meals: string[] }[]) => { entries: number; more: number }[] | undefined;
-
 /**
  * The month view of a live page, or of a snapshot reply, whose markup is the same without links. A reply is as the
- * server wrote it, before a page's script has fitted it: `draws` then says what a page of this display draws of it. It
- * is told no other entry. Undefined from it, or left out, is what the markup itself draws.
+ * server wrote it until the page's script has fitted it. What is not drawn is not told.
  */
-export function monthCalendar(calendar: ReadElement, title: string, draws?: DrawsOfDates): Omit<CalendarData, "place"> {
+export function monthCalendar(calendar: ReadElement, title: string): Omit<CalendarData, "place"> {
   const profiles = new Map<string, CalendarData["profiles"][number]>();
   const seen = new Map<string, number>();
 
@@ -57,9 +53,6 @@ export function monthCalendar(calendar: ReadElement, title: string, draws?: Draw
 
   const entriesOf = (cell: ReadElement) => Array.from(cell.querySelectorAll(".events li")).filter((entry) => entry.querySelector(".event-title") !== null);
   const cells = Array.from(calendar.querySelectorAll("tbody td"));
-  const fitted = draws?.(cells.map((cell) => ({
-    entries: entriesOf(cell).length, more: 0, meals: Array.from(cell.querySelectorAll(".meals .meal-entry"), wordsOf),
-  })));
 
   function readDay(cell: ReadElement, index: number): CalendarDay {
     const column = index % 7;
@@ -67,13 +60,13 @@ export function monthCalendar(calendar: ReadElement, title: string, draws?: Draw
     const date = number?.getAttribute("datetime") ?? null;
     // What the date draws: the entries its week holds, and its "+N more" while it counts any (text-size-fit.ts).
     const drawn = (element: ReadElement) => !element.hasAttribute("hidden");
-    const entries = fitted ? entriesOf(cell).slice(0, fitted[index].entries) : entriesOf(cell).filter(drawn);
+    const entries = entriesOf(cell).filter(drawn);
     const more = Array.from(cell.querySelectorAll(hookSelector(wallHooks.moreOnDate))).find(drawn);
     return {
       date, day: number ? Number(wordsOf(number)) : null, heading: wordsOf(number),
       weekend: column === 0 || column === 6, today: number?.hasAttribute("aria-current") ?? false,
       events: date === null ? [] : entries.map((entry) => readEntry(entry, date)),
-      more: fitted ? fitted[index].more : more ? Number(/\d+/.exec(wordsOf(more))?.[0] ?? 0) : 0,
+      more: more ? Number(/\d+/.exec(wordsOf(more))?.[0] ?? 0) : 0,
     };
   }
 

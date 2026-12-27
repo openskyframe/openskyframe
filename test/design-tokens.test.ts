@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
-  drawnTypeSize, lens, reducedEffectsDeclarations, rootFontSize, rootRem, saturated, shadowColour, sizes, themes, tokenDeclarations, viewRoles, washColours, washes,
+  drawnTypeSize, lens, pictureColours, reducedEffectsDeclarations, rootFontSize, rootRem, saturated, shadowColour, sizes, themes, tokenDeclarations, viewRoles, washColours, washes,
   type Material, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
@@ -424,4 +424,14 @@ test("the stylesheet as served opens with the token declaration and names no col
   const read = new Set([...rest.matchAll(/var\((--[a-z0-9-]+)/g)].map(([, name]) => name));
   const declared = new Set([...declaration.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map(([, name]) => name));
   assert.deepEqual([...read].filter((name) => !declared.has(name)), []);
+});
+
+test("a picture's glass has the colours of the page's rim, from its first corner to its last", () => {
+  const declared = tokenDeclarations();
+  const rims = [...declared.matchAll(/--rim: linear-gradient\(150deg, (.*?)\);/g)].map(([, stops]) => [...stops.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)].map(([, ...parts]) => parts.map(Number)));
+  for (const [index, theme] of (["light", "dark"] as const).entries()) {
+    const colours = pictureColours(theme);
+    const ofPicture = ["rim-start", "rim-upper", "rim-lower", "rim-end"].map((name) => [1, 3, 5, 7].map((at) => parseInt(colours[name].slice(at, at + 2), 16)));
+    assert.deepEqual(ofPicture, rims[index].map(([red, green, blue, share]) => [red, green, blue, Math.round(share * 255)]), theme);
+  }
 });

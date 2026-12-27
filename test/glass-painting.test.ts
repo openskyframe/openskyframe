@@ -47,6 +47,13 @@ test("words of both text colours can be read on every colour of the glass, in bo
   }
 });
 
+test("the time and the date can be read on every part of the ground, in both themes", () => {
+  for (const theme of everyTheme) {
+    const { base, lowerLeft, right, lowerRight } = washes[theme];
+    for (const ground of [...base, lowerLeft, right, lowerRight]) assert.ok(contrast(colour("color.text.primary", theme), ground) >= 4.5, `${theme}: ${ground}`);
+  }
+});
+
 test("a capsule is opaque glass with a lens edge, keeps the fill it is given, and on a plain page is the plain surface with an outline", () => {
   const box = { x: 20, y: 20, width: 150, height: 60 };
   const capsule = (theme: ScreensaverTheme, options = {}) => painted((brush) => {

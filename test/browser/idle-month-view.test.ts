@@ -390,7 +390,10 @@ test("the still calendar: Reduced effects put it in place of a running picture a
   // The others are counted, as many as the page has no room for.
   const shown = await wall.evaluate(() => Array.from(document.querySelectorAll("td .events > li:not([hidden]) .event-title"), (title) => title.textContent));
   for (const title of ["Choir practice", "Bin day"]) assert.equal(first.includes(title), shown.includes(title), title);
-  assert.ok(first.some((words) => words === `+${3 - shown.length} more`), first.join(", "));
+  // An event that runs past midnight is on two dates, each with a count of its own.
+  const counted = await wall.evaluate(() => Array.from(document.querySelectorAll("td .events > li:not([hidden])"), (entry) => entry.textContent?.trim() ?? "").filter((words) => /^\+\d+ more$/.test(words)));
+  assert.ok(counted.length > 0, "Expected the page to count what it has no room for");
+  assert.deepEqual(new Set(first.filter((words) => /^\+\d+ more$/.test(words))), new Set(counted), first.join(", "));
 
   // To the beginning of the next minute, when only the heading is written anew: the month is there already.
   await forget();

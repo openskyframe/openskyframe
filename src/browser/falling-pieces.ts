@@ -151,7 +151,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     return title.canvas;
   }
 
-  /** The time and the date, large, as one picture that only a new minute paints again. */
+  /** The time and the date, large, as one picture that only a new minute paints again. Both stand on the wash itself, where the secondary text colour would be too faint. */
   function paintBigClock() {
     const { width, height, pixelRatio } = size;
     // On a narrow screen the time still fits the width.
@@ -160,7 +160,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     clock.brush.letterSpacing = `${-unit * 0.004}px`;
     writeLine(clock.brush, now.time, width / 2, unit * 0.165, { size: Math.round(unit * 0.17), weight: 700, colour: theme.colours.text, align: "center" });
     clock.brush.letterSpacing = "0px";
-    writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.secondary, align: "center" });
+    writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.text, align: "center" });
     return { canvas: clock.canvas, top: height * 0.36 - unit * 0.165, width, height: unit * 0.27 };
   }
 

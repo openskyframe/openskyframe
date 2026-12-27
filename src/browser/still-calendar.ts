@@ -4,7 +4,7 @@
 // in one place on the panel. No screensaver has a say in it.
 // Browser source (ADR-0013). It draws on the canvas it is given and knows no page, no clock and no timer.
 import { paintGlass, paintWash } from "./glass-painting.ts";
-import { layoutOnPage } from "./month-layout.ts";
+import { layoutInPlace } from "./month-layout.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { CalendarData, PaintedCanvas, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 
@@ -42,12 +42,13 @@ export function stillCalendarOn(canvas: PaintedCanvas) {
    * an entry, it is laid out on a page that is only as much larger as that takes, and made smaller.
    */
   function paintMonth(data: CalendarData, theme: ScreensaverTheme, pixelRatio: number, room: { width: number; height: number }) {
-    const roomFor = (scale: number) => ({ x: 0, y: 0, width: room.width / scale, bottom: room.height / scale });
+    // Its weeks have a room of their own. What grows with the text is as the page measured it.
+    const roomFor = (scale: number) => ({ ...data.place.calendar, x: 0, y: 0, width: room.width / scale, bottom: room.height / scale, weeks: undefined });
     const laidOut = (scale: number) => paintedMonth({ ...data, place: { ...data.place, calendar: roomFor(scale) } }, theme, new Set());
     const tall = ({ height, titleRow }: ReturnType<typeof paintedMonth>) => height - titleRow;
     const dates = data.days.map(({ events, more }) => ({ entries: events.length, more }));
     const holdsAnEntry = (scale: number) => {
-      const drawn = layoutOnPage(dates, { ...data.place, calendar: roomFor(scale) })?.dates;
+      const drawn = layoutInPlace(dates, { ...data.place, calendar: roomFor(scale) })?.dates;
       return drawn !== undefined && drawn.every(({ entries }, at) => entries > 0 || dates[at].entries === 0);
     };
     let size = 1;

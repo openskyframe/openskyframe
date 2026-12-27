@@ -46,6 +46,8 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   let hidden = false;
   let lessMotion = false;
   let shown = calendar === "none" ? undefined : calendar;
+  /** Where the calendar was when it was last shown. */
+  let laidOutAt = shown?.place ?? place;
   let focus: "field" | "nothing" = "nothing";
   let focusedTimes = 0;
   let time = (): ReturnType<IdlePage["time"]> => ({ now: { instant: 0, time: "12:20 PM", date: "Thursday, June 10" }, untilNextMinute: 60_000 });
@@ -56,9 +58,12 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     hidden: () => hidden,
     paired: () => paired,
     calendar: () => shown,
-    // A snapshot whose calendar is written as the dates themselves, in JSON.
-    calendarOf: ({ title, month, calendarHtml }) => month === undefined ? undefined
-      : { view: "month", title, weekdays: [], days: JSON.parse(calendarHtml), profiles: [], empty: "" },
+    // A snapshot whose calendar is written as the dates themselves, in JSON. A hidden page lays out a reply all the same.
+    laidOut(snapshot) {
+      if (!snapshot) return shown;
+      if (snapshot.month === undefined) return undefined;
+      return { view: "month", title: snapshot.title, weekdays: [], days: JSON.parse(snapshot.calendarHtml), profiles: [], empty: "", place: laidOutAt };
+    },
     time: () => time(),
     theme: ({ profiles }) => ({ ...theme, colours: { ...theme.colours, ...Object.fromEntries(profiles.map(({ colour }) => [colour, `the display's ${colour}`])) } }),
     wantsLessMotion: () => lessMotion,
@@ -78,7 +83,7 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     show() { hidden = false; tell("shown"); },
     leave() { tell("left"); },
     /** The calendar is shown, on a page that opened without it. */
-    showCalendar(data: CalendarData) { shown = data; tell("calendar shown"); },
+    showCalendar(data: CalendarData) { shown = data; laidOutAt = data.place; tell("calendar shown"); },
     /** The page is hidden by its script: it shows no calendar any more. */
     hideCalendar() { shown = undefined; },
     /** The display is set to reduced effects, or to full ones again. */

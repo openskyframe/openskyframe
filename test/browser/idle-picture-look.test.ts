@@ -103,3 +103,16 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("over a page without its wash, as a browser that asks for less transparency has it, the picture stands on the plain background too", { timeout: 60_000 }, async (t) => {
+  const { wall, admin, canvas } = await idleWall(t);
+  await wall.evaluate(() => document.documentElement.style.setProperty("--wash", "none"));
+  const page = await wall.screenshot();
+  const left = { x: 0, y: 130, width: 18, height: 800 };
+  const [upper, lower] = [{ ...left, height: 40 }, { ...left, y: 890, height: 40 }];
+  await jump(wall, 10 * minutes);
+  await canvas.waitFor();
+  await run(wall, 1000);
+  const found = await differences(admin, [page, await wall.screenshot()], { upper, lower });
+  assert.ok(found.upper.most <= 1 && found.lower.most <= 1, JSON.stringify(found));
+});

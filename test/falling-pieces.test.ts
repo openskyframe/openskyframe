@@ -6,6 +6,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
+import { heightOfDate, monthSizes } from "../src/browser/month-layout.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
@@ -135,19 +136,25 @@ test("it begins as the page: each date and entry where the month view has it, an
   assert.ok(time && Math.abs(time.x - 499) < 2 && Math.abs(clarinet.y - 247) < 10, JSON.stringify([time, clarinet]));
   assert.ok(clarinet.x > time.x + 30 && clarinet.x < 483 + 104 + 9, JSON.stringify(clarinet));
   assert.equal(screen.placeOf("12:20 PM"), undefined);
+  assert.ok(Math.abs((screen.placeOf("June 2027")?.x ?? NaN) - june.place.title.x) < 1, "The month's name starts where the page has it");
   // The page ends its calendar above the navigation bar, and so does the picture.
   assert.deepEqual(screen.words().filter(({ y }) => y > 967), []);
 });
 
-test("a month that the page draws as the server wrote it, and that is shorter than its room, fills it as the page has it do: its headings and each week a like share taller", () => {
-  const placeOfLast = (bottom: number) => {
-    const screen = start({ ...wordsAlone, data: { ...without(...titles), place: { ...june.place, calendar: { ...june.place.calendar, bottom, leastWeek: 132 } } } });
-    screen.draw(1.2);
-    return ["1", "30"].map((date) => screen.placeOf(date)?.y ?? NaN);
-  };
-  // Five weeks of 132 px under headings of 49 and a line of 1 are 710 px tall; from 113 px on they end at 823.
-  const [[first, last], [firstInMore, lastInMore]] = [placeOfLast(823), placeOfLast(823 + 60)];
-  assert.ok(Math.abs(firstInMore - first - 10) < 1 && Math.abs(lastInMore - last - 50) < 1, JSON.stringify([first, last, firstInMore, lastInMore]));
+test("where the page has laid the month out, each date, its number and its lines are where the page has them, whatever is reckoned, and all that it draws is drawn", () => {
+  // As with a large text size and with meals: weeks of different heights, the number lower in its row, and "+N more" on two lines.
+  const heights = [120, 290, 130, 150, 160];
+  const weeks = heights.map((height, week) => ({ y: 70 + heights.slice(0, week).reduce((sum, each) => sum + each, 0), height }));
+  const event = june.days[2].events[0];
+  const days = june.days.map((day) => day.day === 8 ? { ...day, more: 4, events: ["First", "Second"].map((title) => ({ ...event, id: title, title })) } : day);
+  const place = { ...june.place, calendar: { ...june.place.calendar, width: 1400, weeks, number: 12, entries: 70, more: days.map(({ day }) => day === 8 ? 96 : 0) } };
+  const screen = start({ ...wordsAlone, data: { ...june, days, place } });
+  screen.draw(1.2);
+  const numbers = ["1", "8", "15", "22", "29"].map((date) => screen.placeOf(date)?.y ?? NaN);
+  for (const [week, { y }] of weeks.entries()) assert.ok(Math.abs(numbers[week] - (113 + y + 12 + 24 + 0.36 * 1.75 * 18)) < 1, `${numbers}`);
+  const top = 113 + weeks[1].y + 70;
+  const [counted, first, second] = ["+4 more", "First", "Second"].map((text) => screen.placeOf(text)?.y ?? NaN);
+  assert.ok(Math.abs(counted - (top + 48)) < 8 && Math.abs(first - (top + 96 + 4 + 24)) < 8 && Math.abs(second - first - 52) < 1, `${[counted, first, second]} from ${top}`);
 });
 
 test("the weeks share the room on the page, and a date draws as many entries as its week holds, then a count of the rest beside its number", () => {
@@ -206,6 +213,33 @@ test("the same time draws the same picture, whatever was drawn before it", () =>
     assertSamePicture(back[index], forward[index], `at ${moment} s, drawn after a later moment`);
     assertSamePicture(start().draw(moment), forward[index], `at ${moment} s, drawn first`);
   });
+});
+
+test("the ground sinks in the dark theme as the page's calendar becomes the picture, and in the light one stays as it is", () => {
+  for (const theme of ["dark", "light"] as const) {
+    const screen = start({ theme });
+    // The upper left corner, which nothing but the ground is in.
+    const light = (moment: number) => { const [red, green, blue] = screen.draw(moment); return red + green + blue; };
+    const [atFirst, later] = [light(1.2), light(inRound(0, heapUp))];
+    if (theme === "light") assert.equal(later, atFirst);
+    else assert.ok(later < 0.8 * atFirst && later > 0, `${atFirst}, then ${later}`);
+  }
+});
+
+test("what an entry was on the page goes as its capsule comes: never do both show whole", () => {
+  const screen = start(wordsAlone);
+  let both = 0;
+  for (let moment = inRound(0, 0); moment < inRound(0, heapUp); moment += 0.1) {
+    screen.draw(moment);
+    const shares = new Map<string, number[]>();
+    for (const { text, alpha } of screen.canvas.words) if (titles.includes(text)) shares.set(text, [...shares.get(text) ?? [], alpha]);
+    for (const [title, [one, other = 0]] of shares) {
+      const less = Math.min(one, other);
+      assert.ok(less < 0.75, `${title} at ${moment.toFixed(1)}: ${one} and ${other}`);
+      both = Math.max(both, less);
+    }
+  }
+  assert.ok(both > 0.2, "No entry is seen on its way from one to the other");
 });
 
 test("the pieces come loose, lie in a heap at the bottom under the time, and at the end of each round every one is on its own date", () => {
@@ -649,30 +683,39 @@ test("the measure of flashes finds a strobe, on the whole screen and on a part o
 });
 
 const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];
-/** As a page too low for its month has it: as the server wrote it, its weeks as tall as their entries need. There as many can be drawn as are given. */
-const asWritten = { ...june.place, calendar: { ...june.place.calendar, leastWeek: 132 } };
+/** As a page too low for its month lays it out: each week as tall as its entries need, and all that are given are drawn. */
+function asWritten(days: CalendarDay[]) {
+  let y = 50;
+  const weeks = Array.from({ length: days.length / 7 }, (_, week) => {
+    const height = Math.max(monthSizes.leastWeek, ...days.slice(week * 7, week * 7 + 7).map(({ events, more }) => heightOfDate({ entries: events.length, more }, { width: june.place.calendar.width, rem: june.place.rem })));
+    y += height;
+    return { y: y - height, height };
+  });
+  return { ...june.place, calendar: { ...june.place.calendar, weeks } };
+}
 /** A month with entries on every date, as a busy household has it, and as many of them as `perDay` says, all of them drawn. */
 function fullMonth(perDay: number, name = "June"): CalendarData {
   // July 1, 2027 is a Thursday.
   const [first, last] = name === "June" ? [2, 30] : [4, 31];
-  return {
-    ...june, title: `${name} 2027`, place: asWritten,
-    days: Array.from({ length: 35 }, (_, index): CalendarDay => {
-      const day = index - first + 1;
-      const weekend = index % 7 === 0 || index % 7 === 6;
-      if (day < 1 || day > last) return { date: null, day: null, heading: "", weekend, today: false, events: [], more: 0 };
-      const date = `2027-${name === "June" ? "06" : "07"}-${String(day).padStart(2, "0")}`;
-      const events = Array.from({ length: perDay }, (_, which) => {
-        const title = `${["Clarinet", "Dentist", "Swimming"][which % 3]} ${day}${which < 3 ? "" : ` ${which}`}`;
-        return { id: `${date} ${title}`, title, time: (day + which) % 3 ? "3:30 PM – 4:30 PM" : "All day", allDay: (day + which) % 3 === 0, from: null, to: null, profiles: isFor[(day + which) % 5] };
-      });
-      return { date, day, heading: String(day), weekend, today: day === 10, events, more: day % 9 === 0 ? 2 : 0 };
-    }),
-  };
+  const days = Array.from({ length: 35 }, (_, index): CalendarDay => {
+    const day = index - first + 1;
+    const weekend = index % 7 === 0 || index % 7 === 6;
+    if (day < 1 || day > last) return { date: null, day: null, heading: "", weekend, today: false, events: [], more: 0 };
+    const date = `2027-${name === "June" ? "06" : "07"}-${String(day).padStart(2, "0")}`;
+    const events = Array.from({ length: perDay }, (_, which) => {
+      const title = `${["Clarinet", "Dentist", "Swimming"][which % 3]} ${day}${which < 3 ? "" : ` ${which}`}`;
+      return { id: `${date} ${title}`, title, time: (day + which) % 3 ? "3:30 PM – 4:30 PM" : "All day", allDay: (day + which) % 3 === 0, from: null, to: null, profiles: isFor[(day + which) % 5] };
+    });
+    return { date, day, heading: String(day), weekend, today: day === 10, events, more: day % 9 === 0 ? 2 : 0 };
+  });
+  return { ...june, title: `${name} 2027`, days, place: asWritten(days) };
 }
 /** The same month as a wall display draws it: one entry on each date, and a count of the others. */
 const crowdedMonth: CalendarData = { ...fullMonth(6), place: june.place };
-const changing = (data: CalendarData, change: (day: CalendarDay) => CalendarDay["events"]): CalendarData => ({ ...data, days: data.days.map((day) => ({ ...day, events: change(day) })) });
+function changing(data: CalendarData, change: (day: CalendarDay) => CalendarDay["events"]): CalendarData {
+  const days = data.days.map((day) => ({ ...day, events: change(day) }));
+  return { ...data, days, place: data.place.calendar.weeks ? asWritten(days) : data.place };
+}
 const added = (day: CalendarDay) => day.date === null ? [] : [{ id: `${day.date} new`, title: "New event", time: "All day", allDay: true, from: null, to: null, profiles: ["Otis"] }, ...day.events];
 const oneAdded = (data: CalendarData) => changing(data, (day) => day.day === 8 ? added(day) : day.events);
 const busy = (data: CalendarData) => changing(data, (day) => day.events.map((event, index) => ({ ...event, id: `${day.date} busy ${index}`, title: "Busy", profiles: [] })));

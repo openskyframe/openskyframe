@@ -52,6 +52,13 @@ for (const [name, size] of [
   });
 }
 
+test("the still calendar has the glass look also where the page is drawn without it, as with reduced effects", () => {
+  const [one, other] = [screen(), screen()];
+  one.draw();
+  other.draw({ theme: { ...themeOf("light"), plain: true } });
+  assert.ok(same(one.canvas, other.canvas));
+});
+
 test("no part of the still calendar reaches the edge of the window, at any of its places", () => {
   for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }, { width: 800, height: 480, pixelRatio: 1.5 }]) {
     const { canvas, draw } = screen(size);

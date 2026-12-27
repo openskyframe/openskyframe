@@ -495,24 +495,95 @@ function monthDates(within: PageElement): MonthDate[] {
 export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
+  fitMonthNow(within, (sized, fitAgain) => {
+    monthWatches.set(within, resizeWatcher(browser)(sized)(() => {
+      const place = placeOf(browser);
+      fitAgain();
+      scrollToPlace(browser, place);
+    }));
+  });
+}
+
+/** Fits it once, and gives what it goes by and what fits it again. */
+function fitMonthNow(within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
   const table = within.querySelector(".calendar > table");
   const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
   const head = table?.querySelector("thead") as Placed | null | undefined;
   if (!table || !calendar || !head) return;
   const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
   // The room under the headings, inside the calendar's border, and its headings, the box it measures.
-  const watch = resizeWatcher(browser)([calendar, head]);
   fitMonthWeeks({
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
     room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
-    whenResized: (action) => {
-      monthWatches.set(within, watch(() => {
-        const place = placeOf(browser);
-        action();
-        scrollToPlace(browser, place);
-      }));
-    },
+    whenResized: (action) => watch([calendar, head], action),
   });
+}
+
+/**
+ * Keeps what is scrolled as long as it is until it is let go. A month is shorter while it is fitted, and the browser
+ * would pull what is scrolled up with it and tell the page of a scroll. What holds it lies outside the page's flow, so
+ * the month has no more room for it.
+ */
+function holdScrolled(browser: Scrolled, centre: PageElement | null): () => void {
+  const held: (() => void)[] = [];
+  // A box's scroll height is told in whole px, so one px more keeps the rest of the last one.
+  const hold = (within: PageElement, height: number) => {
+    const holder = browser.document.createElement("div") as PageElement & { style: Record<string, string> };
+    Object.assign(holder.style, { position: "absolute", top: "0", left: "0", width: "1px", height: `${height + 1}px`, visibility: "hidden" });
+    within.append(holder);
+    held.push(() => holder.remove());
+  };
+  const body = browser.document.querySelector("body");
+  if (body && browser.scrollY > 0) hold(body, (browser.document.documentElement as unknown as { scrollHeight: number }).scrollHeight);
+  const main = centre as PageElement & Scrolling & { scrollHeight: number; style: { position: string } } | null;
+  if (main && main.scrollTop > 0) {
+    const styled = main.hasAttribute("style");
+    const { position } = main.style;
+    main.style.position = "relative";
+    hold(main, main.scrollHeight);
+    held.push(() => {
+      main.style.position = position;
+      if (!styled) main.removeAttribute("style");
+    });
+  }
+  return () => { for (const release of held) release(); };
+}
+
+/**
+ * Has the page lay out the month of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
+ * that; without a reply, the month it shows, fitted anew. The reply's calendar takes the place of the page's own for as
+ * long as this takes, in which the browser draws nothing: how many entries a date has room for depends on the text size,
+ * the display's fonts and the date's meals, which the page alone can measure.
+ */
+export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
+  const place = placeOf(browser);
+  const centre = calendar.closest("main");
+  const release = holdScrolled(browser, centre);
+  if (calendarHtml === undefined) {
+    fitMonthNow(centre ?? calendar);
+    release();
+    scrollToPlace(browser, place);
+    return read(calendar);
+  }
+  const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
+  const reply = calendar.cloneNode(false);
+  reply.innerHTML = calendarHtml;
+  unwrapLinks(reply);
+  if (calendar.hasAttribute(wallHooks.pairedCalendar)) standInForLinks(browser, reply, calendar.querySelector(unlinkedTitle) === null);
+  try {
+    calendar.after(reply);
+    calendar.hidden = true;
+    reply.hidden = false;
+    if (centre) centre.hidden = false;
+    fitMonthNow(reply);
+    return read(reply);
+  } finally {
+    reply.remove();
+    calendar.hidden = hidden;
+    if (centre) centre.hidden = centreHidden;
+    release();
+    scrollToPlace(browser, place);
+  }
 }
 
 type Focused = { target: unknown };
@@ -559,7 +630,7 @@ const linkedInRegions = ".widget-title > span, .entries-more, span.entry, span.c
  * Lays a snapshot's calendar out as the live view does, whose links have sizes, colours and edges of their own: each is
  * there again as a link without an address, which nothing can focus or follow and which is not announced as a link.
  */
-function standInForLinks(browser: BrowserWindow, calendar: PageElement, titlesAreLinks: boolean) {
+function standInForLinks(browser: Pick<BrowserWindow, "document">, calendar: PageElement, titlesAreLinks: boolean) {
   for (const element of Array.from(calendar.querySelectorAll(linkedInCalendar.elements))) {
     const link = browser.document.createElement("a");
     element.replaceWith(link);

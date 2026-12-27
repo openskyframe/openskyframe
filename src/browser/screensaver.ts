@@ -70,11 +70,13 @@ export type CalendarPlace = {
   rem: number;
   calendar: {
     x: number; y: number; width: number; bottom: number;
-    /**
-     * The least height of a month's weeks where the page is too low for its dates, so that the month is drawn as the
-     * server wrote it, and scrolls. Left out where the weeks share the room there is (month-layout.ts).
-     */
-    leastWeek?: number;
+    /** Where the page has each week of the month, from the calendar's top. Left out where no page has laid it out. */
+    weeks?: { y: number; height: number }[];
+    /** How far below a date's top the page has its number, and the first of its lines. They grow with the text. */
+    number?: number;
+    entries?: number;
+    /** How tall each date's "+N more" is, whose words take two lines where the date is narrow for them; 0 for a date without. */
+    more?: number[];
   };
   title: { x: number; y: number };
   /** The capsule of glass that the page has its heading on, if it has one. */

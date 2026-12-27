@@ -515,7 +515,48 @@ test("a still calendar whose window gets another size takes the size of the page
   wall.page.showCalendar({ ...data, place });
   wall.page.resize();
   wall.clock.advance(minute);
-  assert.deepEqual(wall.layer.stills.map((drawn) => drawn.data.place.rem), [18, 24, 24]);
+  // Once as the page has its calendar in another place, once for the size, and once for the minute.
+  assert.deepEqual(wall.layer.stills.map((drawn) => drawn.data.place.rem), [18, 24, 24, 24]);
+});
+
+test("a reply that the page cannot lay out keeps the place of the calendar before it, and is laid out again at the next check", () => {
+  const page = inMemoryPage();
+  let [asked, measures] = [0, false];
+  const wall = still({ page: { ...page, laidOut: (snapshot) => {
+    asked++;
+    const read = page.laidOut(snapshot);
+    if (!read || measures) return read;
+    const { place: _, ...rest } = read;
+    return { ...rest, days: read.days.map((day) => ({ ...day, events: [], more: day.events.length })) };
+  } } });
+  const reply = replyWith([dayWith("Dentist", "Choir")]);
+  const drawn = () => wall.layer.stills.map(({ data }) => [titlesOf(data), data.days.map(({ more }) => more), data.place.rem]);
+  wall.idleness.showCalendar(reply);
+  assert.deepEqual(drawn(), [[[], [], 18], [[], [2], 18]]);
+  measures = true;
+  wall.idleness.showCalendar(reply);
+  assert.deepEqual(drawn().at(-1), [["Dentist", "Choir"], [0], 18]);
+  // From then on a check that brings the same has nothing laid out.
+  wall.idleness.showCalendar(reply);
+  assert.deepEqual([asked, wall.layer.stills.length], [2, 3]);
+});
+
+test("a window that gets another size after a reply has the page lay out that reply anew, and not its own older calendar; a page whose calendar is where it was has nothing drawn", () => {
+  const page = inMemoryPage();
+  const wide = page.calendar();
+  assert.ok(wide);
+  let holds = 2;
+  // The page draws as many entries of a date as it has room for at its size of now.
+  const wall = still({ page: { ...page, laidOut: (snapshot) => {
+    const read = page.laidOut(snapshot);
+    return read && { ...read, days: read.days.map((day) => ({ ...day, events: day.events.slice(0, holds), more: day.events.length - holds })) };
+  } } });
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist", "Choir", "Bins")]));
+  holds = 1;
+  wall.page.resize();
+  assert.deepEqual(wall.layer.stills.map(({ data }) => titlesOf(data)), [[], ["Dentist", "Choir"], ["Dentist"]]);
+  wall.page.showCalendar(wide);
+  assert.equal(wall.layer.stills.length, 3);
 });
 
 test("a display clock that is set back leaves the still calendar in no place for a second minute", () => {
@@ -531,8 +572,8 @@ test("a display clock that is set back leaves the still calendar in no place for
 
 test("a calendar with someone new in it is drawn once, with their colour", () => {
   const page = inMemoryPage();
-  const wall = still({ page: { ...page, calendarOf: (snapshot, place) => {
-    const read = page.calendarOf(snapshot, place);
+  const wall = still({ page: { ...page, laidOut: (snapshot) => {
+    const read = page.laidOut(snapshot);
     return read && { ...read, profiles: [{ id: "Juno", name: "Juno", colour: "violet" }] };
   } } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
@@ -707,8 +748,8 @@ test("a calendar with someone new in it brings their colour before it is drawn",
     },
   };
   const page = inMemoryPage();
-  const wall = idle({ page: { ...page, calendarOf: (snapshot, place) => {
-    const read = page.calendarOf(snapshot, place);
+  const wall = idle({ page: { ...page, laidOut: (snapshot) => {
+    const read = page.laidOut(snapshot);
     return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
   } }, screensaver: { ...screensaver, told: [] } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));

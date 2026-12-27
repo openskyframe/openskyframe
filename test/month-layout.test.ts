@@ -37,11 +37,11 @@ test("a date that counted some already counts those that it cannot draw with the
   assert.deepEqual(monthLayout([{ entries: 3, more: 2 }], 5, wide)?.dates, [{ entries: 1, more: 4 }]);
 });
 
-test("a date's meals, where the page shows them, take room from its entries", () => {
-  // One meal of one line is 67.4 px with the line over it: a week of 300 px has room for two entries and "+N more" with it, in place of three.
-  assert.deepEqual(monthLayout([{ entries: 5, more: 0, meals: ["Soup"] }], 5, upright)?.dates, [{ entries: 2, more: 3 }]);
-  // Words that take three lines take as much as an entry more.
-  assert.deepEqual(monthLayout([{ entries: 5, more: 0, meals: ["Leftover vegetable curry"] }], 5, upright)?.dates, [{ entries: 1, more: 4 }]);
+test("with larger text a date draws no more than what the page has measured leaves room for: its number's row and its \"+N more\" are taller", () => {
+  // At twice the text size: 1032 px of calendar, in 5 weeks of 260 px. The number's row ends 67.4 px down, and "+4 more" takes two lines.
+  const enlarged: MonthRoom = { width: 1032, weeks: 1300, rem: 36 };
+  assert.deepEqual(monthLayout([{ entries: 6, more: 0 }], 5, enlarged)?.dates, [{ entries: 2, more: 4 }]);
+  assert.deepEqual(monthLayout([{ entries: 6, more: 0 }], 5, { ...enlarged, entries: 67.4, more: 95.6 })?.dates, [{ entries: 1, more: 5 }]);
 });
 
 test("where a week cannot hold a date's number and its \"+N more\" there is no such layout", () => {
