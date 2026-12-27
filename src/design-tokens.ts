@@ -160,7 +160,7 @@ export function washColours(theme: Theme): string[] {
 }
 
 /**
- * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity over a
+ * The materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity over a
  * blurred and saturated backdrop, and each says what can pass beneath it (passesBeneath). With reduced effects each
  * is drawn as its opaque surface, unblurred (reducedEffectsDeclarations).
  */
@@ -170,8 +170,20 @@ export const materials = {
   // Widgets, which stand on the wash: the calendar never passes beneath them. A frosted surface that opens over the
   // calendar, as a popover would, is to be declared over it, where secondary text does not reach its contrast.
   frosted: { surface: "color.surface.calendar", opacity: { light: 0.66, dark: 0.68 }, blur: 24, saturation: 160, over: "wash" },
-} as const satisfies Record<string, { surface: ColourRole; opacity: Record<Theme, number>; blur: number; saturation: number; over: "calendar" | "wash" }>;
+  // The event panels, which lie over the calendar once `behindPanel` has blurred and dimmed it. They have no backdrop
+  // filter of their own: a browser would work one out again at each letter typed and each blink of the caret.
+  panel: { surface: "color.surface.calendar", opacity: { light: 0.68, dark: 0.68 }, blur: 0, saturation: 100, over: "dimmed calendar" },
+} as const satisfies Record<string, {
+  surface: ColourRole; opacity: Record<Theme, number>; blur: number; saturation: number; over: "calendar" | "wash" | "dimmed calendar";
+}>;
 export type Material = keyof typeof materials;
+/** The materials with a backdrop filter of their own. */
+const blurredMaterials = Object.entries(materials).filter(([, { blur }]) => blur > 0);
+
+/** The backdrop of an event panel (DESIGN.md §5): the calendar behind it, blurred, under a colour at an opacity that dims it. */
+export const behindPanel = {
+  blur: 18, dim: { light: { colour: "#0E2C38", opacity: 0.2 }, dark: { colour: "#060A13", opacity: 0.46 } },
+} as const satisfies { blur: number; dim: Record<Theme, { colour: string; opacity: number }> };
 
 /**
  * Every colour that can pass beneath a translucent material in a theme, as it is and as the material's backdrop filter
@@ -185,7 +197,9 @@ function passesBeneath(name: Material, theme: Theme) {
       ...Object.values(themes[theme]), ...Object.keys(mixes).map((mix) => colour(mix as Mix, theme)), ...paletteKeys.map((key) => profilePalette[key][theme]),
     ]),
   ];
-  return [...drawn, ...drawn.map((each) => saturated(each, materials[name].saturation / 100))];
+  const { colour: dims, opacity } = behindPanel.dim[theme];
+  const beneath = materials[name].over === "dimmed calendar" ? drawn.map((each) => composite(dims, opacity, each)) : drawn;
+  return [...beneath, ...beneath.map((each) => saturated(each, materials[name].saturation / 100))];
 }
 
 /** Of what can pass beneath a translucent material in a theme, what leaves it lightest and what leaves it darkest. */
@@ -365,6 +379,10 @@ export const pairings: Pairing[] = [
   { what: "a connection message", colour: "color.warning", on: "fill.warning", atLeast: text },
   { what: "the text of an unmatched entry on its warning fill", colour: "color.text.primary", on: "fill.warning", atLeast: text },
   { what: "a heading and any other text straight on glass", colour: "color.text.primary", on: "glass", atLeast: text },
+  { what: "a heading, a label and any other text straight on an event panel", colour: "color.text.primary", on: "panel", atLeast: text },
+  { what: "the focus outline of a field on an event panel", colour: "color.accent", on: "panel", atLeast: graphic },
+  { what: "the boundary of a field and of an outlined control on an event panel", colour: "color.text.secondary", on: "panel", atLeast: graphic },
+  { what: "the outline of a focused button on an event panel", colour: "color.text.primary", on: "panel", atLeast: graphic },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
   ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
@@ -528,6 +546,7 @@ function themeDeclarations(theme: Theme) {
       + `inset 10px 0 14px -12px ${edge(highlight)}, inset -10px 0 14px -12px ${edge(shading)}, `
       + `0 2px 4px ${shadow(floating[0])}, 0 12px 24px -6px ${shadow(floating[1])};`,
     ...Object.entries(pictureColours(theme)).map(([name, value]) => `--picture-${name}: ${value};`),
+    `--dim: ${translucent(behindPanel.dim[theme].colour, behindPanel.dim[theme].opacity)};`,
     `--shadow-low: 0 1px 2px ${shadow(low[0])}, 0 6px 20px ${shadow(low[1])};`,
     `--shadow-raised: 0 2px 4px ${shadow(raised[0])}, 0 18px 48px ${shadow(raised[1])};`,
   ];
@@ -542,7 +561,8 @@ function themeDeclarations(theme: Theme) {
 export function tokenDeclarations() {
   const lines = [
     ...themeDeclarations("light"),
-    ...Object.entries(materials).map(([name, { blur, saturation }]) => `--${name}-backdrop: blur(${blur}px) saturate(${saturation}%);`),
+    ...blurredMaterials.map(([name, { blur, saturation }]) => `--${name}-backdrop: blur(${blur}px) saturate(${saturation}%);`),
+    `--behind: blur(${behindPanel.blur}px);`,
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value}rem;`),
@@ -599,8 +619,11 @@ export function tokenDeclarations() {
  */
 export function reducedEffectsDeclarations() {
   const lines = [
-    ...Object.keys(materials).flatMap((name) => [`--${name}: var(--${name}-opaque);`, `--${name}-backdrop: none;`]),
+    ...Object.keys(materials).map((name) => `--${name}: var(--${name}-opaque);`),
+    ...blurredMaterials.map(([name]) => `--${name}-backdrop: none;`),
     "--wash: none;", "--rim: none;", "--lens: 0 0 0 2px var(--edge-outline);",
+    // The plain page covers the calendar behind an event panel, which is so not blurred either.
+    "--dim: var(--color-background);", "--behind: none;",
     "--motion: 0s;",
   ];
   return lines.join(" ");

@@ -4,6 +4,7 @@
 // a criterion is about what stays stored.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { withoutCalendarBehind } from "./panel-markup.ts";
 import { openAdministration } from "../src/administration.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { dentist, privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
@@ -26,7 +27,7 @@ test("with profiles stored, the add form and a single event's edit form have one
 test("with no profiles stored, neither form has a profile control", async (t) => {
   const none = await householdWith(t);
   for (const path of [newEvent, `/wall/events/edit?event=${picnic}&month=2027-05`]) {
-    assert.doesNotMatch((await none.open(path)).page, /profile|<legend>For</);
+    assert.doesNotMatch(withoutCalendarBehind((await none.open(path)).page), /profile|<legend>For</);
   }
 });
 

@@ -177,7 +177,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await deletion.click();
     assertStates("destructive button", await looksOf(wall, wall.getByRole("button", { name: "Delete event" }), [...pressable, "disabled"]));
     await wall.getByRole("link", { name: "Cancel" }).click();
-    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+    await wall.locator("[data-paired-calendar]").waitFor();
 
     // Household administration: a link in a sentence, a checkbox, an outlined button and the outlined button of a list row.
     await admin.goto(origin + "/admin");
@@ -186,7 +186,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     assertStates("list row button", await looksOf(admin, admin.getByRole("button", { name: /^Revoke wall display/ }), [...pressable, "disabled"]));
 
     // The disconnected calendar page: the Retry control, which the page disables while it is already trying.
-    await wall.getByRole("link", { name: "Return to calendar" }).click();
     await wall.getByRole("link", { name: "Chess club" }).waitFor();
     await display.setOffline(true);
     const retry = wall.getByRole("link", { name: "Try again" });

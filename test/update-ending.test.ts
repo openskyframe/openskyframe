@@ -165,6 +165,18 @@ test("an event the wall display tries to save between the start under the hold a
   assert.ok(!months.some((month) => month.includes(savedUnderTheHold)), "Expected no event saved under the hold");
 });
 
+test("what the paired wall display is served is the same before and after an update that changed nothing, read in two minutes, on two dates and in two years", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  // Midnight at the end of the year in the recorded household's timezone, one second before and one after.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-01T05:59:59Z") });
+  const before = opened(t, directory);
+  const months = await wallMonths(before);
+  before.close();
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual(await wallMonths(opened(t, directory)), months);
+});
+
 test("a paired wall display is still paired after a completed update", async (t) => {
   const { directory, months } = await preparedHousehold(t);
   const household = await served(t, directory, { migrations: newBuild });
