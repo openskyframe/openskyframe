@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  disconnectedShownWithin, interruptionKinds, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind, type SoakOptions,
+  disconnectedShownWithin, interruptionKinds, judgeWallDisplay, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind,
+  type SoakOptions, type WallReading,
 } from "./soak-run.ts";
 import { causableKinds, readSoakArguments, soakSeed } from "./soak.ts";
 
@@ -273,4 +274,49 @@ test("the kiosk adapter is asked for with the packaged client's launcher and a c
     [...kiosk, "--rehearsal", "--prevent-recovery", "--causes", "blank and wake"]]) {
     assert.equal(readSoakArguments(args), undefined, JSON.stringify(args));
   }
+});
+
+/** A look at a wall display that shows the live calendar with the event expected, as the watcher reads it. */
+const live: WallReading = { snapshot: false, saysDisconnected: false, addEvent: "usable", path: "/wall/calendar", shows: true, stillShowsGone: false };
+const expected = { shows: "Soak event 2", gone: "Soak event 1" };
+
+test("the watcher takes a wall display to have recovered when it shows the live calendar, usable, with the event expected and without the one removed", () => {
+  assert.deepEqual(judgeWallDisplay(live, expected), { recovered: true });
+  const cases: [Partial<WallReading>, string][] = [
+    [{ snapshot: true }, "the wall display shows the disconnected calendar snapshot"],
+    [{ saysDisconnected: true }, "the wall display says it is disconnected"],
+    [{ addEvent: "none" }, "the wall display shows no usable calendar, at /wall/calendar"],
+    // A calendar held for reading only with no picture over it is a page about to be replaced: not yet usable.
+    [{ addEvent: "held" }, "the wall display shows no usable calendar, at /wall/calendar"],
+    [{ shows: false }, 'the wall display does not show "Soak event 2"'],
+    [{ stillShowsGone: true }, 'the wall display still shows "Soak event 1", which was removed'],
+  ];
+  for (const [differs, reason] of cases) assert.deepEqual(judgeWallDisplay({ ...live, ...differs }, expected), { recovered: false, reason }, JSON.stringify(differs));
+});
+
+test("under its idle picture or in the dark, a wall display has recovered when the calendar held under it, which a touch shows at once, is current, and the log says it was under the picture", () => {
+  for (const [picture, name] of [["picture", "idle picture"], ["dark", "dark screen"], ["clear layer", "clear layer"]] as const) {
+    // The page held under a picture has its controls inert, as a calendar for reading only (#383, #416).
+    assert.deepEqual(judgeWallDisplay({ ...live, picture, addEvent: "held" }, expected),
+      { recovered: true, note: `under its ${name}, the calendar that a touch shows at once being current` }, picture);
+    assert.deepEqual(judgeWallDisplay({ ...live, picture, addEvent: "usable" }, expected),
+      { recovered: true, note: `under its ${name}, the calendar that a touch shows at once being current` }, picture);
+    assert.deepEqual(judgeWallDisplay({ ...live, picture, addEvent: "none" }, expected),
+      { recovered: false, reason: `the wall display holds no calendar under its ${name}, at /wall/calendar` }, picture);
+    assert.deepEqual(judgeWallDisplay({ ...live, picture, addEvent: "held", shows: false }, expected),
+      { recovered: false, reason: `the wall display does not show "Soak event 2" under its ${name}` }, picture);
+  }
+});
+
+test("a recovery the watcher saw under the wall display's idle picture is logged as such", async () => {
+  const model = household();
+  const schedule = fastSchedule(["client restart"]);
+  const look = model.options.watcher.look;
+  const { log } = await soak({ ...model, options: { ...model.options, watcher: {
+    async look(expected) {
+      const seen = await look(expected);
+      return seen.recovered ? { recovered: true, note: "under its idle picture, the calendar that a touch shows at once being current" } : seen;
+    },
+  } } }, schedule);
+  assert.ok(log.some((line) => /interruption 1 \(client restart\): recovered [\d.]+ s after it ended, showing "Soak event \d+[^"]*"; under its idle picture, the calendar that a touch shows at once being current$/.test(line)), log.join("\n"));
 });

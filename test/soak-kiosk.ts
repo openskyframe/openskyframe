@@ -19,7 +19,7 @@ import { firefox, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 import {
   displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
-  runningIdleTimeout, windowMinimized, type KioskShell,
+  runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
 import type { WallDisplayBrowser } from "./install-check.ts";
 import type { Cause, Sampler } from "./soak-run.ts";
@@ -78,7 +78,9 @@ export interface KioskDisplay {
   windowHidden(): Promise<boolean>;
   /**
    * Moves the session's pointer, through the compositor, over the control of that name on the wall display's page:
-   * input, which wakes a blank display first, and from which the idle time is counted again.
+   * input, which wakes a blank display first, and from which the idle time is counted again. When the wall page's idle
+   * picture or the dark is over the page, the move ends it, and the pointer is moved over the control once the live
+   * page that comes then is shown with nothing laid over it.
    */
   pointAt(control: string): Promise<void>;
   /** From now on records every press the wall display's page receives; resolves with a reading of them. */
@@ -165,6 +167,16 @@ export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay 
     windowHidden: () => windowMinimized(shell),
     async pointAt(control) {
       await displayAwake(shell);
+      // A picture takes every move of the pointer, and the page held under it has its controls inert until the page
+      // that replaces it is in place (ADR-0025): the moves that end it are made until the page is live and uncovered.
+      await until(`the wall display's page being live, with "${control}" usable and no idle picture over it`, 60, async () => {
+        const wall = page();
+        const covered = await wall.locator(".idle-layer").count() > 0;
+        const usable = await wall.getByRole("link", { name: control }).first().isVisible();
+        if (!covered && usable) return true;
+        await shell.inSession(["wlrctl", "pointer", "move", "1", "1"]);
+        throw new Error(covered ? "the wall page's idle module has a layer over the page" : `the wall page offers no usable "${control}"`);
+      });
       await pointAt(shell, page(), page().getByRole("link", { name: control }).first());
     },
     recordPresses: () => recordPressesAcrossPages(page()),

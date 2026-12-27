@@ -138,8 +138,53 @@ export type HouseholdEvents = {
   remove(title: string): Promise<void>;
 };
 
-/** What the watcher reads on the wall display, from outside and without a touch, once. */
-export type Look = { recovered: true } | { recovered: false; reason: string };
+/**
+ * What the watcher reads on the wall display, from outside and without a touch, once. A recovery may carry a note of
+ * what the wall display showed over the calendar, which is logged with it.
+ */
+export type Look = { recovered: true; note?: string } | { recovered: false; reason: string };
+
+/** What one look reads of the wall display's page. */
+export type WallReading = {
+  /** Whether it shows the disconnected calendar snapshot. */
+  snapshot: boolean;
+  /** Whether a status on it says it is disconnected. */
+  saysDisconnected: boolean;
+  /**
+   * Add event: shown and usable; held, there but inert, as on a calendar view held for reading only under the idle
+   * picture or the dark, until the page that replaces it is in place (ADR-0025, #383, #416); or not there.
+   */
+  addEvent: "usable" | "held" | "none";
+  /** What the idle module has laid over the page, if anything: its picture, the dark, or the clear layer after a touch. */
+  picture?: "picture" | "dark" | "clear layer";
+  /** The address of the page, for a failure message. */
+  path: string;
+  /** Whether it shows the event expected, on its date, and still the one removed. */
+  shows: boolean;
+  stillShowsGone: boolean;
+};
+
+const pictureNames = { picture: "idle picture", dark: "dark screen", "clear layer": "clear layer" } as const;
+
+/**
+ * Whether the wall display has recovered, from one look: a current, usable calendar, live and not the disconnected
+ * calendar snapshot, with the event expected and without the one removed. Under the idle picture or the dark nobody
+ * sees the calendar until a touch, and the touch shows at once the calendar held under it (#416): that calendar, for
+ * reading only, is what is judged then, and the recovery says it was under the picture. A calendar held for reading
+ * only with nothing over it is a page about to be replaced, and is not usable yet.
+ */
+export function judgeWallDisplay(reading: WallReading, { shows, gone }: { shows: string; gone?: string }): Look {
+  if (reading.snapshot) return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
+  if (reading.saysDisconnected) return { recovered: false, reason: "the wall display says it is disconnected" };
+  const under = reading.picture && pictureNames[reading.picture];
+  if (under ? reading.addEvent === "none" : reading.addEvent !== "usable") {
+    return { recovered: false, reason: under ? `the wall display holds no calendar under its ${under}, at ${reading.path}` : `the wall display shows no usable calendar, at ${reading.path}` };
+  }
+  const where = under ? ` under its ${under}` : "";
+  if (!reading.shows) return { recovered: false, reason: `the wall display does not show "${shows}"${where}` };
+  if (gone && reading.stillShowsGone) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed${where}` };
+  return under ? { recovered: true, note: `under its ${under}, the calendar that a touch shows at once being current` } : { recovered: true };
+}
 export type Watcher = {
   /**
    * Whether the wall display shows a current, usable calendar: the live calendar, not the disconnected calendar
@@ -324,7 +369,7 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
         await sample();
         return end({ passed: false, reason: `${name} was not recovered from within ${seconds(options.recoverWithin)}: ${look.reason}` });
       }
-      log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}`);
+      log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}${look.note ? `; ${look.note}` : ""}`);
       done = interruption.number;
     }
     if (signal?.aborted) throw stoppedEarly;

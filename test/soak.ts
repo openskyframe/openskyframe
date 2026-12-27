@@ -35,7 +35,7 @@ import {
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
 import {
-  interruptionKinds, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  interruptionKinds, judgeWallDisplay, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
   type Look, type Sampler, type SoakResult, type Watcher,
 } from "./soak-run.ts";
 import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
@@ -209,29 +209,35 @@ function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents 
 }
 
 /**
- * The watcher, which reads the wall display's page from outside and never touches it: the live calendar, not the
- * disconnected calendar snapshot, offering Add event, with the event expected on the date it is on and without the
- * one removed. A page that is being replaced as it is read is read again at the next look.
+ * The watcher, which reads the wall display's page from outside and never touches it, and judges what it read
+ * (judgeWallDisplay): the live calendar, not the disconnected calendar snapshot, offering Add event, with the event
+ * expected on the date it is on and without the one removed; under the idle picture or the dark, the calendar held
+ * under it, whose Add event is there but inert. A page that is being replaced as it is read is read again at the next
+ * look.
  */
 function wallWatcher(wall: () => Page, dateOf: (title: string) => string | undefined): Watcher {
   return {
-    async look({ shows, gone }): Promise<Look> {
+    async look(expected): Promise<Look> {
       const page = wall();
       try {
-        if (await page.getByText(disconnectedSnapshot, { exact: true }).count()) {
-          return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
-        }
-        if (await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible()) {
-          return { recovered: false, reason: "the wall display says it is disconnected" };
-        }
-        if (!await page.getByRole("link", { name: "Add event" }).first().isVisible()) {
-          return { recovered: false, reason: `the wall display shows no usable calendar, at ${new URL(page.url()).pathname}` };
-        }
-        const date = dateOf(shows);
-        const shown = date ? dayCell(page, date).getByText(shows, { exact: true }) : page.getByText(shows, { exact: true });
-        if (!await shown.count()) return { recovered: false, reason: `the wall display does not show "${shows}"` };
-        if (gone && await page.getByText(gone, { exact: true }).count()) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed` };
-        return { recovered: true };
+        const layers = await page.locator(".idle-layer").evaluateAll((elements) => elements.map((element) => element.className));
+        const picture = layers.length === 0 ? undefined : layers.some((name) => name.includes("idle-dark")) ? "dark" as const
+          : layers.some((name) => name.includes("idle-over")) ? "clear layer" as const : "picture" as const;
+        const addEvent = page.locator("a.add-event").first();
+        const usable = await addEvent.count() === 0 ? "none" as const
+          : await addEvent.evaluate((element) => element.closest("[inert]") !== null) ? "held" as const
+          : await addEvent.isVisible() ? "usable" as const : "none" as const;
+        const date = dateOf(expected.shows);
+        const shown = date ? dayCell(page, date).getByText(expected.shows, { exact: true }) : page.getByText(expected.shows, { exact: true });
+        return judgeWallDisplay({
+          snapshot: await page.getByText(disconnectedSnapshot, { exact: true }).count() > 0,
+          saysDisconnected: await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible(),
+          addEvent: usable,
+          picture,
+          path: new URL(page.url()).pathname,
+          shows: await shown.count() > 0,
+          stillShowsGone: expected.gone !== undefined && await page.getByText(expected.gone, { exact: true }).count() > 0,
+        }, expected);
       } catch (error) {
         return { recovered: false, reason: `the wall display's page could not be read: ${error instanceof Error ? error.message.split("\n")[0] : error}` };
       }
