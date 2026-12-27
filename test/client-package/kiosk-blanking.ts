@@ -83,10 +83,11 @@ async function sessionJournal(since: number) {
 async function blankingState(since: number) {
   const power = await displayPower(shell).catch((error) => `unknown (${error instanceof Error ? error.message : error})`);
   const windows = await kioskWindows(shell);
-  const minimized = await windowMinimized(shell);
+  const minimized = await windowMinimized(shell).then((some) => `${some ? "one or more of them" : "none of them"} minimized`,
+    (error) => error instanceof Error ? error.message : String(error));
   const said = (await sessionJournal(since).catch(() => "")).split("\n").filter((line) => line.startsWith("display-power:"));
   return `the display is now reported ${power}, ${listedWindows(windows)},`
-    + ` ${minimized ? "one or more of them" : "none of them"} minimized, and display-power wrote`
+    + ` ${minimized}, and display-power wrote`
     + ` ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
 }
 

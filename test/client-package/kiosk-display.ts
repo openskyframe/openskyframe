@@ -75,9 +75,20 @@ export async function displayPower(shell: KioskShell) {
   return modes.every((mode) => mode === modes[0]) ? modes[0] as string : modes.join(", ");
 }
 
-/** Whether a window of the kiosk session is minimized, as labwc reports it. */
+/**
+ * Whether a window of the kiosk session is minimized, as labwc reports it. `wlrctl toplevel find` exits with the same
+ * status when it finds none as when it could not ask, so that none is minimized is taken only from finding one that is
+ * not; it fails when neither is found, as when the session cannot be reached.
+ */
 export async function windowMinimized(shell: KioskShell) {
-  return shell.inSession(["wlrctl", "toplevel", "find", "state:minimized"]).then(() => true, () => false);
+  const found = (state: string) => shell.inSession(["wlrctl", "toplevel", "find", `state:${state}`]);
+  if (await found("minimized").then(() => true, () => false)) return true;
+  try {
+    await found("-minimized");
+    return false;
+  } catch (error) {
+    throw new Error(`whether a window is minimized could not be read: ${commandFailure("wlrctl toplevel find", error)}`);
+  }
 }
 
 /** The idle time, in seconds, of the kiosk session's running idle watcher, or nothing when none runs. */
@@ -243,9 +254,9 @@ export async function recordPresses(wall: Page) {
 
 /** The session storage key in which the soak test's kiosk adapter records presses, across the pages a tab loads. */
 const pressesKey = "openskyframe-soak-presses";
+/** Records presses in the page it runs in, and marks that page once it listens for every kind of them. */
 const pressRecorder = `(() => {
   if (globalThis.openskyframeSoakPresses) return;
-  globalThis.openskyframeSoakPresses = true;
   for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) {
     addEventListener(type, () => {
       try {
@@ -255,20 +266,25 @@ const pressRecorder = `(() => {
       } catch { /* A page whose session storage is refused records nothing. */ }
     }, { capture: true });
   }
+  globalThis.openskyframeSoakPresses = true;
 })()`;
 
 /**
  * Records every press and click the page's tab receives from now on, on this page and on every page the tab loads
  * after it, as the wall display may replace its page by itself while it is blank: in the tab's session storage, which
  * a page loaded in its place keeps. Resolves with a reading of them, which fails when the page shown keeps no record,
- * as a page of another origin.
+ * as a page of another origin, and when it never installed the recorder: the record kept in the tab would then be empty
+ * whatever reached the page.
  */
 export async function recordPressesAcrossPages(wall: Page) {
   await within(10, "recording presses in the pages the tab loads", wall.addInitScript(pressRecorder));
   await within(10, "recording presses in the page", wall.evaluate(`sessionStorage.setItem(${JSON.stringify(pressesKey)}, "[]"); ${pressRecorder}; "recording"`));
   return async () => {
-    const held = await within(10, "reading the presses the page received", wall.evaluate(`sessionStorage.getItem(${JSON.stringify(pressesKey)})`)) as string | null;
-    if (held === null) throw new Error(`the wall display's page at ${new URL(wall.url()).pathname} keeps no record of the presses it received`);
+    const { recording, held } = JSON.parse(await within(10, "reading the presses the page received",
+      wall.evaluate(`JSON.stringify({ recording: globalThis.openskyframeSoakPresses === true, held: sessionStorage.getItem(${JSON.stringify(pressesKey)}) })`)) as string) as { recording: boolean; held: string | null };
+    const path = new URL(wall.url()).pathname;
+    if (!recording) throw new Error(`the wall display's page at ${path} never installed the recorder of the presses it receives, so a touch may have reached it`);
+    if (held === null) throw new Error(`the wall display's page at ${path} keeps no record of the presses it received`);
     return JSON.parse(held) as string[];
   };
 }

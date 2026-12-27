@@ -18,11 +18,11 @@ import { join } from "node:path";
 import { firefox, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 import {
-  displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
+  commandFailure, displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
   runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
 import type { WallDisplayBrowser } from "./install-check.ts";
-import type { Cause, Sampler } from "./soak-run.ts";
+import type { Cause, Sampler, Usage } from "./soak-run.ts";
 
 export type { KioskShell } from "./client-package/kiosk-display.ts";
 
@@ -74,7 +74,7 @@ export interface KioskDisplay {
   idleSeconds(): Promise<number | undefined>;
   /** The display's power as wlopm reports it: "on", "off", or each output's when they differ. */
   power(): Promise<string>;
-  /** Whether the wall display's window is hidden, as display-power hides it while the display is blank. */
+  /** Whether the wall display's window is hidden, as display-power hides it while the display is blank; fails when it cannot be read. */
   windowHidden(): Promise<boolean>;
   /**
    * Moves the session's pointer, through the compositor, over the control of that name on the wall display's page:
@@ -111,12 +111,12 @@ const shownWithin = 20;
  */
 export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, clock = realClock }: { keptFromWaking?: boolean; clock?: Clock } = {}): Cause {
   const seconds = (milliseconds: number) => Math.round(milliseconds / 1000);
-  async function poll<T>(within: number, failure: string, read: () => Promise<T | undefined>) {
+  async function poll<T>(within: number, failure: string | (() => string), read: () => Promise<T | undefined>) {
     const deadline = clock.now() + within * 1000;
     for (;;) {
       const value = await read();
       if (value !== undefined) return value;
-      if (clock.now() >= deadline) throw new Error(failure);
+      if (clock.now() >= deadline) throw new Error(typeof failure === "string" ? failure : failure());
       await clock.pause(1000);
     }
   }
@@ -149,8 +149,18 @@ export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, cl
     } finally {
       if (keptFromWaking) await display.holdIdleWatcher(false);
     }
-    await poll(shownWithin, `the wall display's window was not shown again within ${shownWithin} s of the waking touch`,
-      async () => await display.windowHidden() ? undefined : true);
+    // A reading that fails says nothing of the window, so it is read again until the time is up.
+    let unread = "";
+    await poll(shownWithin, () => `the wall display's window was not shown again within ${shownWithin} s of the waking touch${unread}`, async () => {
+      try {
+        const hidden = await display.windowHidden();
+        unread = "";
+        return hidden ? undefined : true;
+      } catch (error) {
+        unread = ` (${error instanceof Error ? error.message : error})`;
+        return undefined;
+      }
+    });
     // A press reaching the page is recorded as the page receives it; what follows a touch arrives within a moment.
     await clock.pause(2000);
     const received = await presses();
@@ -192,21 +202,43 @@ const machineGoesDownWithin = 20_000;
 const sessionBackWithin = 10 * 60_000;
 
 /**
- * The wall display's machine, restarted through the shell: `systemctl reboot`, which may fail as the machine goes
- * down, and then the kiosk session's unit active again, within ten minutes.
+ * The wall display's machine, restarted through the shell: `systemctl reboot`, and then the kiosk session's unit active
+ * again, within ten minutes, in another boot than the one that ran before. The command may fail as the machine goes
+ * down, as it does when the reboot is refused; the kernel's boot id, new at every boot, tells the two apart, so that a
+ * machine that never went down, whose session still runs, is not taken to be back.
  */
 export function rebootingMachine(shell: KioskShell, { clock = realClock }: { clock?: Clock } = {}) {
+  const boot = async () => {
+    const id = (await shell.asRoot(["cat", "/proc/sys/kernel/random/boot_id"])).trim();
+    if (!id) throw new Error("the wall display's machine gave no boot id");
+    return id;
+  };
+  let bootBefore: string | undefined;
+  let commandFailed = "";
   return {
     async reboot() {
-      await shell.asRoot(["systemctl", "reboot"]).catch(() => undefined);
+      bootBefore = await boot();
+      commandFailed = "";
+      await shell.asRoot(["systemctl", "reboot"]).catch((error) => { commandFailed = ` (${commandFailure("systemctl reboot", error)})`; });
       await clock.pause(machineGoesDownWithin);
     },
     async sessionBack() {
+      const minutes = sessionBackWithin / 60_000;
       const deadline = clock.now() + sessionBackWithin;
       for (;;) {
-        const state = await shell.asRoot(["systemctl", "is-active", kioskSessionUnit]).catch(() => "");
-        if (state.trim() === "active") return;
-        if (clock.now() >= deadline) throw new Error(`${kioskSessionUnit} was not active ${sessionBackWithin / 60_000} minutes after the wall display's machine was restarted`);
+        let missing: string;
+        try {
+          if (await boot() === bootBefore) {
+            missing = `the wall display's machine did not restart within ${minutes} minutes of being asked to: it still runs the boot it ran before${commandFailed}`;
+          } else {
+            const state = await shell.asRoot(["systemctl", "is-active", kioskSessionUnit]).catch(() => "");
+            if (state.trim() === "active") return;
+            missing = `${kioskSessionUnit} was not active ${minutes} minutes after the wall display's machine was restarted`;
+          }
+        } catch (error) {
+          missing = `the wall display's machine could not be reached ${minutes} minutes after it was asked to restart (${commandFailure("reading its boot id", error)})`;
+        }
+        if (clock.now() >= deadline) throw new Error(missing);
         await clock.pause(5_000);
       }
     },
@@ -239,15 +271,32 @@ export function kioskWallDisplay(launcher: string, shell: KioskShell): WallDispl
   };
 }
 
-/** The wall display's memory and storage: every process of the kiosk account, and the client's own data. */
-function kioskSampler(shell: KioskShell): Sampler {
+/**
+ * The wall display's memory and storage: every process of the kiosk account, and the client's own data. Each is read
+ * apart, so that one that cannot be read, as when Firefox removes a file while du counts it, leaves the other.
+ */
+export function kioskSampler(shell: KioskShell): Sampler {
   return {
     name: "wall display",
     async sample() {
-      const memory = Number((await shell.asRoot(["sh", "-c", `ps -u ${kioskAccount} -o rss= | awk '{ total += $1 } END { print total * 1024 }'`])).trim());
-      const home = (await shell.asRoot(["getent", "passwd", kioskAccount])).split(":")[5];
-      const kibibytes = Number((await shell.asRoot(["du", "-sk", `${home}/.local/share/openskyframe-client`])).split(/\s+/)[0]);
-      return { memory: Number.isFinite(memory) && memory > 0 ? memory : undefined, storage: Number.isFinite(kibibytes) ? kibibytes * 1024 : undefined };
+      const usage: Usage = {};
+      const notRead: NonNullable<Usage["notRead"]> = {};
+      try {
+        const memory = Number((await shell.asRoot(["sh", "-c", `ps -u ${kioskAccount} -o rss= | awk '{ total += $1 } END { print total * 1024 }'`])).trim());
+        if (Number.isFinite(memory) && memory > 0) usage.memory = memory;
+        else notRead.memory = "no process of the kiosk account was found";
+      } catch (error) {
+        notRead.memory = commandFailure("ps", error);
+      }
+      try {
+        const home = (await shell.asRoot(["getent", "passwd", kioskAccount])).split(":")[5];
+        const kibibytes = Number.parseInt(await shell.asRoot(["du", "-sk", `${home}/.local/share/openskyframe-client`]), 10);
+        if (Number.isFinite(kibibytes)) usage.storage = kibibytes * 1024;
+        else notRead.storage = "du printed no size";
+      } catch (error) {
+        notRead.storage = commandFailure("du", error);
+      }
+      return Object.keys(notRead).length ? { ...usage, notRead } : usage;
     },
   };
 }

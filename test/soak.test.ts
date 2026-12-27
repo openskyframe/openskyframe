@@ -116,7 +116,7 @@ async function soak(model: ReturnType<typeof household>, schedule = fastSchedule
 test("a run in which the wall display recovers from every interruption passes, and its log lists every interruption with its time and recovery time, and the memory and storage samples, and ends with pass", async () => {
   const model = household();
   const schedule = fastSchedule();
-  const { result, log } = await soak(model, schedule);
+  const { result, log } = await soak(model, schedule, { growthAfterSamples: 2 });
   assert.deepEqual(result, { passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
   assert.deepEqual(model.caused.map(({ kind }) => kind), schedule.map(({ kind }) => kind));
   for (const { number, kind } of schedule) {
@@ -169,6 +169,36 @@ test("a run whose memory keeps growing fails, naming what grew", async () => {
     { growthAfterSamples: 6 });
   assert.equal(result.passed, false);
   assert.match(result.reason, /^the server's memory grew from [\d.]+ MB to [\d.]+ MB/);
+});
+
+test("a run with too few samples to judge growth by passes saying what was not checked, rather than that it did not grow", async () => {
+  const { result, log } = await soak(household(), fastSchedule(["client restart"]), { growthAfterSamples: 1000 });
+  assert.equal(result.passed, true);
+  assert.match(result.reason, new RegExp("^every interruption was recovered from, and the health report was good at the end; not checked for growth, which takes 1000 samples: "
+    + "the server's memory \\((\\d+) samples\\), the server's storage \\(\\1 samples\\), the wall display's memory \\(\\1 samples\\), the wall display's storage \\(\\1 samples\\)$"));
+  assert.ok(log.at(-1)!.endsWith(`result: pass: ${result.reason}`));
+});
+
+test("a sample whose storage could not be read keeps its memory, the log says why the storage is missing, and the result says that only the storage was not checked for growth", async () => {
+  const model = household();
+  model.options.samplers = [{ name: "wall display", async sample() { return { memory: 300_000_000, notRead: { storage: "du failed: exit status 1, No such file or directory" } }; } }];
+  const { result, log } = await soak(model, fastSchedule(["client restart"]), { growthAfterSamples: 2 });
+  assert.ok(log.some((line) => line.endsWith(" sample wall display: memory 300.0 MB; storage not read: du failed: exit status 1, No such file or directory")), log.join("\n"));
+  assert.deepEqual(result, { passed: true, reason: "every interruption was recovered from, and the health report was good at the end; the wall display's memory did not grow without bound; "
+    + "not checked for growth, which takes 2 samples: the wall display's storage (0 samples)" });
+});
+
+test("memory read in only some of the samples is judged by the readings there are, so that its growth is not missed", async () => {
+  const model = household();
+  let taken = 0;
+  model.options.samplers = [{ name: "wall display", async sample() {
+    taken += 1;
+    return taken % 5 ? { notRead: { memory: "ps failed" } } : { memory: 100_000_000 * taken };
+  } }];
+  const times = <T>(count: number, each: T) => Array.from({ length: count }, () => each);
+  const schedule = times(30, fastSchedule(["client restart"])[0]).map((each, at) => ({ ...each, waitBefore: 5, number: at + 1 }));
+  const { result } = await soak(model, schedule, { growthAfterSamples: 6 });
+  assert.match(result.reason, /^the wall display's memory grew from /, `after ${taken} samples`);
 });
 
 test("a run stopped early ends its log with a line that says so and names the last interruption", async () => {

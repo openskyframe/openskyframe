@@ -187,7 +187,7 @@ DOCKER_HOST=ssh://<account>@<server> npm run install-check -- https://<server ad
 
 ### Run the soak test against an installation
 
-The soak test (PRD N-06) runs for 72 hours beside a running installation, from another machine on the LAN, with the same address, certificate authority file and adapter flags as the install check. On a schedule fixed by its seed it restarts the wall display's browser, restarts the server, takes the wall display's network away for shorter and longer than it takes to show the disconnected calendar snapshot, and, where the adapter can, restarts the server's machine, while a second wall display of its own creates, renames and removes events between interruptions. After each interruption it reads the wall display without touching it until it shows the live calendar with the event created during the interruption or just before it, allowing five minutes. Every few minutes it samples the memory and storage of the server and of the wall display. The same seed gives the same schedule.
+The soak test (PRD N-06) runs for 72 hours beside a running installation, from another machine on the LAN, with the same address, certificate authority file and adapter flags as the install check. On a schedule fixed by its seed it restarts the wall display's browser, restarts the server, takes the wall display's network away for shorter and longer than it takes to show the disconnected calendar snapshot, and, where the adapter can, restarts the server's machine, while a second wall display of its own creates, renames and removes events between interruptions. After each interruption it reads the wall display without touching it until it shows the live calendar with the event created during the interruption or just before it, allowing five minutes. Every few minutes it samples the memory and storage of the server and of the wall display, and fails when one of them kept growing; one with fewer than 20 samples is not judged, and the result names it. The same seed gives the same schedule.
 
 ```bash
 OPENSKYFRAME_ADMINISTRATOR_PASSWORD='<administrator password>' DOCKER_HOST=ssh://<account>@<server> npm run soak -- \
@@ -197,10 +197,13 @@ OPENSKYFRAME_ADMINISTRATOR_PASSWORD='<administrator password>' DOCKER_HOST=ssh:/
 
 For the container-free installation, use `--adapter service --through "ssh root@<server address>"`, which also restarts the server's machine. The run claims a household that is not claimed yet, with the install check's administrator password; a claimed one it signs in to with the password in `OPENSKYFRAME_ADMINISTRATOR_PASSWORD`. It runs for 72 hours from seed 91 unless `--hours` or `--seed` say otherwise. Each line of `soak.log` is written as it happens, with its time: each interruption, when it ended and how long the wall display took to recover, each event changed and each sample. The last line is `result: pass` or `result: fail` with the reason, naming the interruption the wall display did not recover from, and the command exits with status 0 or 1. Stopping it early, with Ctrl-C, ends the log with a line that says so. CI runs its compressed rehearsal, `--rehearsal`, which causes each kind of interruption once in a few minutes, against the Compose path on AMD64 and ARM64 (`test/compose-path.sh soak-rehearsal`), and a variant whose wall display never gets its network back, which must fail naming that interruption. A run with the kiosk adapter also blanks and wakes the wall display; without it, its log lists blank and wake among the kinds not caused in this run.
 
-On the reference wall display, whose kiosk session alone can power its screen off, the 72-hour run uses the kiosk adapter. The run blanks the screen through the session's own idle path, by not touching it until the idle time passes, wakes it with a touch made through the compositor that must reach no page, and with `--restart-client-machine` restarts the wall display's machine with `systemctl reboot` and attaches again once its kiosk session runs. The run reaches the wall display's machine as root over ssh with a key, and drives its Firefox through a debugging port that a household's machine never opens: a drop-in has the kiosk's Firefox listen on that machine's loopback for the run, and is removed afterwards. The run uses an idle time of 1 minute, so that each blank and wake waits a minute rather than the hours a household sets, and the display is blank between interruptions as it is after any minute without a touch; the wall page's own screensaver, 10 minutes after the last touch, then never starts. Before the run, keep the wall display's settings aside, install the drop-in, save the idle time of 1 minute with no server address, so that the run pairs the display on its setup screen, and start the kiosk session again:
+On the reference wall display, whose kiosk session alone can power its screen off, the 72-hour run uses the kiosk adapter. The run blanks the screen through the session's own idle path, by not touching it until the idle time passes, wakes it with a touch made through the compositor that must reach no page, and with `--restart-client-machine` restarts the wall display's machine with `systemctl reboot` and attaches again once the machine has booted anew and its kiosk session runs. The run reaches the wall display's machine as root over ssh with a key, and drives its Firefox through a debugging port that a household's machine never opens: a drop-in has the kiosk's Firefox listen on that machine's loopback for the run, and is removed afterwards. The run uses an idle time of 1 minute, so that each blank and wake waits a minute rather than the hours a household sets, and the display is blank between interruptions as it is after any minute without a touch; the wall page's own screensaver, 10 minutes after the last touch, then never starts. Before the run, keep the wall display's settings aside, install the drop-in, save the idle time of 1 minute with no server address, so that the run pairs the display on its setup screen, and start the kiosk session again:
 
 ```bash
-ssh root@<wall display> 'cp -p ~openskyframe-kiosk/.config/openskyframe-client/client.json ~openskyframe-kiosk/client.json.before-soak \
+ssh root@<wall display> 'if [ -e ~openskyframe-kiosk/client.json.before-soak ]; then
+    echo "client.json.before-soak already holds the settings of the wall display: put them back first." >&2; exit 1
+  fi
+  cp -p ~openskyframe-kiosk/.config/openskyframe-client/client.json ~openskyframe-kiosk/client.json.before-soak \
   && mkdir -p /etc/systemd/system/openskyframe-client-kiosk.service.d \
   && printf "[Service]\nExecStart=\nExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=9222\n" \
     >/etc/systemd/system/openskyframe-client-kiosk.service.d/soak.conf \
@@ -208,6 +211,8 @@ ssh root@<wall display> 'cp -p ~openskyframe-kiosk/.config/openskyframe-client/c
   && chown openskyframe-kiosk: ~openskyframe-kiosk/.config/openskyframe-client/client.json \
   && systemctl daemon-reload && systemctl restart openskyframe-client-kiosk.service'
 ```
+
+The command refuses, changing nothing, when `client.json.before-soak` already exists: an earlier preparation kept the wall display's own settings there and they were never put back, so preparing again would replace them with the run's. If that earlier run is over, or was never started, run the last command of this section, which puts them back, and then this one again.
 
 Then run the 72 hours, with the launcher that reaches the kiosk's Firefox over ssh:
 
@@ -221,7 +226,7 @@ OPENSKYFRAME_WALL_DISPLAY_SSH=root@<wall display> OPENSKYFRAME_ADMINISTRATOR_PAS
 Afterwards, remove the drop-in, so that the kiosk's Firefox opens no debugging port, put back the settings kept aside, with the idle time and the server address the wall display had before the run, and start the kiosk session again:
 
 ```bash
-ssh root@<wall display> 'rm /etc/systemd/system/openskyframe-client-kiosk.service.d/soak.conf \
+ssh root@<wall display> 'rm -f /etc/systemd/system/openskyframe-client-kiosk.service.d/soak.conf \
   && mv ~openskyframe-kiosk/client.json.before-soak ~openskyframe-kiosk/.config/openskyframe-client/client.json \
   && systemctl daemon-reload && systemctl restart openskyframe-client-kiosk.service'
 ```

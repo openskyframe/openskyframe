@@ -4,8 +4,15 @@
 // itself is run in CI's kiosk soak job (test/client-package/check-kiosk-in-systemd.sh --soak), never on a developer's
 // machine.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { blankAndWake, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
+import { createContext, runInContext } from "node:vm";
+import type { Page } from "playwright-core";
+import { recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
+import { blankAndWake, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
 
 /** A clock whose pauses pass at once, moving its time on. */
 function steppedClock() {
@@ -119,25 +126,238 @@ test("the kiosk adapter runs each command through the command that reaches the w
   assert.match(session, /^exec runuser -u 'openskyframe-kiosk' -- 'wlrctl' 'toplevel' 'close' 'title:It'\\''s the wall · OpenSkyframe'\n$/m);
 });
 
-test("the client machine restart reboots the wall display's machine through the command that reaches it, and waits for the kiosk session to run again", async () => {
-  const states = ["inactive\n", "activating\n", "active\n"];
-  const runner = recordingRunner((input) => input.includes("is-active") ? states.shift() ?? "active\n" : "");
-  const clock = steppedClock();
-  const machine = rebootingMachine(kioskShell(["ssh", "root@wall-display"], { run: runner.run }), { clock });
-  await machine.reboot();
-  assert.ok(clock.now() >= 20_000, "Expected the machine to be given time to go down");
-  await machine.sessionBack();
-  assert.deepEqual(runner.ran.map(({ input }) => input.trim()), [
-    "exec 'systemctl' 'reboot'",
-    "exec 'systemctl' 'is-active' 'openskyframe-client-kiosk.service'",
-    "exec 'systemctl' 'is-active' 'openskyframe-client-kiosk.service'",
-    "exec 'systemctl' 'is-active' 'openskyframe-client-kiosk.service'",
-  ]);
+/**
+ * The wall display's machine, as the commands that reach it answer: asked to reboot, it goes down 30 s later, comes back
+ * after another 60 s as a new boot, and its kiosk session runs 10 s after that. While it is down no command reaches it.
+ * A reboot may be `refused`, which leaves it running, or `drops` the command that asked for it as the machine goes
+ * down; `comesBack: false` stands for a machine that stays down, and `sessionRuns: false` for a session that does not.
+ */
+function wallMachine(clock: ReturnType<typeof steppedClock>, { refused = false, drops = false, comesBack = true, sessionRuns = true, bootReadable = true } = {}) {
+  let asked: number | undefined;
+  const ran: string[] = [];
+  const failed = (said: string) => Object.assign(new Error(`ssh root@wall-display sh -s failed: ${said}`), { code: 1, stderr: `${said}\n` });
+  const run = async (_program: string, _args: string[], input: string) => {
+    const command = input.trim().replaceAll("'", "").replace(/^exec /, "");
+    ran.push(command);
+    const since = asked === undefined ? -1 : clock.now() - asked;
+    const isUp = since < 30_000 || (comesBack && since >= 90_000);
+    if (!isUp) throw failed("Connection refused");
+    if (command === "systemctl reboot") {
+      if (refused) throw failed("Access denied");
+      asked = clock.now();
+      if (drops) throw failed("Connection closed by remote host");
+      return "";
+    }
+    if (command === "cat /proc/sys/kernel/random/boot_id") {
+      if (!bootReadable) throw failed("Permission denied");
+      return since < 30_000 ? "11111111-aaaa\n" : "22222222-bbbb\n";
+    }
+    if (command === "systemctl is-active openskyframe-client-kiosk.service") {
+      if (since < 30_000 || (sessionRuns && since >= 100_000)) return "active\n";
+      throw failed("");
+    }
+    throw new Error(`unexpected command: ${command}`);
+  };
+  return { ran, machine: rebootingMachine(kioskShell(["ssh", "root@wall-display"], { run }), { clock }) };
+}
+
+test("the client machine restart is over only once the wall display's machine runs another boot, with the kiosk session active: a machine slow to go down, whose session still runs, is waited for", async () => {
+  for (const drops of [false, true]) {
+    const clock = steppedClock();
+    const { machine, ran } = wallMachine(clock, { drops });
+    await machine.reboot();
+    assert.ok(clock.now() >= 20_000, "Expected the machine to be given time to go down");
+    await machine.sessionBack();
+    assert.ok(clock.now() >= 100_000, `Expected the wait to last until the new boot's kiosk session runs, 100 s on, not ${clock.now() / 1000} s`);
+    assert.equal(ran.filter((command) => command === "systemctl reboot").length, 1);
+  }
 });
 
-test("the client machine restart fails, naming the kiosk session, when it does not run again within 10 minutes", async () => {
-  const runner = recordingRunner((input) => input.includes("is-active") ? "inactive\n" : "");
+test("the client machine restart fails within 10 minutes, saying why, when the reboot is refused and the machine never went down", async () => {
   const clock = steppedClock();
-  const machine = rebootingMachine(kioskShell(["ssh", "root@wall-display"], { run: runner.run }), { clock });
+  const { machine } = wallMachine(clock, { refused: true });
+  await machine.reboot();
+  await assert.rejects(machine.sessionBack(),
+    /^Error: the wall display's machine did not restart within 10 minutes of being asked to: it still runs the boot it ran before \(systemctl reboot failed: exit status 1, Access denied\)$/);
+  assert.ok(clock.now() <= 11 * 60_000, `Expected the existing limit to end the wait, not ${clock.now() / 1000} s`);
+});
+
+test("the client machine restart fails within 10 minutes when the machine never comes back, and when its kiosk session does not run again", async () => {
+  let clock = steppedClock();
+  let { machine } = wallMachine(clock, { comesBack: false });
+  await machine.reboot();
+  await assert.rejects(machine.sessionBack(), /^Error: the wall display's machine could not be reached 10 minutes after it was asked to restart \(.*Connection refused\)$/);
+  assert.ok(clock.now() <= 11 * 60_000, `Expected the existing limit to end the wait, not ${clock.now() / 1000} s`);
+  clock = steppedClock();
+  ({ machine } = wallMachine(clock, { sessionRuns: false }));
+  await machine.reboot();
   await assert.rejects(machine.sessionBack(), /^Error: openskyframe-client-kiosk\.service was not active 10 minutes after the wall display's machine was restarted$/);
+});
+
+test("the client machine restart is not asked for when the boot the machine runs cannot be read, as nothing could then tell that it restarted", async () => {
+  const { machine, ran } = wallMachine(steppedClock(), { bootReadable: false });
+  await assert.rejects(machine.reboot(), /Permission denied$/);
+  assert.ok(!ran.includes("systemctl reboot"), ran.join(", "));
+});
+
+/**
+ * The commands README.md gives to prepare the reference wall display for the run and to put it back after it, run by sh
+ * on a stand-in for its machine: the kiosk account's home and systemd's units in a temporary directory, with systemctl
+ * and chown doing nothing.
+ */
+function referenceWallDisplay() {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const remote = [...readme.matchAll(/^ssh root@<wall display> '([^']*)'$/gm)].map((match) => match[1]);
+  assert.equal(remote.length, 2, "Expected README.md to give one command to prepare the wall display and one to put it back");
+  const machine = mkdtempSync(join(tmpdir(), "openskyframe-soak-readme-"));
+  const settings = join(machine, "home/.config/openskyframe-client/client.json");
+  const backup = join(machine, "home/client.json.before-soak");
+  const dropIn = join(machine, "systemd/openskyframe-client-kiosk.service.d/soak.conf");
+  mkdirSync(join(settings, ".."), { recursive: true });
+  mkdirSync(join(machine, "bin"));
+  for (const program of ["systemctl", "chown"]) {
+    writeFileSync(join(machine, "bin", program), "#!/bin/sh\n");
+    chmodSync(join(machine, "bin", program), 0o755);
+  }
+  const run = (command: string) => {
+    const script = command.replaceAll("~openskyframe-kiosk", `${machine}/home`).replaceAll("/etc/systemd/system", `${machine}/systemd`);
+    assert.ok(!/~|\/etc\//.test(script), "Expected every path of the command to be in the stand-in's directory");
+    const { status, stderr } = spawnSync("sh", ["-c", script], { encoding: "utf8", timeout: 10_000, env: { PATH: `${machine}/bin:${process.env.PATH}` } });
+    return { status, stderr };
+  };
+  return { settings, backup, dropIn, prepare: () => run(remote[0]), putBack: () => run(remote[1]), remove: () => rmSync(machine, { recursive: true, force: true }) };
+}
+
+test("README.md's preparation of the reference wall display keeps the household's settings aside, refuses to run again while they are, and its last step puts them back", () => {
+  const display = referenceWallDisplay();
+  try {
+    const households = '{"serverAddress": "https://192.168.50.20:8443", "idleMinutes": 360}\n';
+    writeFileSync(display.settings, households);
+    assert.deepEqual(display.prepare(), { status: 0, stderr: "" });
+    assert.equal(readFileSync(display.backup, "utf8"), households);
+    assert.equal(readFileSync(display.settings, "utf8"), '{"idleMinutes": 1}\n');
+    const again = display.prepare();
+    assert.equal(readFileSync(display.backup, "utf8"), households, "Expected the settings kept aside to survive a second preparation");
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /client\.json\.before-soak already holds the settings/);
+    // A preparation cut short before its drop-in was written is put back by the same step.
+    rmSync(display.dropIn);
+    assert.deepEqual(display.putBack(), { status: 0, stderr: "" });
+    assert.equal(readFileSync(display.settings, "utf8"), households);
+    assert.ok(!existsSync(display.backup));
+    assert.equal(display.prepare().status, 0, "Expected the preparation to run again once the settings are back");
+  } finally {
+    display.remove();
+  }
+});
+
+/**
+ * A tab of the wall display's Firefox, as Playwright drives it: each page it loads is a new global with the tab's one
+ * session storage, in which the scripts added to run in every page run first, unless the page `skipsScripts`.
+ */
+function wallTab() {
+  const stored = new Map<string, string>();
+  const added: string[] = [];
+  let listeners: Record<string, (() => void)[]>;
+  let shown: object;
+  let path: string;
+  const load = (to: string, { skipsScripts = false } = {}) => {
+    path = to;
+    const heard: Record<string, (() => void)[]> = listeners = {};
+    shown = createContext({
+      location: { pathname: to },
+      sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } },
+      addEventListener: (type: string, listener: () => void) => { (heard[type] ??= []).push(listener); },
+    });
+    if (!skipsScripts) for (const script of added) runInContext(script, shown);
+  };
+  load("/wall/calendar");
+  const page = {
+    async addInitScript(script: string) { added.push(script); },
+    async evaluate(script: string) { return runInContext(script, shown); },
+    url: () => `https://192.168.50.20:8443${path}`,
+  } as unknown as Page;
+  return { page, load, touch: () => { for (const type of ["pointerdown", "click"]) for (const listener of listeners[type] ?? []) listener(); } };
+}
+
+test("a touch is recorded on the wall display's page and on a page that replaces it, and none is read when none reached them", async () => {
+  const tab = wallTab();
+  const presses = await recordPressesAcrossPages(tab.page);
+  assert.deepEqual(await presses(), []);
+  tab.load("/wall");
+  assert.deepEqual(await presses(), []);
+  tab.touch();
+  assert.deepEqual(await presses(), ["pointerdown at /wall", "click at /wall"]);
+});
+
+test("that the waking touch reached no page is not read from a page that never installed its recorder, though the record the tab keeps is empty", async () => {
+  const tab = wallTab();
+  const presses = await recordPressesAcrossPages(tab.page);
+  tab.load("/wall", { skipsScripts: true });
+  tab.touch();
+  await assert.rejects(presses(), /^Error: the wall display's page at \/wall never installed the recorder of the presses it receives, so a touch may have reached it$/);
+});
+
+test("the kiosk adapter's sample keeps the wall display's memory when du fails, and its storage when no process of the kiosk account is found, saying what was not read and why", async () => {
+  const failed = () => Object.assign(new Error("ssh root@wall-display sh -s failed"), { code: 1, stderr: "du: cannot access 'a file Firefox removed'\n" });
+  const sampled = (memory: string, storage: () => string) => kioskSampler({
+    async asRoot([program]) {
+      if (program === "sh") return `${memory}\n`;
+      if (program === "getent") return "openskyframe-kiosk:x:990:990::/var/lib/openskyframe-kiosk:/usr/sbin/nologin\n";
+      return storage();
+    },
+    async inSession() { return ""; },
+  }).sample();
+  assert.deepEqual(await sampled("300000000", () => "40\t/data\n"), { memory: 300_000_000, storage: 40_960 });
+  assert.deepEqual(await sampled("300000000", () => { throw failed(); }),
+    { memory: 300_000_000, notRead: { storage: "du failed: exit status 1, du: cannot access 'a file Firefox removed'" } });
+  assert.deepEqual(await sampled("0", () => "40\t/data\n"), { storage: 40_960, notRead: { memory: "no process of the kiosk account was found" } });
+});
+
+/** A kiosk session in which wlrctl finds the windows given, or cannot ask labwc for them. */
+function windowsOf(windows: { minimized: boolean }[], { unreachable = false } = {}) {
+  return {
+    async asRoot() { return ""; },
+    async inSession([program, ...args]: string[]) {
+      if (unreachable) throw Object.assign(new Error("runuser failed"), { code: 1, stderr: "the kiosk session has no Wayland display\n" });
+      assert.deepEqual([program, ...args.slice(0, 2)], ["wlrctl", "toplevel", "find"]);
+      const wanted = { "state:minimized": true, "state:-minimized": false }[args[2]];
+      // As wlrctl does, on finding none: exit status 1 and nothing said.
+      if (!windows.some(({ minimized }) => minimized === wanted)) throw Object.assign(new Error("wlrctl failed"), { code: 1, stderr: "" });
+      return "";
+    },
+  };
+}
+
+test("whether the wall display's window is minimized is answered by labwc, and a query that failed, or found no window at all, is an error and not a window that is shown", async () => {
+  assert.equal(await windowMinimized(windowsOf([{ minimized: true }])), true);
+  assert.equal(await windowMinimized(windowsOf([{ minimized: false }])), false);
+  await assert.rejects(windowMinimized(windowsOf([{ minimized: false }], { unreachable: true })),
+    /^Error: whether a window is minimized could not be read: wlrctl toplevel find failed: exit status 1, the kiosk session has no Wayland display$/);
+  await assert.rejects(windowMinimized(windowsOf([])), /^Error: whether a window is minimized could not be read: /);
+});
+
+test("after the waking touch, a reading of the window that fails is not taken as the window shown again: the blank and wake reads it again, and fails within the same 20 s when it never can", async () => {
+  const during = async () => undefined;
+  for (const failures of [3, Number.POSITIVE_INFINITY]) {
+    const clock = steppedClock();
+    const { display, said } = kioskSession(clock);
+    const read = display.windowHidden;
+    let left = failures;
+    let touchedAt = 0;
+    display.windowHidden = async () => {
+      if (!said.some((line) => line.startsWith("touch")) || left <= 0) return read();
+      touchedAt ||= clock.now();
+      left -= 1;
+      throw new Error("labwc did not answer");
+    };
+    const run = blankAndWake(display, { clock })({ lasts: 5_000, during });
+    if (Number.isFinite(failures)) {
+      assert.match(await run as string, /that reached no page$/);
+      assert.equal(left, 0);
+    } else {
+      await assert.rejects(run, /^Error: the wall display's window was not shown again within 20 s of the waking touch \(labwc did not answer\)$/);
+      assert.equal(clock.now() - touchedAt, 20_000);
+    }
+  }
 });

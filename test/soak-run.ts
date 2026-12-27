@@ -4,7 +4,8 @@
 // each one the watcher reads the wall display from outside, without a touch, until it shows a current, usable
 // calendar with the event created during the interruption or just before it, or the time allowed for recovery runs
 // out. Memory and storage are sampled as it goes. The run passes when every interruption was recovered from, the
-// installation's health report is good at the end, and memory and storage did not grow without bound. Its log is
+// installation's health report is good at the end, and memory and storage did not grow without bound; what had too few
+// samples to be judged for growth does not fail the run, and the result names it. Its log is
 // the evidence: one line for each thing that happened, each with its time, and a last line with the result.
 import { refreshInterval, serverAnswerTimeout } from "../src/browser/wall-connection-timing.ts";
 
@@ -212,8 +213,8 @@ export type Watcher = {
   look(expected: { shows: string; gone?: string }): Promise<Look>;
 };
 
-/** Memory and storage in use, in bytes, as one machine or process reports them. */
-export type Usage = { memory?: number; storage?: number };
+/** Memory and storage in use, in bytes, as one machine or process reports them, and why one of them was not read. */
+export type Usage = { memory?: number; storage?: number; notRead?: { memory?: string; storage?: string } };
 export type Sampler = { name: string; sample(): Promise<Usage> };
 
 export type SoakOptions = {
@@ -261,22 +262,27 @@ const median = (values: number[]) => {
 
 /**
  * Whether memory or storage grew without bound, as a first rule for the owner to change: once there are enough
- * samples, the median of the last tenth of a sampler's samples more than twice that of the second tenth, the first
- * being a warm-up. Names the first that grew.
+ * readings of one, the median of the last tenth of them more than twice that of the second tenth, the first being a
+ * warm-up. Names the first that grew, and otherwise what was judged and what had too few readings to be.
  */
 function unboundedGrowth(samples: Map<string, Usage[]>, enough: number) {
+  const judged: string[] = [];
+  const unjudged: string[] = [];
   for (const [name, taken] of samples) {
-    if (taken.length < enough) continue;
-    const tenth = Math.max(1, Math.floor(taken.length / 10));
     for (const measure of ["memory", "storage"] as const) {
       const values = taken.map((usage) => usage[measure]).filter((value) => value !== undefined);
-      if (values.length < enough) continue;
+      if (values.length < enough) {
+        unjudged.push(`the ${name}'s ${measure} (${values.length} sample${values.length === 1 ? "" : "s"})`);
+        continue;
+      }
+      const tenth = Math.max(1, Math.floor(values.length / 10));
       const early = median(values.slice(tenth, 2 * tenth));
       const late = median(values.slice(-tenth));
-      if (late > 2 * early) return `the ${name}'s ${measure} grew from ${megabytes(early)} to ${megabytes(late)}`;
+      if (late > 2 * early) return { grew: `the ${name}'s ${measure} grew from ${megabytes(early)} to ${megabytes(late)}` };
+      judged.push(`the ${name}'s ${measure}`);
     }
   }
-  return undefined;
+  return { judged, unjudged };
 }
 
 /** Runs the soak test on the schedule given. Resolves with the result, which is also the log's last line. */
@@ -298,8 +304,10 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
         continue;
       }
       samples.get(sampler.name)!.push(usage);
+      const notRead = (["memory", "storage"] as const).filter((measure) => usage.notRead?.[measure])
+        .map((measure) => `; ${measure} not read: ${usage.notRead![measure]}`).join("");
       const said = [usage.memory === undefined ? "" : `memory ${megabytes(usage.memory)}`, usage.storage === undefined ? "" : `storage ${megabytes(usage.storage)}`];
-      log(`sample ${sampler.name}: ${said.filter(Boolean).join(", ") || "nothing reported"}`);
+      log(`sample ${sampler.name}: ${said.filter(Boolean).join(", ") || "nothing reported"}${notRead}`);
     }
   }
   /** Waits, taking samples when they are due, and gives up the run when it is stopped. */
@@ -408,7 +416,13 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
   }
   log(`health report at the end: ${health}`);
   if (health !== "working") return end({ passed: false, reason: `the installation's health report at the end said ${health}` });
-  const grew = unboundedGrowth(samples, options.growthAfterSamples ?? 20);
+  const enough = options.growthAfterSamples ?? 20;
+  const { grew, judged = [], unjudged = [] } = unboundedGrowth(samples, enough);
   if (grew) return end({ passed: false, reason: grew });
-  return end({ passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
+  if (unjudged.length === 0) {
+    return end({ passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
+  }
+  return end({ passed: true, reason: "every interruption was recovered from, and the health report was good at the end"
+    + (judged.length ? `; ${judged.join(", ")} did not grow without bound` : "")
+    + `; not checked for growth, which takes ${enough} samples: ${unjudged.join(", ")}` });
 }
