@@ -2076,7 +2076,7 @@ export function openAdministration({
         : event?.status;
       const { title, parameters, calendarHtml, calendarRevision } = calendarViewSnapshot(calendarView, period, today, calendar, view.meals);
       const reply: SnapshotReply = {
-        version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+        version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime, householdTimezone: timezone,
         canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
         revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, eventState,
         perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),

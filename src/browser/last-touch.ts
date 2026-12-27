@@ -1,5 +1,4 @@
-// When a wall display was last touched, kept from one page of it to the next. The live pages keep it through the idle
-// module (idle-display.ts); the disconnected calendar page, which shows no screensaver, keeps it with countTouches.
+// When a wall display was last touched, kept from one page of it to the next by the idle module (idle-display.ts).
 // A page that somebody opens, or that opens as the display starts, counts as a touch. One that the wall display puts in
 // place of another by itself does not: the page before it leaves a mark that says so.
 // Browser source (ADR-0013).
@@ -92,27 +91,4 @@ export function pointerMoves() {
     pointerAt = `${screenX} ${screenY}`;
     return pointerAt !== before;
   };
-}
-
-type TouchEvent = { type: string; isTrusted: boolean; screenX: number; screenY: number };
-type TouchedWindow = {
-  document: { hidden: boolean; addEventListener(type: "visibilitychange", listener: () => void): void };
-  addEventListener(type: string, listener: (event: TouchEvent) => void, options: { capture: true; passive: true }): void;
-};
-
-/**
- * Keeps the last touch of a page, its opening and its being shown again among them as on a live page, and does nothing
- * else. The page is told of every touch as if nobody listened.
- */
-export function countTouches(browser: TouchedWindow, keeping: TouchKeeping & ReplacementMark) {
-  const { touched } = keptLastTouch(keeping);
-  if (!cameByItself(keeping)) touched();
-  browser.document.addEventListener("visibilitychange", () => { if (!browser.document.hidden) touched(); });
-  const moves = pointerMoves();
-  for (const type of touchEvents) {
-    browser.addEventListener(type, (event) => {
-      // What a script does is not a touch.
-      if (event.isTrusted && (type !== "pointermove" || moves(event))) touched();
-    }, { capture: true, passive: true });
-  }
 }

@@ -30,6 +30,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
         ...parameters,
         calendarHtml: view.calendarHtml,
         perimeterHtml: view.perimeterHtml,
+        householdTimezone: view.householdTimezone,
         refreshedAt: view.refreshedAt,
         expiresAt: view.refreshedAt + snapshotLifetime,
         appearance: page.appearance(),

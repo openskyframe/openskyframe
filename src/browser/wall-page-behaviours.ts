@@ -13,7 +13,10 @@ import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
-import { browserSession, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
+import {
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  resizeWatcher,
+} from "./wall-connection-browser.ts";
 import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
@@ -191,20 +194,10 @@ export function startWallPage(browser: WallPageWindow) {
   }
 
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
-  // month view starts it. The disconnected calendar page, which this does not run on, counts its own (last-touch.ts).
+  // month view starts it. The disconnected calendar page, which this does not run on, has its own (disconnected-page.ts).
   const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
-    clock: {
-      now: () => browser.Date.now(),
-      wait(delay, action) {
-        const timer = browser.setTimeout(action, delay);
-        return () => browser.clearTimeout(timer);
-      },
-    },
-    // Reading `localStorage` itself can throw, so it is read where the module expects that.
-    storage: {
-      getItem: (key) => browser.localStorage.getItem(key),
-      setItem: (key, value) => browser.localStorage.setItem(key, value),
-    },
+    clock: browserClock(browser),
+    storage: browserStorage(browser),
     session: browserSession(browser),
     displayTimeAtRefresh,
     whenResized: (elements) => whenResized(elements as PageElement[]),

@@ -178,6 +178,8 @@ export const wallHooks = {
   // The time of the last refresh, holding a `time`.
   refresh: "data-refresh",
   retryWall: "data-retry-wall",
+  // The calendar element. The script gives it, with the kept snapshot, the name of its view as `pairedCalendar` has it,
+  // `refreshedAt`, `householdTimezone` and `displayTimeAtRefreshAttribute`.
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
 
@@ -200,6 +202,16 @@ export const frameLengthProperties = { margin: "--frame-margin", gap: "--frame-g
 export function endRegionProperty(size: string) {
   return `--end-region-${size}`;
 }
+/**
+ * On the disconnected calendar page's calendar element, set by the script alone and so on no page as the server renders
+ * it: the display's own clock at the kept snapshot's refresh.
+ */
+export const displayTimeAtRefreshAttribute = "data-display-time-at-refresh";
+/**
+ * The custom properties in which the idle display's script gives its label over a picture the px it is from its middle
+ * place, which another minute changes.
+ */
+export const labelPlaceProperties = { across: "--label-across", down: "--label-down" } as const;
 /**
  * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.

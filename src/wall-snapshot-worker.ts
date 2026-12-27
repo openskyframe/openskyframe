@@ -6,9 +6,9 @@ import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addre
 import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
 import { stylesheet, stylesheetHash } from "./stylesheet.ts";
 
-// The disconnected calendar page runs on the connection module, as the live wall pages do. Its script is the module
-// and its browser adapters, whole and inline, because the page has to work with the server unreachable.
-const disconnectedCalendarScript = linkBrowserScript("wall-connection-browser.ts") + "\nconnectBrowserWallDisplay(globalThis);\n";
+// The disconnected calendar page runs on the connection module and the idle module, as the live wall pages do. Its script
+// is these, the built-in screensaver and their browser adapters, whole and inline, because the page has to work with the server unreachable.
+const disconnectedCalendarScript = linkBrowserScript("disconnected-page.ts") + "\nstartDisconnectedPage(globalThis);\n";
 
 // The service worker is browser source (ADR-0013). The server hands it the page to deliver and the browser hands it `self`.
 const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts");
