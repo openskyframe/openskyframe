@@ -549,6 +549,21 @@ function recognizedBrowsers(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 25: chore assignees. Each chore definition holds the household profile it is assigned to, or nothing
+ * for a shared chore, and each chore occurrence the profile it was assigned to on its date, or nothing for a shared
+ * one. Once a profile is deleted, what referred to it holds its name as it then was, as text, and refers to no profile:
+ * the two are never both held. A household from before has only shared chores.
+ */
+function choreAssignees(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE chore_definitions ADD COLUMN profile_id TEXT REFERENCES household_profiles (id);
+    ALTER TABLE chore_definitions ADD COLUMN deleted_profile_name TEXT CHECK (deleted_profile_name IS NULL OR profile_id IS NULL);
+    ALTER TABLE chore_occurrences ADD COLUMN profile_id TEXT REFERENCES household_profiles (id);
+    ALTER TABLE chore_occurrences ADD COLUMN deleted_profile_name TEXT CHECK (deleted_profile_name IS NULL OR profile_id IS NULL);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -578,6 +593,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 22, name: "chore archival", change: choreArchival },
   { number: 23, name: "skipped chore occurrences", change: skippedChoreOccurrences },
   { number: 24, name: "recognized browsers", change: recognizedBrowsers },
+  { number: 25, name: "chore assignees", change: choreAssignees },
 ];
 
 /**

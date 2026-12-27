@@ -9,12 +9,16 @@ const cases = [
   { when: "touched just now", idle: 0, expected: { shows: "calendar", lookAgainIn: 10 * minute } },
   { when: "touched four minutes ago", idle: 4 * minute, expected: { shows: "calendar", lookAgainIn: 6 * minute } },
   { when: "one millisecond before ten idle minutes", idle: 10 * minute - 1, expected: { shows: "calendar", lookAgainIn: 1 } },
-  { when: "at ten idle minutes", idle: 10 * minute, expected: { shows: "screensaver" } },
-  { when: "a day after the last touch", idle: 24 * 60 * minute, expected: { shows: "screensaver" } },
+  { when: "at ten idle minutes, with dark still counted from the last touch", idle: 10 * minute, expected: { shows: "screensaver", lookAgainIn: 350 * minute } },
+  { when: "one millisecond before 360 idle minutes", idle: 360 * minute - 1, expected: { shows: "screensaver", lookAgainIn: 1 } },
+  { when: "at 360 idle minutes", idle: 360 * minute, expected: { shows: "dark" } },
+  { when: "360 minutes after a screensaver started", idle: 370 * minute, expected: { shows: "dark" } },
+  { when: "a week after the last touch", idle: 7 * 24 * 60 * minute, expected: { shows: "dark" } },
   { when: "a last touch one millisecond later than the clock", idle: -1, expected: { shows: "calendar", lookAgainIn: 10 * minute } },
-  { when: "a last touch an hour later than the clock, which was set back", idle: -60 * minute, expected: { shows: "calendar", lookAgainIn: 10 * minute } },
+  { when: "a last touch seven hours later than the clock, which was set back", idle: -420 * minute, expected: { shows: "calendar", lookAgainIn: 10 * minute } },
   { when: "a hidden page before ten idle minutes", idle: 4 * minute, hidden: true, expected: { shows: "calendar" } },
-  { when: "a hidden page long after ten idle minutes", idle: 60 * minute, hidden: true, expected: { shows: "calendar" } },
+  { when: "a hidden page after ten idle minutes", idle: 60 * minute, hidden: true, expected: { shows: "calendar" } },
+  { when: "a hidden page after 360 idle minutes", idle: 400 * minute, hidden: true, expected: { shows: "calendar" } },
 ];
 
 for (const { when, idle, hidden = false, expected } of cases) {

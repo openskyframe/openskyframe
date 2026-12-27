@@ -5,7 +5,10 @@
 /** How long nobody has touched a wall display before its screensaver starts. */
 const screensaverAfter = 10 * 60 * 1000;
 
-type IdleShows = "calendar" | "screensaver";
+/** How long nobody has touched it before it goes dark: counted from the last touch too, not from the screensaver's start. */
+const darkAfter = 360 * 60 * 1000;
+
+export type IdleShows = "calendar" | "screensaver" | "dark";
 
 /**
  * What a wall display shows at `now` when it was last touched at `lastTouch`, both on its own clock, and how long
@@ -15,5 +18,6 @@ type IdleShows = "calendar" | "screensaver";
 export function idleShows({ now, lastTouch, hidden }: { now: number; lastTouch: number; hidden: boolean }): { shows: IdleShows; lookAgainIn?: number } {
   if (hidden) return { shows: "calendar" };
   const idle = Math.max(0, now - lastTouch);
-  return idle < screensaverAfter ? { shows: "calendar", lookAgainIn: screensaverAfter - idle } : { shows: "screensaver" };
+  if (idle < screensaverAfter) return { shows: "calendar", lookAgainIn: screensaverAfter - idle };
+  return idle < darkAfter ? { shows: "screensaver", lookAgainIn: darkAfter - idle } : { shows: "dark" };
 }

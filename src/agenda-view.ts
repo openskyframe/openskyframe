@@ -1,8 +1,9 @@
 // The agenda view: the calendar view that lists occurrences in order under date headings, for the 28 household
 // dates from its anchor date.
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
+import { agendaLength, shownDates } from "./browser/calendar-heading.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay, numericDateRangeText, shortDateRangeText } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -11,20 +12,13 @@ import { householdPeriod, inDayOrder, type Period } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 
-/** The number of household dates an agenda lists, and by which Previous and Next move it. */
-const agendaLength = 28;
-
 /**
  * The agenda's view period: the 28 household dates from its anchor date, of which only those up to the end of the
  * year 9999 when the agenda reaches past it.
  */
-function agendaPeriod({ date }: CalendarViewAddress, householdTimezone: string) {
-  return householdPeriod(date, dateOf(lastAgendaDay(date)), householdTimezone);
-}
-
-/** The day count of an agenda's last date: 27 dates after its first, or the last date a wall display can show. */
-function lastAgendaDay(firstDate: string) {
-  return Math.min(dayOf(firstDate) + agendaLength - 1, lastShownDay);
+function agendaPeriod(view: CalendarViewAddress, householdTimezone: string) {
+  const { firstDate, lastDate } = shownDates(view);
+  return householdPeriod(firstDate, lastDate, householdTimezone);
 }
 
 /**
@@ -73,10 +67,9 @@ function agendaFrom({ date }: CalendarViewAddress, dates: number): CalendarViewA
 export const agendaView: CalendarViewKind = {
   period: agendaPeriod,
   calendar: wallAgenda,
-  shorterHeadings: ({ firstDate, lastDate }) => [shortDateRangeText(firstDate, lastDate), numericDateRangeText(firstDate, lastDate)],
   previous: (view) => ({ view: agendaFrom(view, -agendaLength), name: "Previous four weeks" }),
   next: (view) => ({ view: agendaFrom(view, agendaLength), name: "Next four weeks" }),
   showing: (date) => ({ kind: "agenda", date }),
   // Today when the agenda's dates contain it, as for the week view, and otherwise the agenda's first date.
-  addFormDate: ({ date }, today) => dayOf(date) <= dayOf(today) && dayOf(today) <= lastAgendaDay(date) ? today : date,
+  addFormDate: (view, today) => view.date <= today && today <= shownDates(view).lastDate ? today : view.date,
 };

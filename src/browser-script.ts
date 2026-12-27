@@ -6,9 +6,9 @@ import { Script } from "node:vm";
 const browserSource = new URL("./browser/", import.meta.url);
 
 const siblingImport = /^import\s*\{([^}]*)\}\s*from\s*"\.\/([\w.-]+\.ts)";[ \t]*$/gm;
-const exportedDeclaration = /^export ((?:async function|function|const|let|class)\s+([A-Za-z_$][\w$]*))/gm;
+const exportedDeclaration = /^export ((?:async function|function\*?|const|let|class)\s+([A-Za-z_$][\w$]*))/gm;
 const moduleSyntax = /^[ \t]*(?:import|export)\b.*$/m;
-const topLevelDeclaration = /^(?:async function|function|const|let|var|class)\b\s*([A-Za-z_$][\w$]*)?.*$/gm;
+const topLevelDeclaration = /^(?:async function\b|function\b\*?|(?:const|let|var|class)\b)\s*([A-Za-z_$][\w$]*)?.*$/gm;
 const identifier = /^[A-Za-z_$][\w$]*$/;
 
 type LinkedModule = { exports: Set<string> };

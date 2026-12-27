@@ -12,3 +12,9 @@ export const refreshInterval = 15_000;
  * disconnected calendar page, or the connection or the permission a form needs before it can be sent.
  */
 export const retryInterval = 3000;
+
+/** The longest between two looks at whether the kept snapshot may still be shown. Its 24 hours end at a look of their own. */
+export const longestWaitBetweenExpiryChecks = 60_000;
+
+/** How long the browser has to leave a page that is hidden already before the page asks the server again. */
+export const longestDeparture = 30_000;

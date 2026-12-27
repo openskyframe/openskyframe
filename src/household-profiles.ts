@@ -27,6 +27,13 @@ export function isProfileMove(value: unknown): value is ProfileMove {
  */
 export type ProfileDeletionCheck = (profile: HouseholdProfile) => string | undefined;
 
+/**
+ * What another component does when a profile it was asked about is deleted after all: it is told in the transaction
+ * that deletes, once every check has let the deletion go ahead and before the profile is gone, so that it can still
+ * read the profile and keep what it needs of it.
+ */
+export type ProfileDeletionStep = (profile: HouseholdProfile) => void;
+
 /** The most profiles a household has. */
 export const largestProfileCount = 12;
 /** The length of a name, in characters, once it is trimmed and each run of white space is one space. */
@@ -74,7 +81,9 @@ export type ProfileRefusal =
   | { reason: "colour" }
   | { reason: "largest-count" };
 
-export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks: readonly ProfileDeletionCheck[] = []) {
+export function prepareHouseholdProfiles(
+  database: DatabaseSync, deletionChecks: readonly ProfileDeletionCheck[] = [], deletionSteps: readonly ProfileDeletionStep[] = [],
+) {
   const list = database.prepare("SELECT id, name, colour FROM household_profiles ORDER BY position");
   const insert = database.prepare(`
     INSERT INTO household_profiles (id, name, colour, position)
@@ -163,8 +172,9 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     deletionRefusals,
     /**
      * Deletes a profile unless a check handed to this module refuses. The caller holds the transaction, so that every
-     * check is asked in the one that deletes, beside whatever else the deletion changes. What the profile was
-     * assigned to, and every wall display's filter, lose it by their foreign keys and keep the rest.
+     * check is asked in the one that deletes, beside whatever else the deletion changes. Every step handed to this
+     * module is taken in it before the profile is gone. What the profile was assigned to, and every wall display's
+     * filter, lose it by their foreign keys and keep the rest.
      */
     delete(id: string) {
       if (!database.isTransaction) throw new Error("A profile is deleted inside a transaction.");
@@ -172,6 +182,7 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
       if (!profile) return { status: "missing" } as const;
       const refusals = deletionRefusals(profile);
       if (refusals.length) return { status: "refused", profile, refusals } as const;
+      for (const step of deletionSteps) step(profile);
       remove.run(id);
       return { status: "deleted", profile } as const;
     },
