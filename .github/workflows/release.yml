@@ -78,6 +78,9 @@ jobs:
         timeout-minutes: 15
         run: |
           test/compose-path.sh build "$VERSION"
+          # The Node this job runs on and the Node in the image are exactly the version .node-version pins (#250).
+          test "$(node -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
+          test "$(docker run --rm --network none --entrypoint node "$IMAGE:$VERSION" -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$VERSION")" = "linux/$ARCHITECTURE"
           docker image inspect --format '{{.Id}}' "$IMAGE:$VERSION" | tee "$RUNNER_TEMP/checked-image-id"
       - name: Install it from the private-LAN Compose definition
@@ -194,6 +197,10 @@ jobs:
             test "$(dpkg-deb --field "$file" Version)" = "$version"
           done
           test "$(find "$RUNNER_TEMP/packages" -name '*.deb' | wc -l)" = 2
+          # The Node this job runs on and the Node in the server package are exactly the version .node-version pins (#250).
+          test "$(node -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
+          dpkg-deb --extract "$RUNNER_TEMP/packages/openskyframe_${version}_${ARCHITECTURE}.deb" "$RUNNER_TEMP/server-package"
+          test "$("$RUNNER_TEMP/server-package/usr/lib/openskyframe/node/bin/node" -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.architecture }}

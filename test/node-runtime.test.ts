@@ -16,6 +16,7 @@ const manifest: { engines: { node: string } } = JSON.parse(readFileSync(new URL(
 const pinned = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
 const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
 const record = readFileSync(new URL("../docs/release/v0.1-evidence-record.md", import.meta.url), "utf8");
+const workflow = (name: string) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
 test("a Node version below the supported range is refused, naming the version found and the range", () => {
   assert.equal(nodeVersionRefusal("22.17.1"), "OpenSkyframe 0.1.0-dev cannot run on Node 22.17.1: it runs on Node >=22.18.0 <25.");
@@ -225,3 +226,45 @@ test("the server started on the pinned Node, serving its health and its first pa
   assert.deepEqual(otherErrors, [], "Standard error holds more than Node's runtime warnings");
 });
 
+/** The text of one job of a workflow, from its key to the next job's. */
+function job(text: string, name: string) {
+  const found = text.match(new RegExp(`^  ${name}:\\n((?: {4}.*\\n|\\n)*)`, "m"))?.[1];
+  assert.ok(found, `no ${name} job`);
+  return found;
+}
+
+/** The comparisons of a job's steps with the version .node-version pins, each by what it compares. */
+const pinComparisons = (text: string) => [...text.matchAll(/^ *test "\$\((.+)\)" = "\$\(tr -d '\[:space:\]' <\.node-version\)"$/gm)].map((match) => match[1]);
+
+test("on the pinned Node, CI's fast suite runs on the Node binary of the server package it builds, on AMD64 and on ARM64, after checking that binary is the pinned version", () => {
+  const checks = job(workflow("ci"), "checks");
+  assert.match(checks, /^ {8}runner: \[ubuntu-24\.04, ubuntu-24\.04-arm\]$/m);
+  assert.match(checks, /^ {10}- \{ node: "22", runner: ubuntu-24\.04-arm \}$/m, "Expected Node 22 on AMD64 only");
+  const bundled = checks.indexOf("- name: Run the fast suite on the Node runtime of the built server package");
+  const suite = checks.indexOf("- name: Application tests of the group");
+  assert.ok(bundled !== -1 && bundled < suite, "Expected the server package's Node set up before the fast suite");
+  const step = checks.slice(bundled, suite);
+  assert.match(step, /^ {8}if: matrix\.node == 'pinned'$/m);
+  assert.match(step, /node packaging\/packages\.ts "\$RUNNER_TEMP\/server-package" --architecture "\$architecture" --only server/);
+  assert.deepEqual(pinComparisons(step), ['"$bundled/node" -p process.versions.node']);
+  assert.match(step, /echo "\$bundled" >> "\$GITHUB_PATH"/);
+  assert.match(step, /echo "BUNDLED_NODE=\$bundled\/node" >> "\$GITHUB_ENV"/);
+  assert.match(step, /^ {8}run: test "\$\(node -p process\.execPath\)" = "\$BUNDLED_NODE"$/m, "Expected a check that the steps after it run on the bundled Node");
+});
+
+test("the release workflow checks that the Node it runs on, the Node in the image it publishes and the Node in each server package it attaches are the pinned version", () => {
+  const release = workflow("release");
+  for (const name of ["image", "packages"]) {
+    const text = job(release, name);
+    assert.match(text, /^ {10}node-version-file: \.node-version$/m, `Expected the ${name} job to set up the pinned Node`);
+    assert.doesNotMatch(text, /^ +node-version:/m, `Expected the ${name} job to name no other Node`);
+  }
+  assert.deepEqual(pinComparisons(job(release, "image")), [
+    "node -p process.versions.node",
+    'docker run --rm --network none --entrypoint node "$IMAGE:$VERSION" -p process.versions.node',
+  ]);
+  assert.deepEqual(pinComparisons(job(release, "packages")), [
+    "node -p process.versions.node",
+    '"$RUNNER_TEMP/server-package/usr/lib/openskyframe/node/bin/node" -p process.versions.node',
+  ]);
+});
