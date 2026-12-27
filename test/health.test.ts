@@ -20,11 +20,12 @@ function open(t: TestContext, options: Partial<Parameters<typeof openAdministrat
   return { app, directory, send, post };
 }
 
-test("the application version is the package manifest's version with nothing appended", async (t) => {
+test("the source directory is a development build: its health reply reports the package manifest's version with -dev appended", async (t) => {
   const { send } = open(t);
 
-  assert.equal(applicationVersion, manifest.version);
-  assert.equal((await (await send("/health")).json()).version, manifest.version);
+  assert.equal(manifest.version, "0.1.0");
+  assert.equal(applicationVersion, "0.1.0-dev");
+  assert.equal((await (await send("/health")).json()).version, "0.1.0-dev");
 });
 
 test("a health request without a session, before the household is claimed, is answered working with the application version, the schema version, writes accepted and backups not set up, never to be cached", async (t) => {
@@ -37,7 +38,7 @@ test("a health request without a session, before the household is claimed, is an
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.match(response.headers.get("content-type") ?? "", /^application\/json/);
   assert.deepEqual(await response.json(), {
-    status: "working", version: manifest.version, schemaVersion: householdMigrations.length, writes: "accepted", backups: "not-set-up",
+    status: "working", version: applicationVersion, schemaVersion: householdMigrations.length, writes: "accepted", backups: "not-set-up",
   });
 });
 
@@ -86,7 +87,7 @@ test("when the household database cannot be read, the health request is answered
   assert.equal(response.headers.get("cache-control"), "no-store");
   const reply = await response.json();
   assert.equal(reply.status, "failing");
-  assert.equal(reply.version, manifest.version);
+  assert.equal(reply.version, applicationVersion);
   assert.ok(!JSON.stringify(reply).includes(directory));
 });
 
@@ -94,8 +95,8 @@ test("the administration page shows the running version to a signed-in administr
   const { app, send, post } = open(t);
   const password = "window garden night lamp";
   await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
-  const shown = `OpenSkyframe version: <strong>${manifest.version}</strong>`;
-  assert.ok(!(await (await send("/sign-in")).text()).includes(manifest.version));
+  const shown = `OpenSkyframe version: <strong>${applicationVersion}</strong>`;
+  assert.ok(!(await (await send("/sign-in")).text()).includes(applicationVersion));
   const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
   assert.ok(admin);
 

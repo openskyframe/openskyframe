@@ -26,29 +26,69 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
 });
 
-test("each half of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit", () => {
-  const walks = ["test/browser/touch-targets.test.ts", "test/browser/touch-targets-continued.test.ts", "test/browser/touch-targets-dark.test.ts", "test/browser/touch-targets-dark-continued.test.ts"];
-  for (const walk of walks) {
-    const group = groups.find((each) => filesOf(each).includes(walk));
-    assert.ok(group, `Expected ${walk} in a group`);
+test("each of the three parts of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit (#409)", () => {
+  const walks = {
+    "light-walk": "test/browser/touch-targets.test.ts", "light-walk-continued": "test/browser/touch-targets-continued.test.ts",
+    "light-walk-last": "test/browser/touch-targets-last.test.ts", "dark-walk": "test/browser/touch-targets-dark.test.ts",
+    "dark-walk-continued": "test/browser/touch-targets-dark-continued.test.ts", "dark-walk-last": "test/browser/touch-targets-dark-last.test.ts",
+  };
+  for (const [group, walk] of Object.entries(walks)) {
+    assert.ok(groups.includes(group), `Expected a group ${group}`);
     assert.deepEqual(filesOf(group), [walk]);
   }
 });
 
-test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {
+test("the navigation bar is a group of its own, and the regions, the layout editor and the picture that covers a month view nobody touches are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const navigationBar = groupOf("test/browser/navigation-bar.test.ts");
   const layout = groupOf("test/browser/layout-editor.test.ts");
-  assert.ok(layout);
-  assert.deepEqual(filesOf(layout), ["test/browser/navigation-bar.test.ts", "test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
+  assert.ok(navigationBar && layout);
+  assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
-test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals and chores pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
-  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts"]);
+  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts", "test/browser/meals-disconnected.test.ts",
+    "test/browser/chores-disconnected.test.ts"]);
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
+});
+
+test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own, so the layout group stays well under the limit", () => {
+  const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
+  assert.ok(bars);
+  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
+});
+
+test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const pages = groupOf("test/browser/page-semantics.test.ts");
+  assert.ok(pages);
+  for (const file of ["test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/on-screen-keyboard.test.ts"]) {
+    assert.ok(groupOf(file), `Expected ${file} in a group`);
+    assert.notEqual(groupOf(file), pages, `Expected ${file} apart from the group of the page checks`);
+  }
+});
+
+test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const monthView = groupOf("test/browser/month-view.test.ts");
+  const connection = groupOf("test/browser/disconnected-calendar.test.ts");
+  assert.ok(monthView && connection);
+  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts"]);
+  assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
+    "test/browser/lists-posted-page.test.ts", "test/browser/chores-outage.test.ts"]);
+  assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
+  const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
+  assert.ok(idleDisplay);
+  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
+  const idleDark = groupOf("test/browser/idle-dark.test.ts");
+  assert.ok(idleDark);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {
@@ -56,9 +96,14 @@ test("npm run test:browser runs every group, each under its own limit", () => {
 });
 
 test("CI runs each group of the Firefox suite as a job of its own", () => {
-  const listed = workflow.match(/^ {8}group: \[(.*)\]$/m);
+  const firefox = workflow.match(/^  firefox:\n((?: {4}.*\n|\n)*)/m)?.[1];
+  assert.ok(firefox, "Expected a firefox job in the CI workflow");
+  const listed = firefox.match(/^ {8}group: \[(.*)\]$/m);
   assert.ok(listed, "Expected a matrix of groups in the CI workflow");
   assert.deepEqual(JSON.parse(`[${listed[1]}]`), groups);
+  // The pinned Node runs each group on the native ARM64 runner too (spec #90).
+  const arm = [...firefox.matchAll(/^ {10}- \{ node: pinned, group: ([\w-]+), runner: ubuntu-24\.04-arm \}$/gm)].map((entry) => entry[1]);
+  assert.deepEqual(arm, groups, "Expected each group on the ARM64 runner with the pinned Node");
   assert.match(workflow, /GROUP: \$\{\{ matrix\.group \}\}/);
   assert.match(workflow, /npm run "test:browser:\$3"\n {10}' _ "\$PATH" "\$HOME" "\$GROUP"/);
 });

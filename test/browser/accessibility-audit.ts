@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
-import { assertControlsAreNamed } from "./page-semantics.ts";
+import { assertControlsAreNamed, scrollToStart } from "./page-semantics.ts";
 import type { PageAddress } from "./page-coverage.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 
@@ -28,12 +28,19 @@ export const reviewedElsewhere: Record<string, string> = {
 
 type Finding = { id: string; impact: string | null; help: string; nodes: { target: string[]; failureSummary?: string }[] };
 
-/** Runs the engine over the whole page and returns what violates WCAG 2.2 A or AA, and what it could not decide. */
+/**
+ * Runs the engine over the whole page and returns what violates WCAG 2.2 A or AA, and what it could not decide. The
+ * page is read from its start, as it opens, wherever the check before left it scrolled: the engine counts a control
+ * that has been scrolled partly beneath the toolbar as covered (#432).
+ */
 export async function audit(page: Page) {
+  await scrollToStart(page);
   // Evaluated by the test, as a script of its own, which the page's policy does not govern: no page script could.
   if (!await page.evaluate(() => "axe" in window)) await page.evaluate(`${engine}\n;undefined`);
   return page.evaluate(async (tags) => {
     const global = window as unknown as { axe: { run: (context: Document, options: object) => Promise<{ violations: Finding[]; incomplete: Finding[] }> } };
+    // A theme just changed fades its controls' colours, and the audit judges what they come to, as measureContrast does.
+    for (const animation of document.getAnimations()) animation.finish();
     const { violations, incomplete } = await global.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations", "incomplete"] });
     const brief = ({ id, impact, help, nodes }: Finding) => ({ id, impact, help, nodes: nodes.map(({ target, failureSummary }) => ({ target: target.map(String), failureSummary })) });
     return { violations: violations.map(brief), incomplete: incomplete.map(brief) };

@@ -1,7 +1,7 @@
 // Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
-// recognised, where the system clock is read, where the data directory's file names are spelled, where a range of
-// dates or times is written, and which words the glossary says to avoid. Each test reads src/ and names the file and
-// line of each breach.
+// recognised, where the system clock is read, where the data directory's file names are spelled, where a weekly
+// series' first weekday is joined to its weekdays, where a range of dates or times is written, and which words the
+// glossary says to avoid. Each test reads src/ and names the file and line of each breach.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -183,10 +183,11 @@ test("the system clock is read only where a clock is brought in or the wall cloc
 
 // The data directory's file names, each spelled once, in the module that declares it.
 const declaredFileNames: Record<string, string> = {
-  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "integration-secrets.key": "integration-secret-store.ts",
+  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "setup-code.txt": "setup-code.ts",
+  "integration-secrets.key": "integration-secret-store.ts",
 };
 
-test("the household database's, the server lock's and the integration secret store's key file names are spelled only where they are declared", () => {
+test("the household database's, the server lock's, the setup code's and the integration secret store's key file names are spelled only where they are declared", () => {
   const files = sourceFiles();
   const found = Object.entries(declaredFileNames).flatMap(([name, declaration]) => {
     const pattern = new RegExp(name.replaceAll(".", String.raw`\.`), "g");
@@ -196,6 +197,25 @@ test("the household database's, the server lock's and the integration secret sto
   });
 
   assert.deepEqual(found, []);
+});
+
+test("a file written whole is given its part-written name only by the shared writer, which every other module uses", () => {
+  // A name of its own beside the one asked for, such as `${path}.part` or `${path}.tmp`, spelled in a string.
+  const ownPartName = /\.(?:part|partial|tmp)\b/g;
+  const inStrings = (file: string) => segments(read(file)).filter(({ kind }) => kind === "string").flatMap(({ start, text }) =>
+    [...text.matchAll(ownPartName)].map((match) => `${file}:${lineAt(read(file), start + match.index)}: ${match[0]}`));
+  const found = sourceFiles().filter((file) => file !== "part-written-file.ts").flatMap(inStrings);
+
+  assert.deepEqual(found, []);
+});
+
+// A weekly series always occurs on its first occurrence's weekday, listed or not. The event timing module reads that
+// weekday in one function, which the series expansion, the rule in words and the rule stored from a form all call.
+// The date placement a chore schedule uses takes the weekdays alone, so the rule is not written there.
+test("the event timing module joins a weekly series' first occurrence's weekday to its weekdays in one place", () => {
+  const found = matches("event-timing.ts", ["comment", "string"], /\bweekdayOf\(/g);
+
+  assert.equal(found.length, 1, `The first occurrence's weekday is read in more than one place:\n${found.join("\n")}`);
 });
 
 // The runtime's range formatter changes its whitespace between Node versions, and a range reaches the recorded wall
@@ -208,6 +228,24 @@ test("a range of dates or times is written only through rangeText, which writes 
   assert.notDeepEqual(uses(writesRanges), [], `${writesRanges} was expected to call the range formatter`);
 
   const found = sourceFiles().filter((file) => file !== writesRanges).flatMap(uses);
+
+  assert.deepEqual(found, []);
+});
+
+// A page answered with an error names the field the error is about in the one PageError it is given (admin-view.ts),
+// so that a call says which field it means. Before, the field reached each page in a spelling of its own: a flag,
+// a separate parameter or a separate option, which callers passed as a bare `true`.
+const ownFieldSpellings = /\b(?:passwordRefused|keyInError|addressRefused)\b/g;
+const pagesTakingPageError = ["admin-view.ts", "wall-view.ts", "backup-view.ts", "event-editor.ts"];
+const bareFieldFlag = /\b(?:setupPage|signInPage|connectDisplayPage|recoveryKeyNotConfirmedPage|checkForm|review)\([^;]*?,\s*(?:true|false)\s*\)/g;
+
+test("a page's error and the field it is about reach the page as one PageError, and no call names the field with a bare true or false", () => {
+  assert.notDeepEqual(matches("admin-view.ts", ["comment", "string"], /\bPageError\b/g), [], "admin-view.ts was expected to declare PageError");
+
+  const found = [
+    ...pagesTakingPageError.flatMap((file) => matches(file, ["comment", "string"], ownFieldSpellings)),
+    ...sourceFiles().flatMap((file) => matches(file, ["comment", "string"], bareFieldFlag)),
+  ];
 
   assert.deepEqual(found, []);
 });

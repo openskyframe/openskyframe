@@ -261,7 +261,7 @@ test("with the calendar switched to busy-only while a filter is stored, every ev
   const busy = await home.monthView();
   assert.equal(hasFilterBar(busy), false);
   assert.equal(hiddenLine(busy), undefined);
-  // The five events of June and the lesson's six occurrences, each a busy card.
+  // The five events of June and the lesson's six occurrences, each a busy entry.
   assert.equal(busy.match(/<strong><span class="event-title">Busy<\/span><\/strong>/g)?.length, 11);
   assert.equal(namesFor(busy), undefined);
 
@@ -315,6 +315,11 @@ test("the calendar revision of a filtered display changes when an event its filt
   assert.notEqual(hidden.revision, empty.revision);
 });
 
+/** What each receipt of a page says, in order. */
+function receiptsOf(page: string) {
+  return Array.from(page.matchAll(/<p class="receipt" role="status">([^<]*)<\/p>/g), ([, says]) => says.replaceAll("&#39;", "'"));
+}
+
 test("saving an event whose profiles are all hidden by the display's filter is answered with a month view whose receipt says it is hidden by the filter, and the filter is as it was", async (t) => {
   const home = await filteredHousehold(t);
   await filtered(home, { hide: home.id("Teen") });
@@ -323,7 +328,9 @@ test("saving an event whose profiles are all hidden by the display's filter is a
   assert.equal(answer.status, 303);
   const shown = await (await home.send(answer.headers.get("location") ?? "", home.wall)).text();
 
-  assert.match(shown, /<p class="receipt" role="status">Event saved\. It is hidden by this wall display&#39;s profile filter\.<\/p>/);
+  // The toolbar, whose height is fixed, says what was done, and the filter bar under it what the filter did.
+  assert.deepEqual(receiptsOf(shown), ["Event saved.", "It is hidden by this wall display's profile filter."]);
+  assert.match(shown, /<form class="profile-filter"[\s\S]*It is hidden by this wall display&#39;s profile filter\.<\/p>\s*<\/form>/);
   assert.deepEqual(cardsOf(shown, "Choir practice"), []);
   assert.equal(hiddenLine(shown), "Hidden: events for Teen.");
 
@@ -331,7 +338,7 @@ test("saving an event whose profiles are all hidden by the display's filter is a
   for (const profiles of [home.id("Parent"), [home.id("Teen"), home.id("Parent")]]) {
     const plain = await home.add({ title: "Rehearsal", profiles });
     const page = await (await home.send(plain.headers.get("location") ?? "", home.wall)).text();
-    assert.match(page, /<p class="receipt" role="status">Event saved\.<\/p>/);
+    assert.deepEqual(receiptsOf(page), ["Event saved."]);
   }
 });
 
@@ -344,7 +351,7 @@ test("saving one occurrence for a hidden profile alone is acknowledged as hidden
 
   const shown = await (await home.send(answer.headers.get("location") ?? "", home.wall)).text();
 
-  assert.match(shown, /<p class="receipt" role="status">Occurrence saved\. It is hidden by this wall display&#39;s profile filter\.<\/p>/);
+  assert.deepEqual(receiptsOf(shown), ["Occurrence saved.", "It is hidden by this wall display's profile filter."]);
 });
 
 test("a filter post from an unpaired display is answered as the calendar is for one and stores nothing", async (t) => {
@@ -597,18 +604,21 @@ test("with the filter showing everyone again, the event for the profile that was
   }
 });
 
-test("an entry of the Up next widget and of the Today widget shows the same profile labels as its event shows on the month", async (t) => {
+test("an entry of the Up next widget and of the Today widget shows the same profile labels as its event shows in the agenda view, while the month's entry shows none", async (t) => {
   const home = await widgetHousehold(t);
 
   const page = await home.monthView("2027-01");
-  // The month's own markup, as the snapshot reply holds it, without the widgets beside it.
+  // The month's own markup, as the snapshot reply holds it, without the widgets beside it: one line an entry (#134).
   const { calendarHtml: month } = await snapshot(home, "2027-01");
-  const onTheMonth = namesFor(cardOf(month, "Concert"));
-  assert.deepEqual(onTheMonth, ["Parent", "Teen"]);
-  assert.deepEqual(namesFor(cardOf(month, "Choir")), ["Teen"]);
+  for (const title of ["Concert", "Choir"]) assert.doesNotMatch(cardOf(month, title), /Parent|Teen|profile/, title);
+  // The agenda's own list, without the widgets beside it.
+  const agenda = (await home.agendaView("2027-01-04")).match(/<ol class="agenda"[\s\S]*?<\/ol>/)?.[0] ?? "";
+  const inTheAgenda = namesFor(cardOf(agenda, "Concert"));
+  assert.deepEqual(inTheAgenda, ["Parent", "Teen"]);
+  assert.deepEqual(namesFor(cardOf(agenda, "Choir")), ["Teen"]);
   for (const type of ["upcoming", "agenda"] as const) {
     const widget = widgetOf(page, type);
-    assert.deepEqual(namesFor(widgetEntry(widget, "Concert") ?? ""), onTheMonth, type);
+    assert.deepEqual(namesFor(widgetEntry(widget, "Concert") ?? ""), inTheAgenda, type);
     assert.deepEqual(namesFor(widgetEntry(widget, "Choir") ?? ""), ["Teen"], type);
   }
 });

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { headingFormClasses, mostHeadingNeeds, toolbarHeadingHookValues, wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
-import { headingNeeds } from "../src/toolbar-heading.ts";
+import { headingNeeds } from "../src/browser/calendar-heading.ts";
 import { seriesHousehold, withoutReturnAddress } from "./series-fixture.ts";
 
 test("a calendar address with an unknown view value is answered with the month view it is answered with today", async (t) => {

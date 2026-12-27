@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import { mock, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { runCommand, type CommandOptions } from "../src/command.ts";
 import type { Migration } from "../src/household-migrations.ts";
@@ -17,7 +17,6 @@ import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase
 import { origin, password, type Fields } from "./series-fixture.ts";
 import { testCertificates } from "./test-certificates.ts";
 
-export const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 export const updateMessage = "The household is being updated. Nothing was changed. Try again in a few minutes.";
 
 export type Options = Partial<Parameters<typeof openAdministration>[0]>;
@@ -158,16 +157,26 @@ export async function acceptsAnEvent(household: Requests, title = "Swimming") {
   return saved.status === 303 && june.includes(title);
 }
 
+/** The one instant at which every wall display's months are read, whenever that is done. */
+const monthsReadAt = Date.now();
+
 /**
- * What the paired wall display is served of the months that hold the recorded household's events, but for the time
- * each page was made.
+ * What a wall display, the recorded household's own unless another's cookie is given, is served of the months that
+ * hold the recorded household's events. The clock stands still at one instant while they are read, since the pages also
+ * tell the time: read a minute apart, the same household's pages differ. So whatever differs between two readings is
+ * what the household holds.
  */
-export async function wallMonths(household: Requests) {
-  const months = [];
-  for (const month of ["2027-05", "2027-06"]) {
-    const reply = await household.send(`/wall/calendar?month=${month}`, recordedWall);
-    assert.equal(reply.status, 200, `Expected the paired wall display to be served ${month}`);
-    months.push((await reply.text()).replace(/ data-refreshed-at="\d+"/, ""));
+export async function wallMonths(household: Requests, display = recordedWall) {
+  const clock = mock.method(Date, "now", () => monthsReadAt);
+  try {
+    const months = [];
+    for (const month of ["2027-05", "2027-06"]) {
+      const reply = await household.send(`/wall/calendar?month=${month}`, display);
+      assert.equal(reply.status, 200, `Expected the paired wall display to be served ${month}`);
+      months.push(await reply.text());
+    }
+    return months;
+  } finally {
+    clock.mock.restore();
   }
-  return months;
 }

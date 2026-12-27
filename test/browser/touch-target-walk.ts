@@ -1,22 +1,25 @@
-// The walk of every page and state, wall and administration, that touch-targets.test.ts and
-// touch-targets-continued.test.ts run in a light colour scheme and touch-targets-dark.test.ts and
-// touch-targets-dark-continued.test.ts in a dark one, a half of the walk each: each half is a group of its own in the
-// Firefox suite (#303).
+// The walk of every page and state, wall and administration, that touch-targets.test.ts,
+// touch-targets-continued.test.ts and touch-targets-last.test.ts run in a light colour scheme and
+// touch-targets-dark.test.ts, touch-targets-dark-continued.test.ts and touch-targets-dark-last.test.ts in a dark one, a
+// third of the walk each: each part is a group of its own in the Firefox suite (#303, #409).
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
 import { listFormFields, wallFormFields, wallHooks } from "../../src/browser/wall-markup.ts";
 import { listChangedMessage } from "../../src/lists-view.ts";
 import { itemTextLength, listNameLength } from "../../src/shared-lists.ts";
 import { updateHoldFile } from "../../src/updates.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import type { Exception, PageAddress } from "./page-coverage.ts";
+import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
   allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
@@ -64,6 +67,7 @@ export const unwalkedPages: readonly Exception[] = [
   { address: "/admin/wall-pin", reason: `Answers with a redirect to Household administration with the wall PIN set, which the walk opens; ${administrationRefusal}.` },
   { address: "/admin/wall-pin/remove", reason: "Answers with a redirect to Household administration, which the walk opens, and has no refusal of its own." },
   { address: "/sign-out", reason: "Always answers with a redirect to the sign-in page, which the walk opens." },
+  { address: "/wall/meals/overlay", reason: `Answers with a redirect to the calendar view it was sent from, which the walk opens with meals shown; refused, it answers with "Meals not shown or hidden" in the page shell, as the walk's refusal entries are drawn, with a link back to that calendar view.` },
 ];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
@@ -147,14 +151,16 @@ async function reflowFindings(page: Page) {
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
-  "month view with an event's details open", "month view with a series", "month view with lists widgets",
-  "month view with a lists widget whose list was deleted",
+  "month view with the widgets shown again", "month view with a series", "month view with lists widgets",
+  "month view with a lists widget whose list was deleted", "month view with profile labels in its widgets",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
-  "agenda view", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
+  "agenda view", "agenda view with an event's details open", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
   "week view with a crowded date", "agenda view with a crowded date", "disconnected agenda view",
   "disconnected agenda view with an event's details open", "disconnected day view of a crowded date",
   "disconnected week view with a crowded date",
+  // Spec #87's month views with meals, whose toolbar is the month view's.
+  "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
 ]);
 const reflowExemptionsUsed = new Set<string>();
 
@@ -187,7 +193,8 @@ export function movingParts(page: Page) {
   });
 }
 
-// What reduced effects remove: a backdrop filter, a translucent surface, and motion. Each finding names the element.
+// What reduced effects remove: a backdrop filter, a translucent surface, the wash and a lens edge's rim, and motion.
+// Each finding names the element.
 export function effectsShown(page: Page) {
   return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("*")].flatMap((element) => {
     const style = getComputedStyle(element);
@@ -196,6 +203,7 @@ export function effectsShown(page: Page) {
     return [
       ...(style.backdropFilter && style.backdropFilter !== "none" ? [`${name} has the backdrop filter ${style.backdropFilter}`] : []),
       ...(alpha > 0 && alpha < 1 ? [`${name} has the translucent surface ${style.backgroundColor}`] : []),
+      ...(getComputedStyle(element, "::before").backgroundImage !== "none" ? [`${name} draws ${getComputedStyle(element, "::before").backgroundImage}`] : []),
     ];
   }));
 }
@@ -213,7 +221,9 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
     assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), [], `${screen}: expected motion on controls only`);
     assert.deepEqual(moving.filter(({ durations }) => durations.some((duration) => duration < 120 || duration > 220))
       .map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [], `${screen}: expected motion of 120-220 ms`);
-    assert.ok((await effectsShown(page)).length > 0, `${screen}: expected a glass surface with full effects`);
+    // Glass is for the wall display's main screens. Every other page is solid on the plain background (DESIGN.md §5).
+    const [shown, mainScreen] = [await effectsShown(page), await page.locator(".wall-calendar").count() > 0];
+    assert.equal(shown.length > 0, mainScreen, `${screen}: expected ${mainScreen ? "a glass surface" : "solid surfaces alone"} with full effects, got ${JSON.stringify(shown)}`);
   }
   const still = async (how: string) => {
     assert.deepEqual((await movingParts(page)).map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [],
@@ -390,7 +400,7 @@ type Entry = {
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
-const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, ".profile-label": 14, th: 14, ".day-number": 24, "nav a": 16 };
+const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 };
 
 // A stand-in for a component that refuses to delete Teen, so that a refused deletion confirmation is walked too.
 const refusesTeen = ({ name }: { name: string }) => name === "Teen" ? "Teen has a chore that is not archived." : undefined;
@@ -402,7 +412,7 @@ const firstDay = (wall: Page) => wall.getByLabel("First day", { exact: true });
 const lastDay = (wall: Page) => wall.getByLabel("Last day", { exact: true });
 const notes = (wall: Page) => wall.getByText("Bring a blanket", { exact: true });
 const disclosure = (wall: Page) => wall.locator(".events summary");
-// The household profiles' checkboxes on an event form, and the labels of who an event is for on the month view.
+// The household profiles' checkboxes on an event form, and the labels of who an event is for in the agenda view.
 const profileChoices = (wall: Page) => wall.getByRole("group", { name: "For", exact: true });
 const parent = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Parent", exact: true });
 const teen = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Teen", exact: true });
@@ -416,6 +426,15 @@ const eventActions = (wall: Page) => [
   wall.getByRole("link", { name: "Return to calendar" }),
 ];
 const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
+const mealSlots = (wall: Page) => wall.locator(".meal-slots a");
+// The name aria-labelledby gives a control: the text of each referenced element, in order.
+function labelledName(control: Locator) {
+  return control.evaluate((element) => (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)
+    .map((id) => {
+      const referenced = document.querySelectorAll(`[id="${CSS.escape(id)}"]`);
+      return referenced.length === 1 ? referenced[0].textContent?.trim() : `<${referenced.length} elements with id ${id}>`;
+    }).join(" "));
+}
 async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
@@ -824,21 +843,20 @@ const entries: Entry[] = [
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     const eventLink = wall.getByRole("link", { name: "Picnic" });
     await eventLink.waitFor();
-    assert.equal(await wall.locator("summary a").count(), 0);
-    assert.equal(await disclosure(wall).count(), 1);
-    // The visible text stays "Details"; the accessible name says which event it expands, and on which day.
-    assert.equal(await disclosure(wall).innerText(), "Details");
-    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
-    const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
-    assertTouchSized(linkBox, disclosureBox);
-    assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
-    // The picnic's day number, in the week row its disclosure makes taller, links to its day view above the entry.
+    // The picnic's entry is one line, its time and its title, whose link lies under the whole line: its location,
+    // notes, profiles and Details are left to its details, and the agenda view shows them (#134).
+    const entry = wall.locator("main .calendar .events > li").filter({ has: eventLink });
+    assert.deepEqual([await eventLink.innerText(), await entry.locator(".event-timing").innerText()], ["Picnic", "All day"]);
+    const calendar = wall.locator("main .calendar");
+    assert.equal(await calendar.locator("details").count(), 0);
+    assert.equal(await calendar.getByRole("list", { name: "For", exact: true }).count(), 0);
+    assert.equal(await calendar.getByText(/Riverside park|Bring a blanket/).count(), 0);
+    const linkBox = await target(eventLink);
+    assertTouchSized(linkBox);
+    // The picnic's day number links to its day view above the entry.
     const dayNumberBox = await target(wall.getByRole("link", { name: "Saturday, June 19, 2027", exact: true }));
     assertTouchSized(dayNumberBox);
     assert.ok(linkBox.y >= dayNumberBox.y + dayNumberBox.height, "Expected the day number and the event link not to overlap");
-    assert.equal(await notes(wall).isVisible(), false);
-    // The card's profile labels, under its link and over its disclosure, are text and no control.
-    assert.deepEqual(await profileLabelsShown(wall).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
     // The profile filter bar, with nothing hidden: a button for each profile and one for events with no profile.
     assert.deepEqual(await profileFilter(wall).getByRole("button").allInnerTexts(), ["Parent", "Teen", "No profile"]);
     // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it: its
@@ -919,7 +937,7 @@ const entries: Entry[] = [
     }
     return wall;
   } },
-  { screen: "month view with an event's details open", address: "/wall/calendar", sizes: monthSizes, async arrive(walk) {
+  { screen: "month view with the widgets shown again", address: "/wall/calendar", sizes: monthSizes, async arrive(walk) {
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const { wall } = walk;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
@@ -927,23 +945,35 @@ const entries: Entry[] = [
     await wall.getByRole("button", { name: "Show widgets" }).click();
     await wall.getByRole("button", { name: "Hide widgets" }).waitFor();
     await wall.getByRole("complementary", { name: "Right region" }).waitFor();
-    const monthUrl = wall.url();
+    await wall.getByRole("link", { name: "Picnic" }).waitFor();
+    return wall;
+  } },
+  // The other calendar views, opened from the month view's selector: the agenda, with the picnic's link, profile
+  // labels and disclosure among its controls, which the month leaves to the event view (#134), and the day view at
+  // the agenda's first date.
+  { screen: "agenda view", address: "/wall/calendar", sizes: { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, ".profile-label": 14, "nav a": 16 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
+    const eventLink = wall.getByRole("link", { name: "Picnic" });
+    assert.equal(await wall.locator("summary a").count(), 0);
+    assert.equal(await disclosure(wall).count(), 1);
+    // The visible text stays "Details"; the accessible name says which event it expands, and on which day.
+    assert.equal(await disclosure(wall).innerText(), "Details");
+    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
+    const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
+    assertTouchSized(linkBox, disclosureBox);
+    assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
+    assert.equal(await notes(wall).isVisible(), false);
+    // The card's profile labels, under its link and over its disclosure, are text and no control.
+    assert.deepEqual(await wall.locator("main").getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
+    return wall;
+  } },
+  { screen: "agenda view with an event's details open", address: "/wall/calendar", sizes: { ".events summary": 16 }, async arrive({ wall }) {
+    const agendaUrl = wall.url();
     await disclosure(wall).press("Enter");
     await notes(wall).waitFor();
     await wall.getByText("Riverside park", { exact: true }).waitFor();
-    assert.equal(wall.url(), monthUrl);
-    return wall;
-  } },
-  // The other calendar views, opened from the month view's selector: the agenda, with the picnic's link and
-  // disclosure among its controls, and the day view at the agenda's first date.
-  { screen: "agenda view", address: "/wall/calendar", sizes: { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, "nav a": 16 }, async arrive({ wall }) {
-    const monthUrl = wall.url();
-    await disclosure(wall).click();
-    await notes(wall).waitFor({ state: "hidden" });
-    assert.equal(wall.url(), monthUrl);
-    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
-    await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
-    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
+    assert.equal(wall.url(), agendaUrl);
     return wall;
   } },
   { screen: "day view", address: "/wall/calendar", sizes: { h1: 36, h2: 24, "nav a": 16 }, async arrive({ wall }) {
@@ -989,7 +1019,7 @@ const entries: Entry[] = [
     return wall;
   } },
 
-  // A series that occurs on two days: each entry, and each disclosure, is named for its own day.
+  // A series that occurs on two days: each entry is named for its own day.
   { screen: "month view with a series", address: "/wall/calendar", sizes: monthSizes, async arrive({ wall }) {
     await cancelTo(wall, "Picnic");
     await eventActions(wall)[2].press("Enter");
@@ -1010,9 +1040,43 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
+  // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
+  // walk's other events are in 2027, too far ahead for either widget. The event keeps inside the household's date
+  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is less than a minute away.
+  { screen: "month view with profile labels in its widgets", address: "/wall/calendar", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
+    let hours = eventInProgressAt(Date.now(), "America/Chicago");
+    if ("notBefore" in hours) {
+      const wait = Date.parse(hours.notBefore) - Date.now() + 1000;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      hours = eventInProgressAt(Date.now(), "America/Chicago");
+    }
+    assert.ok("startsAt" in hours, "Expected the walk's event to have its hours after midnight");
+    const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
+    try {
+      const id = "7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b";
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, 'Family swim', '', '', 'America/Chicago')`)
+        .run(id, hours.startsAt, hours.endsAt);
+      database.prepare(`INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT ?, id FROM household_profiles`).run(id);
+    } finally {
+      database.close();
+    }
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar");
+    const { wall } = walk;
+    for (const widget of ["upcoming", "agenda"]) {
+      const entry = wall.locator(`[data-widget=${widget}] li`).filter({ visible: true, has: wall.getByRole("link", { name: /Family swim/ }) });
+      await entry.waitFor();
+      assert.deepEqual(await entry.getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"],
+        `Expected the ${widget} widget's entry to be labelled for Parent and Teen`);
+    }
+    return wall;
+  } },
+
   // A crowded date: seven timed events on Wednesday June 30, stored straight into the household, and the month
-  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws two and
-  // "+5 more", a touch target of its own below the date's number and the two event links.
+  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws as many
+  // as its week holds, one at 1920 by 1080 (#134), and "+N more" for the rest, a touch target of its own apart from
+  // the date's number and the event links.
   { screen: "month view with a crowded date", address: "/wall/calendar", sizes: monthSizes, async arrive(walk) {
     const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
     try {
@@ -1028,11 +1092,15 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const wall = walk.wall;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
-    const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 30", exact: true });
-    assert.equal(await more.innerText(), "+5 more");
+    const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 30$/ });
+    const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+    assert.ok(hidden >= 1 && hidden <= 7, `Expected "+N more" to count what June 30 hides, got ${hidden}`);
+    assert.equal(await more.innerText(), `+${hidden} more`);
     const moreBox = await target(more);
     assertTouchSized(moreBox);
-    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), wall.getByRole("link", { name: /^Errand [12],/ })];
+    const errands = wall.getByRole("link", { name: /^Errand \d,/ });
+    assert.equal(await errands.count(), 7 - hidden);
+    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), errands];
     for (const other of await Promise.all([others[0], ...await others[1].all()].map(target))) {
       const apart = Math.max(other.x - (moreBox.x + moreBox.width), moreBox.x - (other.x + other.width),
         other.y - (moreBox.y + moreBox.height), moreBox.y - (other.y + other.height));
@@ -1291,21 +1359,107 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
     return wall;
   } },
+  // The meals widget (#180): the administrator places one in the left region, and the calendar page says that nothing
+  // is planned today and leads to the meal plan; its other state is below, once a meal is planned.
+  { screen: "month view with a meals widget and nothing planned", address: "/wall/calendar", async arrive({ admin, wall, origin }) {
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    await admin.getByLabel("Widget to add to the left region").selectOption({ label: "Meals today" });
+    await admin.getByRole("button", { name: "Add widget to the left region" }).click();
+    await admin.getByRole("button", { name: "Remove Meals today from the left region" }).waitFor();
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    // The pointer is where it last pressed: moved off, so that no widget of the calendar page fades under it as it is read.
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await wall.getByText("Nothing planned today.").waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
+    return wall;
+  } },
+  // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
+  { screen: "meal plan", address: "/wall/meals", async arrive({ wall }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Meals" }).click();
+    await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
+    const slots = mealSlots(wall);
+    assert.equal(await slots.count(), 28);
+    // The three controls that move through the weeks are shown, so the walk measures and names them.
+    const weekSteps = wall.getByRole("navigation", { name: "Meal plan navigation" }).getByRole("link");
+    assert.deepEqual(await weekSteps.allTextContents(), ["Previous week", "This week", "Next week"]);
+    for (const weekStep of await weekSteps.all()) assert.ok(await weekStep.isVisible(), await weekStep.textContent() ?? "");
+    // Each slot is named by its date and its slot name.
+    const firstDate = await wall.locator(".meal-day h2").first().textContent() ?? "";
+    assert.match(await labelledName(slots.first()), new RegExp(`^${firstDate.trim()} Breakfast Empty$`));
+    return wall;
+  } },
+  { screen: "meal slot form", address: "/wall/meals/slot", async arrive({ wall }) {
+    await mealSlots(wall).nth(2).click();
+    await wall.getByLabel("Meal entry").fill("Tacos");
+    return wall;
+  } },
+  { screen: "meal plan with a meal entry", address: "/wall/meals", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
+    return wall;
+  } },
+  // The meal overlay shown from the month view's toolbar, on the month of the meal entry just saved: the control says
+  // what it will do now, and the meal follows its date's events as a link to its slot's form (#177).
+  { screen: "month view with meals shown", address: "/wall/calendar", async arrive({ wall, origin }) {
+    const date = await wall.locator(".meal-day h2 time").first().getAttribute("datetime") ?? "";
+    await wall.goto(`${origin}/wall/calendar?month=${date.slice(0, 7)}`);
+    const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
+    const show = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed: false });
+    assertTouchSized(await target(show));
+    await show.click();
+    const hide = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed: true });
+    await hide.waitFor();
+    const meal = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
+    await meal.waitFor();
+    assert.equal(await wall.locator(".events").getByText("Tacos").count(), 0);
+    assertTouchSized(await target(hide), await target(meal));
+    return wall;
+  } },
+  // The meals widget once one of today's slots is filled: pressed where its meal entry is, it opens the meal plan.
+  { screen: "month view with a meals widget", address: "/wall/calendar", async arrive({ wall, origin }) {
+    await wall.goto(origin + "/wall/meals");
+    await wall.locator(".meal-day.today .meal-slots a").first().click();
+    await wall.getByLabel("Meal entry").fill("Pancakes");
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.getByRole("link", { name: /Breakfast Pancakes$/ }).waitFor();
+    await wall.goto(origin + "/wall/calendar");
+    const entry = wall.getByRole("region", { name: "Meals today" }).getByText("Pancakes", { exact: true });
+    const shown = await entry.boundingBox();
+    assert.ok(shown);
+    await wall.mouse.click(shown.x + shown.width / 2, shown.y + shown.height / 2);
+    await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await entry.waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })));
+    return wall;
+  } },
   // The lists widget (#174): the administrator places one for Groceries and one for a new list, Packing, in the left
-  // region, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
+  // region after the meals widget, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
   // has no items; then Packing is deleted, and its widget says so and offers the layout.
   { screen: "month view with lists widgets", address: "/wall/calendar", async arrive(walk) {
     const { admin, origin } = walk;
+    await walk.wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+    await walk.wall.getByRole("heading", { name: "Lists" }).waitFor();
     await walk.wall.getByLabel("List name").fill("Packing");
     await walk.wall.getByRole("button", { name: "Create list" }).click();
     await walk.wall.getByRole("heading", { name: "Packing" }).waitFor();
     await admin.goto(origin + "/admin/layout");
-    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    // The left region is on already, with the meals widget in it.
     for (const list of ["Groceries", "Packing"]) {
       await admin.getByLabel("Widget to add to the left region").selectOption({ label: `Shared list: ${list}` });
       await admin.getByRole("button", { name: "Add widget to the left region" }).click();
       await admin.getByRole("button", { name: `Remove Shared list: ${list} from the left region` }).waitFor();
     }
+    // The left region of the reference frame holds 8 units: the meals widget and Groceries take 3 each, and Packing,
+    // which has no items to show, is set small to take the other 2.
+    const packing = "Shared list: Packing in the left region";
+    await admin.getByLabel(`Size of ${packing}`).selectOption("small");
+    await admin.getByRole("button", { name: `Set size and options of ${packing}` }).click();
+    await admin.getByText("8 of 8 units used").waitFor();
     await admin.getByRole("button", { name: "Save wall layout" }).click();
     await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
     walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar?month=2027-06");
@@ -1327,9 +1481,132 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Choose a list" }).waitFor();
     return wall;
   } },
+  // Chores: the wall's page with no chores; administration's chores page, refusing a weekly chore with no weekday,
+  // then with a daily chore, its edit form, as opened and refusing the same, and its archive confirmation, left by
+  // Cancel; then the wall's page with the chore's occurrence open and completed, and with overdue occurrences.
+  { screen: "chores page without chores", address: "/wall/chores", async arrive({ wall }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Chores" }).click();
+    await wall.getByText("There are no chores today.").waitFor();
+    return wall;
+  } },
+  { screen: "administrator chores page", address: "/admin/chores", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/chores");
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    return admin;
+  } },
+  { screen: "administrator chores page with an error", address: "/admin/chores", fieldInError: "weekdays", async arrive({ admin }) {
+    await admin.getByLabel("Title").fill("Feed the cat");
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("weekly");
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "administrator chores page with a chore", address: "/admin/chores", async arrive({ admin }) {
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("daily");
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.locator(".chore-schedule").filter({ hasText: /^Every day$/ }).waitFor();
+    return admin;
+  } },
+  { screen: "chore edit form", address: "/admin/chores/edit", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Edit Feed the cat" }).click();
+    await admin.getByRole("heading", { name: "Edit Feed the cat" }).waitFor();
+    return admin;
+  } },
+  { screen: "chore edit form with an error", address: "/admin/chores/edit", fieldInError: "weekdays", async arrive({ admin }) {
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("weekly");
+    await admin.getByRole("button", { name: "Save chore" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "chore archive confirmation", address: "/admin/chores/archive", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Cancel" }).click();
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("link", { name: "Archive Feed the cat" }).click();
+    await admin.getByRole("heading", { name: "Archive Feed the cat?" }).waitFor();
+    return admin;
+  } },
+  { screen: "chores page with an open occurrence", address: "/wall/chores", async arrive({ admin, wall }) {
+    await admin.getByRole("link", { name: "Cancel" }).click();
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    await wall.reload();
+    await wall.getByRole("button", { name: "Complete Feed the cat, Household" }).waitFor();
+    return wall;
+  } },
+  { screen: "chores page with a completed occurrence", address: "/wall/chores", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Complete Feed the cat, Household" }).click();
+    await wall.getByRole("button", { name: "Undo Feed the cat, Household" }).waitFor();
+    await wall.getByText(/^Completed at /).waitFor();
+    return wall;
+  } },
+  // A chore scheduled every day from two household dates ago, which nobody read since, so that its two earlier
+  // occurrences are overdue; then one of them completed.
+  { screen: "chores page with overdue occurrences", address: "/wall/chores", async arrive({ wall, dataDirectory }) {
+    const today = calendarDateFormat("America/Chicago").format(Date.now());
+    withDatabase(dataDirectory, (database) => database.prepare(`
+      INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision)
+      VALUES ('b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', 'Water the plants', '', 'daily', ?, '', NULL, 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f')
+    `).run(dateOf(dayOf(today) - 2)));
+    await wall.reload();
+    await wall.getByRole("heading", { name: "Overdue" }).waitFor();
+    assert.equal(await wall.locator("p.chore-state").filter({ hasText: /^Overdue$/ }).count(), 2);
+    return wall;
+  } },
+  { screen: "chores page with a completed overdue occurrence", address: "/wall/chores", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Complete Water the plants, Household, due " }).first().click();
+    await wall.getByRole("button", { name: /^Undo Water the plants, Household, due / }).waitFor();
+    return wall;
+  } },
+  // Administration's overdue chores, with the other overdue occurrence, then with it skipped; the wall's page, where
+  // it is shown skipped with no control; and chore history, where its skip can be undone.
+  { screen: "overdue chores", address: "/admin/chores/overdue", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/chores/overdue");
+    await admin.getByRole("heading", { name: "Overdue chores", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
+  { screen: "overdue chores with none", address: "/admin/chores/overdue", async arrive({ admin }) {
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).click();
+    await admin.getByText("No chore occurrence is overdue.").waitFor();
+    return admin;
+  } },
+  { screen: "chores page with a skipped occurrence", address: "/wall/chores", async arrive({ wall }) {
+    await wall.reload();
+    await wall.locator("p.chore-state").filter({ hasText: /^Skipped$/ }).waitFor();
+    // Today's Complete and the completed overdue occurrence's Undo, and none for the skipped one.
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 2);
+    return wall;
+  } },
+  { screen: "chore history", address: "/admin/chores/history", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Chore history" }).click();
+    await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
+  // A chore assigned to Teen, so that the wall's page groups its occurrences by assignee, under a heading for Teen
+  // before the household's; then the page filtered to Teen by its profile filter, which says so and offers Show
+  // everyone.
+  { screen: "chores page grouped by assignee", address: "/wall/chores", async arrive({ admin, origin, wall }) {
+    await admin.goto(origin + "/admin/chores");
+    await admin.getByLabel("Title").fill("Make the bed");
+    await admin.getByRole("combobox", { name: "Assigned to" }).selectOption({ label: "Teen" });
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.locator(".chore-assignment").filter({ hasText: /^Teen$/ }).waitFor();
+    await wall.reload();
+    await wall.getByRole("heading", { name: "Teen", exact: true, level: 3 }).waitFor();
+    await wall.getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
+    return wall;
+  } },
+  { screen: "chores page filtered to a profile", address: "/wall/chores", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Show the chores of Teen" }).click();
+    await wall.getByText("Showing the chores of Teen.").waitFor();
+    await wall.getByRole("link", { name: "Show everyone" }).waitFor();
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 0);
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", address: "/wall/lists/view", async arrive({ wall, display }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Calendar" }).click();
     await wall.getByRole("link", { name: "Shared list: Groceries, open the list" }).click();
     await wall.getByRole("heading", { name: "Groceries" }).waitFor();
     await listItemField(wall).fill("Oat milk, 2 litres");
@@ -1339,9 +1616,24 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: "Add item" }).isDisabled(), true);
     return wall;
   } },
+  // A meal slot's form when the wall display loses the server with a changed meal entry typed: the draft stays in its
+  // field, Save meal is disabled and the status line says saving is paused (#178).
+  { screen: "meal slot form while disconnected", address: "/wall/meals/slot", async arrive({ wall, display, origin }) {
+    await display.setOffline(false);
+    await wall.goto(origin + "/wall/meals");
+    await mealSlots(wall).nth(2).click();
+    const entry = wall.getByLabel("Meal entry");
+    assert.equal(await entry.inputValue(), "Tacos");
+    await entry.fill("Tacos and rice");
+    await display.setOffline(true);
+    await wall.getByRole("status").filter({ hasText: "Server connection lost. Saving is paused." }).waitFor({ timeout: 25_000 });
+    assert.equal(await entry.inputValue(), "Tacos and rice");
+    assert.equal(await wall.getByRole("button", { name: "Save meal" }).isDisabled(), true);
+    return wall;
+  } },
 
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
-  { screen: "disconnected calendar page", address: "/wall/calendar", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
+  { screen: "disconnected calendar page", address: "/wall/calendar", sizes: { h1: 36, ".event-title": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display, origin }) {
       await display.setOffline(false);
       await wall.goto(origin + "/wall/calendar?month=2027-06");
@@ -1351,25 +1643,20 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
-      // The lists widgets are their title and "Unavailable while disconnected", and nothing of a list is kept (#174).
+      // The meals widget and the lists widgets are each their title and "Unavailable while disconnected", and nothing of
+      // today's plan or of a list is kept (#180, #174).
       const left = wall.getByRole("complementary", { name: "Left region" });
       assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
-        ["Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
+        ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
       const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
-      for (const shown of ["Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
-      assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
+      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       return wall;
     } },
-  { screen: "disconnected calendar page with an event's details open", address: "/wall/calendar", sizes: { ".events summary": 16 }, async arrive({ wall }) {
-    await disclosure(wall).press("Enter");
-    await notes(wall).waitFor();
-    await wall.getByText("Riverside park", { exact: true }).waitFor();
-    return wall;
-  } },
 
   // The other calendar views disconnected. Each is the view the wall display last showed live, kept as its snapshot
-  // and shown read-only when the connection is lost: the agenda with the picnic's disclosure closed and then open,
-  // then the crowded day and week of July 1. Each is reached live again once the connection is back.
+  // and shown read-only when the connection is lost: the agenda with the picnic's profile labels and its disclosure
+  // closed and then open, which the month leaves to the event view (#134), then the crowded day and week of July 1.
+  // Each is reached live again once the connection is back.
   { screen: "disconnected agenda view", address: "/wall/calendar", sizes: { h1: 36, h2: 24, ".events summary": 16, ".event-timing": 14, ".retry": 16 },
     async arrive({ wall, display }) {
       await reconnect(wall, display, "June 2027");
@@ -1379,6 +1666,7 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },
   { screen: "disconnected agenda view with an event's details open", address: "/wall/calendar", sizes: { ".events summary": 16 }, async arrive({ wall }) {
@@ -1493,8 +1781,20 @@ const administrationScreens = new Set([
   "invalid wall display, from an appearance", "calendar-only mode not changed in administration",
   "invalid wall display, from a revocation",
   "profiles page", "profile edit form", "profile deletion confirmation", "profile deletion confirmation refused by a check",
-  "invalid move", "profile not found",
+  "administrator chores page", "administrator chores page with an error", "administrator chores page with a chore",
+  "chore edit form", "chore edit form with an error", "chore archive confirmation", "overdue chores",
+  "overdue chores with none", "chore history", "invalid move", "profile not found",
 ]);
+
+/**
+ * Waits until the wall script has revealed the form of a wall display's form page. Such a page is served with its form
+ * hidden and its heading outside it, so an entry that waits for the heading alone can arrive while every control is
+ * still hidden, as on a slow runner: the walk then found no controls on the series deletion confirmation.
+ */
+async function formRevealed(page: Page) {
+  await page.waitForFunction((hidden) => document.querySelector(hidden) === null,
+    [wallHooks.eventMutation, wallHooks.storedForm].map((hook) => `form[${hook}][hidden]`).join(", "));
+}
 
 /**
  * Opens `entry`, and asserts that it arrived at its address, on the administrator's browser exactly when it is a
@@ -1502,6 +1802,7 @@ const administrationScreens = new Set([
  */
 async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
   const page = await entry.arrive(walk);
+  await formRevealed(page);
   assert.equal(new URL(page.url()).pathname, entry.address, `Expected ${entry.screen} at its address`);
   const administration = administrationScreens.has(entry.screen);
   assert.equal(page === walk.admin, administration,
@@ -1513,35 +1814,42 @@ async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
 export const walkedPages: ReadonlyMap<PageAddress, string> = new Map(entries.toReversed().map(({ address, screen }) => [address, screen]));
 
 /**
- * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
- * 360 s, past the 330 s at which a group is split. The second half starts at this entry, which leaves each half about
- * as long as the other since the refusals of #379 joined the walk.
+ * The walk runs in three parts, each a test file in a Firefox group of its own, as the whole walk in one took over
+ * 360 s, past the 330 s at which a group is split, and in two halves the first half took 326 to 359 s in CI (#409).
+ * The second part starts at the wall layout editor in a refusal period and the third at the confirmation that removes
+ * checked items, after the refusals of the lists pages (#379), so that the parts take about as long as each other: the
+ * entries they check take about 217 s, 226 s and 206 s on a development machine, with the end of the third, from the
+ * lists index, as measured for #409. Every part after the first also opens the earlier parts' entries, which takes
+ * about 20 s in the second and 35 s in the third.
  */
-const secondHalfStartsAt = "event details";
-export type WalkHalf = "first" | "second";
+const partsStartAt = ["wall layout editor in a refusal period", "remove checked items confirmation"];
+export const walkParts = ["first", "second", "third"] as const;
+export type WalkPart = typeof walkParts[number];
 
 /**
- * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
- * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
- * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
- * and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends and
- * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
+ * Opens every entry of `part` in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the
+ * browser drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving
+ * under reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a
+ * keyboard and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends
+ * and messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
  * focus outline whole; by the automated audit of WCAG 2.2 A and AA; and at 320 CSS px wide, where nothing but a data
- * table scrolls sideways. The touch, contrast, name, focus and audit
- * checks run again in reduced-effects mode. Another colour-scheme preference is one more call for each half, in test
- * files of their own.
+ * table scrolls sideways. The touch, contrast, name, focus and audit checks run again in reduced-effects mode. The
+ * three parts together check every entry once. Another colour-scheme preference is one more call for each part, in
+ * test files of their own.
  */
-export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, half: WalkHalf) {
+export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, part: WalkPart) {
   const walkScreens = new Set(entries.map((entry) => entry.screen));
   assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
     "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
-  const secondHalf = entries.findIndex((entry) => entry.screen === secondHalfStartsAt);
-  assert.ok(secondHalf > 0, `Expected the walk to hold "${secondHalfStartsAt}"`);
-  const walked = half === "first" ? entries.slice(0, secondHalf) : entries.slice(secondHalf);
-  // The second half opens the first half's entries, checking only the browser each opens on, so that it meets each of
+  const starts = [0, ...partsStartAt.map((screen) => entries.findIndex((entry) => entry.screen === screen)), entries.length];
+  assert.ok(starts.every((at, index) => index === 0 || at > starts[index - 1]),
+    `Expected the walk to hold ${partsStartAt.map((screen) => `"${screen}"`).join(" and ")}, in that order and after its first entry`);
+  const index = walkParts.indexOf(part);
+  const walked = entries.slice(starts[index], starts[index + 1]);
+  // A later part opens the earlier parts' entries, checking only the browser each opens on, so that it meets each of
   // its own in the same state.
-  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await arriveOnItsBrowser(entry, walk);
+  for (const entry of entries.slice(0, starts[index])) await arriveOnItsBrowser(entry, walk);
   for (const entry of walked) {
     const page = await arriveOnItsBrowser(entry, walk);
     // Read first, as the page opened: where focus is when it opens with an error.
@@ -1559,7 +1867,7 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertReflows(page, entry.screen);
     if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
-  // Each half answers for the exemptions and reasons of its own entries.
+  // Each part answers for the exemptions and reasons of its own entries.
   const screens = new Set(walked.flatMap((entry) => [entry.screen, `${entry.screen} in reduced-effects mode`]));
   assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => screens.has(screen) && !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
   assert.deepEqual(smallerForAReason.filter((entry) => screens.has(entry.screen) && !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");

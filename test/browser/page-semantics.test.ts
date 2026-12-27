@@ -78,3 +78,28 @@ test("the keyboard, focus and name checks fail a control without a name or with 
     "claim: the error comes after 9 control(s) and is about no field",
   ]);
 });
+
+test("the keyboard check lets a focused control's foot run on under the navigation bar only when the control is taller than the room between the header and the bar and its start is in sight", { timeout: 60_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-semantics-browser-"));
+  const certificates = testCertificates(directory);
+  const browser = await launchTrustedFirefox(join(directory, "firefox"), certificates.caPath, { viewport: { width: 1920, height: 1080 } });
+  t.after(async () => {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const page = await browser.newPage();
+  // A header 100 px tall and a bar 100 px tall over a window of 1080 px: 880 px of room between them.
+  const checked = async (top: number, height: number) => {
+    await page.setContent(`<body class="wall-calendar"><main>
+      <header style="position: fixed; z-index: 2; inset: 0 0 auto; height: 100px; background: white"></header>
+      <a href="/event" style="position: fixed; left: 100px; width: 300px; top: ${top}px; height: ${height}px; outline-offset: 3px">Event</a></main>
+      <nav class="navigation-bar" style="position: fixed; z-index: 2; inset: auto 0 0; height: 100px; background: white"></nav>
+      <style>:focus-visible { outline: 3px solid black }</style></body>`);
+    return assertKeyboardReachesEveryControl(page, "wall");
+  };
+  await checked(150, 800);
+  await checked(130, 900);
+  assert.deepEqual(await findings(checked(220, 800)), ['wall: a "Event": its bottom side is under nav.navigation-bar'], "It fits the room, so it must be clear of the bar");
+  assert.deepEqual(await findings(checked(50, 1000)), ['wall: a "Event": its top side is under header', 'wall: a "Event": its start is not in sight under the header']);
+  assert.deepEqual(await findings(checked(-50, 1200)), ['wall: a "Event": its start is not in sight under the header'], "Its start is above the window");
+});

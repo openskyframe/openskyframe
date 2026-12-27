@@ -9,8 +9,8 @@ import { readChangeReply } from "./change-reply.ts";
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
-  scopeParameter, wallListsReplyUrl,
+  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
+  occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
@@ -55,9 +55,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // On a form about anything else the server stores: the calendar view its address carries, the view the wall left.
   const carried = view.subject.about === "stored" ? view.subject.returnView : undefined;
   // Whether a lost connection leaves for the disconnected calendar while no draft is open on it: the index, a list's
-  // page, and the rename and item forms. Every other form stays, whatever it holds. A rename or item form the server
-  // rendered with an error was refused a save of the draft it was rendered with, which is open on it whether or not it
-  // has been typed into since.
+  // page, the rename and item forms and a meal slot's form. Every other form stays, whatever it holds. A rename, item
+  // or meal slot form the server rendered with an error was refused a save of the draft it was rendered with, which
+  // is open on it whether or not it has been typed into since.
   const leavesWithoutDraft = page !== undefined
     || (view.subject.about === "stored" && view.subject.staysOnlyWithDraft === true && view.renderedError === "");
   const words = serverWordsOf(view);
@@ -182,8 +182,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // tells. The lists reply tells the index and a list's page whether what they show changed.
       if (event === undefined) {
         const changed = lists !== undefined && (lists === "missing" || lists.revision !== shownRevision);
-        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is.
-        if (page && !view.hasDraft() && (changed || replacedBy !== "")) return "reload";
+        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is. It is opened
+        // by its own address and never loaded again: it can be the server's answer to a form, a refused one or a move
+        // or a removal, and the browser loads such a page again by sending that form a second time.
+        if (page && !view.hasDraft() && (changed || replacedBy !== "")) {
+          const address = page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
+          return { goTo: address, keepsPlace: true };
+        }
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
         if (replacedBy !== "") void askForSubjectAfresh(lists);
         return "stay";
@@ -208,8 +213,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
      * The draft stays as visible as it was: the household can read it and go on typing through an outage. A form about
      * an event reached from a calendar view other than the month view leaves for that view's disconnected page, as the
      * details it was reached through do. Of anything else the server stores nothing else stays: the index, a list's
-     * page, and the rename and item forms with no draft in progress leave for the disconnected calendar, and every
-     * other page says "Unavailable while disconnected" in place of its subject.
+     * page, and the rename, item and meal slot forms with no draft in progress leave for the disconnected calendar,
+     * and every other page says "Unavailable while disconnected" in place of its subject.
      */
     afterConnectionLoss() {
       losses++;

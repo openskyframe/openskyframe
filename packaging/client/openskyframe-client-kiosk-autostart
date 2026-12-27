@@ -1,0 +1,65 @@
+#!/bin/sh
+# Kiosk autostart (spec #90, ADR-0017), the packaged client's setup option, off until turned on. Run as root.
+#
+#   on      From the next boot, the machine logs the unprivileged kiosk account in by itself, with no login, into the
+#           kiosk session: labwc running the packaged client full-screen and nothing else, with an on-screen keyboard,
+#           starting the client again whenever it exits. The display manager the machine booted to is taken out of the
+#           boot, and remembered. The kiosk account is created the first time.
+#   off     From the next boot, the machine boots as it did before kiosk autostart was turned on: the display manager
+#           it had, or the console login. The kiosk account is kept, with the wall display's display pairing.
+#   status  Says whether kiosk autostart is on.
+#
+# The maintenance action: with a keyboard attached, Ctrl+Alt+F2 switches to a console while the kiosk runs. Sign in
+# there as an administrator of this machine and run "sudo openskyframe-client-kiosk-autostart off" to have the
+# desktop back from the next boot. Ctrl+Alt+F1 returns to the kiosk.
+set -eu
+session=openskyframe-client-kiosk.service
+account=openskyframe-kiosk
+# Kept while kiosk autostart is on: the display manager it replaced, or an empty line when there was none.
+state=${OPENSKYFRAME_CLIENT_KIOSK_STATE:-/var/lib/openskyframe-client/kiosk-autostart}
+
+usage() {
+  echo "Usage: openskyframe-client-kiosk-autostart on|off|status, run as root: turns kiosk autostart on or off from the next boot, or says whether it is on." >&2
+  exit 2
+}
+[ $# -eq 1 ] || usage
+case $1 in on | off | status) ;; *) usage ;; esac
+
+if [ "$1" = status ]; then
+  if systemctl --quiet is-enabled "$session"; then echo "Kiosk autostart is on."; else echo "Kiosk autostart is off."; fi
+  exit 0
+fi
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run openskyframe-client-kiosk-autostart as root." >&2
+  exit 1
+fi
+
+if [ "$1" = on ]; then
+  if ! getent passwd "$account" >/dev/null; then
+    adduser --system --group --home "/var/lib/$account" --shell /usr/sbin/nologin "$account" >/dev/null
+  fi
+  # The display manager is remembered once, when kiosk autostart is first turned on: turned on again, the kiosk
+  # session is the boot's, and the display manager is still the one to give back.
+  if [ ! -f "$state" ]; then
+    manager=$(systemctl show --property Id --value display-manager.service)
+    if [ "$manager" = display-manager.service ]; then manager=; fi
+    mkdir -p "$(dirname "$state")"
+    printf '%s\n' "$manager" >"$state.part"
+    mv "$state.part" "$state"
+  fi
+  manager=$(cat "$state")
+  if [ -n "$manager" ]; then systemctl --quiet disable "$manager"; fi
+  systemctl --quiet enable "$session"
+  echo "Kiosk autostart is on: from the next boot, this machine shows only the wall display, with no login."
+  echo "To reach a console while the kiosk runs, attach a keyboard and press Ctrl+Alt+F2; sign in there as an administrator."
+  echo "To have the previous login back from the next boot, run: sudo openskyframe-client-kiosk-autostart off"
+  exit 0
+fi
+
+systemctl --quiet disable "$session"
+if [ -f "$state" ]; then
+  manager=$(cat "$state")
+  if [ -n "$manager" ]; then systemctl --quiet enable "$manager"; fi
+  rm -f "$state"
+fi
+echo "Kiosk autostart is off: from the next boot, this machine boots as it did before kiosk autostart was turned on."

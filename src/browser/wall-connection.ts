@@ -14,8 +14,10 @@ import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
 import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
+import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import type { Appearance } from "./appearance.ts";
+import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
@@ -85,6 +87,8 @@ export type CalendarView = {
   perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
+  /** Undefined on a page rendered before it stated one. */
+  householdTimezone?: string;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
   revision: string | undefined;
   /** The wall display's clock when it asked for this page. */
@@ -138,7 +142,7 @@ export type EventFormSubject = {
 };
 
 /**
- * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
+ * Anything else the server stores, such as a shared list or a meal slot. The snapshot reply says nothing about it and the
  * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
  * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
  * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
@@ -146,7 +150,7 @@ export type EventFormSubject = {
  */
 export type StoredFormSubject = {
   about: "stored";
-  /** What its messages call it at the start of a sentence: "List", "Item". */
+  /** What its messages call it at the start of a sentence: "List", "Item", "Meal slot". */
   name: string;
   /**
    * The calendar view the page's address carries: the view the wall last showed, with or without its date. The page
@@ -156,8 +160,8 @@ export type StoredFormSubject = {
   returnView?: CarriedCalendarView;
   /**
    * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
-   * and item forms: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out,
-   * a form of its own stays whatever it holds.
+   * and item forms and a meal slot's form: without one it leaves for the disconnected calendar, as the index and a
+   * list's page do. Left out, a form of its own stays whatever it holds.
    */
   staysOnlyWithDraft?: boolean;
   /**
@@ -209,7 +213,8 @@ export type FormView = {
   putCurrent(current: { html: string; revision: string }): void;
   /**
    * Whether the household has typed a draft: a field it types into holds more than white space, or, on a form that
-   * stays only with a draft open, as the rename and item forms, something other than what the form was rendered with.
+   * stays only with a draft open, as the rename and item forms and a meal slot's form, something other than what the
+   * form was rendered with: on a meal slot's form, a meal entry other than the one it was rendered with.
    */
   hasDraft(): boolean;
   /**
@@ -270,6 +275,20 @@ export type LayoutEditorState = {
   canSave: boolean;
 };
 
+/**
+ * The meal plan for one week, as the server rendered it. It is replaced when a meal slot of its week changes, and
+ * nothing of it is kept: it leaves for the disconnected calendar when the server is lost.
+ */
+export type MealPlanView = {
+  kind: "meal plan";
+  /** The week parameter in the page's address, as written there: null when it names none, as This week's address does. */
+  week: string | null;
+  /** The revision of the week the page shows, which the meal plan reply is compared with. */
+  revision: string;
+  /** The calendar view the page's address carries, as a lists page's has it: its snapshot is asked for and it drops to its disconnected page. */
+  returnView?: CarriedCalendarView;
+};
+
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
@@ -279,6 +298,12 @@ export type DisconnectedView = {
    * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
    */
   shows: CarriedCalendarView | undefined;
+  /**
+   * Whether the page is the answer to a chore's Complete or Undo that could not reach the server, as its address, the
+   * completion address, says: the service worker answers such a post with this page, and sends it no further. The
+   * page says that nothing was recorded, and never loads itself again, which would send the post.
+   */
+  answersChorePress?: boolean;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -293,9 +318,13 @@ export type DisconnectedScreen = {
    * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
    * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
    * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
-   * calendar, no region and no refresh time.
+   * calendar, no region and no refresh time. `shows` is the calendar view, which a snapshot kept before it named one
+   * leaves out, and `householdTimezone` what a picture of the calendar tells the time in.
    */
-  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
+  calendar: {
+    refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string;
+    shows?: CalendarViewAddress; householdTimezone?: string;
+  } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
 };
@@ -312,6 +341,16 @@ export type ListsConfirmationView = {
 };
 
 /**
+ * The chores page. Its Complete and Undo are one-press controls and it holds no draft, so it leaves for the
+ * disconnected calendar page when the server is lost, as a confirmation about a shared list does.
+ */
+export type ChoresView = {
+  kind: "chores";
+  /** The calendar view the page's address carries, as a lists page's has it. */
+  returnView?: CarriedCalendarView;
+};
+
+/**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
  * Nothing of the calendar may be kept once it opens.
  */
@@ -319,7 +358,12 @@ export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
 export type WallView =
-  CalendarView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
+  | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | DisconnectedView
+  | WithoutAccessView;
+
+/** The calendar of a snapshot reply and the view it is of, with the wall display's clock when it was asked for. */
+export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt">
+  & { shows: CalendarViewAddress | undefined; displayTimeAtRefresh: number };
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -332,8 +376,17 @@ export type WallPage = {
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
-  /** Replaces this page with the one at `url`. */
-  goTo(url: string): void;
+  /** Hides the view and the regions around it, so that nothing of the calendar is left on the page. */
+  hideEverything(): void;
+  /**
+   * On a calendar view: shows this calendar and its regions in place of the page's own, for reading only, scrolled to
+   * where the page was. Nothing of the page's own calendar and regions is left on it, and none of its controls can be used.
+   */
+  showReadOnly(calendar: ReadOnlyCalendar): void;
+  /** Whether this page comes in place of one that showed its calendar for reading only until now. */
+  followsReadOnly(): boolean;
+  /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
+  goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
@@ -354,7 +407,34 @@ export type WallPageEvent =
   // Someone pressed "Try again" on the disconnected calendar page.
   | "retry";
 
-export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
+/**
+ * Idleness adapter: the picture that an idle wall display draws over the page, the black it goes dark in, and the touch
+ * that ends either. The idle module (idle-display.ts) is the one that decides about them.
+ */
+export type WallIdleness = {
+  /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
+  holdsPage(): boolean;
+  /** Calls the listener when that is so no more. It can be called when nothing was held. */
+  onRelease(listener: () => void): void;
+  /** Calls the listener in the moment that what covers the page ends, before the browser draws the page. */
+  onUncover(listener: () => void): void;
+  /** Gives the calendar as the server has it now, which the picture shows from now on. The server is not lost any more. */
+  showCalendar(snapshot: CalendarSnapshot): void;
+  /** The server is lost: a picture goes on with the calendar it has, and says so until it is given the next one. */
+  loseServer(): void;
+  /** What a picture shows may not be shown any more: ends it without a touch. The display still goes dark at its time, and one that is dark stays so. */
+  endPicture(): void;
+  /**
+   * The page is to be replaced: from now on nothing that is done to the display reaches it, also once it is on screen
+   * again and the touch that woke it is over.
+   */
+  keepTouchesFromPage(): void;
+  /** Ends the picture or dark for good, without a touch. */
+  end(): void;
+};
+
+/** `idleness` is left out where no page is ever covered, as in a test of the rest. */
+export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage; idleness?: WallIdleness };
 
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
 export function connectWallDisplay(adapters: WallDisplayAdapters) {
@@ -371,7 +451,8 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
-  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
+  else if (view.kind === "meal plan") connectMealPlanView(adapters, snapshots, view);
+  else if (view.kind === "lists confirmation" || view.kind === "chores") connectListsConfirmationView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

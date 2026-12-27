@@ -12,11 +12,16 @@ const origin = "https://192.168.50.20:8443";
 const wallPages = [
   "/", "/wall", "/wall/calendar", "/wall/events/new", "/wall/events/view", "/wall/events/edit", "/wall/events/delete",
   "/wall/lists", "/wall/lists/view", "/wall/lists/rename", "/wall/lists/items/edit", "/wall/lists/remove-checked",
+  "/wall/meals", "/wall/meals/slot", "/wall/chores",
 ];
-/** Where the one-press controls of a list's page, and the confirmation that removes the checked items, post their forms. */
+/**
+ * Where the one-press controls of a list's page and the confirmation that removes the checked items post their
+ * forms, and where the chores page's Complete and Undo, the month view's meal overlay switch and the navigation bar's
+ * calendar-only switch post theirs (owner's ruling on spec #81's flow-down into spec #85).
+ */
 const onePressPosts = [
   "/wall/lists/items/check", "/wall/lists/items/uncheck", "/wall/lists/items/move-up", "/wall/lists/items/move-down",
-  "/wall/lists/items/remove", "/wall/lists/remove-checked",
+  "/wall/lists/items/remove", "/wall/lists/remove-checked", "/wall/chores/completion", "/wall/meals/overlay", "/wall/calendar-only",
 ];
 
 type WorkerEvent = { waitUntil(work: Promise<unknown>): void };
@@ -121,7 +126,11 @@ async function assertDisconnectedCalendarPage(response: Response | undefined) {
   assert.equal(styles.length, 1);
   assert.equal(styles[0][1], "");
   assert.equal(styles[0][2], stylesheet);
-  assert.equal(policy.get("style-src"), `'sha256-${createHash("sha256").update(styles[0][2]).digest("base64")}'`);
+  const ownStyles = `'sha256-${createHash("sha256").update(styles[0][2]).digest("base64")}'`;
+  assert.equal(policy.get("style-src"), ownStyles);
+  // Whatever its script does, a screensaver among that, the page may do no more than this (#365).
+  assert.equal(response.headers.get("Content-Security-Policy"), `default-src 'none'; script-src ${ownScript}; connect-src 'self'; style-src ${ownStyles}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
+  for (const behaviour of ["startIdleDisplay", "startFallingPieces", "stillCalendarOn"]) assert.match(script, new RegExp(`^(?:export )?(?:function|const) ${behaviour}\\b`, "m"), behaviour);
   assert.doesNotMatch(page, /<link\b|\sstyle\s*=/);
 }
 
@@ -210,7 +219,7 @@ test("the service worker leaves alone everything but a navigation to a wall page
   assert.deepEqual(worker.network.requests, []);
 });
 
-test("a one-press control of a list's page pressed while the server is unreachable lands on the disconnected calendar page, its post sent once and not again (#173)", async (t) => {
+test("a one-press control of a list's page, the chores page, the meal overlay or the calendar-only switch pressed while the server is unreachable lands on the disconnected calendar page, its post sent once and not again (#173)", async (t) => {
   const worker = await installedWorker(t);
   worker.network.answer = unreachable;
 

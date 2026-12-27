@@ -1,0 +1,10 @@
+diff --git i/src/administration.ts w/src/administration.ts
+index 0b9107f..1845c1f 100644
+--- i/src/administration.ts
++++ w/src/administration.ts
+@@ -1309,3 +1309,4 @@ export function openAdministration({
+   function health() {
+-    const reply: HealthReply = { status: "failing", version, buildIdentity, writes: "accepted", backups: "not-set-up" };
++    // A test build's injected fault (spec #90): the health reply reports a version the build was not installed as.
++    const reply: HealthReply = { status: "failing", version: `${version}-unexpected`, buildIdentity, writes: "accepted", backups: "not-set-up" };
+     try {

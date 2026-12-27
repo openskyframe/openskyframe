@@ -22,6 +22,7 @@ import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 import { updateHeld } from "./updates.ts";
 import { updateInProgress } from "./update-sequence.ts";
+import { deleteSetupCode } from "./setup-code.ts";
 
 /** The restored record holds the archive's name and times, and no secret. */
 export const restoredHouseholdTables: readonly TableDeclaration[] = [
@@ -348,6 +349,8 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
       }
     }
     renameSync(opened, path);
+    // The restored household is claimed: the setup code of the one it replaced claims nothing any more.
+    deleteSetupCode(directory);
     restored = true;
     return {
       outcome: "restored", archiveName, archiveMadeAt: ready.archiveMadeAt, archiveSchemaVersion: ready.archiveSchemaVersion,

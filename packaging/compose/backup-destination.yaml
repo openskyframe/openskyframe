@@ -1,0 +1,14 @@
+# The optional backup destination: a directory of the host, such as a mounted USB drive, where the server writes the
+# household's encrypted backup archives. Added to COMPOSE_FILE in .env, it is mounted into the server and so into the
+# update command's one-off containers, which are started from the server's service definition. The directory belongs
+# to the server's account: install -d -o 1000 -g 1000 -m 0700 <directory>.
+services:
+  openskyframe:
+    environment:
+      OPENSKYFRAME_BACKUP_DESTINATION: /var/lib/openskyframe-backups
+    volumes:
+      - type: bind
+        source: "${OPENSKYFRAME_BACKUP_DIR:?Set OPENSKYFRAME_BACKUP_DIR in .env to the host directory backups are written to}"
+        target: /var/lib/openskyframe-backups
+        bind:
+          create_host_path: false

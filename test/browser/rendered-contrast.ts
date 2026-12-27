@@ -10,11 +10,11 @@ function channels(hex: string) {
   return [0, 2, 4].map((at) => parseInt(hex.slice(1 + at, 3 + at), 16));
 }
 
-// Each translucent material in each theme as the browser computes its background, with the lightest and darkest
+// Each translucent material in each theme as the browser computes its background and tells it apart by its blur, with the lightest and darkest
 // backdrop it declares in that theme.
-type Translucent = { surface: number[]; opacity: number; backdrops: number[][] }[];
+type Translucent = { surface: number[]; opacity: number; blur: number; backdrops: number[][] }[];
 const translucent: Translucent = (Object.keys(themes) as Theme[]).flatMap((theme) => (Object.keys(materials) as Material[]).map((name) => ({
-  surface: channels(themes[theme][materials[name].surface]), opacity: materials[name].opacity,
+  surface: channels(themes[theme][materials[name].surface]), opacity: materials[name].opacity[theme], blur: materials[name].blur,
   backdrops: materialBackdrops(name, theme).map(channels),
 })));
 
@@ -24,7 +24,8 @@ const translucent: Translucent = (Object.keys(themes) as Theme[]).flatMap((theme
  * background and its ancestors', composited from the page's canvas up as the browser paints them; a background that
  * is one of the translucent materials is composited over the lightest and over the darkest backdrop the material
  * declares, and the weaker result counts, so a measurement does not depend on what happens to lie under it.
- * Background images are not measured: the stylesheet draws only the arrow of a select with one, in the text colour.
+ * Over the wash of the wall display's main screens, each of its colours counts. Other background images are not
+ * measured: the stylesheet draws only the arrow of a select with one, in the text colour.
  */
 export async function measureContrast(page: Page) {
   const { measured, short } = await page.evaluate(contrastInPage, { translucent, only: null });
@@ -75,9 +76,12 @@ function contrastInPage({ translucent, only }: { translucent: Translucent; only:
     for (const layer of chain) {
       const background = parse(getComputedStyle(layer).backgroundColor);
       if (background[3] === 0) continue;
-      const material = background[3] < 1 && translucent.find(({ surface, opacity }) =>
+      const material = background[3] < 1 && translucent.find(({ surface, opacity, blur }) => getComputedStyle(layer).backdropFilter.includes(`blur(${blur}px)`) &&
         surface.every((channel, index) => Math.abs(channel - background[index]) < 1) && Math.abs(opacity - background[3]) < 0.01);
       under = material ? material.backdrops.map((backdrop) => over(background, backdrop)) : under.map((colour) => over(background, colour));
+      // The wash of a main screen, which lies over the page's background: any of its colours may lie behind.
+      const wash = getComputedStyle(layer, "::before").backgroundImage;
+      if (layer.matches(".wall-calendar") && wash !== "none") under = (wash.match(/rgb\([^)]*\)/g) ?? []).map((colour) => parse(colour).slice(0, 3));
     }
     return under;
   };

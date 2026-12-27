@@ -1,0 +1,13 @@
+#!/bin/sh
+# Removing the client turns kiosk autostart off, so that the machine boots as it did before it was turned on. An
+# upgrade leaves it as it is. Kiosk autostart is on while its session starts at boot, or while it still records the
+# display manager to give back, as a turning off that stopped partway leaves it. When it cannot be turned off, the
+# removal fails: the machine would otherwise boot to no display manager, with no command left to give it back.
+set -e
+state=/var/lib/openskyframe-client/kiosk-autostart
+if [ "$1" = remove ] && { systemctl --quiet is-enabled openskyframe-client-kiosk.service 2>/dev/null || [ -f "$state" ]; }; then
+  if ! /usr/sbin/openskyframe-client-kiosk-autostart off; then
+    echo "openskyframe-client: kiosk autostart could not be turned off, so the client was not removed. Run \"sudo openskyframe-client-kiosk-autostart off\", then remove the client again." >&2
+    exit 1
+  fi
+fi

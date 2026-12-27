@@ -1,0 +1,95 @@
+#!/bin/sh
+# The update script of the native server package, run as root with the package of the version to update to. It runs
+# the update loop both installation paths share (/usr/lib/openskyframe/update-loop.sh): the loop asks
+# the update command for the next part of the install step, performs that part, reports the result, and asks again,
+# until the command's last line is "finished:" or "stopped:". This script supplies only how the update command is
+# asked and how each part is performed, with the install step (the package manager and the service manager). Every
+# order and every branch, the rollback included, is the update command's.
+#
+# The package of the version installed when the update starts is kept in a root-only cache until the update is
+# completed, so that a rollback can install it again; after an update it holds the installed version's package alone.
+# The first update needs the installed version's package as the second argument, to put in the cache.
+#
+# Usage: openskyframe-update <package file> [<installed version's package file>]
+set -u
+loop=${OPENSKYFRAME_UPDATE_LOOP:-/usr/lib/openskyframe/update-loop.sh}
+if [ ! -f "$loop" ]; then
+  echo "There is no update loop at $loop: install the openskyframe package again." >&2
+  exit 1
+fi
+# shellcheck source=packaging/update-loop.sh
+. "$loop"
+cache=${OPENSKYFRAME_PACKAGE_CACHE:-/var/cache/openskyframe/packages}
+step=${OPENSKYFRAME_INSTALL_STEP:-/usr/lib/openskyframe/install-step}
+usage="Usage: openskyframe-update <package file> [<installed version's package file>]"
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "$usage" >&2
+  exit 2
+fi
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run openskyframe-update as root." >&2
+  exit 1
+fi
+package=$1
+previous_package=${2-}
+
+cached() { printf '%s/openskyframe_%s.deb' "$cache" "$1"; }
+
+if ! to=$(dpkg-deb --field "$package" Version) || [ -z "$to" ]; then
+  echo "$package is not a package that can be read. Nothing was changed." >&2
+  exit 1
+fi
+to=$(application_version "$to")
+if ! installed=$(dpkg-query --showformat='${Version}' --show openskyframe) || [ -z "$installed" ]; then
+  echo "The openskyframe package is not installed. Install it and run openskyframe-setup instead. Nothing was changed." >&2
+  exit 1
+fi
+installed=$(application_version "$installed")
+
+umask 077
+mkdir -p "$cache"
+chmod 0700 "$cache"
+if [ -n "$previous_package" ]; then
+  given=$(dpkg-deb --field "$previous_package" Version 2>/dev/null) || given=
+  if [ "$(application_version "$given")" != "$installed" ]; then
+    echo "$previous_package is not the package of the installed version $installed. Nothing was changed." >&2
+    exit 1
+  fi
+  cp "$previous_package" "$(cached "$installed")"
+fi
+if [ ! -f "$(cached "$installed")" ]; then
+  echo "The package of the installed version $installed is not in $cache, so a rollback could not install it again." \
+    "Give it as the second argument. Nothing was changed." >&2
+  exit 1
+fi
+if [ "$to" != "$installed" ]; then cp "$package" "$(cached "$to")"; fi
+echo "Updating from version $installed to version $to. The package of version $installed is kept in $cache until the update is completed."
+
+# Keeps in the cache the package of the version installed now, and no other.
+keep_installed_only() {
+  now=$(dpkg-query --showformat='${Version}' --show openskyframe 2>/dev/null) || return 0
+  keep=$(cached "$(application_version "$now")")
+  for file in "$cache"/openskyframe_*.deb; do
+    if [ -f "$file" ] && [ "$file" != "$keep" ]; then rm -f "$file"; fi
+  done
+}
+
+ask_update_command() {
+  openskyframe update --to "$to" "$@" 2>&1
+}
+
+perform_part() {
+  if [ "$1" = install ]; then
+    file=$(cached "$2")
+    if [ -f "$file" ]; then "$step" install "$file"; else echo "No package of version $2 is in $cache."; return 1; fi
+  else
+    "$step" "$@"
+  fi
+}
+
+finish_update() { keep_installed_only; }
+
+update_again="openskyframe-update $package"
+update_by_hand="openskyframe update --to $to"
+run_update_loop

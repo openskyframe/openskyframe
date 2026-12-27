@@ -1,0 +1,25 @@
+#!/bin/sh
+# The install step of the native server package: its four parts, each done by the path's own tools, which the update
+# script performs one at a time as the update command names them. Stopping, installing and starting are the one
+# documented way to put a given version of the package in place: stop the service, install that version's package
+# with the package manager, and start the service. The service's start is done only once the server answers its
+# health check, so a version that does not start, a failed migration included, fails this part.
+#
+# Usage: install-step stop | install <package file> | start | check-health <version> <schema version>
+set -u
+unit=openskyframe.service
+case "${1-} $#" in
+  "stop 1") exec systemctl stop "$unit" ;;
+  "install 2")
+    case $2 in /*) package=$2 ;; *) package=./$2 ;; esac
+    DEBIAN_FRONTEND=noninteractive exec apt-get install --yes --allow-downgrades --no-install-recommends \
+      -o Dpkg::Options::=--force-confold "$package" ;;
+  "start 1")
+    # A server that failed to start often enough is refused another start until its failures are forgotten.
+    systemctl reset-failed "$unit" 2>/dev/null
+    exec systemctl start "$unit" ;;
+  "check-health 3") exec openskyframe health --expect-version "$2" --expect-schema-version "$3" ;;
+  *)
+    echo "Usage: install-step stop | install <package file> | start | check-health <version> <schema version>" >&2
+    exit 2 ;;
+esac

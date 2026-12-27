@@ -20,6 +20,8 @@ export const wallHooks = {
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
   refreshedAt: "data-refreshed-at",
+  // On the calendar element: the household timezone, which the time on a screensaver is told in.
+  householdTimezone: "data-household-timezone",
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
 
@@ -49,10 +51,11 @@ export const wallHooks = {
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
-  // The lists forms with a draft: create a list, add an item, rename a list and edit an item. The form: its value is
-  // what its messages call what it changes ("List", "Item"). They share the status line, the error line and the
-  // panel of what is reviewed with the calendar's forms. With storedContent, the shared hooks of a form about
-  // anything the server stores other than the calendar, which the forms of meals and chores are meant to use too.
+  // The forms with a draft about something else the server stores: the lists forms (create a list, add an item,
+  // rename a list and edit an item) and a meal slot's form. The form: its value is what its messages call what it
+  // changes ("List", "Item", "Meal slot"). They share the status line, the error line and the panel of what is
+  // reviewed with the calendar's forms. With storedContent, the shared hooks of a form about anything the server
+  // stores other than the calendar, which the forms of chores are meant to use too.
   storedForm: "data-stored-form",
   // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
   listsRevision: "data-lists-revision",
@@ -60,9 +63,14 @@ export const wallHooks = {
   // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
   // are meant to mark what their pages show beside a draft with it too.
   storedContent: "data-stored-content",
+  // The meal plan's week: its value is the revision of the week the page shows, as the meal plan reply gives it.
+  mealPlanRevision: "data-meal-plan-revision",
   // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
   // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
   listsConfirmation: "data-lists-confirmation",
+  // The chores page's section of today's chores. The page holds no draft: it leaves for the disconnected calendar
+  // page of the view its address carries when the server is lost, as a confirmation about a shared list does.
+  choresPage: "data-chores-page",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
@@ -105,8 +113,8 @@ export const wallHooks = {
   entriesEmpty: "data-entries-empty",
   entriesMore: "data-entries-more",
 
-  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
-  // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
+  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps the
+  // height of any main screen's header in toolbarHeightProperty, and the stylesheet keeps what is scrolled to clear of it.
   toolbar: "data-toolbar",
   // On a calendar view's heading, in half ems of its own type size: the width its full form needs, and, when it has a
   // third form, the width its short form needs (toolbar-heading.ts). The stylesheet shows the longest form that fits.
@@ -170,11 +178,40 @@ export const wallHooks = {
   // The time of the last refresh, holding a `time`.
   refresh: "data-refresh",
   retryWall: "data-retry-wall",
+  // The calendar element. The script gives it, with the kept snapshot, the name of its view as `pairedCalendar` has it,
+  // `refreshedAt`, `householdTimezone` and `displayTimeAtRefreshAttribute`.
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
 
-/** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
+/** The custom property in which the script gives the page the height of its header, a calendar view's toolbar or another main screen's, in px. */
 export const toolbarHeightProperty = "--toolbar-height";
+/** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
+export const navigationBarHeightProperty = "--navigation-bar-height";
+/**
+ * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
+ * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
+ * than its least height (text-size-fit.ts).
+ */
+export const endRegionsAttribute = "data-end-regions";
+/**
+ * The lengths of the frame that the script reads to tell whether the window holds the top and bottom regions beside the
+ * calendar's least height: the frame's margin, its gap and the calendar's least height in px, and a top or bottom
+ * region's height, by its size, in rem.
+ */
+export const frameLengthProperties = { margin: "--frame-margin", gap: "--frame-gap", calendarHeight: "--calendar-least-height" } as const;
+export function endRegionProperty(size: string) {
+  return `--end-region-${size}`;
+}
+/**
+ * On the disconnected calendar page's calendar element, set by the script alone and so on no page as the server renders
+ * it: the display's own clock at the kept snapshot's refresh.
+ */
+export const displayTimeAtRefreshAttribute = "data-display-time-at-refresh";
+/**
+ * The custom properties in which the idle display's script gives its label over a picture the px it is from its middle
+ * place, which another minute changes.
+ */
+export const labelPlaceProperties = { across: "--label-across", down: "--label-down" } as const;
 /**
  * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
@@ -214,10 +251,28 @@ export const timedRegionHookValues = {
 export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
 
 /**
- * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
- * its third entry, "+N more" for the rest.
+ * A day's cell in the month view as the server writes it: every entry of its date, of which it draws at most three. A
+ * date with more occurrences draws its first two and, as its third entry, "+N more" for the rest. Each date with an
+ * entry ends with its "+N more", hidden while it counts none. On a wall page the script (text-size-fit.ts) then draws
+ * as many as fit the date's week, which shares the calendar's height with the others, and "+N more" for the rest.
  */
 export const monthCell = { mostEntries: 3 } as const;
+
+/** How many of a date's entries the server draws, of `count`: all of them, or as many as leave room for "+N more". */
+export function writtenEntries(count: number) {
+  return count > monthCell.mostEntries ? monthCell.mostEntries - 1 : count;
+}
+
+/** The start of the name of a month date's "+N more", for `count` entries: "1 more event" or "3 more events". */
+export function moreEventsName(count: number) {
+  return `${count} more event${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The height of each week of the month view, which the script keeps on the calendar (text-size-fit.ts): the room
+ * between the calendar's weekday headings and its foot, shared by its weeks.
+ */
+export const monthWeekProperty = "--month-week-height";
 
 /** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
 export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
@@ -318,6 +373,28 @@ export const listFormFields = {
   name: "name",
   text: "text",
   password: "password",
+} as const;
+
+/**
+ * The form fields of the meals pages: the meal entry as typed, which the wall scripts read to tell whether a draft is
+ * open on a slot's form, and the state the meal overlay's control asks for, `shown` or `hidden`, which only the server
+ * reads. The slot form also carries the slot's revision as it was when the page was rendered, in
+ * `wallFormFields.revision`, and the overlay's control the calendar address it was pressed on, in
+ * `wallFormFields.returnTo`.
+ */
+export const mealFormFields = {
+  entry: "entry",
+  overlay: "overlay",
+} as const;
+
+/**
+ * The form fields of a chore occurrence's completion and undo forms, which only the server reads so far: the chore
+ * definition, the due date, and the state asked for, completed or open.
+ */
+export const choreFormFields = {
+  definition: "chore",
+  date: "date",
+  state: "state",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

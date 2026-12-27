@@ -13,17 +13,25 @@ const refusalMinutes = [1, 2, 4, 8, 15];
  * milliseconds.
  */
 export function wrongPasswordLimit(now: () => number) {
-  const counts = new Map<string, { consecutive: number; refusedUntil: number }>();
+  const counts = new Map<string, { consecutive: number; refusedUntil: number; period: number }>();
   return {
-    /** How much is left of the refusal period that is running for this count, in milliseconds: none when none runs. */
+    /**
+     * How much is left of the refusal period that is running for this count, in milliseconds: none when none runs.
+     * Never more than the period's own length: after the clock steps back, the period ends at most its length after
+     * it is next asked about, so a step back never lengthens it.
+     */
     refusalPeriodLeft(countedFor: string) {
-      return Math.max(0, (counts.get(countedFor)?.refusedUntil ?? 0) - now());
+      const count = counts.get(countedFor);
+      if (!count) return 0;
+      if (count.refusedUntil - now() > count.period) count.refusedUntil = now() + count.period;
+      return Math.max(0, count.refusedUntil - now());
     },
     /** Counts a wrong password. The caller asks first whether a refusal period is running, and counts nothing in one. */
     countWrongPassword(countedFor: string) {
       const consecutive = (counts.get(countedFor)?.consecutive ?? 0) + 1;
-      const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
-      counts.set(countedFor, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
+      const minutes = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
+      const period = minutes === undefined ? 0 : minutes * 60_000;
+      counts.set(countedFor, { consecutive, refusedUntil: period === 0 ? 0 : now() + period, period });
     },
     /** Forgets the count, and with it how long the next refusal period would be. */
     clear(countedFor: string) {

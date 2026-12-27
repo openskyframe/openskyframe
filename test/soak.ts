@@ -1,0 +1,420 @@
+// The soak test (spec #91, N-06, #257), run from outside against any running installation, as the install check is:
+// given the installation's address, its certificate authority file and the install check's adapter for its
+// installation path, it drives the driver and watcher of soak-run.ts. The server is restarted, and its machine, only
+// through that adapter. The wall display is a Firefox of the run's own, as on any machine of the LAN, or the packaged
+// client; the run restarts it, and interrupts its network to the server. A second Firefox, paired as another wall
+// display, makes the household's ordinary changes to its events. Each line of the run's log is written to the log
+// file as it happens, so a run stopped early, with Ctrl-C or a signal, leaves a readable log that says so.
+//
+//   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
+//     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
+//
+// The 72-hour run is the default: --hours 72 and the seed 91. It runs against an installation whose household is
+// claimed or not: an unclaimed one is claimed with the install check's administrator password, and a claimed one is
+// signed in to with the administrator password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. The compressed rehearsal
+// (--rehearsal) causes each kind of interruption its adapters can cause once, and allows 90 seconds for each recovery;
+// with --prevent-recovery it causes a short network loss whose network never comes back, and must fail naming it.
+//
+// It exits 0 when the run passed, 1 when it failed or was stopped early, with the reason as the log's last line, and 2
+// when it was not asked properly.
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
+import { approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
+import {
+  containerAdapter, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
+  type Usage, type WallDisplayBrowser,
+} from "./install-check.ts";
+import {
+  interruptionKinds, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  type Look, type Sampler, type SoakResult, type Watcher,
+} from "./soak-run.ts";
+
+/** How long the run waits for any one thing a browser should show while it sets up and changes events. */
+const shownWithin = 90_000;
+
+/** The seed of the 72-hour run unless another is given: the spec's number, as the benchmark household's is. */
+export const soakSeed = 91;
+
+/** The recovery the rehearsal allows: shorter than the run's, to keep it to minutes. */
+const rehearsalRecoversWithin = 90_000;
+/** What the rehearsal that is kept from recovering allows, to fail in under a minute. */
+const preventedRecoversWithin = 30_000;
+
+/** Every file under a directory, with its size: what a wall display's profile holds. */
+function directorySize(directory: string): number {
+  let total = 0;
+  for (const name of readdirSync(directory, { recursive: true })) {
+    try {
+      const stat = statSync(join(directory, String(name)));
+      if (stat.isFile()) total += stat.size;
+    } catch { /* A file Firefox removed as it was counted. */ }
+  }
+  return total;
+}
+
+/** The resident memory of every process whose command line names the profile directory: a Firefox and its children. */
+function memoryOfProcessesNaming(directory: string) {
+  let total = 0;
+  let found = false;
+  const named = new Set<string>();
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      if (readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(directory)) named.add(pid);
+    } catch { /* A process that ended as it was read. */ }
+  }
+  // Firefox's content processes name their parent's profile only through it: count each child of a named process too.
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, "utf8");
+      const parent = status.match(/^PPid:\s+(\d+)/m)?.[1];
+      if (!named.has(pid) && !(parent && named.has(parent))) continue;
+      const kibibytes = Number(status.match(/^VmRSS:\s+(\d+) kB/m)?.[1]);
+      if (Number.isFinite(kibibytes)) {
+        total += kibibytes * 1024;
+        found = true;
+      }
+    } catch { /* A process that ended as it was read. */ }
+  }
+  return found ? total : undefined;
+}
+
+/**
+ * The wall display the run watches: started by the browser adapter given, restarted by it, and its network to the
+ * server interrupted through its browser, which then cannot reach the server while the household can.
+ */
+function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, certificateAuthority: string, origin: string) {
+  let started: { context: BrowserContext; page: Page } | undefined;
+  const profile = browser.packagedClient ? directory : join(directory, "wall-display");
+  return {
+    get page() {
+      if (!started) throw new Error("the wall display is not started");
+      return started.page;
+    },
+    async start() {
+      started = await browser.start(directory, certificateAuthority);
+      return started.page;
+    },
+    /**
+     * Ends the wall display's process, calls `during` while it is gone, and starts it again, which opens the wall page
+     * as a kiosk opens its saved address.
+     */
+    async restart(during: () => Promise<void>) {
+      await started?.context.close();
+      await during();
+      started = await browser.start(directory, certificateAuthority);
+      if (!browser.packagedClient) await started.page.goto(origin + "/wall", { timeout: shownWithin }).catch(() => undefined);
+    },
+    /**
+     * Takes the wall display's network away for the time given, calling `during` meanwhile, and gives it back unless
+     * told not to. A loss that lasts longer than the wall display takes to show the disconnected calendar snapshot must
+     * show it before the network comes back, or the interruption fails.
+     */
+    async loseNetwork(lasts: number, during: () => Promise<void>, { comesBack = true, showsSnapshot = false } = {}) {
+      await started!.context.setOffline(true);
+      const until = Date.now() + lasts;
+      await during();
+      let snapshotShown = !showsSnapshot;
+      while (Date.now() < until) {
+        if (!snapshotShown) snapshotShown = await started!.page.getByText(disconnectedSnapshot, { exact: true }).count().catch(() => 0) > 0;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, Math.max(0, until - Date.now()))));
+      }
+      if (comesBack) await started!.context.setOffline(false);
+      if (!snapshotShown) throw new Error(`the wall display did not show the disconnected calendar snapshot while its network was lost for ${lasts / 1000} s`);
+      return showsSnapshot ? "the wall display showed the disconnected calendar snapshot while it lasted" : undefined;
+    },
+    sampler: {
+      name: "wall display",
+      async sample(): Promise<Usage> { return { memory: memoryOfProcessesNaming(profile), storage: directorySize(profile) }; },
+    } satisfies Sampler,
+    async close() { await started?.context.close(); },
+  };
+}
+
+/** What the disconnected calendar snapshot says of itself. */
+const disconnectedSnapshot = "Disconnected · Calendar read-only";
+
+/** Today's date as the wall display's month view marks it: the household's date, in its timezone. */
+async function householdToday(page: Page) {
+  const today = await page.locator('time.day-number[aria-current="date"]').getAttribute("datetime", { timeout: shownWithin });
+  if (!today) throw new Error("the month view marks no date as today");
+  return today;
+}
+
+const dayCell = (page: Page, date: string) => page.getByRole("cell").filter({ has: page.locator(`time.day-number[datetime="${date}"]`) });
+
+/**
+ * The household's ordinary changes, made on a second wall display as a member of the household makes them there: each
+ * event timed on the household's date of the moment, renamed and removed from its own date's cell.
+ */
+function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents & { dateOf(title: string): string | undefined } {
+  const dates = new Map<string, string>();
+  let current = paired;
+  /** A new page of the wall display, at the month of the date given or of today, as a live page is never navigated. */
+  const month = async (date?: string) => {
+    current = await replaceWithNewPage(current, origin + "/wall/calendar" + (date ? `?month=${date.slice(0, 7)}` : ""));
+    return current;
+  };
+  return {
+    dateOf: (title) => dates.get(title),
+    async create(title: string) {
+      const page = await month();
+      const date = await householdToday(page);
+      await page.getByRole("link", { name: "Add event" }).click();
+      await page.getByLabel("Title").fill(title);
+      await page.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
+      await page.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
+      await page.getByRole("button", { name: "Save event" }).click();
+      await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
+      dates.set(title, date);
+    },
+    async rename(from: string, to: string) {
+      const date = dates.get(from)!;
+      const page = await month(date);
+      await dayCell(page, date).getByText(from, { exact: true }).click();
+      await page.getByRole("link", { name: "Edit", exact: true }).click();
+      await page.getByLabel("Title").fill(to);
+      await page.getByRole("button", { name: "Save event" }).click();
+      await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
+      dates.delete(from);
+      dates.set(to, date);
+    },
+    async remove(title: string) {
+      const date = dates.get(title)!;
+      const page = await month(date);
+      await dayCell(page, date).getByText(title, { exact: true }).click();
+      await page.getByRole("link", { name: "Delete", exact: true }).click();
+      await page.getByRole("button", { name: "Delete event" }).click();
+      await page.getByRole("status").filter({ hasText: "Event deleted." }).waitFor({ timeout: shownWithin });
+      dates.delete(title);
+    },
+  };
+}
+
+/**
+ * The watcher, which reads the wall display's page from outside and never touches it: the live calendar, not the
+ * disconnected calendar snapshot, offering Add event, with the event expected on the date it is on and without the
+ * one removed. A page that is being replaced as it is read is read again at the next look.
+ */
+function wallWatcher(wall: () => Page, dateOf: (title: string) => string | undefined): Watcher {
+  return {
+    async look({ shows, gone }): Promise<Look> {
+      const page = wall();
+      try {
+        if (await page.getByText(disconnectedSnapshot, { exact: true }).count()) {
+          return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
+        }
+        if (await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible()) {
+          return { recovered: false, reason: "the wall display says it is disconnected" };
+        }
+        if (!await page.getByRole("link", { name: "Add event" }).first().isVisible()) {
+          return { recovered: false, reason: `the wall display shows no usable calendar, at ${new URL(page.url()).pathname}` };
+        }
+        const date = dateOf(shows);
+        const shown = date ? dayCell(page, date).getByText(shows, { exact: true }) : page.getByText(shows, { exact: true });
+        if (!await shown.count()) return { recovered: false, reason: `the wall display does not show "${shows}"` };
+        if (gone && await page.getByText(gone, { exact: true }).count()) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed` };
+        return { recovered: true };
+      } catch (error) {
+        return { recovered: false, reason: `the wall display's page could not be read: ${error instanceof Error ? error.message.split("\n")[0] : error}` };
+      }
+    },
+  };
+}
+
+export type SoakArguments = {
+  address: string;
+  certificateAuthority: string;
+  adapter: InstallationAdapter;
+  wallDisplay: WallDisplayBrowser;
+  seed: number;
+  hours: number;
+  rehearsal: boolean;
+  preventRecovery: boolean;
+  log?: string;
+  recoverWithin: number;
+};
+
+const soakFlags = ["--seed", "--hours", "--log", "--recover-within"];
+const soakSwitches = ["--rehearsal", "--prevent-recovery"];
+
+/**
+ * Reads the run's arguments: its own, and the install check's for the address, the certificate authority, the adapter
+ * and the wall display. The container adapter restarts the service as a server restart, and, with --restart engine,
+ * the container engine as the server's machine restart. Nothing when it was not asked properly.
+ */
+export function readSoakArguments(args: readonly string[]): SoakArguments | undefined {
+  const own = new Map<string, string | true>();
+  const rest: string[] = [];
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at];
+    if (soakSwitches.includes(arg)) own.set(arg, true);
+    else if (soakFlags.includes(arg)) {
+      const value = args[at + 1];
+      if (value === undefined || own.has(arg)) return undefined;
+      own.set(arg, value);
+      at += 1;
+    } else rest.push(arg);
+  }
+  const number = (flag: string, fallback: number, pattern = /^\d+(\.\d+)?$/) => {
+    const value = own.get(flag);
+    if (value === undefined) return fallback;
+    return typeof value === "string" && pattern.test(value) && Number(value) > 0 ? Number(value) : Number.NaN;
+  };
+  const rehearsal = own.has("--rehearsal");
+  const preventRecovery = own.has("--prevent-recovery");
+  if ((preventRecovery && !rehearsal) || (rehearsal && own.has("--hours"))) return undefined;
+  const seed = number("--seed", soakSeed, /^\d{1,9}$/);
+  const hours = number("--hours", 72);
+  const recoverSeconds = number("--recover-within", (preventRecovery ? preventedRecoversWithin : rehearsal ? rehearsalRecoversWithin : recoveryWithin) / 1000);
+  if ([seed, hours, recoverSeconds].some(Number.isNaN)) return undefined;
+  const asked = readInstallCheckArguments(rest);
+  if (!asked) return undefined;
+  let { adapter } = asked;
+  const at = (flag: string) => rest[rest.indexOf(flag) + 1];
+  if (at("--adapter") === "container") {
+    adapter = containerAdapter(at("--compose-project"), rest.includes("--service") ? at("--service") : undefined, {
+      restartEngine: rest.includes("--restart") && at("--restart") === "engine" ? restartDockerEngine : undefined, restart: "service",
+    });
+  }
+  const log = own.get("--log");
+  return {
+    address: asked.address, certificateAuthority: asked.certificateAuthority, adapter, wallDisplay: asked.wallDisplay,
+    seed, hours, rehearsal, preventRecovery, log: typeof log === "string" ? log : undefined, recoverWithin: recoverSeconds * 1000,
+  };
+}
+
+/** The kinds the run's adapters can cause: those of the wall display's browser, and those of the installation path. */
+export function causableKinds(adapter: InstallationAdapter): InterruptionKind[] {
+  const can: Record<InterruptionKind, boolean> = {
+    "blank and wake": false,
+    "client restart": true,
+    "server restart": true,
+    "short network loss": true,
+    "long network loss": true,
+    "client machine restart": false,
+    "server machine restart": adapter.restartMachine !== undefined,
+  };
+  return interruptionKinds.filter((kind) => can[kind]);
+}
+
+/** Runs the soak test as asked, writing its log as it goes. Resolves with the result, the log's last line. */
+export async function soak(asked: SoakArguments, { write = console.log, signal }: { write?: (line: string) => void; signal?: AbortSignal } = {}): Promise<SoakResult> {
+  const { address, certificateAuthority, adapter } = asked;
+  const origin = new URL(address).origin;
+  const log = (line: string) => {
+    if (asked.log) appendFileSync(asked.log, line + "\n");
+    write(line);
+  };
+  const header = (line: string) => log(`${new Date().toISOString()} +00:00:00 ${line}`);
+  const health = await readHealth(origin, certificateAuthority);
+  header(`soak test of ${origin}, version ${health.version}, build ${health.buildIdentity ?? "not reported"}, seed ${asked.seed}, ${asked.rehearsal ? "compressed rehearsal" : `${asked.hours} hours`}`);
+
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-soak-"));
+  const wall = watchedWallDisplay(asked.wallDisplay, directory, certificateAuthority, origin);
+  let admin: BrowserContext | undefined;
+  let editor: BrowserContext | undefined;
+  try {
+    // The household: claimed by the run when it is not yet, the administrator signed in, wall editing allowed, and
+    // the watched wall display and the household's own paired.
+    admin = await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority);
+    const administrator = await admin.newPage();
+    await administrator.goto(origin + "/admin");
+    const password = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword;
+    const setup = administrator.getByLabel("Setup code");
+    const signIn = administrator.getByRole("heading", { name: "Administrator sign-in" });
+    await setup.or(signIn).first().waitFor({ timeout: shownWithin });
+    if (await setup.count()) {
+      await setup.fill(await adapter.setupCode());
+      await administrator.getByLabel("Administrator password").fill(testAdministratorPassword);
+      await administrator.getByLabel("Household timezone").selectOption("UTC");
+      await administrator.getByRole("button", { name: "Create administrator" }).click();
+      await signIn.waitFor({ timeout: shownWithin });
+      header("claimed the household, with the install check's administrator password");
+    }
+    await signIn.waitFor({ timeout: shownWithin });
+    await administrator.getByLabel("Administrator password").fill(password);
+    await administrator.getByRole("button", { name: "Sign in" }).click();
+    await administrator.getByRole("heading", { name: "Household administration" }).waitFor({ timeout: shownWithin });
+    const editing = administrator.getByRole("checkbox", { name: "Allow wall editing" });
+    if (!await editing.isChecked()) {
+      await editing.check();
+      await administrator.getByRole("button", { name: "Save calendar settings" }).click();
+      await administrator.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+    }
+    const pair = async (page: Page, packagedClient: boolean) => {
+      if (packagedClient) {
+        await page.getByLabel("Server address").fill(origin);
+        await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
+        await page.getByRole("button", { name: "Test and save" }).click();
+      } else {
+        await page.goto(origin + "/wall");
+        await page.getByLabel("Server URL").fill(origin);
+        await page.getByRole("button", { name: "Connect display" }).click();
+      }
+      await approveShownPairingCode(administrator, page, { timeout: shownWithin });
+    };
+    await pair(await wall.start(), asked.wallDisplay.packagedClient);
+    editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority);
+    const editorPage = await editor.newPage();
+    await pair(editorPage, false);
+    header("paired the watched wall display and the household's wall display");
+    await admin.close();
+    admin = undefined;
+
+    const household = householdOnAWallDisplay(editorPage, origin);
+
+    const kinds = asked.preventRecovery ? ["short network loss" as const] : causableKinds(adapter);
+    if (asked.preventRecovery) header("the wall display is kept from recovering: its network does not come back after the short network loss");
+    const schedule = soakSchedule({ seed: asked.seed, kinds, ...(asked.rehearsal ? { eachKindOnce: true } : { hours: asked.hours }) });
+    const causes: Causes = {
+      "client restart": ({ during }) => wall.restart(during),
+      "server restart": () => adapter.restart(),
+      "short network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { comesBack: !asked.preventRecovery }),
+      "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { showsSnapshot: true }),
+      ...(adapter.restartMachine ? { "server machine restart": () => adapter.restartMachine!() } : {}),
+    };
+    const samplers: Sampler[] = [wall.sampler];
+    if (adapter.usage) samplers.unshift({ name: "server", sample: () => adapter.usage!() });
+    return await runSoak({
+      schedule, causes: Object.fromEntries(kinds.map((kind) => [kind, causes[kind]])), household,
+      watcher: wallWatcher(() => wall.page, household.dateOf), samplers,
+      health: () => readHealth(origin, certificateAuthority).then(() => ({ status: "working" }), (error: Error) => ({ status: error.message })),
+      recoverWithin: asked.recoverWithin, lookEvery: 1_000, sampleEvery: asked.rehearsal ? 60_000 : 5 * 60_000, log, signal,
+    });
+  } finally {
+    await editor?.close().catch(() => undefined);
+    await admin?.close().catch(() => undefined);
+    await wall.close().catch(() => undefined);
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const usage = "Usage: npm run soak -- <address> --certificate-authority <file> "
+  + "(--adapter container --compose-project <name> [--service <name>] [--restart engine] | --adapter service [--through <command>]) "
+  + "[--packaged-client <launcher>] [--seed <number>] [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] "
+  + "[--recover-within <seconds>]. The 72-hour run from seed 91 unless asked otherwise. With --restart engine the server's "
+  + "machine restart restarts the container engine on the machine the run is on, which must then be the server. "
+  + "A claimed household is signed in to with the password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD.";
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const asked = readSoakArguments(process.argv.slice(2));
+  if (!asked) {
+    console.error(usage);
+    process.exitCode = 2;
+  } else {
+    const controller = new AbortController();
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
+    try {
+      const result = await soak(asked, { signal: controller.signal });
+      process.exitCode = result.passed ? 0 : 1;
+    } catch (error) {
+      const said = `${new Date().toISOString()} result: fail: the soak test could not run: ${error instanceof Error ? error.message.split("\n")[0] : error}`;
+      if (asked.log) appendFileSync(asked.log, said + "\n");
+      console.error(said);
+      process.exitCode = 1;
+    }
+  }
+}

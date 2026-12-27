@@ -8,13 +8,14 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { applicationVersion } from "../src/application-version.ts";
 import { openBackupArchive } from "../src/backup-archive.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { databaseDump, recordedDatabase } from "./database-recording.ts";
 import { databaseFile, dentist, privateDataDirectory, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { lesson, origin, password, postedBy, withFields } from "./series-fixture.ts";
 import {
-  acceptsAnEvent, destination, destinationFiles, hold, manifest, opened, prepare, rollbackCopy, stoppedHousehold, updateMessage,
+  acceptsAnEvent, destination, destinationFiles, hold, opened, prepare, rollbackCopy, stoppedHousehold, updateMessage,
   updatesNotice, type Options,
 } from "./update-household.ts";
 
@@ -34,7 +35,7 @@ test("preparing against a stopped household with backups set up exits zero and l
   assert.ok(existsSync(rollbackCopy(directory)), "Expected a rollback copy");
   assert.equal(statSync(rollbackCopy(directory)).mode & 0o777, 0o600);
   const held = JSON.parse(readFileSync(hold(directory), "utf8"));
-  assert.equal(held.version, manifest.version);
+  assert.equal(held.version, applicationVersion);
   assert.equal(held.schemaVersion, currentSchemaVersion);
   assert.ok(held.heldAt >= before && held.heldAt <= Date.now());
   assert.ok(!readdirSync(directory).some((file) => file.endsWith(".partial")), "Expected no part-written file");
@@ -83,7 +84,7 @@ for (const { name, arrange, reason } of [
     assert.equal((await (await household.send("/health")).json()).writes, "accepted");
     assert.ok(await acceptsAnEvent(household), "Expected the application to accept a new event");
     const notice = await updatesNotice(household);
-    assert.match(notice ?? "", new RegExp(`An update from version ${manifest.version.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion} was not started`));
+    assert.match(notice ?? "", new RegExp(`An update from version ${applicationVersion.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion} was not started`));
     assert.match(notice ?? "", /The pre-update backup failed\./);
     assert.match(notice ?? "", reason);
   });
@@ -238,6 +239,34 @@ test("under the hold, a refused save from the wall display's event form is answe
   assert.equal(dump(directory), database);
 });
 
+test("under the hold, a sign-in changes no stored data: it makes no browser recognized, a recognized browser that signs in keeps the token it has, and presenting a token issued in place of another withdraws neither", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const before = opened(t, directory);
+  const recognizedCookie = (reply: Response) => reply.headers.getSetCookie().find((cookie) => cookie.startsWith("__Host-openskyframe-browser="))?.split(";")[0];
+  const replaced = recognizedCookie(await before.post("/sign-in", { password }));
+  assert.ok(replaced);
+  const signedIn = await before.post("/sign-in", { password }, replaced);
+  const [session, browser] = [signedIn.headers.get("set-cookie")?.split(";")[0], recognizedCookie(signedIn)];
+  assert.ok(session && browser);
+  before.close();
+  assert.equal((await prepare(directory)).status, 0);
+  const household = opened(t, directory);
+  const database = dump(directory);
+
+  for (const cookie of ["", browser, replaced]) {
+    const reply = await household.post("/sign-in", { password }, cookie);
+    assert.equal(reply.headers.get("location"), "/admin");
+    assert.equal(recognizedCookie(reply), undefined);
+  }
+  assert.equal((await household.send("/admin", `${session}; ${browser}`)).status, 303);
+
+  assert.equal(dump(directory), database);
+  for (let count = 1; count <= 5; count++) assert.equal((await household.post("/sign-in", { password: "harbour kettle violin moss" })).status, 401);
+  assert.equal((await household.post("/sign-in", { password })).status, 429);
+  assert.equal((await household.post("/sign-in", { password }, browser)).headers.get("location"), "/admin");
+  assert.equal((await household.post("/sign-in", { password }, replaced)).headers.get("location"), "/admin");
+});
+
 test("under the hold, the administrator can sign in and sign out", async (t) => {
   const { household } = await heldHousehold(t);
 
@@ -287,7 +316,7 @@ test("an application closed and opened again under the hold is still in a write 
   assert.equal((await (await again.send("/health")).json()).writes, "paused");
   assert.ok(!await acceptsAnEvent(again), "Expected the new event to be refused");
   const notice = await updatesNotice(again) ?? "";
-  assert.match(notice, new RegExp(`An update is unfinished from version ${manifest.version.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion}`));
+  assert.match(notice, new RegExp(`An update is unfinished from version ${applicationVersion.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion}`));
   assert.match(notice, /complete-update/);
   assert.match(notice, /roll-back-update/);
 });

@@ -9,11 +9,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { applicationVersion } from "../src/application-version.ts";
 import { runCommand, type CommandOptions } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { recordedWall, withDatabase } from "./recorded-household.ts";
 import {
-  acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
+  acceptsAnEvent, destination, hold, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
 } from "./update-household.ts";
 
 const previousSchemaVersion = householdMigrations.length;
@@ -23,7 +24,7 @@ const laterMigration: Migration = {
   number: newSchemaVersion, name: "later build", change: (database) => database.exec("CREATE TABLE later_build (id INTEGER PRIMARY KEY) STRICT"),
 };
 const newBuild = [...householdMigrations, laterMigration];
-const version = manifest.version.replaceAll(".", "\\.");
+const version = applicationVersion.replaceAll(".", "\\.");
 
 const schemaVersionOf = (directory: string) => withDatabase(directory, (database) => database.prepare("PRAGMA user_version").get()?.user_version);
 
@@ -35,7 +36,7 @@ test("after prepare, a start under the hold with one more migration, a passing h
   const { directory } = await stoppedHousehold(t);
   assert.equal((await prepare(directory)).status, 0);
   const household = await served(t, directory, { migrations: newBuild });
-  const checked = await runCommand(["health", "--expect-version", manifest.version, "--expect-schema-version", String(newSchemaVersion)], { environment: household.environment });
+  const checked = await runCommand(["health", "--expect-version", applicationVersion, "--expect-schema-version", String(newSchemaVersion)], { environment: household.environment });
   assert.equal(checked.status, 0, checked.output);
 
   const result = await complete(directory, { migrations: newBuild });
@@ -162,6 +163,18 @@ test("an event the wall display tries to save between the start under the hold a
   const months = await wallMonths(household);
   for (const title of recordedTitles) assert.ok(months.some((month) => month.includes(title)), `Expected ${title}`);
   assert.ok(!months.some((month) => month.includes(savedUnderTheHold)), "Expected no event saved under the hold");
+});
+
+test("what the paired wall display is served is the same before and after an update that changed nothing, read in two minutes, on two dates and in two years", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  // Midnight at the end of the year in the recorded household's timezone, one second before and one after.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-01T05:59:59Z") });
+  const before = opened(t, directory);
+  const months = await wallMonths(before);
+  before.close();
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual(await wallMonths(opened(t, directory)), months);
 });
 
 test("a paired wall display is still paired after a completed update", async (t) => {

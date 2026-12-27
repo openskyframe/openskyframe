@@ -2,3 +2,5 @@ node_modules/
 .scratch/
 /.openskyframe/
 .claude/settings.local.json
+/.openskyframe-tls/
+/.openskyframe-certificate-authority/

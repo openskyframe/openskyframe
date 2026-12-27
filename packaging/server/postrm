@@ -1,0 +1,8 @@
+#!/bin/sh
+# Removing the package keeps the data directory, the certificates and the settings. Purging deletes them, and the
+# update script's package cache. The service account is kept, so that no later account takes its number.
+set -e
+if [ "$1" = purge ]; then
+  rm -rf /var/lib/openskyframe /etc/openskyframe /var/cache/openskyframe /etc/systemd/system/openskyframe.service.d
+fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi

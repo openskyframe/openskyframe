@@ -1,0 +1,61 @@
+#!/bin/sh
+# The setup command of the native server package, run as root once the package is installed, with the LAN address
+# browsers open the server at: it issues the household's certificate authority and the server certificate, lets the
+# server write to the backup destination when one is set, and starts the server at boot and now. It prints the
+# server's HTTPS address and the command that shows the one-time setup code, never the code. Run again, it changes no
+# certificate that exists, and starts the server with the settings as they are.
+#
+# Usage: openskyframe-setup <LAN address>
+set -eu
+settings=/etc/openskyframe/openskyframe.env
+address_settings=/etc/openskyframe/address.env
+drop_in=/etc/systemd/system/openskyframe.service.d/backup-destination.conf
+
+if [ $# -ne 1 ]; then
+  echo "Usage: openskyframe-setup <LAN address>, the IP address or name browsers on the LAN open the server at." >&2
+  exit 2
+fi
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run openskyframe-setup as root." >&2
+  exit 1
+fi
+address=$1
+set -a
+. "$settings"
+set +a
+
+# The certificate setup command checks the address before it issues anything.
+openskyframe set-up-certificates "$address"
+
+case $address in
+  *:*) origin="https://[$address]:$OPENSKYFRAME_PORT" ;;
+  *) origin="https://$address:$OPENSKYFRAME_PORT" ;;
+esac
+(umask 022 && printf 'OPENSKYFRAME_ORIGIN=%s\n' "$origin" >"$address_settings")
+
+destination=${OPENSKYFRAME_BACKUP_DESTINATION-}
+if [ -n "$destination" ]; then
+  case $destination in
+    /*) ;;
+    *) echo "OPENSKYFRAME_BACKUP_DESTINATION in $settings must be an absolute path." >&2; exit 1 ;;
+  esac
+  case $destination in
+    *[[:space:]]* | *[\\\"\']*) echo "OPENSKYFRAME_BACKUP_DESTINATION in $settings must be a path without spaces or quotes." >&2; exit 1 ;;
+  esac
+  mkdir -p "$(dirname "$drop_in")"
+  (umask 022 && printf '# Written by openskyframe-setup from OPENSKYFRAME_BACKUP_DESTINATION in %s.\n[Service]\nReadWritePaths=-%s\n' \
+    "$settings" "$destination" >"$drop_in")
+  echo "The server may write backup archives to $destination."
+else
+  rm -f "$drop_in"
+fi
+
+systemctl daemon-reload
+systemctl enable --quiet openskyframe.service
+# The start ends only once the server answers its health check.
+if ! systemctl restart openskyframe.service; then
+  echo "The server did not start. Its log: journalctl --unit openskyframe.service" >&2
+  exit 1
+fi
+echo "OpenSkyframe is running at $origin/ and starts at boot."
+echo "Open it and claim the first administrator with the one-time setup code that this command, run as root, shows: openskyframe setup-code"

@@ -810,7 +810,7 @@ const juneScreen = {
   title: "June 2027",
   tabTitle: "June 2027 \u00b7 OpenSkyframe",
   message: "Disconnected \u00b7 Calendar read-only",
-  calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "" },
+  calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "", shows: { kind: "month", date: "2027-06-01" }, householdTimezone: undefined },
   canRetry: true,
 };
 const connectionLost = {
@@ -1091,7 +1091,7 @@ test("a disconnected calendar page shows the kept agenda with its title, refresh
     title: agendaTitle,
     tabTitle: agendaTitle + " · OpenSkyframe",
     message: "Disconnected · Calendar read-only",
-    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "" },
+    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "", shows: agendaShown, householdTimezone: undefined },
     canRetry: true,
   };
   assert.deepEqual(moments.map((each) => each.told), [showAgenda]);
@@ -2075,16 +2075,17 @@ for (const [what, kept, expected] of [
   ["the kept appearance", darkAndReduced, darkAndReduced],
   ["the light theme and full effects when the kept snapshot has no appearance", undefined, lightAndFull],
 ] as const) {
-  test(`a disconnected calendar page is drawn in ${what} from its opening, before the kept calendar is shown`, async () => {
+  test(`a disconnected calendar page shows the kept calendar from its opening, before it has waited for anything, in ${what}`, async () => {
     const display = wallDisplay();
     await display.snapshots.keep({ ...snapshotReply(june, noon), appearance: kept }, noon);
 
     const { moments, page } = display.openDisconnectedPage();
-    // Nothing was awaited: the page has not looked at its snapshot yet and shows no calendar.
-    assert.equal(moments.length, 0);
+    // Nothing was awaited: the page before this one showed a calendar, and the wall is not blank between the two.
+    assert.equal(moments.length, 1);
     assert.deepEqual(page.appearance(), expected);
     await settled();
 
+    assert.equal(moments.length, 1);
     assert.equal(moments[0].screen?.calendar?.html, june);
     assert.deepEqual(moments[0].appearance, expected);
     assert.deepEqual(page.appearance(), expected);
@@ -2333,7 +2334,7 @@ test("a snapshot reply with perimeterHtml is kept with it, and the disconnected 
   const { network } = display.openMonthView();
   await settled();
   // The server's clock is an hour ahead of the wall display's.
-  network.requests[0].reply(200, { ...snapshotReply(june, noon + 3_600_000), perimeterHtml: rightRegion });
+  network.requests[0].reply(200, { ...snapshotReply(june, noon + 3_600_000), perimeterHtml: rightRegion, householdTimezone: "America/Chicago" });
   await settled();
 
   assert.equal(display.snapshots.lastKept()?.perimeterHtml, rightRegion);
@@ -2341,7 +2342,8 @@ test("a snapshot reply with perimeterHtml is kept with it, and the disconnected 
   const { page } = display.openDisconnectedPage();
   await settled();
 
-  assert.deepEqual(page.screen()?.calendar, { refreshedAt: noon + 3_600_000, displayTimeAtRefresh: noon, html: june, perimeterHtml: rightRegion });
+  assert.deepEqual(page.screen()?.calendar, { refreshedAt: noon + 3_600_000, displayTimeAtRefresh: noon, html: june, perimeterHtml: rightRegion,
+    shows: { kind: "month", date: "2027-06-01" }, householdTimezone: "America/Chicago" });
 });
 
 test("an opened month view has kept its own regions, without links, with its calendar by the time it is revealed", async () => {

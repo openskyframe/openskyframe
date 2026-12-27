@@ -16,7 +16,9 @@ import { allowWallEditing, claimAndPairWall, pairedEditingWall, replaceWithNewPa
  * looked at for that. The page is measured scrolled to its top and then scrolled back, as a toolbar that stays in
  * sight lies over what is scrolled under it by design, whatever the text size. What the page scrolls is the window, or,
  * when the wall frame holds regions, the centre (see scrollerOf); what lies beyond a box that scrolls is scrolled to,
- * not cut off, and is out of sight until then, so only the part a box that scrolls shows can cross anything.
+ * not cut off, and is out of sight until then, so only the part a box that scrolls shows can cross anything. The
+ * navigation bar at the foot floats over the centre by design too, which floating-bars.test.ts holds to letting
+ * everything be scrolled clear of it, so what the centre shows is taken to end where the bar begins.
  */
 // Text a screen reader alone is given: the stylesheet's visually hidden text, and the date of a clock that shows its
 // time alone.
@@ -68,12 +70,14 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
           right: Math.min(shown.right, left + ancestor.clientWidth), bottom: Math.min(shown.bottom, top + ancestor.clientHeight),
         };
       }
+      if (floating && element.closest("main")) shown = { ...shown, bottom: Math.min(shown.bottom, floating.getBoundingClientRect().top) };
       return shown.right > shown.left && shown.bottom > shown.top ? shown : null;
     };
-    // The one exemption: a block of a timed region, or a bar of the week's all-day region, may cut its text short with a
-    // visible ellipsis, as its link's name and its event's details give the text whole. The box that does so, if any.
+    // The one exemption: a block of a timed region, a bar of the week's all-day region, or an entry of the month, one
+    // line (#134), may cut its text short with a visible ellipsis, as its link's name and its event's details give the
+    // text whole. The box that does so, if any.
     const ellipsizedBy = (owner: Element) => {
-      const block = owner.closest(".blocks > li, .lanes > li");
+      const block = owner.closest(".blocks > li, .lanes > li, td .events > li");
       if (!block) return null;
       for (let element: Element | null = owner; element && element !== block; element = element.parentElement) {
         const style = getComputedStyle(element);
@@ -81,6 +85,7 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       }
       return null;
     };
+    const floating = document.querySelector("main ~ .navigation-bar");
     const found: string[] = [];
 
     const lines: { node: Text; owner: Element; box: Box }[] = [];
@@ -198,8 +203,9 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
     await wall.getByRole("combobox", { name: "Ends", exact: true }).selectOption({ label: "After a number of occurrences" });
     await wall.getByLabel("Number of occurrences", { exact: true }).fill("3");
   });
-  await wall.locator(".events summary").press("Enter");
-  await wall.getByText("Bring the reading log", { exact: true }).waitFor();
+  // The month leaves the event's details to its event view, and each entry is one line, cut short with an ellipsis
+  // where its date's cell is too narrow for it (#134).
+  assert.equal(await wall.locator(".calendar details").count(), 0);
   // Scrolled down, as pressing an entry near the window's bottom edge scrolls it, the glass toolbar lies over the
   // month by design; that is not doubled text drawing anything over anything else.
   const scrolledTop = (scrollerOf: string) => {
@@ -213,9 +219,10 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
   // default text size.
   const clearance = await wall.evaluate(() => {
     const toolbar = document.querySelector("[data-toolbar]")!;
-    return { padding: getComputedStyle(toolbar.closest("main")!).scrollPaddingTop, toolbar: toolbar.getBoundingClientRect().height };
+    const centre = toolbar.closest("main")!;
+    return { padding: getComputedStyle(centre).scrollPaddingTop, toolbar: toolbar.getBoundingClientRect().bottom - centre.getBoundingClientRect().top };
   });
-  assert.ok(Math.abs(parseFloat(clearance.padding) - (clearance.toolbar + sizes.space[2])) < 0.5, `Expected the toolbar's height and 12 px: ${JSON.stringify(clearance)}`);
+  assert.ok(Math.abs(parseFloat(clearance.padding) - (clearance.toolbar + sizes.space[2])) < 0.5, `Expected the toolbar's foot and 12 px: ${JSON.stringify(clearance)}`);
   // The month is taller than the window now, so Tab scrolls it under the glass toolbar, which leaves focus in sight.
   assert.ok(await wall.evaluate((scrollerOf) => {
     const scroller = (new Function(`return ${scrollerOf}`)() as () => Element)();
