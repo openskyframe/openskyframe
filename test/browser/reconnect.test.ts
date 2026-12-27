@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Route } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairWall, replaceWithNewPage, testCertificates } from "./support.ts";
+import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairedEditingWall, pairWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Household appointment";
@@ -147,4 +147,35 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-returned-to-pairing")), "nothing");
   assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
   assert.equal(await title().count(), 0);
+});
+
+// #411: the returning page keeps its calendar as it loads, also when its start reads as the millisecond of the clearing
+// on reconnect or earlier, as it did in most returns on a development machine. Five returns in a row make that near certain.
+test("a wall display that loses the server again after the returning month view has loaded, before its first snapshot request is answered, shows that page's calendar on the disconnected calendar page", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, display, origin } = await pairedEditingWall(t);
+  const monthUrl = origin + "/wall/calendar?month=2027-06";
+  const wall = await replaceWithNewPage(paired, monthUrl);
+  await wall.waitForFunction((key) => localStorage.getItem(key)?.includes("June 2027"), snapshotKey);
+  const readOnly = wall.getByText("Disconnected · Calendar read-only", { exact: true });
+  const connectionLost = wall.getByRole("heading", { name: "Connection lost" });
+  await display.setOffline(true);
+  await readOnly.waitFor({ timeout: 25_000 });
+
+  for (const round of [1, 2, 3, 4, 5]) {
+    // The returning page's first snapshot request is held unanswered, until the test lets it fail. A routed page is not
+    // served by the service worker, so the route goes before the page leaves for the disconnected calendar.
+    const held: Route[] = [];
+    await wall.route("**/wall/snapshot*", (route) => { held.push(route); });
+    const asked = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/snapshot", { timeout: 25_000 });
+    await display.setOffline(false);
+    await asked;
+    assert.equal(wall.url(), monthUrl, `round ${round}`);
+    await wall.unrouteAll({ behavior: "ignoreErrors" });
+    await display.setOffline(true);
+    for (const route of held) await route.abort().catch(() => undefined);
+    await wall.waitForURL((url) => url.searchParams.has("disconnected"), { timeout: 10_000 });
+    await readOnly.or(connectionLost).waitFor({ timeout: 10_000 });
+    assert.equal(await connectionLost.count(), 0, `round ${round}`);
+    assert.equal(await wall.getByRole("heading", { name: "June 2027" }).count(), 1, `round ${round}`);
+  }
 });

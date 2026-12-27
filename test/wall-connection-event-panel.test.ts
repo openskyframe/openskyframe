@@ -167,6 +167,25 @@ test("while the server is lost the calendar stays behind the panel for no longer
   assert.equal(page.panel.calendar, "June 2027");
 });
 
+test("another page of the display that finds the server back clears what is kept, and the panel stays with its draft over the calendar of its own next reply", async () => {
+  const { page, clock, network, nextRequest, snapshots, storage, told } = await openPanel();
+  (await nextRequest()).fail();
+  await settled();
+  const asked = network.requests.length;
+  await snapshots.clearOnReconnect();
+  storage.changedElsewhere("openskyframe.disconnectedCalendar");
+  await settled();
+  assert.equal(page.panel.calendar, undefined);
+  // The server is asked at once, not at the next retry.
+  assert.equal(network.requests.length, asked + 1);
+  network.requests[asked].reply(200, snapshotReply({ refreshedAt: clock.now() }));
+  await settled();
+  assert.equal(page.panel.calendar, "June 2027");
+  assert.deepEqual(page.form.fields, { title: "Typed" });
+  // One calendar was drawn, and nothing led away from the panel.
+  assert.deepEqual(told(), ["show nothing behind", "show June 2027 behind"]);
+});
+
 test("a calendar that another page of the display cleared leaves the panel, and a page that leaves as the server is lost keeps the draft", async () => {
   const { page, snapshots, storage } = await openPanel();
   await snapshots.clearDisconnected(true);

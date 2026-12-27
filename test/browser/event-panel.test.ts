@@ -424,13 +424,35 @@ test("a panel that is open as the server is lost keeps its draft and its calenda
   await calendarShown(wall);
   await openAdd(wall);
   await wall.getByLabel("Title").fill("Kept in the month");
+  // Another window of this display shows the calendar. As the server is back it clears what is kept, and the calendar
+  // behind the panel is drawn again from the panel's own next reply.
+  const other = await wall.context().newPage();
+  await other.goto(household.origin + june);
+  await calendarShown(other);
+  await wall.locator("[data-calendar-behind] table").evaluate((table) => table.setAttribute("data-from-before", ""));
   await household.stopServer();
   await wall.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
+  await other.waitForURL(/disconnected=1/, { timeout: 25_000 });
   assert.equal(await wall.getByLabel("Title").inputValue(), "Kept in the month");
   assert.match(await wall.locator("[data-calendar-behind]").textContent() ?? "", /June 2027/);
   assert.equal(await wall.getByRole("button", { name: "Save event" }).isDisabled(), true);
   await household.restartServer();
   await wall.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".panel-fields + button")?.disabled, undefined, { timeout: 25_000 });
+  await calendarShown(other);
+  await wall.locator("[data-calendar-behind] table:not([data-from-before])").waitFor({ timeout: 25_000 });
+  await other.close();
+  // The same panel with its draft, over one calendar, and no calendar in the panel's place.
+  assert.equal(await dialog(wall, "Add event").isVisible(), true);
+  assert.equal(await wall.getByLabel("Title").inputValue(), "Kept in the month");
+  assert.deepEqual(await wall.evaluate(() => {
+    const count = (selector: string) => document.querySelectorAll(selector).length;
+    const behind = document.querySelector("[data-calendar-behind]")!;
+    return {
+      panels: count("main > section"), behind: count("[data-calendar-behind]"), live: count("[data-paired-calendar]"),
+      grids: count("[data-calendar-behind] table"), all: count("table"), inert: behind.closest("[inert]") !== null,
+      month: behind.textContent!.match(/June 2027/g)?.length,
+    };
+  }), { panels: 1, behind: 1, live: 0, grids: 1, all: 1, inert: true, month: 1 });
   await tabTo(wall, wall.getByRole("button", { name: "Save event" }));
   await wall.keyboard.press("Enter");
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
