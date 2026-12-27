@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
-import { approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
+import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
 import {
   containerAdapter, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
@@ -401,18 +401,22 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await page.getByLabel("Server address").fill(origin);
         await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
         await page.getByRole("button", { name: "Test and save" }).click();
+        // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
+        return approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
       } else {
         await page.goto(origin + "/wall");
         await page.getByLabel("Server URL").fill(origin);
         await page.getByRole("button", { name: "Connect display" }).click();
       }
       await approveShownPairingCode(administrator, page, { timeout: shownWithin });
+      return "approved";
     };
-    await pair(await wall.start(), asked.wallDisplay.packagedClient);
+    const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
     editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority);
     const editorPage = await editor.newPage();
     await pair(editorPage, false);
-    header("paired the watched wall display and the household's wall display");
+    header(watched === "kept" ? "the watched wall display kept the display pairing it had; paired the household's wall display"
+      : "paired the watched wall display and the household's wall display");
     await admin.close();
     admin = undefined;
 

@@ -13,7 +13,7 @@ import { prepareClientProfile } from "../../../src/client/client-profile.ts";
 import { startSetupScreen } from "../../../src/client/setup-screen.ts";
 import { startAdministrationServer } from "../../../src/server.ts";
 import {
-  approveShownPairingCode, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates,
+  approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates,
 } from "../support.ts";
 
 /** Closes something a test opened: a server, a Firefox or a database. */
@@ -139,6 +139,21 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   // The code shown is the one administration approves.
   await approveShownPairingCode(admin, wall);
+});
+
+test("a wall display set up again with its saved address taken away, as before the soak test's runs, keeps its display pairing: it shows the calendar and no pairing code, and is connected without one", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, configuration, wall, directory, closeAfterTest, screen } = await clientBeforeSetup(t);
+  const admin = await administrator(closeAfterTest, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  await testAndSave(wall, server.origin, certificates.caPath);
+  assert.equal(await approvePairingUnlessKept(admin, wall, { timeout: 10_000 }), "approved");
+
+  writeFileSync(join(configuration, "client.json"), JSON.stringify({ idleMinutes: 1 }));
+  const reopened = await replaceWithNewPage(wall, screen + "/");
+  await testAndSave(reopened, server.origin, certificates.caPath);
+  assert.equal(await approvePairingUnlessKept(admin, reopened, { timeout: 10_000 }), "kept");
+  assert.equal(await reopened.locator("[data-paired-calendar]").count(), 1);
+  await admin.reload();
+  assert.equal(await admin.getByRole("button", { name: /^Revoke wall display \d+$/ }).count(), 1, "Expected no second display pairing");
 });
 
 test("after the handed-over wall page's pairing code expires, and after its display pairing is revoked, the wall page shows a new pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
