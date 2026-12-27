@@ -166,6 +166,11 @@ export type StoredFormSubject = {
    */
   staysOnlyWithDraft?: boolean;
   /**
+   * On the rename and item forms: the name of the field that holds the draft, which a save refused for its draft
+   * marks in error. Left out, no refusal marks a field.
+   */
+  draftField?: string;
+  /**
    * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
    * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
    * form adds something new, so the browser sends it once the server answers, as it sends the calendar's add form.
@@ -188,13 +193,17 @@ export type FormView = {
    * as a wrong administrator password on a form the browser sends. Empty when it rendered none.
    */
   renderedError: string;
+  /** The name of the field that error line is about, on a form with a `draftField` the server rendered in error. */
+  renderedFieldInError: string | undefined;
   /**
    * Whether the server rendered the current panel with something in it, as it does on a form refused because what
    * it changes changed, and on the delete confirmation.
    */
   renderedCurrent: boolean;
-  /** Shows the form in this state. The draft's fields are never touched. */
+  /** Shows the form in this state. What the draft's fields hold is never touched. */
   show(state: FormState): void;
+  /** Moves focus to the field of this name. */
+  focusField(name: string): void;
   /**
    * The revision of the event the form holds, at this moment, read from that one field: no other field is looked
    * at. Undefined on the add form.
@@ -246,6 +255,11 @@ export type FormState = {
   showsCurrentEvent: boolean;
   /** The error line: what the server said when it refused the form's last change. Empty shows none. */
   error: string;
+  /**
+   * The name of the field the error line is about, which is marked in error as the server marks it: described by the
+   * error before its own help, and invalid. Undefined marks none, and leaves the draft's field its own help alone.
+   */
+  fieldInError: string | undefined;
   /**
    * What the page shows in place of everything of the form's subject other than the draft: what the page shows
    * around the form and the current panel. Empty shows the subject. Only a form about something else the server

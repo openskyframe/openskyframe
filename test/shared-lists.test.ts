@@ -255,7 +255,7 @@ test("a refused item, and a refused list name, marks its field in error, describ
     const page = await refused.text();
     assert.equal(refused.status, 400, name);
     assert.match(fieldTag(page, name), new RegExp(` aria-describedby="page-error ${help}" aria-invalid="true" autofocus`), name);
-    assert.equal(page.match(/aria-invalid/g)?.length, 1, name);
+    assert.equal(page.match(/ aria-invalid="true"/g)?.length, 1, name);
   }
   for (const [page, name] of [[await (await home.send(address, home.wall)).text(), "text"], [await home.index(), "name"]] as const) {
     assert.doesNotMatch(fieldTag(page, name), /aria-invalid|autofocus|page-error/, name);

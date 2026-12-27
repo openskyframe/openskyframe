@@ -51,9 +51,10 @@ export type PageElement = {
   focus(): void;
 };
 
+type FieldElement = Pick<PageElement, "getAttribute" | "setAttribute" | "removeAttribute" | "focus"> & { value: string; defaultValue?: string };
 type FormElement = PageElement & {
   action: string;
-  elements: Record<string, { value: string; defaultValue?: string } | undefined>;
+  elements: Record<string, FieldElement | undefined>;
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
@@ -250,7 +251,11 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
     // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
     // rendered holding what they change, and a meal slot's form stay on a lost connection only with a draft open.
     ...(pageRevision === undefined
-      ? { staysOnlyWithDraft: true }
+      ? {
+        staysOnlyWithDraft: true,
+        // The list's name on the rename form and the item's text on the item form. A meal slot's form has neither.
+        draftField: [listFormFields.name, listFormFields.text].find((name) => form.elements[name] !== undefined),
+      }
       : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
 }
@@ -276,6 +281,12 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   const error = find(hookSelector(wallHooks.mutationError));
   const draft = form.querySelector(hookSelector(wallHooks.eventDraft));
   const reviewedEvent = find(hookSelector(wallHooks.reviewedEvent));
+  // The field a refused draft marks in error, on the rename and item forms, and the help of its own that describes it:
+  // what the server rendered it described by, without the error.
+  const draftField = subject.about === "stored" ? subject.draftField : undefined;
+  const markedField = draftField === undefined ? undefined : form.elements[draftField];
+  const errorId = error?.getAttribute("id") ?? "";
+  const ownHelp = (markedField?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id !== "" && id !== errorId);
   // Whether the current panel holds something to show, which words in place of the subject do not count as.
   let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
@@ -286,6 +297,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     subject,
     address: form.action,
     renderedError: error === null || error.hidden ? "" : error.textContent ?? "",
+    renderedFieldInError: markedField?.getAttribute("aria-invalid") === "true" ? draftField : undefined,
     renderedCurrent: panelHolds,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;
@@ -305,6 +317,16 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         error.textContent = state.error;
         error.hidden = state.error === "";
       }
+      // As the server marks a field in error (fieldErrorAttributes in admin-view.ts): described by the error before its
+      // own help, and invalid.
+      if (markedField) {
+        const inError = state.fieldInError === draftField;
+        const describedBy = inError ? [errorId, ...ownHelp] : ownHelp;
+        if (describedBy.length) markedField.setAttribute("aria-describedby", describedBy.join(" "));
+        else markedField.removeAttribute("aria-describedby");
+        if (inError) markedField.setAttribute("aria-invalid", "true");
+        else markedField.removeAttribute("aria-invalid");
+      }
       if (!status) return;
       const message = status.querySelector("span");
       const returnLink = status.querySelector(hookSelector(wallHooks.returnToCalendar));
@@ -312,6 +334,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
       if (returnLink) returnLink.hidden = !state.offersReturn;
       status.hidden = state.message === "";
     },
+    focusField: (name) => form.elements[name]?.focus(),
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),

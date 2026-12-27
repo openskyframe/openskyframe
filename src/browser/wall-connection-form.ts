@@ -84,6 +84,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // form the browser sends is refused with a whole new page, and that page's error line is all this module learns
   // of the refusal (#92).
   let error = view.renderedError;
+  // The field that refusal is about, marked in error for as long as the error line says so.
+  let fieldInError = view.renderedFieldInError;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
   // Whether the button asks for the current event, which another wall display changed, in place of sending the change.
@@ -91,7 +93,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain = (): void => undefined;
 
-  function show(message: string, shown: Partial<Omit<FormState, "error">> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
+  /** Puts this on the error line, with the field it is about. A line about no field marks none. */
+  function setError(message: string, field?: string) {
+    error = message;
+    fieldInError = field;
+  }
+
+  function show(message: string, shown: Partial<Omit<FormState, "error" | "fieldInError">> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
     const state = {
       message,
       canSubmit: message === "",
@@ -106,7 +114,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     showsDraft = state.showsDraft;
     replacedBy = state.subjectReplacedBy;
     asksForCurrentEvent = state.buttonReads !== undefined;
-    showAgain = () => view.show({ ...state, error });
+    showAgain = () => view.show({ ...state, error, fieldInError });
     showAgain();
   }
 
@@ -121,7 +129,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
    * stays until that press.
    */
   function resumeSaving(panels: Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
-    if (!canSubmit && !refusedWhileUnavailable) error = "";
+    if (!canSubmit && !refusedWhileUnavailable) setError("");
     show("", panels);
   }
 
@@ -234,10 +242,21 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   });
 
   /** Puts what the server said of a refused change on the error line, and shows the form: as it was, unless told how. */
-  function showRefusal(message: string, showForm = showAgain) {
-    error = message;
+  function showRefusal(message: string, showForm = showAgain, field?: string) {
+    setError(message, field);
     refusedWhileUnavailable = !canSubmit;
     showForm();
+  }
+
+  /**
+   * Shows a refusal that is about the draft: what it holds, or that what it changes has changed. On the rename and
+   * item forms the field that holds it is marked in error. Focus moves to it only in answer to a press, so that it
+   * does not move from under the household when the module asks for the current state on its own.
+   */
+  function showDraftRefusal(message: string, answersPress: boolean, showForm = showAgain) {
+    const field = view.subject.about === "stored" ? view.subject.draftField : undefined;
+    showRefusal(message, showForm, field);
+    if (field !== undefined && answersPress) view.focusField(field);
   }
 
   /** Sends the change once. */
@@ -277,7 +296,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else if (change.outcome === "stale") {
         view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
         holdsCurrent = true;
-        showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
+        showDraftRefusal(change.message, "form" in request, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
+      } else if (change.outcome === "invalid") {
+        showDraftRefusal(change.message, "form" in request);
       } else {
         showRefusal(change.message);
       }
@@ -300,7 +321,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     saving = true;
     // What the error line says was about the press before this one.
     if (error !== "") {
-      error = "";
+      setError("");
       showAgain();
     }
     try {
