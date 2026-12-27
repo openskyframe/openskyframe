@@ -309,6 +309,13 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 .widget .widget-check:focus-visible { outline-offset: -3px; }
 .widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
 .widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chores widget (chores-widget.ts): how many of today's chores are completed and how many are overdue, then in its
+   list sizes the open ones, each pressed where its title is to complete it, as a list item is checked off, with its
+   assignee and, for an overdue one, its due date on the line under the title; then how many more there are, leading
+   to the chores page. */
+.widget-chores-count { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.widget-chore-detail { overflow: hidden; padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
+  font-size: var(--type-secondary); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 /* The header of a main screen: two capsules side by side, its heading and any receipt or count in the first, and its
    controls in the second, which takes the next row where the two do not fit. It stays in sight over what scrolls. */
 .wall-calendar header { position: sticky; top: var(--frame-margin); z-index: 2; display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-${sizes.toolbar.rowGap}) var(--space-16); }

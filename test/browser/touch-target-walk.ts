@@ -136,6 +136,8 @@ const wallOnlyReflowExemptions = new Set([
   "disconnected week view with a crowded date",
   // Spec #87's month views with meals, whose toolbar is the month view's.
   "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
+  // The chores widget's month view (#165), whose toolbar is the month view's.
+  "month view with chores widgets",
 ]);
 const reflowExemptionsUsed = new Set<string>();
 
@@ -1370,6 +1372,38 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 0);
     return wall;
   } },
+  // The chores widget (#165) in each of its sizes: the right region holds one for everyone, large, and one for Teen,
+  // medium, in place of its own widgets, and the left region one for the shared chores, small, in place of the lists
+  // widget whose list was deleted. Everyone's lists today's open chores, each with its completion control.
+  { screen: "month view with chores widgets", async arrive(walk) {
+    const { admin, origin } = walk;
+    await admin.goto(origin + "/admin/layout");
+    for (const [widget, region] of [["Clock", "right"], ["Up next", "right"], ["Today", "right"], ["Shared list: Deleted list", "left"]]) {
+      await admin.getByRole("button", { name: `Remove ${widget} from the ${region} region` }).click();
+      await admin.getByRole("button", { name: `Remove ${widget} from the ${region} region` }).waitFor({ state: "detached" });
+    }
+    for (const [whose, region, size] of [["Everyone", "right", "large"], ["Teen", "right", "medium"], ["Shared chores", "left", "small"]]) {
+      const name = `Chores: ${whose} in the ${region} region`;
+      await admin.getByLabel(`Widget to add to the ${region} region`).selectOption({ label: `Chores: ${whose}` });
+      await admin.getByRole("button", { name: `Add widget to the ${region} region` }).click();
+      await admin.getByRole("button", { name: `Remove Chores: ${whose} from the ${region} region` }).waitFor();
+      // A widget is added at its medium size, which the editor's page states on the size's chosen option.
+      if (size === "medium") continue;
+      await admin.getByLabel(`Size of ${name}`).selectOption(size);
+      await admin.getByRole("button", { name: `Set size and options of ${name}` }).click();
+      await admin.getByLabel(`Size of ${name}`).and(admin.locator(`select:has(option[value="${size}"][selected])`)).waitFor();
+    }
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar");
+    const { wall } = walk;
+    const everyone = wall.getByRole("region", { name: "Chores: Everyone" });
+    await everyone.getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
+    await everyone.getByRole("button", { name: "Complete Water the plants, Household" }).waitFor();
+    await wall.getByRole("region", { name: "Chores: Teen" }).getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
+    await wall.getByRole("region", { name: "Chores: Shared chores" }).getByText(/^1 of 2 completed today$/).waitFor();
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {
@@ -1410,13 +1444,13 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
-      // The meals widget and the lists widgets are each their title and "Unavailable while disconnected", and nothing of
-      // today's plan or of a list is kept (#180, #174).
+      // The meals widget, the lists widget and the chores widget are each their title and "Unavailable while
+      // disconnected", and nothing of today's plan, of a list or of a chore is kept (#180, #174, #165).
       const left = wall.getByRole("complementary", { name: "Left region" });
       assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
-        ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
+        ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Chores Unavailable while disconnected"]);
       const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
-      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
+      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off", "Make the bed", "completed today"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       return wall;
     } },
 
