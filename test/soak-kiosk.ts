@@ -1,0 +1,260 @@
+// The soak test's kiosk adapter (#400): the wall display is the kiosk session of ADR-0017, whose display only it can
+// power off (ADR-0025), and the adapter blanks and wakes it as a household's display is blanked and woken. It blanks
+// it through the session's own idle path: after a move of the session's pointer over "Add event", no input reaches the
+// session until kiosk-idle's swayidle runs `display-power off` and wlopm reports the display off. Calling
+// `display-power off` itself would not do: swayidle runs its resume command only after its own timeout fired, so such a
+// blank would not wake on a touch. After the time the schedule gives, a touch made through the compositor with
+// wlrctl's virtual pointer wakes the display, and must reach no page; the watcher then reads the wall page with no
+// further touch. With --restart-client-machine it also restarts the wall display's machine.
+//
+// Every command is run on the wall display's machine through the command given that reaches its shell as root and
+// passes its standard input on, as `ssh root@<address>` or `docker exec -i <container>`: the command is sent as a script
+// on standard input, so that each argument arrives whole, over ssh as well. Playwright drives the kiosk's Firefox
+// through the stand-in launcher that attaches to it over WebDriver BiDi (test/client-package/kiosk-session.ts attach),
+// which needs the debugging-port drop-in that check-kiosk-in-systemd.sh installs in CI and that README.md has installed
+// for the run on the reference wall display, and removed after it. A household's machine opens no such port.
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { firefox, type Page } from "playwright-core";
+import { clientPages, clientPort } from "../src/client/setup-screen.ts";
+import {
+  displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
+  runningIdleTimeout, windowMinimized, type KioskShell,
+} from "./client-package/kiosk-display.ts";
+import type { WallDisplayBrowser } from "./install-check.ts";
+import type { Cause, Sampler } from "./soak-run.ts";
+
+export type { KioskShell } from "./client-package/kiosk-display.ts";
+
+/** Runs a program with the arguments given, writing the input given to its standard input; resolves with what it printed. */
+export type InputRunner = (program: string, args: string[], input: string) => Promise<string>;
+
+const runWithInput: InputRunner = (program, args, input) => new Promise((resolve, reject) => {
+  const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.on("error", reject);
+  child.on("close", (code, signal) => {
+    if (code === 0) resolve(stdout);
+    else reject(Object.assign(new Error(`${[program, ...args].join(" ")} failed${stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""}`), { code, signal, stderr }));
+  });
+  child.stdin.on("error", () => undefined);
+  child.stdin.end(input);
+});
+
+/** A word for sh, quoted whole. */
+const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The kiosk session's machine, reached through the command given: as root, and in the kiosk session as the kiosk
+ * account, with the session's runtime directory and Wayland display.
+ */
+export function kioskShell(through: readonly string[], { run = runWithInput }: { run?: InputRunner } = {}): KioskShell {
+  const [program, ...rest] = through;
+  if (!program) throw new Error("no command reaches the wall display's machine");
+  const script = (lines: string[]) => run(program, [...rest, "sh", "-s"], lines.join("\n") + "\n");
+  return {
+    asRoot: (args) => script([`exec ${args.map(quoted).join(" ")}`]),
+    inSession: (args) => script([
+      `uid=$(id -u ${quoted(kioskAccount)}) || exit 1`,
+      `export XDG_RUNTIME_DIR="/run/user/$uid"`,
+      `WAYLAND_DISPLAY=$(cd "$XDG_RUNTIME_DIR" && ls wayland-* 2>/dev/null | grep -v lock | head -n 1)`,
+      `[ -n "$WAYLAND_DISPLAY" ] || { echo "the kiosk session has no Wayland display" >&2; exit 1; }`,
+      `export WAYLAND_DISPLAY`,
+      `exec runuser -u ${quoted(kioskAccount)} -- ${args.map(quoted).join(" ")}`,
+    ]),
+  };
+}
+
+/** What a blank and wake reads of the kiosk session and does in it. */
+export interface KioskDisplay {
+  /** The idle time of the session's running idle watcher, in seconds, or nothing when none runs. */
+  idleSeconds(): Promise<number | undefined>;
+  /** The display's power as wlopm reports it: "on", "off", or each output's when they differ. */
+  power(): Promise<string>;
+  /** Whether the wall display's window is hidden, as display-power hides it while the display is blank. */
+  windowHidden(): Promise<boolean>;
+  /**
+   * Moves the session's pointer, through the compositor, over the control of that name on the wall display's page:
+   * input, which wakes a blank display first, and from which the idle time is counted again.
+   */
+  pointAt(control: string): Promise<void>;
+  /** From now on records every press the wall display's page receives; resolves with a reading of them. */
+  recordPresses(): Promise<() => Promise<string[]>>;
+  /** A touch where the pointer is, made through the compositor. */
+  touch(): Promise<void>;
+  /** Stops the session's idle watcher, so that no input wakes the display, or lets it go on. */
+  holdIdleWatcher(held: boolean): Promise<void>;
+}
+
+export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
+const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
+
+/** The control the waking touch falls on: one that a touch reaching the page would activate. */
+const wakingControl = "Add event";
+/** How long after the idle time the idle watcher has to blank the display, and how much earlier than it it may. */
+const blankMargin = 60;
+const earliestBefore = 5;
+/** How long the display has to be powered up after the waking touch, and its window to be shown again. */
+const powersUpWithin = 15;
+const shownWithin = 20;
+
+/**
+ * The blank and wake interruption: the display blanked by the session's idle watcher once the idle time passes with no
+ * input, the household's events changed while it is blank, and after the time the schedule gives, a touch over
+ * "Add event" that wakes it and reaches no page. Kept from waking, the idle watcher is held before the touch, so that
+ * the display stays dark, and the interruption fails; the watcher is let go on after.
+ */
+export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, clock = realClock }: { keptFromWaking?: boolean; clock?: Clock } = {}): Cause {
+  const seconds = (milliseconds: number) => Math.round(milliseconds / 1000);
+  async function poll<T>(within: number, failure: string, read: () => Promise<T | undefined>) {
+    const deadline = clock.now() + within * 1000;
+    for (;;) {
+      const value = await read();
+      if (value !== undefined) return value;
+      if (clock.now() >= deadline) throw new Error(failure);
+      await clock.pause(1000);
+    }
+  }
+  return async ({ lasts = 0, during }) => {
+    const idle = await display.idleSeconds();
+    if (idle === undefined) throw new Error("the kiosk session runs no idle watcher, so it never blanks the display: its idle time is 0");
+    await display.pointAt(wakingControl);
+    const lastInput = clock.now();
+    const presses = await display.recordPresses();
+    const blankAfter = await poll(idle + blankMargin, `wlopm did not report the display powered down within ${idle + blankMargin} s of the last input`, async () => {
+      const power = await display.power();
+      if (power === "on") return undefined;
+      if (power !== "off") throw new Error(`wlopm reported the display's power as ${power}`);
+      return clock.now() - lastInput;
+    });
+    if (seconds(blankAfter) < idle - earliestBefore) {
+      throw new Error(`wlopm reported the display powered down ${seconds(blankAfter)} s after the last input, before the idle time of ${idle} s`);
+    }
+    if (!await display.windowHidden()) throw new Error("the wall display's window is still shown on the blank display");
+    const blanked = clock.now();
+    await during();
+    if (await display.power() !== "off") throw new Error("the display was powered up before the waking touch");
+    const left = lasts - (clock.now() - blanked);
+    if (left > 0) await clock.pause(left);
+    if (keptFromWaking) await display.holdIdleWatcher(true);
+    try {
+      await display.touch();
+      await poll(powersUpWithin, `the display was not reported powered up by wlopm within ${powersUpWithin} s of the waking touch`,
+        async () => await display.power() === "on" ? true : undefined);
+    } finally {
+      if (keptFromWaking) await display.holdIdleWatcher(false);
+    }
+    await poll(shownWithin, `the wall display's window was not shown again within ${shownWithin} s of the waking touch`,
+      async () => await display.windowHidden() ? undefined : true);
+    // A press reaching the page is recorded as the page receives it; what follows a touch arrives within a moment.
+    await clock.pause(2000);
+    const received = await presses();
+    if (received.length) throw new Error(`the waking touch reached the wall display's page: it received ${received.join(", ")}`);
+    return `wlopm reported the display powered down ${seconds(blankAfter)} s after the last input, and powered up by a simulated touch over "${wakingControl}" that reached no page`;
+  };
+}
+
+/** The kiosk session's display, on its machine reached through the shell, with the wall display's page Playwright drives. */
+export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay {
+  return {
+    idleSeconds: () => runningIdleTimeout(shell),
+    power: () => displayPower(shell),
+    windowHidden: () => windowMinimized(shell),
+    async pointAt(control) {
+      await displayAwake(shell);
+      await pointAt(shell, page(), page().getByRole("link", { name: control }).first());
+    },
+    recordPresses: () => recordPressesAcrossPages(page()),
+    async touch() { await shell.inSession(["wlrctl", "pointer", "click"]); },
+    async holdIdleWatcher(held) {
+      await shell.asRoot(["pkill", held ? "--signal=STOP" : "--signal=CONT", "--uid", kioskAccount, "--exact", "swayidle"]);
+    },
+  };
+}
+
+/** How long a wall display's machine asked to reboot is given to go down, and then to have the kiosk session run again. */
+const machineGoesDownWithin = 20_000;
+const sessionBackWithin = 10 * 60_000;
+
+/**
+ * The wall display's machine, restarted through the shell: `systemctl reboot`, which may fail as the machine goes
+ * down, and then the kiosk session's unit active again, within ten minutes.
+ */
+export function rebootingMachine(shell: KioskShell, { clock = realClock }: { clock?: Clock } = {}) {
+  return {
+    async reboot() {
+      await shell.asRoot(["systemctl", "reboot"]).catch(() => undefined);
+      await clock.pause(machineGoesDownWithin);
+    },
+    async sessionBack() {
+      const deadline = clock.now() + sessionBackWithin;
+      for (;;) {
+        const state = await shell.asRoot(["systemctl", "is-active", kioskSessionUnit]).catch(() => "");
+        if (state.trim() === "active") return;
+        if (clock.now() >= deadline) throw new Error(`${kioskSessionUnit} was not active ${sessionBackWithin / 60_000} minutes after the wall display's machine was restarted`);
+        await clock.pause(5_000);
+      }
+    },
+  };
+}
+
+/** How long the kiosk's own window has, after the session starts its Firefox, to load a page of OpenSkyframe's. */
+const windowLoadsWithin = 180;
+
+/**
+ * The kiosk's Firefox as the wall display: attached to through the launcher given, which stands in for Firefox, once
+ * its own window has loaded a page of OpenSkyframe's, and left with that one window, which then opens the client's
+ * start page, as the packaged client's start does. A restart closes Playwright's hold on it, which ends that Firefox,
+ * and the kiosk session starts it again.
+ */
+export function kioskWallDisplay(launcher: string, shell: KioskShell): WallDisplayBrowser {
+  let starts = 0;
+  return {
+    packagedClient: true,
+    async start(directory) {
+      await kioskWindowLoaded(shell, windowLoadsWithin);
+      starts += 1;
+      const context = await firefox.launchPersistentContext(join(directory, `kiosk-${starts}`), {
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+      });
+      const page = await oneKioskWindow(shell, context, `OpenSkyframe soak ${process.pid}-${starts}`);
+      await page.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`, { timeout: 90_000 }).catch(() => undefined);
+      return { context, page };
+    },
+  };
+}
+
+/** The wall display's memory and storage: every process of the kiosk account, and the client's own data. */
+function kioskSampler(shell: KioskShell): Sampler {
+  return {
+    name: "wall display",
+    async sample() {
+      const memory = Number((await shell.asRoot(["sh", "-c", `ps -u ${kioskAccount} -o rss= | awk '{ total += $1 } END { print total * 1024 }'`])).trim());
+      const home = (await shell.asRoot(["getent", "passwd", kioskAccount])).split(":")[5];
+      const kibibytes = Number((await shell.asRoot(["du", "-sk", `${home}/.local/share/openskyframe-client`])).split(/\s+/)[0]);
+      return { memory: Number.isFinite(memory) && memory > 0 ? memory : undefined, storage: Number.isFinite(kibibytes) ? kibibytes * 1024 : undefined };
+    },
+  };
+}
+
+/** The kiosk adapter, as the soak test is asked for it. */
+export interface KioskAdapter {
+  wallDisplay: WallDisplayBrowser;
+  sampler: Sampler;
+  blankAndWake(page: () => Page, options: { keptFromWaking: boolean }): Cause;
+  /** Present when asked for: the wall display's machine, rebooted and its kiosk session waited for. */
+  machine?: ReturnType<typeof rebootingMachine>;
+}
+
+export function kioskAdapter(through: readonly string[], launcher: string, { restartMachine = false } = {}): KioskAdapter {
+  const shell = kioskShell(through);
+  return {
+    wallDisplay: kioskWallDisplay(launcher, shell),
+    sampler: kioskSampler(shell),
+    blankAndWake: (page, options) => blankAndWake(kioskDisplay(shell, page), options),
+    ...(restartMachine ? { machine: rebootingMachine(shell) } : {}),
+  };
+}

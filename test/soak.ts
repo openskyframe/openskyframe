@@ -8,12 +8,19 @@
 //
 //   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
 //     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
+//     [--kiosk <command> [--restart-client-machine]] [--causes <kind>,<kind>...]
 //
 // The 72-hour run is the default: --hours 72 and the seed 91. It runs against an installation whose household is
 // claimed or not: an unclaimed one is claimed with the install check's administrator password, and a claimed one is
 // signed in to with the administrator password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. The compressed rehearsal
 // (--rehearsal) causes each kind of interruption its adapters can cause once, and allows 90 seconds for each recovery;
 // with --prevent-recovery it causes a short network loss whose network never comes back, and must fail naming it.
+//
+// With --kiosk, the wall display is the kiosk session (soak-kiosk.ts), reached through the command given, which runs a
+// script on the wall display's machine as root, such as "ssh root@<address>" or "docker exec -i <container>", and
+// attached to through the launcher --packaged-client gives. The run then also blanks and wakes the display, and with
+// --restart-client-machine restarts the wall display's machine; kept from recovering, the display is kept from waking
+// instead. --causes limits the run to the kinds of interruption it names, among those its adapters can cause.
 //
 // It exits 0 when the run passed, 1 when it failed or was stopped early, with the reason as the log's last line, and 2
 // when it was not asked properly.
@@ -31,6 +38,7 @@ import {
   interruptionKinds, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
   type Look, type Sampler, type SoakResult, type Watcher,
 } from "./soak-run.ts";
+import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
 /** How long the run waits for any one thing a browser should show while it sets up and changes events. */
 const shownWithin = 90_000;
@@ -81,6 +89,13 @@ function memoryOfProcessesNaming(directory: string) {
   return found ? total : undefined;
 }
 
+/** Closes a browser of the run's, giving up after a minute: a Firefox that never answers is ended with its machine or session. */
+async function closeWithin(context: BrowserContext | undefined) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([context?.close(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]).catch(() => undefined);
+  clearTimeout(timer);
+}
+
 /**
  * The wall display the run watches: started by the browser adapter given, restarted by it, and its network to the
  * server interrupted through its browser, which then cannot reach the server while the household can.
@@ -102,7 +117,7 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
      * as a kiosk opens its saved address.
      */
     async restart(during: () => Promise<void>) {
-      await started?.context.close();
+      await closeWithin(started?.context);
       await during();
       started = await browser.start(directory, certificateAuthority);
       if (!browser.packagedClient) await started.page.goto(origin + "/wall", { timeout: shownWithin }).catch(() => undefined);
@@ -129,7 +144,7 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
       name: "wall display",
       async sample(): Promise<Usage> { return { memory: memoryOfProcessesNaming(profile), storage: directorySize(profile) }; },
     } satisfies Sampler,
-    async close() { await started?.context.close(); },
+    async close() { await closeWithin(started?.context); },
   };
 }
 
@@ -235,10 +250,14 @@ export type SoakArguments = {
   preventRecovery: boolean;
   log?: string;
   recoverWithin: number;
+  /** The kiosk adapter, when the wall display is the kiosk session. */
+  kiosk?: KioskAdapter;
+  /** The kinds of interruption the run causes. */
+  kinds: InterruptionKind[];
 };
 
-const soakFlags = ["--seed", "--hours", "--log", "--recover-within"];
-const soakSwitches = ["--rehearsal", "--prevent-recovery"];
+const soakFlags = ["--seed", "--hours", "--log", "--recover-within", "--kiosk", "--causes"];
+const soakSwitches = ["--rehearsal", "--prevent-recovery", "--restart-client-machine"];
 
 /**
  * Reads the run's arguments: its own, and the install check's for the address, the certificate authority, the adapter
@@ -279,22 +298,42 @@ export function readSoakArguments(args: readonly string[]): SoakArguments | unde
       restartEngine: rest.includes("--restart") && at("--restart") === "engine" ? restartDockerEngine : undefined, restart: "service",
     });
   }
+  let kiosk: KioskAdapter | undefined;
+  const through = own.get("--kiosk");
+  if (typeof through === "string") {
+    const words = through.split(/\s+/).filter(Boolean);
+    if (words.length === 0 || !rest.includes("--packaged-client")) return undefined;
+    kiosk = kioskAdapter(words, at("--packaged-client"), { restartMachine: own.has("--restart-client-machine") });
+  } else if (own.has("--restart-client-machine")) return undefined;
+  const causable = causableKinds(adapter, kiosk);
+  let kinds = causable;
+  const causes = own.get("--causes");
+  if (typeof causes === "string") {
+    if (preventRecovery) return undefined;
+    const named = causes.split(",").map((kind) => kind.trim());
+    if (named.some((kind) => !causable.includes(kind as InterruptionKind)) || new Set(named).size !== named.length) return undefined;
+    kinds = named as InterruptionKind[];
+  }
+  if (preventRecovery) kinds = [kiosk ? "blank and wake" : "short network loss"];
   const log = own.get("--log");
   return {
-    address: asked.address, certificateAuthority: asked.certificateAuthority, adapter, wallDisplay: asked.wallDisplay,
-    seed, hours, rehearsal, preventRecovery, log: typeof log === "string" ? log : undefined, recoverWithin: recoverSeconds * 1000,
+    address: asked.address, certificateAuthority: asked.certificateAuthority, adapter, wallDisplay: kiosk?.wallDisplay ?? asked.wallDisplay,
+    seed, hours, rehearsal, preventRecovery, log: typeof log === "string" ? log : undefined, recoverWithin: recoverSeconds * 1000, kiosk, kinds,
   };
 }
 
-/** The kinds the run's adapters can cause: those of the wall display's browser, and those of the installation path. */
-export function causableKinds(adapter: InstallationAdapter): InterruptionKind[] {
+/**
+ * The kinds the run's adapters can cause: those of the wall display's browser, those of the kiosk session when the
+ * wall display is the kiosk, and those of the installation path.
+ */
+export function causableKinds(adapter: InstallationAdapter, kiosk?: KioskAdapter): InterruptionKind[] {
   const can: Record<InterruptionKind, boolean> = {
-    "blank and wake": false,
+    "blank and wake": kiosk !== undefined,
     "client restart": true,
     "server restart": true,
     "short network loss": true,
     "long network loss": true,
-    "client machine restart": false,
+    "client machine restart": kiosk?.machine !== undefined,
     "server machine restart": adapter.restartMachine !== undefined,
   };
   return interruptionKinds.filter((kind) => can[kind]);
@@ -366,8 +405,11 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
 
     const household = householdOnAWallDisplay(editorPage, origin);
 
-    const kinds = asked.preventRecovery ? ["short network loss" as const] : causableKinds(adapter);
-    if (asked.preventRecovery) header("the wall display is kept from recovering: its network does not come back after the short network loss");
+    const { kinds, kiosk } = asked;
+    if (asked.preventRecovery) {
+      header(kiosk ? "the wall display is kept from recovering: its idle watcher is held, so the waking touch does not wake its display"
+        : "the wall display is kept from recovering: its network does not come back after the short network loss");
+    }
     const schedule = soakSchedule({ seed: asked.seed, kinds, ...(asked.rehearsal ? { eachKindOnce: true } : { hours: asked.hours }) });
     const causes: Causes = {
       "client restart": ({ during }) => wall.restart(during),
@@ -375,8 +417,16 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       "short network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { comesBack: !asked.preventRecovery }),
       "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { showsSnapshot: true }),
       ...(adapter.restartMachine ? { "server machine restart": () => adapter.restartMachine!() } : {}),
+      ...(kiosk ? { "blank and wake": kiosk.blankAndWake(() => wall.page, { keptFromWaking: asked.preventRecovery }) } : {}),
+      ...(kiosk?.machine ? {
+        "client machine restart": ({ during }) => wall.restart(async () => {
+          await kiosk.machine!.reboot();
+          await during();
+          await kiosk.machine!.sessionBack();
+        }),
+      } satisfies Causes : {}),
     };
-    const samplers: Sampler[] = [wall.sampler];
+    const samplers: Sampler[] = [kiosk?.sampler ?? wall.sampler];
     if (adapter.usage) samplers.unshift({ name: "server", sample: () => adapter.usage!() });
     return await runSoak({
       schedule, causes: Object.fromEntries(kinds.map((kind) => [kind, causes[kind]])), household,
@@ -394,8 +444,10 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
 
 const usage = "Usage: npm run soak -- <address> --certificate-authority <file> "
   + "(--adapter container --compose-project <name> [--service <name>] [--restart engine] | --adapter service [--through <command>]) "
-  + "[--packaged-client <launcher>] [--seed <number>] [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] "
-  + "[--recover-within <seconds>]. The 72-hour run from seed 91 unless asked otherwise. With --restart engine the server's "
+  + "[--packaged-client <launcher> [--kiosk <command> [--restart-client-machine]]] [--seed <number>] "
+  + "[--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>] [--causes <kind>,<kind>...]. "
+  + "The 72-hour run from seed 91 unless asked otherwise. With --kiosk the wall display is the kiosk session, reached through "
+  + "<command>, such as \"ssh root@<wall display address>\", which the run also blanks and wakes. With --restart engine the server's "
   + "machine restart restarts the container engine on the machine the run is on, which must then be the server. "
   + "A claimed household is signed in to with the password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD.";
 

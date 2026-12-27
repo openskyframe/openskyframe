@@ -241,3 +241,36 @@ test("on the Compose path the soak test restarts the server's service as a serve
   assert.ok(!causableKinds(readSoakArguments([...address, "--adapter", "service"])!.adapter).includes("server machine restart"));
   assert.ok(causableKinds(readSoakArguments([...address, "--adapter", "service", "--through", "ssh root@192.168.50.20"])!.adapter).includes("server machine restart"));
 });
+
+const kiosk = [...container, "--packaged-client", "/tmp/kiosk-firefox", "--kiosk", "ssh root@192.168.50.30"];
+
+test("with the kiosk adapter the soak test blanks and wakes the wall display, so its log no longer lists blank and wake as not caused, and it restarts the wall display's machine only when asked to", () => {
+  const asked = readSoakArguments(kiosk);
+  assert.ok(asked?.kiosk);
+  assert.equal(asked.wallDisplay.packagedClient, true);
+  assert.deepEqual(asked.kinds, ["blank and wake", "client restart", "server restart", "short network loss", "long network loss"]);
+  assert.deepEqual(causableKinds(asked.adapter), ["client restart", "server restart", "short network loss", "long network loss"]);
+  const rebooting = readSoakArguments([...kiosk, "--restart-client-machine"]);
+  assert.deepEqual(rebooting?.kinds, ["blank and wake", "client restart", "server restart", "short network loss", "long network loss", "client machine restart"]);
+  assert.equal(readSoakArguments(container)?.kiosk, undefined);
+});
+
+test("the soak test causes only the kinds --causes names, among those its adapters can cause", () => {
+  assert.deepEqual(readSoakArguments([...kiosk, "--rehearsal", "--causes", "blank and wake"])?.kinds, ["blank and wake"]);
+  assert.deepEqual(readSoakArguments([...container, "--causes", "server restart, client restart"])?.kinds, ["server restart", "client restart"]);
+  for (const causes of ["blank and wake", "client machine restart", "restart", "", "server restart,server restart"]) {
+    assert.equal(readSoakArguments([...container, "--causes", causes]), undefined, causes);
+  }
+});
+
+test("kept from recovering, the soak test with the kiosk adapter keeps the display from waking, and without it keeps the network from coming back", () => {
+  assert.deepEqual(readSoakArguments([...kiosk, "--rehearsal", "--prevent-recovery"])?.kinds, ["blank and wake"]);
+  assert.deepEqual(readSoakArguments([...container, "--rehearsal", "--prevent-recovery"])?.kinds, ["short network loss"]);
+});
+
+test("the kiosk adapter is asked for with the packaged client's launcher and a command that reaches the wall display's machine", () => {
+  for (const args of [[...container, "--kiosk", "ssh root@192.168.50.30"], [...kiosk.slice(0, -1), " "], [...container, "--restart-client-machine"],
+    [...kiosk, "--rehearsal", "--prevent-recovery", "--causes", "blank and wake"]]) {
+    assert.equal(readSoakArguments(args), undefined, JSON.stringify(args));
+  }
+});
