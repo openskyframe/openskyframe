@@ -1,8 +1,9 @@
 // Whether the kiosk session runs after a boot, asked by check-kiosk-in-systemd.sh of the container's service manager.
 // The session's unit has systemd start it again 2 seconds after it ends, however it ends (Restart=always). A single
-// look taken as the machine finished booting fell into those 2 seconds three times in about 100 jobs on CI's AMD64 runners
-// (runs 51979577333, 52038642607 and 52161837632), so the session is watched until it has run for a while. One end after the boot is reported,
-// with what ended it, and a second fails the check: a session that keeps ending is never taken to run.
+// look taken as the machine finished booting fell into those 2 seconds three times in about 100 jobs on CI's AMD64
+// runners (runs 51979577333, 52038642607 and 52161837632), so the session is watched until it has run for a while. One
+// end after the boot is reported, with what ended it, and a second fails the check: a session that keeps ending is
+// never taken to run.
 //
 //   node test/client-package/kiosk-session-start.ts <command that runs a program as root on the kiosk's machine>
 //     Prints that the session runs, and an end of it after the boot, as a warning CI shows on the run. Exits 0 when it
@@ -44,10 +45,10 @@ export async function kioskSessionStart(asRoot: KioskShell["asRoot"], { clock = 
       const said = await asRoot(["systemctl", "show", kioskSessionUnit, `--property=${properties.join(",")}`]);
       const [active, sub, restarts, code, status] = properties.map((name) => new RegExp(`^${name}=(.*)$`, "m").exec(said)?.[1] ?? "");
       now = `it is ${active} (${sub})`;
-      // systemd counts a restart once it starts the session again, 2 seconds after the end.
-      const waits = sub.startsWith("auto-restart");
-      const ends = Number(restarts) + (waits ? 1 : 0);
-      if (waits) how = endedBy(code, status);
+      // systemd counts a restart as it queues the new start (auto-restart-queued), so an end is not in the count yet only
+      // while the 2 seconds before that pass (auto-restart).
+      const ends = Number(restarts) + (sub === "auto-restart" ? 1 : 0);
+      if (sub === "auto-restart" || sub === "auto-restart-queued") how = endedBy(code, status);
       if (ends >= 2) throw Object.assign(new Error(`the kiosk session keeps ending: it ended ${ends} times after the boot, last ${how}`), { final: true });
       if (active !== "active" || ends !== endsBefore) runningSince = undefined;
       endsBefore = ends;

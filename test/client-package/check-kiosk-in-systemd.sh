@@ -85,14 +85,17 @@ first_console() {
   ps -t tty1 -o pid,lstart,args || true
 }
 
+# What the session's programs printed: logind moves them out of the unit into the login session.
+session_programs() { inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true; }
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
-    first_console
     inside journalctl --unit "$session" --no-pager --lines 120 || true
-    # What the session's programs printed: logind moves them out of the unit into the login session.
-    inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true
+    session_programs
     inside loginctl list-sessions --no-legend || true
+    # Last, so that a job stopped at its limit has printed the session's own journal.
+    first_console
   fi
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
@@ -122,13 +125,17 @@ login_behaviour() {
   done
 }
 # After a boot with kiosk autostart on: the kiosk session runs and goes on running. One that ended once after the boot
-# and was started again by systemd is reported, with the state of the first console; one that keeps ending fails.
+# and was started again by systemd is reported, with what its programs printed and the state of the first console; one that
+# keeps ending fails, and cleanup prints the same.
 kiosk_session_runs() {
   local status=0
   timeout --signal=TERM --kill-after=10s 90s node test/client-package/kiosk-session-start.ts docker exec "$name" || status=$?
   case $status in
     0) ;;
-    3) first_console ;;
+    3)
+      session_programs
+      first_console
+      ;;
     *) fail "the kiosk session does not run" ;;
   esac
 }
