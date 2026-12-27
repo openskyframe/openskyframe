@@ -137,6 +137,19 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
 }
 
 /**
+ * As approveShownPairingCode, for a wall display whose browser may have kept a display pairing with this server, as the
+ * packaged client's profile does when only its saved address is taken away: it then shows the calendar and no code.
+ * Resolves with whether a code was approved or the pairing had been kept.
+ */
+export async function approvePairingUnlessKept(admin: Page, wall: Page, { timeout }: { timeout?: number } = {}): Promise<"approved" | "kept"> {
+  const calendar = wall.locator("[data-paired-calendar]");
+  await wall.getByRole("heading", { name: "Pair this wall display" }).or(calendar).first().waitFor({ timeout });
+  if (await calendar.count() > 0) return "kept";
+  await approveShownPairingCode(admin, wall, { timeout });
+  return "approved";
+}
+
+/**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
  * household profile is deleted, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
