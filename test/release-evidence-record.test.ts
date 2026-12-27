@@ -211,6 +211,17 @@ test("the runtime section says how each artefact's Node is checked: the image's 
   assert.ok(pin.includes("The native server package and the packaged client take theirs from nodejs.org's archive, used only when its SHA-256 checksum is the one nodejs.org publishes for it"), pin);
 });
 
+test("the runtime section records, as a limitation accepted for v0.1 with its date, which copy of the pinned Node the fast suite and the Firefox suite run on", () => {
+  const limitation = /^- \*\*Accepted limitation for v0\.1\*\*: .+$/m.exec(runtime())?.[0] ?? "";
+  for (const stated of [
+    "The fast suite runs on the server package's copy of Node only, not on the image's or the packaged client's",
+    `the Firefox suite runs on the same version, ${pinnedNode}, as \`actions/setup-node\` installs it, not on a packaged copy`,
+    "Every copy is the same version",
+  ]) assert.ok(limitation.includes(stated), `Expected "${stated}": ${limitation}`);
+  assert.match(limitation, /The owner accepted this on \d{4}-\d\d-\d\d\.$/);
+  assert.doesNotMatch(runtime(), /for the owner to confirm|not yet accepted/);
+});
+
 /** The rows of the runtime section's table of the Node features the server relies on. */
 const features = () => tableRows(section(record, "Node features the server relies on"));
 
