@@ -14,6 +14,7 @@ import { openAdministration } from "../src/administration.ts";
 import { restartProgramLimit, runCommand } from "../src/command.ts";
 import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { setupCodeFile } from "../src/setup-code.ts";
+import { isRunning, standInServiceManager } from "./stand-in-service.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "openskyframe-certificates-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -300,38 +301,109 @@ function presented(port: number) {
 // CI's job on the current Node release line.
 const skippedWhereNodeIsUnsupported = { skip: nodeVersionRefusal(process.versions.node) };
 
+/** The process id of the server the renewal test restarted, which the test after it looks for. */
+let restartedServer: number | undefined;
+
 test("renewal restarts the server through the service manager it is given and then checks health: the restarted server presents the new certificate and answers its health check", skippedWhereNodeIsUnsupported, async (t) => {
-  const { root, environment: installed } = installation(t);
+  // Before the installation, so that the server has ended when the installation's directories are deleted.
+  const serviceManager = standInServiceManager(t);
+  const { environment: installed } = installation(t);
   const environment = { ...installed, OPENSKYFRAME_HOST: "127.0.0.1", OPENSKYFRAME_PORT: String(await freePort()) };
   assert.equal((await runCommand(["set-up-certificates", "127.0.0.1"], { environment })).status, 0);
   const port = Number(environment.OPENSKYFRAME_PORT);
-  const standIn = fileURLToPath(new URL("./service-manager-stand-in.ts", import.meta.url));
-  const processIdFile = join(root, "server.pid");
-  const restarts = join(root, "restarts");
-  const serviceManager = (action: string) => [process.execPath, standIn, action, processIdFile, restarts, join(root, "server-output")];
-  t.after(() => {
-    try {
-      process.kill(Number(readFileSync(processIdFile, "utf8")), "SIGKILL");
-    } catch {
-      // Already ended.
-    }
-  });
-  const [program = "", ...args] = serviceManager("start");
+  const [program = "", ...args] = serviceManager.command("start");
   assert.equal(spawnSync(program, args, { env: environment }).status, 0);
   const started = await runCommand(["health", "--wait", "20"], { environment });
   assert.equal(started.status, 0, started.output);
   const before = await presented(port);
   assert.equal(before, new X509Certificate(readFileSync(environment.OPENSKYFRAME_TLS_CERT)).fingerprint256);
 
-  const renewed = await runCommand(["renew-certificate", "--restart", ...serviceManager("restart")], { environment });
+  const renewed = await runCommand(["renew-certificate", "--restart", ...serviceManager.command("restart")], { environment });
 
   assert.equal(renewed.status, 0, renewed.output);
-  assert.equal(readFileSync(restarts, "utf8"), "restarted\n");
+  assert.equal(readFileSync(serviceManager.restartsFile, "utf8"), "restarted\n");
   assert.match(renewed.output, /\nThe server was restarted\. OpenSkyframe \S+ is working, at schema version \d+\.$/);
   const renewedCertificate = new X509Certificate(readFileSync(environment.OPENSKYFRAME_TLS_CERT)).fingerprint256;
   assert.notEqual(renewedCertificate, before);
   assert.equal(await presented(port), renewedCertificate);
+  restartedServer = serviceManager.processId();
 });
+
+test("the server that renewal restarted has ended once the renewal test is over", skippedWhereNodeIsUnsupported, () => {
+  assert.ok(restartedServer, "Expected the renewal test to have restarted a server");
+  assert.equal(isRunning(restartedServer), false, `The server ${restartedServer} is still running`);
+});
+
+/**
+ * Runs a test of its own in another process: it starts a server through the service manager stand-in, waits until
+ * the server is healthy, prints its process id and then does what `body` says. Gives that server's process id and
+ * how the test ended. A server still running is ended with the test that asks.
+ */
+async function testThatStartsAServer(t: TestContext, body: string) {
+  const { environment: installed } = installation(t);
+  const environment = { ...installed, OPENSKYFRAME_HOST: "127.0.0.1", OPENSKYFRAME_PORT: String(await freePort()) };
+  assert.equal((await runCommand(["set-up-certificates", "127.0.0.1"], { environment })).status, 0);
+  const module = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
+  const source = `
+    import assert from "node:assert/strict";
+    import { spawnSync } from "node:child_process";
+    import { rmSync, writeFileSync } from "node:fs";
+    import { test } from "node:test";
+    import { runCommand } from ${module("../src/command.ts")};
+    import { standInServiceManager } from ${module("./stand-in-service.ts")};
+    test("starts a server", async (t) => {
+      const serviceManager = standInServiceManager(t);
+      const [program, ...args] = serviceManager.command("start");
+      assert.equal(spawnSync(program, args).status, 0);
+      console.log("server process " + serviceManager.processId());
+      const health = await runCommand(["health", "--wait", "20"], { environment: process.env });
+      assert.equal(health.status, 0, health.output);
+      console.log("server healthy");
+      ${body}
+    });`;
+  const ran = spawnSync(process.execPath, ["--input-type=module", "--eval", source], { env: environment, encoding: "utf8", timeout: 60_000 });
+  const output = ran.stdout + ran.stderr;
+  const server = Number(/server process (\d+)/.exec(output)?.[1]);
+  assert.ok(server, output);
+  const running = isRunning(server);
+  if (running) process.kill(server, "SIGKILL");
+  assert.match(output, /server healthy/);
+  return { running, status: ran.status, output };
+}
+
+test("a test that fails after it started a server through the service manager stand-in ends that server, and the failure reported is its own", skippedWhereNodeIsUnsupported, async (t) => {
+  const { running, status, output } = await testThatStartsAServer(t, 'throw new Error("the failure of the test itself");');
+
+  assert.equal(running, false, "Expected the server to have ended");
+  assert.equal(status, 1);
+  assert.match(output, /the failure of the test itself/);
+  assert.doesNotMatch(output, /could not be stopped/);
+});
+
+test("a test whose server has already ended passes", skippedWhereNodeIsUnsupported, async (t) => {
+  const { running, status, output } = await testThatStartsAServer(t, `
+    process.kill(serviceManager.processId(), "SIGKILL");
+    while (true) {
+      try { process.kill(serviceManager.processId(), 0); } catch { break; }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }`);
+
+  assert.equal(running, false);
+  assert.equal(status, 0, output);
+});
+
+for (const [problem, change, reason] of [
+  ["is missing", "rmSync(serviceManager.processIdFile);", /ENOENT/],
+  ["holds no process id", 'writeFileSync(serviceManager.processIdFile, "0");', /holds no process id: "0"/],
+] as const) {
+  test(`a test that cannot tell which server to stop, as the process id's file ${problem}, fails and says so`, skippedWhereNodeIsUnsupported, async (t) => {
+    const { status, output } = await testThatStartsAServer(t, change);
+
+    assert.equal(status, 1, output);
+    assert.match(output, /The server the test started could not be stopped and may still be running: /);
+    assert.match(output, reason);
+  });
+}
 
 test("renewal whose restart fails says so and that the server presents the new certificate only once restarted", async (t) => {
   const { environment } = installation(t);
