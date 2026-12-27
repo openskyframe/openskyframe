@@ -15,6 +15,13 @@ export const snapshotLifetime = 24 * 60 * 60 * 1000;
  * display can read clocks a millisecond apart, so a check must not take the other page's for a clock set back.
  */
 export const clockTolerance = 1000;
+/**
+ * How far before the clearing on reconnect the start of the live page the display returns to may read. The page reads
+ * its start from two clocks the browser gives to the whole millisecond, as Firefox does, and the clearing reads one: a
+ * page that starts in the millisecond of the clearing, or the next, can read as if it started up to 3 milliseconds
+ * before it. A request that started within that much of the clearing was sent to a server that was already back.
+ */
+export const reconnectTolerance = 4;
 
 export type CalendarSnapshot = {
   version: 1;
@@ -163,6 +170,17 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     }).catch(() => false);
   }
 
+  /**
+   * Clears the snapshot as the server answers that the display is still paired. The live page the display returns to
+   * starts after this, and keeps its own calendar as it opens, before it has asked the server anything: what was asked
+   * for up to `reconnectTolerance` before this is not refused, so that it does so also when the page's start reads
+   * earlier than it was (#411). A revoked pairing clears with `clearDisconnected` instead, which refuses what was asked
+   * for in this millisecond as well.
+   */
+  function clearOnReconnect() {
+    return withLock(() => invalidate(now() - reconnectTolerance)).catch(() => undefined);
+  }
+
   /** Clears the kept snapshot if it may not be shown any more, and records this look at it otherwise. */
   function clearExpired() {
     return withLock(() => {
@@ -205,7 +223,7 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     });
   }
 
-  return { keep, read, mayShowReplyOf, checked, lastKept, clear, clearExpired, clearDisconnected, markDisconnected, wasDisconnected, withLock };
+  return { keep, read, mayShowReplyOf, checked, lastKept, clear, clearExpired, clearDisconnected, clearOnReconnect, markDisconnected, wasDisconnected, withLock };
 }
 
 /** The disconnected calendar snapshot as one wall display keeps it. */
