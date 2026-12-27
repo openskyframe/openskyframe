@@ -256,6 +256,7 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         return () => browser.cancelAnimationFrame(request);
       },
       turnClear() {
+        if (!laid) lay(browser.document.createElement("div") as LayerElement);
         if (laid) laid.className = "idle-layer idle-over";
       },
       remove() {

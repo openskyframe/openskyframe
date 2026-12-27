@@ -119,6 +119,15 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     return snapshot && !clockWentBack(time, snapshot) && time - snapshot.requestedAt < snapshotLifetime ? snapshot : undefined;
   }
 
+  /**
+   * Whether the calendar of a reply that was asked for at `requestedAt` may still be shown: a snapshot is kept that may
+   * be, and what was kept has not been cleared since then, as it is when any page of this display learns that its
+   * pairing was revoked.
+   */
+  function mayShowReplyOf(requestedAt: number) {
+    return read() !== undefined && requestedAt > invalidatedAt();
+  }
+
   function clear() {
     try { storage.removeItem(snapshotKey); } catch { /* Storage can be disabled. */ }
   }
@@ -189,7 +198,7 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     });
   }
 
-  return { keep, read, checked, lastKept, clear, clearExpired, clearDisconnected, markDisconnected, wasDisconnected, withLock };
+  return { keep, read, mayShowReplyOf, checked, lastKept, clear, clearExpired, clearDisconnected, markDisconnected, wasDisconnected, withLock };
 }
 
 /** The disconnected calendar snapshot as one wall display keeps it. */

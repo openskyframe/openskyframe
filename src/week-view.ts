@@ -3,9 +3,10 @@
 // the week, in lanes; below it each date has the day view's timed region, with at most two columns of blocks.
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
+import { firstDateOfWeek, shownDates } from "./browser/calendar-heading.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks, weekLimits } from "./browser/wall-markup.ts";
-import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay, numericDateRangeText, shortDateRangeText } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -14,7 +15,6 @@ import {
   allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type ClockPart, type Occurrence, type Period,
 } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
-import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
@@ -24,16 +24,10 @@ const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
 const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
-/** The first and last day counts of the week that contains a date, of which only those a wall display can show. */
-function weekDays(date: string) {
-  const sunday = dayOf(firstDateOfWeek(date));
-  return { sunday, first: Math.max(sunday, firstShownDay), last: Math.min(sunday + daysInAWeek - 1, lastShownDay) };
-}
-
 /** The week's view period: the seven household dates from the Sunday of its anchor date's week, cut to the dates shown. */
-function weekPeriod({ date }: CalendarViewAddress, householdTimezone: string) {
-  const { first, last } = weekDays(date);
-  return householdPeriod(dateOf(first), dateOf(last), householdTimezone);
+function weekPeriod(view: CalendarViewAddress, householdTimezone: string) {
+  const { firstDate, lastDate } = shownDates(view);
+  return householdPeriod(firstDate, lastDate, householdTimezone);
 }
 
 type WallOccurrence = Occurrence<WallCalendarEvent>;
@@ -195,13 +189,12 @@ function weeksFrom({ date }: CalendarViewAddress, weeks: number): CalendarViewAd
 export const weekView: CalendarViewKind = {
   period: weekPeriod,
   calendar: wallWeek,
-  shorterHeadings: ({ firstDate, lastDate }) => [shortDateRangeText(firstDate, lastDate), numericDateRangeText(firstDate, lastDate)],
   previous: (view) => ({ view: weeksFrom(view, -1), name: "Previous week" }),
   next: (view) => ({ view: weeksFrom(view, 1), name: "Next week" }),
   showing: (date) => ({ kind: "week", date }),
   // Today when the week contains it, and otherwise the week's first date.
-  addFormDate: ({ date }, today) => {
-    const { first, last } = weekDays(date);
-    return first <= dayOf(today) && dayOf(today) <= last ? today : dateOf(first);
+  addFormDate: (view, today) => {
+    const { firstDate, lastDate } = shownDates(view);
+    return firstDate <= today && today <= lastDate ? today : firstDate;
   },
 };

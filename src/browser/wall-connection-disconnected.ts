@@ -8,7 +8,7 @@ import {
   calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, disconnectedCalendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath,
 } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
-import type { CalendarSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
+import type { CalendarSnapshot, KeptSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const longestWaitBetweenExpiryChecks = 60_000;
@@ -56,6 +56,24 @@ export function connectDisconnectedView(
   function show(screen: Screen) {
     screenWhenIdle = screen;
     view.show({ ...screen, message: retryPressed ? checkingAccess : screen.message, canRetry: canRetry() });
+  }
+
+  function showSnapshot(snapshot: KeptSnapshot) {
+    if (shownRefresh === snapshot.refreshedAt) return;
+    drawAs(snapshot);
+    show({
+      title: snapshot.title,
+      tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
+      message: "Disconnected \u00b7 Calendar read-only" + (afterMessage && "." + afterMessage),
+      calendar: {
+        refreshedAt: snapshot.refreshedAt,
+        // The wall display's clock at the start of the request the snapshot answered.
+        displayTimeAtRefresh: snapshot.requestedAt,
+        html: snapshot.calendarHtml,
+        perimeterHtml: snapshot.perimeterHtml ?? "",
+      },
+    });
+    shownRefresh = snapshot.refreshedAt;
   }
 
   function showConnectionLoss() {
@@ -143,31 +161,17 @@ export function connectDisconnectedView(
       showConnectionLoss();
       return;
     }
-    if (shownRefresh !== snapshot.refreshedAt) {
-      drawAs(snapshot);
-      show({
-        title: snapshot.title,
-        tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
-        message: "Disconnected \u00b7 Calendar read-only" + (afterMessage && "." + afterMessage),
-        calendar: {
-          refreshedAt: snapshot.refreshedAt,
-          // The wall display's clock at the start of the request the snapshot answered.
-          displayTimeAtRefresh: snapshot.requestedAt,
-          html: snapshot.calendarHtml,
-          perimeterHtml: snapshot.perimeterHtml ?? "",
-        },
-      });
-      shownRefresh = snapshot.refreshedAt;
-    }
+    showSnapshot(snapshot);
     // Looks again at least once a minute, and exactly when the snapshot's time is up.
     const remaining = snapshotLifetime - (now - snapshot.requestedAt);
     stopWaitingForExpiry = clock.wait(Math.min(longestWaitBetweenExpiryChecks, remaining), check);
   }
 
   snapshots.markDisconnected();
-  // Before the first look at the snapshot, which waits for its lock: a dark wall display does not turn bright meanwhile.
+  // Before the first check of the snapshot, which waits for its lock: the page before this one showed a calendar, and
+  // the wall is not blank between the two, nor does a dark wall display turn bright.
   const keptAtOpening = snapshots.read();
-  if (keptAtOpening) drawAs(keptAtOpening);
+  if (keptAtOpening) showSnapshot(keptAtOpening);
   page.listen((happened) => {
     if (happened === "retry") {
       // A press while "Try again" cannot be pressed does nothing.

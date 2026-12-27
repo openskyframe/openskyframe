@@ -70,7 +70,7 @@ export type IdleLayer = {
   size(): ScreenSize;
   /** Calls `draw` as the screen is about to be drawn, with the time of that in milliseconds. Returns what stops it. */
   eachFrame(draw: (time: number) => void): () => void;
-  /** Shows the page again and stays over it, so that what is done to the display still lands on the layer. */
+  /** Shows the page and lies over it, so that what is done to the display lands on the layer. */
   turnClear(): void;
   remove(): void;
 };
@@ -139,9 +139,14 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   const wakingKeys = new Set<string>();
   /** The page is not replaced before a waking key is released, or this ends the wait for that. */
   let stopWaitingForKey: (() => void) | undefined;
+  /** The page is to be replaced: nothing that is done to the display reaches it any more. */
+  let toBeReplaced = false;
+  /** A page that came in place of another by itself may be told first of a key that is held since the page before it. */
+  let keyFromBefore = false;
   /** The page is on its way to pairing: nothing covers it any more, and a touch reaches it only if nothing did. */
   let over: { taken: boolean } | undefined;
   const releaseListeners: (() => void)[] = [];
+  const uncoverListeners: (() => void)[] = [];
 
   /** Whether the page is covered, by a picture or in black. */
   function covered() {
@@ -150,6 +155,12 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   function holdsPage() {
     return covered() || waking !== undefined || stopWaitingForKey !== undefined;
+  }
+
+  /** Takes away what lies over the page, or leaves a clear layer over one that is to be replaced. */
+  function clearAway() {
+    if (toBeReplaced) layer.turnClear();
+    else layer.remove();
   }
 
   /** Lets the page go, once it is not covered and the touch that ended that is over. */
@@ -192,6 +203,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   /** Ends what covers the page. The layer is for the caller to take away. */
   function uncover() {
+    // The browser draws nothing before all of this is done.
+    for (const listener of uncoverListeners) listener();
     picture?.end();
     dark = false;
     giveFocusBack();
@@ -256,7 +269,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         failed = true;
         end();
         uncover();
-        layer.remove();
+        clearAway();
         release();
       }
     };
@@ -312,7 +325,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     waking.stopWaiting?.();
     for (const pointer of waking.down) outlasting.down.add(pointer);
     waking = undefined;
-    layer.remove();
+    clearAway();
     release();
   }
 
@@ -345,7 +358,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         wake();
         followWakingTouch(input);
       } else if (input.kind === "input") {
-        layer.remove();
+        clearAway();
         wake();
         release();
       }
@@ -356,7 +369,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       followWakingTouch(input);
       return "swallow";
     }
-    return endsWakingTouch(input) ? "swallow" : undefined;
+    return endsWakingTouch(input) || toBeReplaced ? "swallow" : undefined;
   });
 
   /** Whether this is the end of a waking touch that the clear layer did not wait for. */
@@ -375,20 +388,24 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (covered()) {
       if (input.kind === "key down") {
         wakingKeys.add(input.key);
-        layer.remove();
+        clearAway();
         wake();
         stopWaitingForKey = clock.wait(longestTouch, letGoOfKey);
       }
       return "swallow";
     }
     touched();
+    if (input.kind === "key down") {
+      if (!input.repeats) keyFromBefore = false;
+      else if (keyFromBefore) wakingKeys.add(input.key);
+    }
     // Pressed anew: the browser never told of its release.
     if (input.kind === "key down" && !input.repeats && wakingKeys.has(input.key)) wakingKeys.clear();
     const taken = wakingKeys.size > 0;
     if (taken && input.kind === "key down") wakingKeys.add(input.key);
     else if (input.kind === "key up") wakingKeys.delete(input.key);
     if (wakingKeys.size === 0) letGoOfKey();
-    return taken ? "swallow" : undefined;
+    return taken || toBeReplaced ? "swallow" : undefined;
   }
 
   /** The waking key is released, or is not waited for any longer. */
@@ -409,7 +426,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (happened === "hidden") {
       if (covered()) {
         uncover();
-        layer.remove();
+        clearAway();
         release();
       }
       letGoOfTouch();
@@ -428,7 +445,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
           const { theme } = newTheme(told, told.data);
           if (theme) told.tell({ theme });
         } else if (happened === "resized") {
-          // A page that is held has no calendar on it to measure: it keeps the place it had.
+          // A page that is hidden has no calendar on it to measure: it keeps the place it had.
           const { place } = page.calendar() ?? told.data;
           told.data = { ...told.data, place };
           told.tell({ place });
@@ -437,13 +454,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     }
   });
   // Whoever opens a page, or starts the display, sees it: that is a touch.
-  if (!cameByItself({ clock, session })) lastTouch.touched();
+  if (cameByItself({ clock, session })) keyFromBefore = true;
+  else lastTouch.touched();
   look();
 
   return {
     holdsPage,
     holdsLostServer: () => lastDark && holdsPage(),
     onRelease(listener) { releaseListeners.push(listener); },
+    onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) {
       const told = picture;
       told?.attempt(() => {
@@ -455,15 +474,20 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         told.tell({ data, ...newTheme(told, data) });
       });
     },
+    keepTouchesFromPage() {
+      toBeReplaced = true;
+      // A waking key has no layer over the page.
+      if (!covered()) layer.turnClear();
+    },
     end() {
-      over = { taken: holdsPage() };
+      over = { taken: holdsPage() || toBeReplaced };
       stopWaiting?.();
       waking?.stopWaiting?.();
       stopWaitingForKey?.();
       waking = stopWaiting = stopWaitingForKey = undefined;
       uncover();
       // The layer stays until the page is gone, and takes a touch that comes meanwhile.
-      layer.turnClear();
+      if (over.taken) layer.turnClear();
     },
   };
 }

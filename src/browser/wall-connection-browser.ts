@@ -2,6 +2,7 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
   calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallChoreCompletionPath, wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
@@ -12,7 +13,7 @@ import {
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock, WallIdleness,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
@@ -381,6 +382,7 @@ function layoutEditorView(editor: PageElement): LayoutEditorView {
  */
 function drawRegions(
   browser: BrowserWindow, snapshotCalendar: PageElement, calendar: DisconnectedScreen["calendar"], stillDrawn: () => boolean,
+  prepare?: (region: PageElement) => void,
 ) {
   const body = browser.document.querySelector("body");
   for (const shown of Array.from(body?.querySelectorAll(regionsOfFrame) ?? [])) shown.remove();
@@ -390,7 +392,10 @@ function drawRegions(
   holder.innerHTML = calendar.perimeterHtml;
   const regions = Array.from(holder.querySelectorAll(regionsOfFrame));
   // Kept again as it is drawn, as the calendar's links are removed again: nothing in a region can be tapped.
-  for (const region of regions) keepRegion(region, (tag) => browser.document.createElement(tag));
+  for (const region of regions) {
+    keepRegion(region, (tag) => browser.document.createElement(tag));
+    prepare?.(region);
+  }
   const beforeCentre = (region: PageElement) => ["top", "left"].includes(region.dataset[hookDataKey(wallHooks.region)] ?? "");
   centre.before(...regions.filter(beforeCentre));
   centre.after(...regions.filter((region) => !beforeCentre(region)));
@@ -428,7 +433,8 @@ type Sized = PageElement & {
 
 /**
  * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
- * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
+ * view: the live page, the calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is
+ * drawn.
  */
 export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
   // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
@@ -480,10 +486,11 @@ function monthDates(within: PageElement): MonthDate[] {
 }
 
 /**
- * Fits the weeks of a month view to its calendar (fitMonthWeeks), when what is given holds one: the live page, or the
- * disconnected page's kept snapshot each time it is drawn.
+ * Fits the weeks of a month view to its calendar (fitMonthWeeks), when what is given holds one: the live page, the
+ * calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is drawn. Fitted again, it
+ * stays scrolled to where it was: while the weeks are measured there is nothing to scroll.
  */
-export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
   const table = within.querySelector(".calendar > table");
@@ -496,7 +503,13 @@ export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver">, within:
   fitMonthWeeks({
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
     room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
-    whenResized: (action) => { monthWatches.set(within, watch(action)); },
+    whenResized: (action) => {
+      monthWatches.set(within, watch(() => {
+        const place = placeOf(browser);
+        action();
+        scrollToPlace(browser, place);
+      }));
+    },
   });
 }
 
@@ -528,6 +541,54 @@ export function keepFocusClear(within: PageElement) {
   });
 }
 
+/** What a calendar view draws a link around: an element, or all that is in one. The snapshot writes the same without the link. */
+const linkedInCalendar = {
+  elements: "td > .day-number",
+  contents: `.week h2, .agenda h2, li.more, ${hookSelector(wallHooks.moreOnDate)}, .meals > li`,
+  /** The same, on any but a busy-only calendar. */
+  titles: "li > strong",
+};
+/** The title of an entry of a busy-only calendar, the one kind of entry that is no link on the page. */
+const unlinkedTitle = "li > strong > .event-title";
+/** What was a link on the page and is a span in a region that is kept (kept-regions.ts). */
+const linkedInRegions = ".widget-title > span, .entries-more, span.entry, span.clock, .widget-plan-meal";
+
+/**
+ * Lays a snapshot's calendar out as the live view does, whose links have sizes, colours and edges of their own: each is
+ * there again as a link without an address, which nothing can focus or follow and which is not announced as a link.
+ */
+function standInForLinks(browser: BrowserWindow, calendar: PageElement, titlesAreLinks: boolean) {
+  for (const element of Array.from(calendar.querySelectorAll(linkedInCalendar.elements))) {
+    const link = browser.document.createElement("a");
+    element.replaceWith(link);
+    link.append(element);
+  }
+  const { contents, titles } = linkedInCalendar;
+  for (const element of Array.from(calendar.querySelectorAll(titlesAreLinks ? `${contents}, ${titles}` : contents))) {
+    const link = browser.document.createElement("a");
+    link.append(...Array.from(element.childNodes));
+    element.append(link);
+  }
+}
+
+/** The same for a kept region. `linkedTitles` are the types of widget whose title is a link. */
+function standInForRegionLinks(browser: BrowserWindow, region: PageElement, linkedTitles: ReadonlySet<string | null>) {
+  for (const span of Array.from(region.querySelectorAll(linkedInRegions))) {
+    const link = browser.document.createElement("a");
+    for (const { name, value } of Array.from(span.attributes)) link.setAttribute(name, value);
+    link.append(...Array.from(span.childNodes));
+    span.replaceWith(link);
+  }
+  // A widget whose content is not kept has its type's title alone.
+  for (const widget of region.querySelectorAll(hookSelector(wallHooks.widget))) {
+    const title = widget.querySelector(".widget-title");
+    if (!title || title.querySelector("a") || !linkedTitles.has(widget.getAttribute(wallHooks.widget))) continue;
+    const link = browser.document.createElement("a");
+    link.append(...Array.from(title.childNodes));
+    title.append(link);
+  }
+}
+
 /** Puts a screen of the disconnected calendar page into its markup. */
 function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement, screen: DisconnectedScreen) {
   const title = browser.document.querySelector("h1");
@@ -546,9 +607,9 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     const refreshedAt = new Date(screen.calendar.refreshedAt);
     refreshTime.dateTime = refreshedAt.toISOString();
     refreshTime.textContent = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(refreshedAt);
+    refresh.hidden = snapshotCalendar.hidden = false;
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
-    refresh.hidden = snapshotCalendar.hidden = false;
     fitWeekHeadings(browser, snapshotCalendar);
     fitMonth(browser, snapshotCalendar);
   } else {
@@ -568,30 +629,105 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
     // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
     answersChorePress: browser.location.pathname === wallChoreCompletionPath,
     show(screen) {
+      // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
+      const place = placeOf(browser);
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
       drawRegions(browser, snapshotCalendar, screen.calendar, () => drawing === drawings);
+      scrollToPlace(browser, place);
     },
   };
+}
+
+/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
+  const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
+  heading.setAttribute("aria-label", title);
+  for (const [index, hook] of [wallHooks.headingNeeds, wallHooks.shortHeadingNeeds].entries()) {
+    // The last form needs no width: it is shown when no other fits.
+    if (index < forms.length - 1) heading.setAttribute(hook, String(headingNeeds(forms[index])));
+    else heading.removeAttribute(hook);
+  }
+  heading.replaceChildren(...forms.map((form, index) => {
+    const span = browser.document.createElement("span");
+    span.className = headingFormClasses[index];
+    span.textContent = form;
+    return span;
+  }));
+}
+
+/**
+ * Shows the calendar of a snapshot reply on a live calendar view, in place of the page's own calendar and regions, for
+ * reading only. The page's bars, which the reply says nothing of, stay as they are and can no longer be used.
+ */
+function drawReadOnly(browser: BrowserWindow, calendar: PageElement, centre: PageElement, shown: ReadOnlyCalendar, stillDrawn: () => boolean) {
+  const heading = centre.querySelector("h1");
+  if (heading && heading.getAttribute("aria-label") !== shown.title) {
+    drawHeading(browser, heading, shown);
+    browser.document.title = shown.title + " \u00b7 OpenSkyframe";
+  }
+  for (const receipt of Array.from(centre.querySelectorAll(".receipt"))) receipt.remove();
+  const titlesAreLinks = calendar.querySelector(unlinkedTitle) === null;
+  calendar.innerHTML = shown.calendarHtml;
+  unwrapLinks(calendar);
+  standInForLinks(browser, calendar, titlesAreLinks);
+  const linkedTitles = new Set(Array.from(browser.document.querySelectorAll(hookSelector(wallHooks.widget)))
+    .filter((widget) => widget.querySelector(".widget-title > a")).map((widget) => widget.getAttribute(wallHooks.widget)));
+  drawRegions(browser, calendar, { ...shown, html: shown.calendarHtml, perimeterHtml: shown.perimeterHtml ?? "" }, stillDrawn,
+    (region) => standInForRegionLinks(browser, region, linkedTitles));
+  // The server is not lost: what the reply does not carry comes with the page.
+  for (const unavailable of Array.from(browser.document.querySelectorAll(".widget-unavailable"))) unavailable.remove();
+  for (const control of browser.document.querySelectorAll("a[href], button, input, select, textarea, summary")) control.setAttribute("inert", "");
 }
 
 /** Where in the browser's session a page leaves its place for the page that replaces it. */
 const placeKey = "openskyframe.wall.place";
 
+/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
+const scrollers = ["main", ".week-view", ".timed-region"];
+type Scrolling = { scrollTop: number; scrollLeft: number };
+type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
+
+/**
+ * Where a page is scrolled to: the window, and each of `scrollers` as its left and top. `readOnly` says that the page
+ * showed the calendar of the next one already, for reading only.
+ */
+type Place = { top: number; within?: [left: number, top: number][]; readOnly?: true };
+
+function placeOf(browser: Scrolled): Place {
+  const within = scrollers.map((selector): [number, number] => {
+    const scroller = browser.document.querySelector(selector) as Scrolling | null;
+    return [scroller?.scrollLeft ?? 0, scroller?.scrollTop ?? 0];
+  });
+  return { top: browser.scrollY, within };
+}
+
+function scrollToPlace(browser: Scrolled, { top, within = [] }: Place) {
+  if (top > 0) browser.scrollTo({ top, behavior: "instant" });
+  for (const [index, [left, top]] of within.entries()) {
+    const scroller = browser.document.querySelector(scrollers[index]) as Scrolling | null;
+    if (scroller && (left > 0 || top > 0)) Object.assign(scroller, { scrollLeft: left, scrollTop: top });
+  }
+}
+
 /** The place left for the page at this address, or the top. It is there for the next page alone, whichever that is. */
-function placeLeftFor(browser: BrowserWindow) {
+function placeLeftFor(browser: BrowserWindow): Place {
   try {
     const kept = browser.sessionStorage.getItem(placeKey);
     browser.sessionStorage.removeItem(placeKey);
     const left = JSON.parse(kept ?? "null");
-    return left?.url === browser.location.pathname + browser.location.search ? Number(left.top) || 0 : 0;
+    if (left?.url === addressOf(browser)) return left;
   } catch {
     // Without its session storage the browser opens the page at its top.
-    return 0;
   }
+  return { top: 0 };
 }
 
-function browserPage(browser: BrowserWindow): WallPage {
+function addressOf({ location }: BrowserWindow) {
+  return location.pathname + location.search;
+}
+
+function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage {
   const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
   const calendar = find(wallHooks.pairedCalendar);
   const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
@@ -627,15 +763,31 @@ function browserPage(browser: BrowserWindow): WallPage {
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
-  const returnToPlace = () => { if (placeLeft > 0) browser.scrollTo({ top: placeLeft, behavior: "instant" }); };
+  const returnToPlace = () => scrollToPlace(browser, placeLeft);
+  /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
+  const fitCalendar = (centre: PageElement) => {
+    fitRegions?.();
+    fitWeekHeadings(browser, centre);
+    fitMonth(browser, centre);
+  };
   // As far as the page reaches without its form, and all the way once that is revealed.
   returnToPlace();
   // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
-  let place = 0;
+  let place: Place = { top: 0 };
   const hide = () => {
-    if (formPage && !formPage.hidden) place = browser.scrollY;
-    if (formPage) formPage.hidden = true;
-    else if (hidden) hidden.hidden = true;
+    const shown = formPage ?? hidden;
+    if (!shown) return;
+    if (!shown.hidden) place = placeOf(browser);
+    shown.hidden = true;
+  };
+  // A calendar that stands in for the page has its place left for the page to come: they show the same.
+  let readOnlyDrawings = 0;
+  const leavePlaceFor = (url: string) => {
+    try {
+      browser.sessionStorage.setItem(placeKey, JSON.stringify({ url, ...place, ...(readOnlyDrawings > 0 ? { readOnly: true } : {}) }));
+    } catch {
+      // The page opens at its top.
+    }
   };
   return {
     view,
@@ -660,22 +812,40 @@ function browserPage(browser: BrowserWindow): WallPage {
         // do for a field that was hidden as the page opened.
         form.querySelector("[autofocus]")?.focus();
         returnToPlace();
-      } else if (hidden) hidden.hidden = false;
+      } else if (hidden) {
+        if (!hidden.hidden) return;
+        hidden.hidden = false;
+        if (!calendar) return;
+        // While it was hidden nothing of it had a size. It is fitted before it is put in its place: a row of date
+        // headings that grows after that takes the week's hours along.
+        fitCalendar(hidden);
+        returnToPlace();
+      }
     },
     hide,
     hideEverything() {
       hide();
       for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
     },
+    followsReadOnly: () => placeLeft.readOnly === true,
+    showReadOnly(shown) {
+      const centre = calendar?.closest("main");
+      if (!calendar || !centre) return;
+      if (!centre.hidden) place = placeOf(browser);
+      centre.hidden = false;
+      const drawing = ++readOnlyDrawings;
+      drawReadOnly(browser, calendar, centre, shown, () => drawing === readOnlyDrawings);
+      fitCalendar(centre);
+      scrollToPlace(browser, place);
+    },
     goTo(url, keepsPlace) {
-      try {
-        if (keepsPlace) browser.sessionStorage.setItem(placeKey, JSON.stringify({ url, top: place }));
-      } catch {
-        // The page opens at its top.
-      }
+      if (keepsPlace || readOnlyDrawings > 0) leavePlaceFor(url);
       browser.location.replace(url);
     },
-    reload: () => browser.location.reload(),
+    reload() {
+      if (readOnlyDrawings > 0) leavePlaceFor(addressOf(browser));
+      browser.location.reload();
+    },
     listen(listener) {
       // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
       browser.addEventListener("beforeunload", () => listener("about to leave"));
@@ -692,10 +862,13 @@ function browserPage(browser: BrowserWindow): WallPage {
   };
 }
 
-/** Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it has one. */
-export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness) {
+/**
+ * Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it
+ * has one. `fitRegions` is called when the page has been given other regions, which may not fit the window.
+ */
+export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness, fitRegions?: () => void) {
   const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
-  const page = markReplacements(browserPage(browser), () => browser.document.hidden, { clock, session });
+  const page = markReplacements(browserPage(browser, fitRegions), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
   // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
   // the live page it returns to counts the ten minutes from the last touch here.

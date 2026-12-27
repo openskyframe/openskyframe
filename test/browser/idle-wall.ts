@@ -160,6 +160,12 @@ export async function scrolledToFocus(wall: Page) {
 
 export const readable = (page: Page) => page.evaluate(() => document.body.innerText);
 
+/** A calendar view shows the calendar of a reply for reading only, on screen or under what covers it. */
+export const showsReadOnly = (wall: Page) => wall.locator("main:not([hidden]) [inert]").first().waitFor({ state: "attached" });
+/** The page that replaces it is there, with a real link in its calendar: every view has one for each date, on a busy-only calendar too. */
+export const replaced = (wall: Page) => wall.waitForFunction(() =>
+  document.querySelector("main:not([hidden]) .calendar a[href]") && document.querySelector("[inert]") === null);
+
 /** A month view under its picture, on a page that notes every word any canvas is given and everything done to each of its documents. */
 export async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
   const household = await idleWall(t, { hasTouch: true });

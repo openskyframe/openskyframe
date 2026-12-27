@@ -1041,6 +1041,8 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
+  /* These links look like links, also in the calendar shown for reading only, where they have no address. */
+  .entries-more, .meals a { color: LinkText; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

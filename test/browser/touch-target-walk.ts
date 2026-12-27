@@ -1542,9 +1542,20 @@ const administrationScreens = new Set([
   "overdue chores with none", "chore history",
 ]);
 
+/**
+ * Waits until the wall script has revealed the form of a wall display's form page. Such a page is served with its form
+ * hidden and its heading outside it, so an entry that waits for the heading alone can arrive while every control is
+ * still hidden, as on a slow runner: the walk then found no controls on the series deletion confirmation.
+ */
+async function formRevealed(page: Page) {
+  await page.waitForFunction((hidden) => document.querySelector(hidden) === null,
+    [wallHooks.eventMutation, wallHooks.storedForm].map((hook) => `form[${hook}][hidden]`).join(", "));
+}
+
 /** Opens `entry`, and asserts that it arrived on the administrator's browser exactly when it is a screen of household administration. */
 async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
   const page = await entry.arrive(walk);
+  await formRevealed(page);
   const administration = administrationScreens.has(entry.screen);
   assert.equal(page === walk.admin, administration,
     `Expected ${entry.screen} on ${administration ? "the administrator's" : "a wall display's"} browser`);

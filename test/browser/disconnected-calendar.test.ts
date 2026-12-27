@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
+import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { startAdministrationServer } from "../../src/server.ts";
+import { answered, idleWall, jump } from "./idle-wall.ts";
 import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const storageKey = "openskyframe.disconnectedCalendar";
@@ -184,3 +186,38 @@ test("a paired display showing the agenda keeps it without links, shows it when 
   await restartedWall.getByRole("heading", { name: agendaHeading }).waitFor();
   await restartedWall.getByRole("link", { name: eventTitle }).waitFor();
 });
+
+for (const [view, width] of [["month", 600], ["week", 1920]] as const) {
+  test(`the ${view} on the disconnected calendar page stays where it was scrolled to as "Try again" has it drawn anew`, { timeout: 60_000 }, async (t) => {
+    const { wall, origin, stopServer } = await idleWall(t, { hasTouch: true });
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await wall.setViewportSize({ width, height: 800 });
+    await wall.goto(`${origin}${wallCalendarPath}?view=${view}`);
+    await wall.locator("[data-paired-calendar] a").first().waitFor();
+    // A month's snapshot names no view.
+    await wall.waitForFunction(({ key, view }) => {
+      const kept = JSON.parse(localStorage.getItem(key) ?? "null");
+      return kept && (kept.view ?? "month") === view;
+    }, { key: storageKey, view });
+    await answered(wall);
+    await stopServer();
+    await jump(wall, 16_000);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    await answered(wall);
+    const places = () => wall.evaluate(() => [document.scrollingElement, ...document.querySelectorAll("main, .week-view")].map((each) => each?.scrollTop));
+    // In so low a window both scroll further than this at every hour of the day.
+    await wall.evaluate(() => { for (const each of document.querySelectorAll("main, .week-view")) each.scrollTop = 60; });
+    const left = await places();
+    assert.ok(left.includes(60), String(left));
+    await wall.evaluate(() => {
+      const drawn: (string | null | undefined)[] = [];
+      Object.assign(globalThis, { drawn });
+      new MutationObserver(() => drawn.push(document.querySelector("[data-connection-message]")?.textContent))
+        .observe(document.querySelector("[data-snapshot-calendar]")!, { childList: true });
+    });
+    await wall.getByRole("link", { name: "Try again" }).click();
+    await wall.waitForFunction(() => (globalThis as unknown as { drawn: string[] }).drawn.length >= 2);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    assert.deepEqual(await places(), left);
+  });
+}

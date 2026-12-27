@@ -459,7 +459,7 @@ test("the script served with the month view keeps the calendar that page shows, 
   // The month view as the server rendered it a second and a half ago, on a wall display whose browser can install
   // the disconnected calendar page and whose server then stops answering.
   const clock = { now: noon + 1_500 };
-  const main = { hidden: true };
+  const main = { hidden: true, querySelector: () => null };
   const calendar = {
     dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
     cloneNode: () => ({ innerHTML: juneSnapshot.calendarHtml, querySelectorAll: () => [] }),
@@ -560,7 +560,7 @@ test("a live page that leaves by itself marks that in the browser's session, and
     const calendar = {
       dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
       cloneNode: () => ({ innerHTML: juneSnapshot.calendarHtml, querySelectorAll: () => [] }),
-      closest: () => ({ hidden: true }),
+      closest: () => ({ hidden: true, querySelector: () => null }),
     };
     // The server does not answer, so the page goes to the disconnected calendar page.
     const { opened, session } = openLiveWallPage(script, {

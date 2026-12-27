@@ -78,7 +78,7 @@ test("the month view, the month fitting the screen (#134), the install check and
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
     "test/browser/lists-posted-page.test.ts", "test/browser/chores-outage.test.ts"]);
