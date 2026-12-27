@@ -85,14 +85,15 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       }
       return null;
     };
-    const floating = document.querySelector("main ~ .navigation-bar");
+    // The inert calendar behind an event panel is blurred, and meant to be drawn over.
+    const floating = document.querySelector("main ~ .navigation-bar:not([inert] *)");
     const found: string[] = [];
 
     const lines: { node: Text; owner: Element; box: Box }[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
       const owner = node.parentElement;
-      if (!node.textContent?.trim() || !owner || !owner.checkVisibility() || owner.closest(`option, noscript, script, ${screenReaderOnly}`)) continue;
+      if (!node.textContent?.trim() || !owner || !owner.checkVisibility() || owner.closest(`[inert], option, noscript, script, ${screenReaderOnly}`)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const ellipsis = ellipsizedBy(owner)?.getBoundingClientRect();
@@ -108,7 +109,7 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
     }
 
     const controls = [...document.querySelectorAll<HTMLElement>("a[href], button, summary, input:not([type=hidden]), select, textarea")]
-      .filter((control) => control.checkVisibility());
+      .filter((control) => control.checkVisibility() && !control.closest("[inert]"));
     const shownControls = controls.flatMap((control) => {
       const shown = shownPart(control, control.getBoundingClientRect());
       return shown ? [{ control, shown }] : [];
