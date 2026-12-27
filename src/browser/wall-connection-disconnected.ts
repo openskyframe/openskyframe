@@ -171,7 +171,9 @@ export function connectDisconnectedView(
       });
       // A picture shows the calendar too, and a revoked pairing does not wait for a touch.
       if (idleness?.holdsPage()) idleness.end();
-      await snapshots.clearDisconnected(true);
+      // The live page that returns keeps its own calendar as it opens, also when its start reads as this millisecond or earlier.
+      if (paired) await snapshots.clearOnReconnect();
+      else await snapshots.clearDisconnected(true);
       if (putAway) return;
       if (!paired) page.goTo(wallPairingPath);
       else if (followsToday) page.goTo(calendarViewTodayUrl(followsToday));
