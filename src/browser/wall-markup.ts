@@ -25,6 +25,18 @@ export const wallHooks = {
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
 
+  // On the page of an event form: the frame of the calendar view the form leads back to, which the server draws behind
+  // the panel that holds the form. Its value names the view as `pairedCalendar` does, and so does that of the same hook
+  // on the calendar element in it, which has the hooks above beside it. Nothing in it can be used.
+  calendarBehind: "data-calendar-behind",
+  calendarBehindView: "data-calendar-behind-view",
+  // The panel, which holds the page's heading, its messages and its form.
+  eventPanel: "data-event-panel",
+  // On a form that the server rendered holding a draft that was posted, so that closing it keeps the draft.
+  draftOpen: "data-draft-open",
+  // The line of an event form where the script says that what was typed before is there again.
+  draftRestored: "data-draft-restored",
+
   // Add, edit and delete forms. The form: its value is the word used in status messages ("Saving", "Deleting").
   eventMutation: "data-event-mutation",
   // The add and edit forms, whose timing fields follow the event type.

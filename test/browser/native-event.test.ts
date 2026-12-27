@@ -44,8 +44,8 @@ test("a paired wall creates timed and all-day events that persist across a serve
   await addEvent().click();
   await wall.getByLabel("Title").fill("Cancelled appointment");
   await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.locator("[data-paired-calendar]").getByText("No events this month.").waitFor();
   assert.equal(wall.url(), monthUrl);
-  await wall.getByText("No events this month.").waitFor();
   assert.equal(await saved().count(), 0);
 
   await addEvent().click();
@@ -180,6 +180,7 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Title").fill("Discard this draft");
   await wall.getByRole("link", { name: "Cancel" }).click();
+  await eventLink().click();
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Title").fill("July picnic");
@@ -206,7 +207,7 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByLabel("Title").fill("");
   await wall.getByRole("button", { name: "Review current event" }).click();
   await wall.getByRole("heading", { name: "Current event" }).waitFor();
-  await wall.getByText("June picnic", { exact: true }).waitFor();
+  await wall.getByRole("dialog").getByText("June picnic", { exact: true }).waitFor();
   assert.equal(await wall.getByLabel("Title").inputValue(), "");
   assert.equal(await wall.getByLabel("First day", { exact: true }).inputValue(), "2027-07-03");
   assert.equal(await wall.getByLabel("Last day", { exact: true }).inputValue(), "2027-07-03");

@@ -5,7 +5,7 @@ import type { Appearance } from "./appearance.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal,
   ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -229,6 +229,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
  * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" on a calendar view.
+ * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
 
@@ -239,7 +240,8 @@ export type PageInstruction = string;
  */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
   & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
-  & { currentEvent?: string; pageContent?: ListsContent };
+  /** `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then. */
+  & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string };
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
@@ -277,6 +279,18 @@ export function inMemoryPage(
     told(instruction);
   };
   const submitListeners: (() => void)[] = [];
+  const dismissListeners: ((dismissal: PanelDismissal) => void)[] = [];
+  /** What is on screen behind and in place of an event panel, and what became of the draft in it. */
+  const panel = {
+    /** The calendar behind it: the one the server rendered, the title of one it was given since, or none. */
+    calendar: (rendered?.kind === "form" && rendered.calendarBehind !== undefined ? "as rendered" : undefined) as string | undefined,
+    closed: false,
+    /** The draft kept for the next time the form opens. */
+    keptDraft: undefined as Record<string, string> | undefined,
+    keptAsSent: false,
+    /** Why the draft was discarded last: Cancel, a save, or an event that is gone, which takes every draft about it along. */
+    discarded: undefined as "this draft" | "every draft of what is gone" | undefined,
+  };
   /**
    * The form of a page whose view is one. A test types into `fields`, and reads the rest.
    * A change is answered with a change reply (change-reply.ts), as the server answers it.
@@ -307,7 +321,7 @@ export function inMemoryPage(
     reads: [] as string[],
   };
 
-  function formView({ currentEvent: _current, pageContent: _content, ...view }: RenderedForm): FormView {
+  function formView({ currentEvent: _current, pageContent: _content, calendarBehind, ...view }: RenderedForm): FormView {
     return {
       ...view,
       renderedError: view.renderedError ?? "",
@@ -353,6 +367,17 @@ export function inMemoryPage(
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+      ...(calendarBehind === undefined ? {} : {
+        panel: {
+          calendarRevision: calendarBehind,
+          showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
+          hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
+          keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
+          discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because ? "every draft of what is gone" : "this draft" }); },
+          close() { revealed = false; panel.closed = true; tell("close panel"); },
+          onDismiss(listener) { dismissListeners.push(listener); },
+        },
+      }),
     };
   }
 
@@ -385,8 +410,8 @@ export function inMemoryPage(
     appearance: () => appearance,
     applyAppearance(applied) { appearance = applied; },
     reveal() { revealed = true; tell("reveal"); },
-    hide() { revealed = false; readOnly = undefined; tell("hide"); },
-    hideEverything() { revealed = false; readOnly = undefined; tell("hide everything"); },
+    hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
+    hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
     followsReadOnly: () => followsReadOnly,
     showReadOnly(calendar) { revealed = false; readOnly = calendar; tell("show read-only " + calendar.title); },
     goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
@@ -396,7 +421,10 @@ export function inMemoryPage(
   return {
     ...page,
     form,
+    panel,
     editor,
+    /** The household closes the event panel: with Cancel, or with Escape or a press outside it. */
+    dismiss(dismissal: PanelDismissal) { for (const listener of dismissListeners) listener(dismissal); },
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;

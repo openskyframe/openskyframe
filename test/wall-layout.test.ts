@@ -298,7 +298,7 @@ test("a registered widget type whose rendering throws is shown in that widget's 
 
 test("a placement whose type is not registered is rendered as nothing and stays in the stored layout", async (t) => {
   const home = await household(t);
-  const placements = [{ type: "chores", size: "medium", options: { which: "kitchen" } }, { type: "clock", size: "small", options: {} }] as const;
+  const placements = [{ type: "weather", size: "medium", options: { which: "kitchen" } }, { type: "clock", size: "small", options: {} }] as const;
   home.storeRegions({ left: { on: true, size: "wide", placements }, right: { on: false, size: "medium", placements: [] } });
 
   const regions = regionsOf(await home.calendar());
@@ -773,7 +773,8 @@ test("a household database from before calendar-only mode is brought forward at 
   const page = await response.text();
   assert.equal(navigationBarOf(page).place, "before the calendar");
   assert.equal(calendarOnlySwitchOf(page).button, "Hide widgets");
-  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "left", types: ["clock"] }]);
+  // The recording's chores placement, stored before the chores widget was registered, is rendered now that it is (#165).
+  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "left", types: ["clock", "chores"] }]);
   const stored = withDatabase(directory, (database) => prepareWallLayout(database).read());
   assert.deepEqual(stored, {
     navigation: "top", calendarOnly: false, revision: "2b7e9c41-8d3f-4a56-9e10-7c4b5a6d8e2f",

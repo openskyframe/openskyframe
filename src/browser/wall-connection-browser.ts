@@ -14,13 +14,15 @@ import {
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
+import { controlToFocus, forgetFocusLeft, leaveFocusOn } from "./focus-return.ts";
+import type { OpenedPanel } from "./event-panel-browser.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
@@ -172,7 +174,7 @@ function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
 
-/** The regions of the frame: elements of the page's body itself, around its centre. */
+/** The regions of the frame: elements of the frame itself, which is the page's body or lies behind an event panel, around its centre. */
 const regionsOfFrame = ":scope > " + hookSelector(wallHooks.region);
 
 /** The regions of the page as the disconnected calendar page shows them (kept-regions.ts), in document order. */
@@ -384,10 +386,9 @@ function layoutEditorView(editor: PageElement): LayoutEditorView {
  */
 function drawRegions(
   browser: BrowserWindow, snapshotCalendar: PageElement, calendar: DisconnectedScreen["calendar"], stillDrawn: () => boolean,
-  prepare?: (region: PageElement) => void,
+  prepare?: (region: PageElement) => void, frame = browser.document.querySelector("body"),
 ) {
-  const body = browser.document.querySelector("body");
-  for (const shown of Array.from(body?.querySelectorAll(regionsOfFrame) ?? [])) shown.remove();
+  for (const shown of Array.from(frame?.querySelectorAll(regionsOfFrame) ?? [])) shown.remove();
   const centre = calendar?.perimeterHtml ? snapshotCalendar.closest("main") : null;
   if (!calendar || !centre) return;
   const holder = browser.document.createElement("div");
@@ -669,34 +670,38 @@ function drawHeading(browser: BrowserWindow, heading: PageElement, { title, show
 }
 
 /**
- * Shows the calendar of a snapshot reply on a live calendar view, in place of the page's own calendar and regions, for
- * reading only. The page's bars, which the reply says nothing of, stay as they are and can no longer be used.
+ * Shows the calendar of a snapshot reply in a frame, a live calendar view's or the one behind an event panel, in place of
+ * the calendar and regions there, for reading only. The frame's bars, which the reply says nothing of, stay as they are
+ * and can no longer be used.
  */
-function drawReadOnly(browser: BrowserWindow, calendar: PageElement, centre: PageElement, shown: ReadOnlyCalendar, stillDrawn: () => boolean) {
+function drawReadOnly(
+  browser: BrowserWindow, frame: PageElement, calendar: PageElement, centre: PageElement, shown: ReadOnlyCalendar, stillDrawn: () => boolean,
+) {
   const heading = centre.querySelector("h1");
   if (heading && heading.getAttribute("aria-label") !== shown.title) {
     drawHeading(browser, heading, shown);
-    browser.document.title = shown.title + " \u00b7 OpenSkyframe";
   }
   for (const receipt of Array.from(centre.querySelectorAll(".receipt"))) receipt.remove();
   const titlesAreLinks = calendar.querySelector(unlinkedTitle) === null;
   calendar.innerHTML = shown.calendarHtml;
   unwrapLinks(calendar);
   standInForLinks(browser, calendar, titlesAreLinks);
-  const linkedTitles = new Set(Array.from(browser.document.querySelectorAll(hookSelector(wallHooks.widget)))
+  const linkedTitles = new Set(Array.from(frame.querySelectorAll(hookSelector(wallHooks.widget)))
     .filter((widget) => widget.querySelector(".widget-title > a")).map((widget) => widget.getAttribute(wallHooks.widget)));
   drawRegions(browser, calendar, { ...shown, html: shown.calendarHtml, perimeterHtml: shown.perimeterHtml ?? "" }, stillDrawn,
-    (region) => standInForRegionLinks(browser, region, linkedTitles));
+    (region) => standInForRegionLinks(browser, region, linkedTitles), frame);
   // The server is not lost: what the reply does not carry comes with the page.
-  for (const unavailable of Array.from(browser.document.querySelectorAll(".widget-unavailable"))) unavailable.remove();
-  for (const control of browser.document.querySelectorAll("a[href], button, input, select, textarea, summary")) control.setAttribute("inert", "");
+  for (const unavailable of Array.from(frame.querySelectorAll(".widget-unavailable"))) unavailable.remove();
+  for (const control of frame.querySelectorAll("a[href], button, input, select, textarea, summary")) control.setAttribute("inert", "");
 }
 
 /** Where in the browser's session a page leaves its place for the page that replaces it. */
 const placeKey = "openskyframe.wall.place";
+/** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
+const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
 /** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = ["main", ".week-view", ".timed-region"];
+const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
@@ -735,11 +740,22 @@ function placeLeftFor(browser: BrowserWindow): Place {
   return { top: 0 };
 }
 
+/** How the calendar behind a panel was scrolled when it was last on screen, whatever pages came in between. */
+function calendarPlaceLeft(browser: BrowserWindow, view: string | undefined): Place {
+  try {
+    const left = JSON.parse(browser.sessionStorage.getItem(calendarPlaceKey) ?? "null");
+    if (left?.view !== undefined && left.view === view) return left;
+  } catch {
+    // The calendar is drawn from its top.
+  }
+  return { top: 0 };
+}
+
 function addressOf({ location }: BrowserWindow) {
   return location.pathname + location.search;
 }
 
-function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage {
+function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: OpenedPanel): WallPage {
   const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
   const calendar = find(wallHooks.pairedCalendar);
   const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
@@ -755,6 +771,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
   // The confirmations about a shared list, which hold no draft.
   const listsConfirmation = find(wallHooks.listsConfirmation);
   const chores = find(wallHooks.choresPage);
+  // The frame of the calendar behind an event panel, and the calendar in it, which is not there for a display whose
+  // pairing was revoked meanwhile.
+  const behind = find(wallHooks.calendarBehind) as (PageElement & Scrolling) | null;
+  const calendarBehind = find(wallHooks.calendarBehindView);
   let view: WallView | undefined;
   if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -782,6 +802,14 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
     fitWeekHeadings(browser, centre);
     fitMonth(browser, centre);
   };
+  if (behind) {
+    const left = calendarPlaceLeft(browser, behind.dataset[hookDataKey(wallHooks.calendarBehind)]);
+    behind.scrollTop = left.top;
+    scrollToPlace(browser, { ...left, top: 0 });
+  }
+  const session = browserSession(browser);
+  const focusLeft = calendar ? controlToFocus(browser.document, session) : undefined;
+  forgetFocusLeft(session);
   // As far as the page reaches without its form, and all the way once that is revealed.
   returnToPlace();
   // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
@@ -790,17 +818,66 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
     const shown = formPage ?? hidden;
     if (!shown) return;
     if (!shown.hidden) place = placeOf(browser);
+    if (calendar && !shown.hidden) leaveCalendarPlace();
     shown.hidden = true;
+    if (behind) behind.hidden = true;
+  };
+  const leaveCalendarPlace = () => {
+    try {
+      browser.sessionStorage.setItem(calendarPlaceKey, JSON.stringify({ view: calendar?.dataset[hookDataKey(wallHooks.pairedCalendar)], ...place }));
+    } catch {
+      // The calendar behind a panel is drawn from its top.
+    }
   };
   // A calendar that stands in for the page has its place left for the page to come: they show the same.
   let readOnlyDrawings = 0;
+  let panelClosed = false;
   const leavePlaceFor = (url: string) => {
     try {
-      browser.sessionStorage.setItem(placeKey, JSON.stringify({ url, ...place, ...(readOnlyDrawings > 0 ? { readOnly: true } : {}) }));
+      browser.sessionStorage.setItem(placeKey, JSON.stringify({ url, ...place, ...(readOnlyDrawings > 0 || panelClosed ? { readOnly: true } : {}) }));
     } catch {
       // The page opens at its top.
     }
   };
+  if (view?.kind === "form" && opened && behind) {
+    const { subject } = view;
+    let drawings = 0;
+    const leaveFocus = () => {
+      if (subject.about === "event") leaveFocusOn(session, { event: subject.event, occurrence: subject.occurrence, visible: opened.lastUsedKeys() });
+    };
+    const panel: EventPanel = {
+      calendarRevision: calendarBehind?.dataset[hookDataKey(wallHooks.calendarRevision)],
+      showCalendar(shown) {
+        const centre = calendarBehind?.closest("main");
+        if (!calendarBehind || !centre) return;
+        const scrolled = { ...placeOf(browser), top: 0 };
+        behind.hidden = false;
+        const drawing = ++drawings;
+        drawReadOnly(browser, behind, calendarBehind, centre, shown, () => drawing === drawings);
+        fitCalendar(centre);
+        scrollToPlace(browser, scrolled);
+      },
+      hideCalendar() {
+        behind.hidden = true;
+        calendarBehind?.replaceChildren();
+        for (const region of Array.from(behind.querySelectorAll(regionsOfFrame))) region.remove();
+      },
+      keepDraft(sent) {
+        opened.keepDraft(sent);
+        // The calendar that answers a form the browser sends is the next page.
+        if (sent) leaveFocus();
+      },
+      discardDraft: opened.discardDraft,
+      close() {
+        place = { ...placeOf(browser), top: behind.scrollTop };
+        panelClosed = !behind.hidden;
+        opened.takeOff();
+        leaveFocus();
+      },
+      onDismiss: opened.onDismiss,
+    };
+    view.panel = panel;
+  }
   return {
     view,
     appearance() {
@@ -822,7 +899,9 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
         form.hidden = false;
         // A field the page was answered with an error about is focused once it is shown, which the browser cannot
         // do for a field that was hidden as the page opened.
-        form.querySelector("[autofocus]")?.focus();
+        const field = form.querySelector("[autofocus]");
+        if (field) field.focus();
+        else opened?.focusHeading();
         returnToPlace();
       } else if (hidden) {
         if (!hidden.hidden) return;
@@ -832,6 +911,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
         // headings that grows after that takes the week's hours along.
         fitCalendar(hidden);
         returnToPlace();
+        focusLeft?.();
       }
     },
     hide,
@@ -846,7 +926,9 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
       if (!centre.hidden) place = placeOf(browser);
       centre.hidden = false;
       const drawing = ++readOnlyDrawings;
-      drawReadOnly(browser, calendar, centre, shown, () => drawing === readOnlyDrawings);
+      const frame = browser.document.querySelector("body");
+      if (frame) drawReadOnly(browser, frame, calendar, centre, shown, () => drawing === readOnlyDrawings);
+      browser.document.title = shown.title + " \u00b7 OpenSkyframe";
       fitCalendar(centre);
       scrollToPlace(browser, place);
     },
@@ -876,10 +958,11 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
 
 /**
  * Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it
- * has one. `fitRegions` is called when the page has been given other regions, which may not fit the window.
+ * has one. `fitRegions` is called when the page has been given other regions, which may not fit the window. `opened` is
+ * the event panel, on the page of one.
  */
-export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness, fitRegions?: () => void) {
+export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness, fitRegions?: () => void, opened?: OpenedPanel) {
   const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
-  const page = markReplacements(browserPage(browser, fitRegions), () => browser.document.hidden, { clock, session });
+  const page = markReplacements(browserPage(browser, fitRegions, opened), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
 }

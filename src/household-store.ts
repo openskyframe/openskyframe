@@ -377,6 +377,15 @@ export function openHouseholdStore(
           ? { occurrences: chores.shown(household, updateHeld(directory)), profiles: profiles.list(), layout: wallLayout.read() } : undefined);
       },
       /**
+       * The household's chores as the chores widget reads them, beside the calendar a paired wall display was found to
+       * see: the household profiles, and the occurrences shown on the household's current date, after catching up to it
+       * unless writes are paused.
+       */
+      choresShown: {
+        profiles: () => profiles.list(),
+        shown: (household: HouseholdToday) => transaction("IMMEDIATE", () => chores.shown(household, updateHeld(directory))),
+      },
+      /**
        * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and
        * the change are one transaction.
        */
