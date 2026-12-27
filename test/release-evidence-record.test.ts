@@ -189,3 +189,54 @@ test("the accessibility row names the automated audit, run on every page of the 
   for (const file of named) assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `Expected ${file}, which the N-05 evidence names, to exist`);
   assert.match(evidence, /what automation covers/i);
 });
+
+// The runtime section (#250): the one Node every supported installation runs, and what Node's documentation says, on
+// that version, of each Node feature the server relies on that Node has not always called stable.
+const pinnedNode = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
+const runtime = () => section(record, "Runtime");
+
+test("the record's runtime section names the one exact Node 24 version .node-version pins, and Node 22 as CI's development configuration only", () => {
+  assert.match(pinnedNode, /^24\.\d+\.\d+$/);
+  const named = /^- \*\*Pinned Node version\*\*: (\S+), /m.exec(runtime())?.[1];
+  assert.equal(named, pinnedNode, `the runtime section names ${named} as the pin, .node-version holds ${pinnedNode}`);
+  assert.match(runtime(), /^- \*\*Node 22\*\*: runs in CI only, as a development configuration, and is not a supported installation\./m);
+});
+
+/** The rows of the runtime section's table of the Node features the server relies on. */
+const features = () => tableRows(section(record, "Node features the server relies on"));
+
+test("the runtime section gives, for each of the three Node features the server relies on, the stability level Node's documentation of the pinned version gives it and the date it was read", () => {
+  const levels = new Set([
+    "0 - Deprecated", "1 - Experimental", "1.0 - Early development", "1.1 - Active development", "1.2 - Release candidate",
+    "2 - Stable", "3 - Legacy",
+  ]);
+  const rows = features();
+  assert.deepEqual(rows.map((row) => row["Feature"]), [
+    "The built-in SQLite module, `node:sqlite`",
+    "`module.stripTypeScriptTypes`, which strips the browser source at start",
+    "Running the server's own TypeScript sources directly (type stripping)",
+  ]);
+  for (const row of rows) {
+    const feature = row["Feature"]!;
+    assert.ok(levels.has(row[`Stability on Node ${pinnedNode}`] ?? ""), `${feature}: stability "${row[`Stability on Node ${pinnedNode}`]}"`);
+    const read = row["Read on"] ?? "";
+    assert.match(read, /^\d{4}-\d\d-\d\d$/, `${feature}: read on "${read}"`);
+    assert.equal(new Date(`${read}T00:00:00Z`).toISOString().slice(0, 10), read, `${feature}: ${read} is no date`);
+    assert.ok(row["Node's documentation"]?.includes(`https://nodejs.org/docs/v${pinnedNode}/api/`), `${feature}: not read from the documentation of Node ${pinnedNode}`);
+  }
+});
+
+test("the runtime section records the mitigation and the fallbacks, and that raising the pin after the release is an update through backup and rollback", () => {
+  const text = runtime();
+  for (const part of ["Mitigation", "Fallbacks", "Raising the pin after the release"]) {
+    assert.match(text, new RegExp(`^- \\*\\*${part}\\*\\*: .+`, "m"), part);
+  }
+  assert.match(text, /Raising the pin after the release\*\*: an update like any other, which goes through `backups-updates`' backup and rollback/);
+});
+
+test("the runtime section records the administrator guide's sentence on the supported runtime, naming the pinned version and the refusal", () => {
+  const sentence = /^- \*\*Administrator guide's requirements sentence\*\* \(#260\): "(.+)"$/m.exec(runtime())?.[1];
+  assert.ok(sentence, "no sentence recorded for the administrator guide");
+  assert.ok(sentence.includes(`Node.js ${pinnedNode}`), sentence);
+  assert.match(sentence, /refuses to start/);
+});

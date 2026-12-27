@@ -1,8 +1,10 @@
 // The supported Node runtime: the range the server and every command check the running version against, and the one
 // exact version a supported installation runs, recorded in .node-version.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { get } from "node:https";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -13,6 +15,7 @@ import { serverCertificates } from "./update-household.ts";
 const manifest: { engines: { node: string } } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const pinned = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
 const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+const record = readFileSync(new URL("../docs/release/v0.1-evidence-record.md", import.meta.url), "utf8");
 
 test("a Node version below the supported range is refused, naming the version found and the range", () => {
   assert.equal(nodeVersionRefusal("22.17.1"), "OpenSkyframe 0.1.0-dev cannot run on Node 22.17.1: it runs on Node >=22.18.0 <25.");
@@ -150,3 +153,75 @@ test("the runtime image's health check is the health command, run as the server'
     "--start-period=60s --start-interval=1s --interval=30s --timeout=10s --retries=3 CMD [\"node\", \"src/command.ts\", \"health\", \"--wait\", \"5\"]",
   ]);
 });
+
+/** The runtime warnings the release evidence record lists as the ones the server writes on the pinned Node. */
+function listedRuntimeWarnings() {
+  const start = record.indexOf("\n### Runtime warnings\n");
+  assert.notEqual(start, -1, "the release evidence record has no runtime warnings section");
+  const text = record.slice(start + 1).split(/\n#+ /)[0]!.slice("### Runtime warnings\n".length);
+  return text.split("\n").filter((line) => line.startsWith("| `")).map((line) => /^\| `([^`]+)` \|/.exec(line)![1]!);
+}
+
+/** A port on the loopback address that nothing listens on. */
+const freePort = () => new Promise<number>((resolve) => {
+  const listener = createServer().listen(0, "127.0.0.1", () => {
+    const address = listener.address();
+    listener.close(() => resolve(typeof address === "object" && address ? address.port : 0));
+  });
+});
+
+/** The status of a GET over HTTPS to the server on a loopback port, its certificate verified against the authority given. */
+const statusOf = (port: number, path: string, ca: string) => new Promise<number>((resolve, reject) => {
+  get({ host: "127.0.0.1", port, path, ca }, (reply) => {
+    reply.resume();
+    reply.on("end", () => resolve(reply.statusCode ?? 0));
+  }).on("error", reject);
+});
+
+/** A line Node writes for a process warning, with or without the warning's code. */
+const nodeWarning = /^\(node:\d+\) (?:\[[A-Z0-9_]+\] )?(\w*Warning): (.*)$/;
+const traceHint = "(Use `node --trace-warnings ...` to show where the warning was created)";
+
+// The record lists the runtime warnings of the pinned Node; on another Node, as in CI's Node 22 job, they differ.
+const onThePinnedNode = { skip: process.versions.node === pinned ? false : `The record lists the runtime warnings of Node ${pinned}, and this is Node ${process.versions.node}` };
+
+test("the server started on the pinned Node, serving its health and its first page, writes no runtime warning to its log other than those the release evidence record lists, and writes each of them", onThePinnedNode, async (t) => {
+  const listed = listedRuntimeWarnings();
+  const { certPath, keyPath, caPath } = serverCertificates();
+  const port = await freePort();
+  const server = spawn(process.execPath, [fileURLToPath(new URL("../src/server.ts", import.meta.url))], {
+    env: {
+      PATH: process.env.PATH, OPENSKYFRAME_DATA_DIR: absentDataDirectory(t), OPENSKYFRAME_HOST: "127.0.0.1",
+      OPENSKYFRAME_PORT: String(port), OPENSKYFRAME_TLS_CERT: certPath, OPENSKYFRAME_TLS_KEY: keyPath,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => server.kill("SIGKILL"));
+  let output = "";
+  let errors = "";
+  server.stderr.on("data", (chunk: Buffer) => { errors += chunk; });
+  const exited = new Promise<number | null>((resolve) => server.on("close", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.stdout.on("data", (chunk: Buffer) => {
+      output += chunk;
+      if (/ is available at https:/.test(output)) resolve();
+    });
+    server.on("exit", () => reject(new Error(`The server stopped before it was available: ${errors}`)));
+  });
+  const ca = readFileSync(caPath, "utf8");
+  assert.equal(await statusOf(port, "/health", ca), 200);
+  assert.ok(await statusOf(port, "/", ca) < 500);
+  server.kill("SIGTERM");
+  assert.equal(await exited, 0);
+
+  const lines = [...output.split("\n"), ...errors.split("\n")].filter((line) => line !== "");
+  const written = [...new Set(lines.flatMap((line) => {
+    const warning = nodeWarning.exec(line);
+    return warning ? [`${warning[1]}: ${warning[2]}`] : [];
+  }))];
+  assert.deepEqual(written.filter((warning) => !listed.includes(warning)), [], "Runtime warnings the record does not list");
+  assert.deepEqual(listed.filter((warning) => !written.includes(warning)), [], "Runtime warnings the record lists that the server no longer writes");
+  const otherErrors = errors.split("\n").filter((line) => line !== "" && line !== traceHint && !nodeWarning.test(line));
+  assert.deepEqual(otherErrors, [], "Standard error holds more than Node's runtime warnings");
+});
+
