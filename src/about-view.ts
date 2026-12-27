@@ -26,16 +26,27 @@ export function sourceAddress(version: string, buildIdentity: string | undefined
   return buildIdentity ? `${sourceRepository}/tree/${encodeURIComponent(buildIdentity)}` : sourceRepository;
 }
 
+/** The notices file as the server found it: its text, or that there is none, or that there is one it could not read. */
+type NoticesFile = { state: "read"; text: string } | { state: "absent" | "unreadable" };
+
 /**
  * The notices file at the root of the application tree this server runs from, beside its source directory, which a
- * release carries. A source directory holds none.
+ * release carries. A source directory holds none. A file that cannot be read does not stop the server: the page says so.
  */
-export function readNotices(tree: URL = new URL("..", import.meta.url)) {
+export function readNotices(tree: URL = new URL("..", import.meta.url)): NoticesFile {
   try {
-    return readFileSync(new URL("NOTICES", tree), "utf8");
-  } catch {
-    return undefined;
+    return { state: "read", text: readFileSync(new URL("NOTICES", tree), "utf8") };
+  } catch (error) {
+    return { state: error instanceof Error && "code" in error && error.code === "ENOENT" ? "absent" : "unreadable" };
   }
+}
+
+/** The notices as the page shows them, or why it shows none. */
+function noticesShown(notices: NoticesFile) {
+  if (notices.state === "read") return `<div class="notices">${escapeHtml(notices.text)}</div>`;
+  return notices.state === "absent"
+    ? "<p>This build holds no notices file. Each release carries one, with the licences of everything it distributes.</p>"
+    : "<p>This build's notices file could not be read.</p>";
 }
 
 /**
@@ -45,7 +56,7 @@ export function readNotices(tree: URL = new URL("..", import.meta.url)) {
  */
 export function aboutPage(
   { version, buildIdentity, notices, wall }: {
-    version: string; buildIdentity: string | undefined; notices: string | undefined; wall?: { view: CarriedCalendarView };
+    version: string; buildIdentity: string | undefined; notices: NoticesFile; wall?: { view: CarriedCalendarView };
   },
 ) {
   const source = sourceAddress(version, buildIdentity);
@@ -63,9 +74,7 @@ export function aboutPage(
     <p><a href="${escapeHtml(source)}">Get the source of this version</a></p>
     ${unnamed}
     <h2>Notices</h2>
-    ${notices === undefined
-      ? "<p>This build holds no notices file. Each release carries one, with the licences of everything it distributes.</p>"
-      : `<div class="notices">${escapeHtml(notices)}</div>`}
+    ${noticesShown(notices)}
     <p class="actions">${wall
       ? `<a href="${escapeHtml(carriedCalendarUrl(wall.view))}">Return to calendar</a>`
       : '<a href="/admin">Return to administration</a>'}</p>`, wall ? wallScriptPath : undefined);

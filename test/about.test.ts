@@ -2,7 +2,7 @@
 // paired wall display and to a signed-in administrator and refused to every other request (the owner's ruling of
 // 2026-12-25). Requests to the application's handler.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -29,7 +29,8 @@ async function household(t: TestContext, options: Options = {}, open: typeof ope
     app.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const send = (path: string, cookie = "", headers: Record<string, string> = {}) =>
+    app.handle(new Request(origin + path, { headers: { ...headers, Cookie: cookie } }));
   const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(new Request(origin + path, {
     method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
   }));
@@ -78,37 +79,58 @@ test("the About page is served to a paired wall display and to a signed-in admin
   }
 });
 
-test("the About page is refused to a request with no credentials, and shows nothing of it", async (t) => {
-  const home = await household(t, { version: "1.4.2" });
+/**
+ * The ways a request reaches the server: from the private LAN, and as the hosted preview's tunnel delivers it, to the
+ * same origin with the headers Cloudflare and its connector add.
+ */
+const deliveries = [
+  ["on the private LAN", {}],
+  ["through the hosted preview's tunnel", {
+    "CF-Connecting-IP": "203.0.113.7", "CF-IPCountry": "US", "CF-Ray": "0123456789abcdef-ORD", "CF-Visitor": '{"scheme":"https"}',
+    "Cdn-Loop": "cloudflare; loops=1", "X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https",
+  }],
+] as const;
 
-  const refused = await home.send(aboutPath);
+/** Asserts that a refusal of a server running version 1.4.2 holds nothing of the About page, in its headers or its body. */
+async function assertHoldsNothingOfThePage(refused: Response, who: string) {
+  const reply = [...refused.headers].map(([name, value]) => `${name}: ${value}`).join("\n") + "\n\n" + await refused.text();
+  assert.doesNotMatch(reply, /1\.4\.2/, who);
+  assert.doesNotMatch(reply, /AGPL/, who);
+  assert.doesNotMatch(reply, /About OpenSkyframe/, who);
+}
 
-  assert.equal(refused.status, 303);
-  assert.equal(refused.headers.get("location"), "/sign-in");
-  const body = await refused.text();
-  assert.doesNotMatch(body, /1\.4\.2/);
-  assert.doesNotMatch(body, /AGPL/);
-});
+for (const [delivered, headers] of deliveries) {
+  test(`the About page is refused to a request with no credentials ${delivered}, and shows nothing of it`, async (t) => {
+    const home = await household(t, { version: "1.4.2" });
 
-test("the About page is refused to a wall display that is not paired, whether its pairing awaits approval or was revoked", async (t) => {
-  const home = await household(t, { version: "1.4.2" });
-  const { display: waiting } = await home.connectWall();
-  const revoked = await home.pairWall();
-  const management = await (await home.send("/admin", home.admin)).text();
-  const displayId = management.match(/name="displayId" value="(\d+)"/)?.[1];
-  assert.ok(displayId);
-  assert.equal((await home.post("/admin/displays/revoke", { displayId }, home.admin)).status, 303);
+    const refused = await home.send(aboutPath, "", headers);
 
-  const refusedWhileWaiting = await home.send(aboutPath, waiting);
-  const refusedOnceRevoked = await home.send(aboutPath, revoked);
+    assert.equal(refused.status, 303);
+    assert.equal(refused.headers.get("location"), "/sign-in");
+    await assertHoldsNothingOfThePage(refused, "no credentials");
+  });
 
-  assert.equal(refusedWhileWaiting.status, 403);
-  const waitingPage = await refusedWhileWaiting.text();
-  assert.match(waitingPage, /Display access required/);
-  assert.doesNotMatch(waitingPage, /1\.4\.2/);
-  assert.equal(refusedOnceRevoked.status, 303);
-  assert.equal(refusedOnceRevoked.headers.get("location"), "/wall");
-});
+  test(`the About page is refused to a wall display that is not paired ${delivered}, whether its pairing awaits approval or was revoked, and shows nothing of it`, async (t) => {
+    const home = await household(t, { version: "1.4.2" });
+    const { display: waiting } = await home.connectWall();
+    const revoked = await home.pairWall();
+    assert.match(await (await home.send(aboutPath, revoked, headers)).text(), /1\.4\.2/, "Expected the page while the wall display is paired");
+    const management = await (await home.send("/admin", home.admin)).text();
+    const displayId = management.match(/name="displayId" value="(\d+)"/)?.[1];
+    assert.ok(displayId);
+    assert.equal((await home.post("/admin/displays/revoke", { displayId }, home.admin)).status, 303);
+
+    const refusedWhileWaiting = await home.send(aboutPath, waiting, headers);
+    const refusedOnceRevoked = await home.send(aboutPath, revoked, headers);
+
+    assert.equal(refusedWhileWaiting.status, 403);
+    assert.match(await refusedWhileWaiting.clone().text(), /Display access required/);
+    await assertHoldsNothingOfThePage(refusedWhileWaiting, "a pairing that awaits approval");
+    assert.equal(refusedOnceRevoked.status, 303);
+    assert.equal(refusedOnceRevoked.headers.get("location"), "/wall");
+    await assertHoldsNothingOfThePage(refusedOnceRevoked, "a revoked pairing");
+  });
+}
 
 test("the About page of a release links the source at the running version's tag, and a development build's links its commit", async (t) => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
@@ -133,16 +155,22 @@ test("the About page of a development build that was given no build identity say
   assert.match(page, /This development build was given no build identity/);
 });
 
-test("the About page of a server started from a release tree shows the tree's notices file, its version and the source at its version's tag", async (t) => {
+/** A release tree assembled as version 1.4.2, and the way to open the application it holds. */
+async function releaseTree(t: TestContext) {
   const parent = mkdtempSync(join(tmpdir(), "openskyframe-tree-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const tree = join(parent, "release");
   assembleReleaseTree({
     source: fileURLToPath(new URL("..", import.meta.url)), destination: tree, versionTag: "v1.4.2", commit: "0123456789abcdef0123456789abcdef01234567",
   });
-  const notices = readFileSync(join(tree, "NOTICES"), "utf8");
-  const fromTree: { openAdministration: typeof openAdministration } = await import(pathToFileURL(join(tree, "src", "administration.ts")).href);
-  const home = await household(t, {}, fromTree.openAdministration);
+  const application: { openAdministration: typeof openAdministration } = await import(pathToFileURL(join(tree, "src", "administration.ts")).href);
+  return { noticesFile: join(tree, "NOTICES"), open: application.openAdministration };
+}
+
+test("the About page of a server started from a release tree shows the tree's notices file, its version and the source at its version's tag", async (t) => {
+  const { noticesFile, open } = await releaseTree(t);
+  const notices = readFileSync(noticesFile, "utf8");
+  const home = await household(t, {}, open);
 
   const page = await (await home.send(aboutPath, home.admin)).text();
 
@@ -152,6 +180,21 @@ test("the About page of a server started from a release tree shows the tree's no
   const shown = page.match(/<div class="notices">([\s\S]*?)<\/div>/)?.[1];
   assert.ok(notices.length > 0);
   assert.equal(shown, notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"));
+});
+
+test("the About page of a release whose notices file cannot be read says so, and not that the build holds none", async (t) => {
+  const { noticesFile, open } = await releaseTree(t);
+  // A directory in the file's place cannot be read as a file by any user, root included.
+  rmSync(noticesFile);
+  mkdirSync(noticesFile);
+  const home = await household(t, {}, open);
+
+  const page = await (await home.send(aboutPath, home.admin)).text();
+
+  assert.ok(fields(page).includes("Version: 1.4.2"), fields(page).join(" | "));
+  assert.match(page, /<h2>Notices<\/h2>/);
+  assert.match(page, /This build's notices file could not be read/);
+  assert.doesNotMatch(page, /holds no notices file/);
 });
 
 test("the About page of a source directory, which holds no notices file, says the notices are in the release", async (t) => {
