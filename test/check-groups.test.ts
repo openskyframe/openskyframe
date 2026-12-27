@@ -1,10 +1,12 @@
-// The application tests in groups of files (#384): each group is a script test:<group> of package.json, and a script
+// The application tests in groups of files (#384): each group is a list of test files, test/groups/<group>.txt, one to a
+// line (#427), a script test:<group> of package.json that runs the files of the list (scripts/test-group.sh), and a script
 // check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a CI job of its own, so that
 // no one run comes near that limit as tests arrive. npm run check runs every group's check, one after the other, each
 // under that group's own limit (#423).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { listedFiles } from "./group-lists.ts";
 
 const scripts: Record<string, string> = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -15,19 +17,18 @@ const suiteFiles = [
   ...testFiles(".agents/skills").filter((file) => file.split("/").length === 4),
 ];
 
-const testCommand = "node --test --experimental-test-isolation=none ";
 const limit = "timeout --signal=TERM --kill-after=10s 300s ";
 const groups = Object.keys(scripts).filter((name) => /^check:[\w-]+$/.test(name)).map((name) => name.slice("check:".length));
 
-function filesOf(group: string) {
-  const script = scripts[`test:${group}`];
-  assert.ok(script?.startsWith(testCommand), `Expected test:${group} to run its files with node --test, got ${script}`);
-  return script.slice(testCommand.length).split(" ");
-}
+test("each group runs the files of its own list, and no list is without a group", () => {
+  for (const group of groups) assert.equal(scripts[`test:${group}`], `sh scripts/test-group.sh ${group}`);
+  const lists = readdirSync(new URL("groups/", import.meta.url), { withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
+  assert.deepEqual(lists.sort(), groups.map((group) => `${group}.txt`).sort());
+});
 
 test("every application test file is in exactly one group", () => {
   assert.ok(groups.length > 1, "Expected the application tests in more than one group");
-  const grouped = groups.flatMap(filesOf);
+  const grouped = groups.flatMap(listedFiles);
   assert.deepEqual(grouped.filter((file) => !suiteFiles.includes(file)), [], "Expected every grouped file to be an application test file");
   assert.deepEqual(suiteFiles.filter((file) => !grouped.includes(file)), [], "Expected every application test file in a group");
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
@@ -61,6 +62,6 @@ test("CI runs each group as a job of its own, on every Node of the checks job an
 });
 
 test("the tests of chores assigned to household profiles run in the household group alone, beside the other chore tests", () => {
-  assert.deepEqual(groups.filter((group) => filesOf(group).includes("test/chore-assignees.test.ts")), ["household"]);
-  assert.ok(filesOf("household").includes("test/chores.test.ts"));
+  assert.deepEqual(groups.filter((group) => listedFiles(group).includes("test/chore-assignees.test.ts")), ["household"]);
+  assert.ok(listedFiles("household").includes("test/chores.test.ts"));
 });

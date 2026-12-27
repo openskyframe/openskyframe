@@ -25,7 +25,7 @@ Keep a progress note, `FLOW-NOTES.md` in your scratch folder (outside the reposi
 3. Run `timeout --signal=TERM --kill-after=10s 60s node --test test/schema-recordings.test.ts`. It proves each recording is what its migration makes of the one before, and names the version and schema rows of any recording that came through the merge with the right name and the wrong content.
 4. Run `npm run record` and review the diff of `test/recorded/`.
 5. Run `npm run check`: each group in turn, under [a limit of its own](ticket-flow.md#tests).
-6. Run every Firefox group (`npm run test:browser:<group>`, the groups in `package.json`), then `pages` once more under DejaVu fonts (below).
+6. Run every Firefox group (`npm run test:browser:<group>`, the groups in `test/groups/browser/`), then `pages` once more under DejaVu fonts (below).
 7. [Push](ticket-flow.md#pushes).
 8. Wait for CI with `npm run ci:wait` until every job is green ([CI](ticket-flow.md#ci)).
 9. Update the [PR body](ticket-flow.md#pr-bodies). Its Merge Danger carries a table of the branch's migrations, old number → new.
