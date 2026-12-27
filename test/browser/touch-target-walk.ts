@@ -442,6 +442,32 @@ const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => 
 }, reveal);
 
 /**
+ * Asserts that the wall's list-sized chores widgets show all they say of each chore: the line under its title, with its
+ * due date and assignee, is not cut off on any side, and no chore reaches under the link to the rest or out of its widget.
+ */
+async function assertChoresShownWhole(wall: Page, size: string) {
+  await wall.locator(".widget-chore-detail").first().waitFor();
+  const seen = await wall.locator(".widget:has(.widget-chore-detail)").evaluateAll((widgets) => widgets.map((widget) => {
+    const more = widget.querySelector(".entries-more");
+    const style = getComputedStyle(widget);
+    const end = more ? more.getBoundingClientRect().top : widget.getBoundingClientRect().bottom - parseFloat(style.paddingBottom);
+    const hidden = [...widget.querySelectorAll<HTMLElement>(".widget-list-items > li")].flatMap((row) => {
+      const detail = row.querySelector<HTMLElement>(".widget-chore-detail")!;
+      const words = detail.textContent ?? "";
+      const past = Math.round((row.getBoundingClientRect().bottom - end) * 10) / 10;
+      return [
+        ...(detail.scrollWidth > detail.clientWidth || detail.scrollHeight > detail.clientHeight
+          ? [`"${words}" is cut off, ${detail.scrollWidth} px wide in ${detail.clientWidth} px`] : []),
+        ...(past > 0.5 ? [`"${words}" runs ${past} px past its room`] : []),
+      ];
+    });
+    return { hidden, more: more !== null };
+  }));
+  assert.ok(seen.length === 2 && seen[0].more, `Expected two chores widgets, everyone's, ${size}, with more chores than it lists`);
+  assert.deepEqual(seen.flatMap(({ hidden }) => hidden), [], `Expected every chore listed to be shown whole, with everyone's ${size}`);
+}
+
+/**
  * Every page and state the walk opens, wall and administration, each checked in the same way. A new page, or a new
  * state of one, joins the walk as one entry here.
  */
@@ -1372,36 +1398,64 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 0);
     return wall;
   } },
-  // The chores widget (#165) in each of its sizes: the right region holds one for everyone, large, and one for Teen,
-  // medium, in place of its own widgets, and the left region one for the shared chores, small, in place of the lists
-  // widget whose list was deleted. Everyone's lists today's open chores, each with its completion control.
+  // The chores widget (#165) in each of its sizes: the right region, as narrow as it can be, holds one for everyone,
+  // large, and one for Teen, medium, in place of its own widgets, and the left region one for the shared chores, small,
+  // in place of the lists widget whose list was deleted. Three overdue occurrences of a profile deleted since, whose name
+  // is as long as a name can be, fill every row of everyone's, which is looked at in its medium size first.
   { screen: "month view with chores widgets", async arrive(walk) {
-    const { admin, origin } = walk;
+    const { admin, origin, dataDirectory } = walk;
+    withDatabase(dataDirectory, (database) => {
+      const define = database.prepare(`
+        INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, deleted_profile_name, profile_id, revision)
+        VALUES (?, ?, '', 'once', ?, '', ?, ?, (SELECT id FROM household_profiles WHERE name = ?), ?)`);
+      const occur = database.prepare(`
+        INSERT INTO chore_occurrences (definition_id, due_date, deleted_profile_name, profile_id)
+        SELECT id, first_date, deleted_profile_name, profile_id FROM chore_definitions WHERE id = ?`);
+      for (const [index, [date, title, deleted, profile]] of [
+        ["2026-09-16", "Take the recycling out to the kerb", "Abcdefghi Klmnopqrs Uvwx", null],
+        ["2026-09-23", "Sweep the porch", "Abcdefghi Klmnopqrs Uvwx", null],
+        ["2026-09-30", "Clean the fridge", "Abcdefghi Klmnopqrs Uvwx", null],
+        ["2026-10-28", "Return the library books", null, "Teen"],
+      ].entries()) {
+        const id = `d1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5${index}`;
+        define.run(id, title, date, date, deleted, profile, id);
+        occur.run(id);
+      }
+    });
     await admin.goto(origin + "/admin/layout");
     for (const [widget, region] of [["Clock", "right"], ["Up next", "right"], ["Today", "right"], ["Shared list: Deleted list", "left"]]) {
       await admin.getByRole("button", { name: `Remove ${widget} from the ${region} region` }).click();
       await admin.getByRole("button", { name: `Remove ${widget} from the ${region} region` }).waitFor({ state: "detached" });
     }
-    for (const [whose, region, size] of [["Everyone", "right", "large"], ["Teen", "right", "medium"], ["Shared chores", "left", "small"]]) {
+    await admin.getByRole("combobox", { name: "Size of the right region", exact: true }).selectOption("narrow");
+    const setSize = async (whose: string, region: string, size: string) => {
       const name = `Chores: ${whose} in the ${region} region`;
-      await admin.getByLabel(`Widget to add to the ${region} region`).selectOption({ label: `Chores: ${whose}` });
-      await admin.getByRole("button", { name: `Add widget to the ${region} region` }).click();
-      await admin.getByRole("button", { name: `Remove Chores: ${whose} from the ${region} region` }).waitFor();
-      // A widget is added at its medium size, which the editor's page states on the size's chosen option.
-      if (size === "medium") continue;
       await admin.getByLabel(`Size of ${name}`).selectOption(size);
       await admin.getByRole("button", { name: `Set size and options of ${name}` }).click();
       await admin.getByLabel(`Size of ${name}`).and(admin.locator(`select:has(option[value="${size}"][selected])`)).waitFor();
+    };
+    const save = async () => {
+      await admin.getByRole("button", { name: "Save wall layout" }).click();
+      await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+      walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar");
+      return walk.wall;
+    };
+    // A widget is added at its medium size.
+    for (const [whose, region] of [["Everyone", "right"], ["Teen", "right"], ["Shared chores", "left"]]) {
+      await admin.getByLabel(`Widget to add to the ${region} region`).selectOption({ label: `Chores: ${whose}` });
+      await admin.getByRole("button", { name: `Add widget to the ${region} region` }).click();
+      await admin.getByRole("button", { name: `Remove Chores: ${whose} from the ${region} region` }).waitFor();
     }
-    await admin.getByRole("button", { name: "Save wall layout" }).click();
-    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
-    walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar");
-    const { wall } = walk;
+    await setSize("Shared chores", "left", "small");
+    await assertChoresShownWhole(await save(), "medium");
+    await admin.goto(origin + "/admin/layout");
+    await setSize("Everyone", "right", "large");
+    const wall = await save();
+    await assertChoresShownWhole(wall, "large");
     const everyone = wall.getByRole("region", { name: "Chores: Everyone" });
-    await everyone.getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
-    await everyone.getByRole("button", { name: "Complete Water the plants, Household" }).waitFor();
-    await wall.getByRole("region", { name: "Chores: Teen" }).getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
-    await wall.getByRole("region", { name: "Chores: Shared chores" }).getByText(/^1 of 2 completed today$/).waitFor();
+    await everyone.getByRole("button", { name: "Complete Clean the fridge, Abcdefghi Klmnopqrs Uvwx, due Wednesday, September 30, 2026" }).waitFor();
+    await wall.getByRole("region", { name: "Chores: Teen" }).getByRole("button", { name: /^Complete Return the library books, Teen, due / }).waitFor();
+    await wall.getByRole("region", { name: "Chores: Shared chores" }).getByText("Today: 1 of 2 completed", { exact: true }).waitFor();
     return wall;
   } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
@@ -1450,7 +1504,7 @@ const entries: Entry[] = [
       assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
         ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Chores Unavailable while disconnected"]);
       const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
-      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off", "Make the bed", "completed today"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
+      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off", "Make the bed", "Clean the fridge", "of 2 completed"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       return wall;
     } },
 

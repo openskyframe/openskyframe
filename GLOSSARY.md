@@ -200,6 +200,12 @@ An instance of a **Chore definition** due on a specific date in the **Household 
 **Shared chore**
 A **Chore definition** assigned to the **Household** as a whole, with a single completion for each **Chore occurrence**.
 
+**Completed occurrence**
+A **Chore occurrence** marked as done. It counts toward the date the chore was due, not the day someone did it.
+
+**Overdue occurrence**
+A **Chore occurrence** of a past date that is neither a **Completed occurrence** nor a **Skipped occurrence**. It stays overdue until it becomes one of them.
+
 **Skipped occurrence**
 An overdue **Chore occurrence** the **Administrator** has marked as no longer needing completion. It remains in chore history.
 

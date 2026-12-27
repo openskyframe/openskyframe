@@ -143,21 +143,21 @@ test("the smallest chores widget shows how many of today's occurrences are compl
   // The two earlier occurrences of the plants are overdue.
   const before = onlyWidget(await home.page());
   assert.deepEqual({ state: before.state, title: before.title, counts: before.counts, controls: before.controls }, {
-    state: "ready", title: "Chores: Everyone", counts: ["0 of 3 completed today", "2 chores overdue"], controls: [],
+    state: "ready", title: "Chores: Everyone", counts: ["Today: 0 of 3 completed", "2 chores overdue"], controls: [],
   });
   assert.equal(before.titleLink, "/wall/chores?month=2027-06");
   assert.equal(before.links[0].name, "Chores: Everyone, open the chores page");
   assert.equal((await home.post("/wall/chores/completion", { chore: cat, date: "2027-06-12", state: "completed" }, home.wall)).status, 303);
-  assert.deepEqual(onlyWidget(await home.page()).counts, ["1 of 3 completed today", "2 chores overdue"]);
+  assert.deepEqual(onlyWidget(await home.page()).counts, ["Today: 1 of 3 completed", "2 chores overdue"]);
 });
 
 test("the overdue count says one chore, and no chores, in words", async (t) => {
   const home = await choresHousehold(t);
   await home.create("Water the plants");
   await home.place({ shows: "everyone", label: "Everyone", size: "small" });
-  assert.deepEqual(onlyWidget(await home.page()).counts, ["0 of 1 completed today", "No chores overdue"]);
+  assert.deepEqual(onlyWidget(await home.page()).counts, ["Today: 0 of 1 completed", "No chores overdue"]);
   await home.nextDays();
-  assert.deepEqual(onlyWidget(await home.page()).counts, ["0 of 1 completed today", "1 chore overdue"]);
+  assert.deepEqual(onlyWidget(await home.page()).counts, ["Today: 0 of 1 completed", "1 chore overdue"]);
 });
 
 test("the list sizes list today's open occurrences and the overdue ones, overdue ones marked in words with their due date, each with a completion control named by its chore's title and assignee; what does not fit is a count linked to the chores page", async (t) => {
@@ -173,23 +173,21 @@ test("the list sizes list today's open occurrences and the overdue ones, overdue
   assert.equal((await home.post("/wall/chores/completion", { chore: bed, date: "2027-06-11", state: "completed" }, home.wall)).status, 303);
   const large = onlyWidget(await home.page());
   assert.equal(large.state, "ready");
-  assert.deepEqual(large.counts, ["1 of 5 completed today", "1 chore overdue"]);
+  assert.deepEqual(large.counts, ["Today: 1 of 5 completed", "1 chore overdue"]);
   // The overdue one first, then today's by title.
   assert.deepEqual(large.items, [
-    "Water the plants Household · Overdue, due Thursday, June 10", "Feed the cat Household", "Sweep the porch Household",
-    "Take the bins out Household", "Water the plants Household",
+    "Water the plants Overdue, due Thu, Jun 10 · Household", "Feed the cat Household", "Sweep the porch Household",
   ]);
   assert.deepEqual(large.controls, [
     "Complete Water the plants, Household, due Thursday, June 10, 2027", "Complete Feed the cat, Household", "Complete Sweep the porch, Household",
-    "Complete Take the bins out, Household", "Complete Water the plants, Household",
   ]);
-  assert.deepEqual(large.links.slice(1), []);
+  assert.deepEqual(large.links.slice(1), [{ href: "/wall/chores?month=2027-06", name: "2 more in Chores: Everyone, open the chores page", text: "2 more" }]);
 
-  // The medium widget shows two, and says how many more there are, leading to the chores page.
+  // The medium widget shows one.
   await home.resize("Everyone", "medium");
   const medium = onlyWidget(await home.page());
-  assert.equal(medium.items.length, 2);
-  assert.deepEqual(medium.links.slice(1), [{ href: "/wall/chores?month=2027-06", name: "3 more in Chores: Everyone, open the chores page", text: "3 more" }]);
+  assert.deepEqual(medium.items, ["Water the plants Overdue, due Thu, Jun 10 · Household"]);
+  assert.deepEqual(medium.links.slice(1), [{ href: "/wall/chores?month=2027-06", name: "4 more in Chores: Everyone, open the chores page", text: "4 more" }]);
 });
 
 test("completing from the widget stores the completion and returns to the calendar page the widget is on, where the widget shows the new count", async (t) => {
@@ -203,12 +201,26 @@ test("completing from the widget stores the completion and returns to the calend
     assert.equal(done.headers.get("location"), calendar);
   }
   const widget = onlyWidget(await home.page());
-  assert.deepEqual(widget.counts, ["2 of 2 completed today", "No chores overdue"]);
+  assert.deepEqual(widget.counts, ["Today: 2 of 2 completed", "No chores overdue"]);
   assert.deepEqual(widget.controls, []);
   assert.deepEqual(widget.words, ["Every chore today is completed."]);
   // The chores page shows both completed.
   const chores = await home.page("/wall/chores");
   assert.equal((chores.match(/Completed at /g) ?? []).length, 2);
+});
+
+test("with no occurrence today and some overdue the widget says there are no chores today, above how many are overdue, in every size", async (t) => {
+  const home = await choresHousehold(t);
+  const plants = await home.create("Water the plants");
+  // Archived today, the chore has no occurrence from tomorrow, and today's stays open.
+  await home.archive(plants);
+  await home.nextDays();
+  await home.place({ shows: "everyone", label: "Everyone" });
+  for (const size of ["small", "medium", "large"]) {
+    await home.resize("Everyone", size);
+    const widget = onlyWidget(await home.page());
+    assert.deepEqual({ state: widget.state, counts: widget.counts, words: widget.words }, { state: "ready", counts: ["No chores today", "1 chore overdue"], words: [] }, size);
+  }
 });
 
 test("with no occurrence today and none overdue the widget shows its empty state saying there are no chores today, in every size", async (t) => {
@@ -232,10 +244,10 @@ test("the layout editor offers a chores widget for everyone, for shared chores a
   await home.place({ shows: "household", label: "Shared chores" }, { shows: home.id("Teen"), label: "Teen" });
   const [shared, teen] = choresWidgets(await home.page());
   assert.deepEqual({ title: shared.title, counts: shared.counts, controls: shared.controls }, {
-    title: "Chores: Shared chores", counts: ["0 of 1 completed today", "No chores overdue"], controls: ["Complete Feed the cat, Household"],
+    title: "Chores: Shared chores", counts: ["Today: 0 of 1 completed", "No chores overdue"], controls: ["Complete Feed the cat, Household"],
   });
   assert.deepEqual({ title: teen.title, counts: teen.counts, controls: teen.controls }, {
-    title: "Chores: Teen", counts: ["0 of 1 completed today", "No chores overdue"], controls: ["Complete Make the bed, Teen"],
+    title: "Chores: Teen", counts: ["Today: 0 of 1 completed", "No chores overdue"], controls: ["Complete Make the bed, Teen"],
   });
   // The one set to a profile opens the chores page filtered to it.
   assert.equal(teen.titleLink, `/wall/chores?profile=${home.id("Teen")}&month=2027-06`);
@@ -247,8 +259,8 @@ test("two chores widgets that each leave some chores out name their links to the
   for (const title of ["Make the bed", "Fold laundry", "Walk the dog"]) await home.create(title, "Teen");
   await home.place({ shows: "everyone", label: "Everyone" }, { shows: home.id("Teen"), label: "Teen" });
   assert.deepEqual(choresWidgets(await home.page()).map(({ links }) => links.at(-1)), [
-    { href: "/wall/chores?month=2027-06", name: "1 more in Chores: Everyone, open the chores page", text: "1 more" },
-    { href: `/wall/chores?profile=${home.id("Teen")}&month=2027-06`, name: "1 more in Chores: Teen, open the chores page", text: "1 more" },
+    { href: "/wall/chores?month=2027-06", name: "2 more in Chores: Everyone, open the chores page", text: "2 more" },
+    { href: `/wall/chores?profile=${home.id("Teen")}&month=2027-06`, name: "2 more in Chores: Teen, open the chores page", text: "2 more" },
   ]);
 });
 
@@ -264,7 +276,7 @@ test("an occurrence of today that was skipped is neither completed nor counted i
   const [teen, everyone] = choresWidgets(await home.page());
   assert.deepEqual({ state: teen.state, counts: teen.counts, words: teen.words }, { state: "empty", counts: [], words: ["There are no chores today."] });
   assert.deepEqual({ counts: everyone.counts, controls: everyone.controls }, {
-    counts: ["0 of 1 completed today", "No chores overdue"], controls: ["Complete Feed the cat, Household"],
+    counts: ["Today: 0 of 1 completed", "No chores overdue"], controls: ["Complete Feed the cat, Household"],
   });
 });
 

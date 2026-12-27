@@ -8,7 +8,7 @@
 import { choresAddress, calendarViewOf, wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { householdDateAt } from "./browser/widget-entries.ts";
-import { dateWithWeekday } from "./calendar-date.ts";
+import { shortDateWithWeekday } from "./calendar-date.ts";
 import { householdAssigneeValue, type ChoreOccurrence, type HouseholdToday } from "./chores.ts";
 import { assigneeName, occurrenceName } from "./chores-view.ts";
 import { escapeHtml } from "./page-shell.ts";
@@ -27,13 +27,18 @@ export const choresShownOption = "shows";
 /** Its value for everyone's chores; the shared chores are the chore form's value for the household. */
 export const everyoneValue = "everyone";
 
-/** How many open occurrences the widget lists at each size: the smallest lists none. */
-const listed: Partial<Record<WidgetSize, number>> = { small: 0, medium: 2, large: 5 };
+/**
+ * How many open occurrences the widget lists at each size: the smallest lists none, and the others as many as have room
+ * in the narrowest region with every one overdue and the line under its title wrapped onto three lines.
+ */
+const listed: Partial<Record<WidgetSize, number>> = { small: 0, medium: 1, large: 3 };
 
 export const choresWidgetTitle = "Chores";
 
 export const deletedProfileWords = "The household profile this widget showed was deleted.";
 export const noChoresWords = "There are no chores today.";
+/** What stands in place of today's count above the overdue count when no occurrence is due today. */
+export const noneTodayWords = "No chores today";
 export const everyChoreCompletedWords = "Every chore today is completed.";
 
 const chores = (count: number) => `${count === 0 ? "No" : count} chore${count === 1 ? "" : "s"}`;
@@ -41,14 +46,14 @@ const chores = (count: number) => `${count === 0 ? "No" : count} chore${count ==
 /**
  * The completion control of one open occurrence: the chores page's post, named as the page names it, by the chore's
  * title, its assignee and, for an overdue one, its due date, and returning to the calendar address given. The control
- * shows the title, whose words its name holds as they are shown (WCAG 2.5.3); its assignee and whether it is overdue
- * are the line under it.
+ * shows the title, whose words its name holds as they are shown (WCAG 2.5.3); under it a line says that it is overdue
+ * and since when, with its date in short, and its assignee.
  */
 function completion(occurrence: ChoreOccurrence, today: string, action: string, returnTo: string) {
   const { definition, title, date } = occurrence;
   const overdue = date < today;
   const assignee = escapeHtml(assigneeName(occurrence.assignee));
-  const detail = overdue ? `${assignee} · Overdue, due <time datetime="${date}">${dateWithWeekday(date)}</time>` : assignee;
+  const detail = overdue ? `Overdue, due <time datetime="${date}">${shortDateWithWeekday(date)}</time> · ${assignee}` : assignee;
   return `<li><form method="post" action="${escapeHtml(action)}">`
     + `<input type="hidden" name="${choreFormFields.definition}" value="${escapeHtml(definition)}">`
     + `<input type="hidden" name="${choreFormFields.date}" value="${escapeHtml(date)}">`
@@ -99,7 +104,7 @@ export function choresWidget(source: ChoresWidgetSource, examples: readonly Widg
       const overdue = shown.filter((occurrence) => occurrence.date < today && isOpen(occurrence)).sort((one, other) => one.date.localeCompare(other.date));
       if (due.length === 0 && overdue.length === 0) return { state: "empty", content: `<p class="widget-empty">${noChoresWords}</p>`, heading };
       const completed = due.filter(({ completedAt }) => completedAt !== undefined).length;
-      const counts = `<p class="widget-chores-count">${completed} of ${due.length} completed today</p>`
+      const counts = `<p class="widget-chores-count">${due.length === 0 ? noneTodayWords : `Today: ${completed} of ${due.length} completed`}</p>`
         + `<p class="widget-chores-count">${chores(overdue.length)} overdue</p>`;
       const count = listed[size] ?? 0;
       if (count === 0) return { state: "ready", content: counts, heading };
