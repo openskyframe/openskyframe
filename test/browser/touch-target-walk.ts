@@ -16,7 +16,7 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -210,16 +210,12 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
   await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
   // Reduced-effects mode as a wall display's appearance states it on the root element, on any page.
-  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceEffects);
-  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
+  const release = await holdAttribute(page.locator(":root"), wallHooks.appearanceEffects, "reduced");
   await still("in reduced-effects mode");
   // Text keeps its role's size, and nothing scrolls sideways, in reduced-effects mode too. Touch size and contrast
   // are measured again there by assertInReducedEffectsMode.
   await assertReadable(page, `${screen} in reduced-effects mode`, sizes);
-  await page.evaluate(({ hook, stated }) => {
-    if (stated === null) document.documentElement.removeAttribute(hook);
-    else document.documentElement.setAttribute(hook, stated);
-  }, { hook: wallHooks.appearanceEffects, stated });
+  await release();
 }
 
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
@@ -358,8 +354,11 @@ async function assertTheme(page: Page, screen: string, preferences: BrowserPrefe
   await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
 }
 
-/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; and the recovery key shown. */
-type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string };
+/**
+ * The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; the recovery key
+ * shown; and what hides a form's revealed status line again.
+ */
+type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string; hideStatus?: () => Promise<void> };
 
 /**
  * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
@@ -441,10 +440,12 @@ async function saveWithWrongPin(wall: Page, error: RegExp) {
 }
 const editorSizes = { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 };
 
-// The status line a form shows while its change is unconfirmed, revealed to be measured, then hidden again.
-const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => {
-  for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
-}, reveal);
+/** Reveals the status line a form shows while its change is unconfirmed, to be measured. Returns what hides it again. */
+async function revealStatus(wall: Page) {
+  const releases: (() => Promise<void>)[] = [];
+  for (const element of await wall.locator("[role=status], [role=status] a").all()) releases.push(await holdAttribute(element, "hidden", null));
+  return async () => { for (const release of releases) await release(); };
+}
 
 /**
  * Every page and state the walk opens, wall and administration, each checked in the same way. A new page, or a new
@@ -646,13 +647,14 @@ const entries: Entry[] = [
     await wall.getByLabel("Title").waitFor();
     return wall;
   } },
-  { screen: "add form with its status line", async arrive({ wall }) {
-    await revealStatus(wall, true);
-    return wall;
+  { screen: "add form with its status line", async arrive(walk) {
+    walk.hideStatus = await revealStatus(walk.wall);
+    return walk.wall;
   } },
   // The recurrence controls, which the form shows only for the Repeats and Ends that ask for them.
-  { screen: "add form for a weekly series", async arrive({ wall }) {
-    await revealStatus(wall, false);
+  { screen: "add form for a weekly series", async arrive({ wall, hideStatus }) {
+    assert.ok(hideStatus);
+    await hideStatus();
     await repeats(wall).selectOption({ label: "Weekly" });
     await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
     return wall;
