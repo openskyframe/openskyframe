@@ -35,7 +35,7 @@ export type Draft = {
   units: string[];
   entries: DraftEntries;
   /**
-   * The starts whose day somebody typed, by field name. Once typed a day stays so until the draft is discarded or saved,
+   * The starts of an add form whose day somebody typed, by field name. Once typed a day stays so until the draft is discarded or saved,
    * also through a form that is opened for that very day, where it is no change.
    */
   typedStarts: string[];
@@ -87,6 +87,9 @@ const dayPart = (value: string) => value.slice(0, 10);
 /** An event's two pairs of times, of which its kind says which one it has. */
 const timings = [[wallFormFields.startsAt, "endsAt"], [wallFormFields.date, wallFormFields.lastDate]] as const;
 
+/** Whether a form adds an event. It alone is opened for a date: any other has the dates of its event. */
+const addsEvent = (fields: DraftField[]) => fields.some(({ name }) => name === "requestId");
+
 /** The date an add form was opened for: the server rendered it into both kinds of its start. */
 function dateOpenedFor(fields: DraftField[]) {
   const start = fields.find(({ name }) => name === wallFormFields.startsAt);
@@ -110,7 +113,7 @@ export function draftIn(all: Iterable<DraftField>, kept?: Draft, answered = fals
     ? field.disabled !== true && field.checked !== opened[index].checked
     : field.type !== "hidden" && field.value !== opened[index].value;
   const takesAll = answered && !kept;
-  const typedStarts = timings.map(([start]) => start).filter((start) => {
+  const typedStarts = !addsEvent(fields) ? [] : timings.map(([start]) => start).filter((start) => {
     const at = fields.findIndex(({ name }) => name === start);
     if (at === -1 || !isCalendarDate(dayPart(fields[at].value))) return false;
     return takesAll || kept?.typedStarts.includes(start) || dayPart(fields[at].value) !== dayPart(opened[at].value);
@@ -181,7 +184,7 @@ function movedTo(opened: string, { entries, typedStarts }: Draft, rendered: Map<
 
 /** What each field of a form, as the server rendered it, holds with a draft put into it. */
 function heldWith(draft: Draft, fields: DraftField[]): { held: Held[]; restored: Restored } {
-  const opened = fields.some(({ name }) => name === "requestId") ? dateOpenedFor(fields) : undefined;
+  const opened = addsEvent(fields) ? dateOpenedFor(fields) : undefined;
   const isForAnotherDate = opened !== undefined && isCalendarDate(opened) && opened !== draft.openedFor;
   const { entries, restored }: { entries: DraftEntries; restored: Restored } = isForAnotherDate
     ? movedTo(opened, draft, new Map(fields.map((field) => [field.name, renderedValue(field)])))

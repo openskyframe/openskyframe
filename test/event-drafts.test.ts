@@ -208,6 +208,20 @@ test("what was changed back, as a title that was cleared, is no draft any more",
   assert.equal(draftIn(again.fields, kept), undefined);
 });
 
+test("an edit form whose day was changed and put back leaves no draft, nor the event's revision with it", () => {
+  const editForm = () => [hidden("event", "7"), hidden("revision", "r1"), text("title", "Dentist"), text("startsAt", "2027-06-09T09:00"), text("endsAt", "2027-06-09T10:00")];
+  const setDay = (fields: DraftField[], day: string) => { for (const at of [3, 4]) fields[at].value = day + fields[at].value.slice(10); };
+  const first = editForm();
+  setDay(first, "2027-06-12");
+  const kept = draftIn(first);
+  assert.ok(kept);
+  const again = editForm();
+  putDraft(again, kept);
+  assert.equal(again[3].value, "2027-06-12T09:00");
+  setDay(again, "2027-06-09");
+  assert.equal(draftIn(again, kept), undefined);
+});
+
 test("through any four openings, the start is on the day typed last or on the date the form is opened for, all else is as it was left, and the panel says what is so", () => {
   const dates = ["2027-06-01", "2027-06-09", "2027-07-01", "2027-07-15"];
   const later = (day: string, days: number) => new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
