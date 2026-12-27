@@ -109,9 +109,9 @@ In the Cloudflare dashboard, open the tunnel under **Networking** > **Tunnels** 
 1. **Refuse `/health`.** The public hostname, with **Path** `health`, **Service Type** `HTTP_STATUS` and the status code `404`. Enter the path without a slash or `^`: it is a regular expression looked for anywhere in the request's path, so it also refuses the address written in another way, such as `/wall/../health`, which the server answers too.
 2. **Pass everything else to the server.** The same public hostname, without a path, to `https://openskyframe:8443`. Set **Origin Server Name** and **HTTP Host Header** to the public hostname, **Certificate Authority Pool** to `/etc/cloudflared/openskyframe-ca.pem`, and keep origin certificate verification enabled. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
 
-When the hostname is already routed to the server, change that route into the first one and then add the second, with its settings. The preview does not answer until the second is saved.
+When the hostname is already routed to the server, first note that route's origin settings, since changing its service type may discard them. Then change it into the first route and add the second, with those settings. The preview does not answer until the second is saved.
 
-Then check from outside that this prints `404`. If it prints `200`, the route to the server comes first:
+Then check from outside that this prints `404`. Anything else means that `/health` is not refused, `503` included, which is the health reply of a failing server and gives the version too. Check then that the refusing route is there with the path above, and that it comes before the route to the server:
 
 ```bash
 curl --silent --output /dev/null --write-out '%{http_code}\n' 'https://<public hostname>/health'

@@ -1,7 +1,7 @@
 // The certificate setup, renewal and setup-code commands, run through the command-line entry point with the settings
 // a server reads, as an installer runs them on the server. The certificates are issued with the machine's OpenSSL.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, isIP } from "node:net";
@@ -378,6 +378,30 @@ test("a test that fails after it started a server through the service manager st
   assert.equal(status, 1);
   assert.match(output, /the failure of the test itself/);
   assert.doesNotMatch(output, /could not be stopped/);
+});
+
+test("a test that fails and whose server cannot be stopped either reports both its own failure and why the server could not be stopped", skippedWhereNodeIsUnsupported, async (t) => {
+  const { status, output } = await testThatStartsAServer(t, `
+    rmSync(serviceManager.processIdFile);
+    throw new Error("the failure of the test itself");`);
+
+  assert.equal(status, 1);
+  assert.match(output, /the failure of the test itself/);
+  assert.match(output, /The server the test started could not be stopped and may still be running: ENOENT/);
+});
+
+test("a process that has since been given the ended server's process id is left running", skippedWhereNodeIsUnsupported, async (t) => {
+  const other = spawn(process.execPath, ["--eval", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" });
+  t.after(() => other.kill("SIGKILL"));
+
+  const { status, output } = await testThatStartsAServer(t, `
+    process.kill(serviceManager.processId(), "SIGKILL");
+    writeFileSync(serviceManager.processIdFile, "${other.pid}");`);
+
+  assert.equal(status, 0, output);
+  // The event of its end reaches this process only on a later turn.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(other.exitCode ?? other.signalCode, null, "Expected the other process to be left running");
 });
 
 test("a test whose server has already ended passes", skippedWhereNodeIsUnsupported, async (t) => {
