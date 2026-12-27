@@ -541,7 +541,7 @@ test("a snapshot reply with a changed calendar revision that arrives as a form i
   assert.equal(form.shown?.message, "Another wall display changed this event.");
 });
 
-test("a reply saying the event is restricted that arrives as a form is about to leave sends the display to the calendar at once", async () => {
+test("a reply saying the event is restricted that arrives as a form is about to leave takes the form off the screen at once, and sends the display to the calendar 30 seconds after a press that came to nothing", async () => {
   const { display, network, page, moments } = await connectedForm();
   display.clock.advance(15_000);
   await settled();
@@ -550,7 +550,17 @@ test("a reply saying the event is restricted that arrives as a form is about to 
   network.requests[1].reply(200, snapshotReply({ eventState: "restricted" }, noon + 15_000));
   await settled();
 
-  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06"]);
+  assert.equal(told(moments).at(-1), "hide everything");
+  assert.equal(page.revealed(), false);
+
+  for (const wait of [3000, 15_000, 12_000]) {
+    assert.equal(told(moments).at(-1), "hide everything");
+    display.clock.advance(wait);
+    await settled();
+    network.requests.at(-1)?.reply(200, snapshotReply({ eventState: "restricted" }, display.clock.now()));
+    await settled();
+  }
+  assert.equal(told(moments).at(-1), "go to /wall/calendar?month=2027-06");
 });
 
 test("a reply saying the pairing is revoked that arrives as a form is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {

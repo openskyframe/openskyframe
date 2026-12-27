@@ -619,7 +619,7 @@ test("a month view the browser did not leave after all asks again 3 seconds afte
 });
 
 // #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
-test("a snapshot reply with a changed calendar revision that arrives as the month view is about to leave neither reloads the page nor takes it anywhere", async () => {
+test("a snapshot reply with a changed calendar revision that arrives as the month view is about to leave is shown for reading only, and neither reloads the page nor takes it anywhere", async () => {
   const { display, network, page, moments } = await refreshedMonthView();
   display.clock.advance(15_000);
   await settled();
@@ -629,8 +629,8 @@ test("a snapshot reply with a changed calendar revision that arrives as the mont
   await settled();
 
   // The navigation the household started is left alone.
-  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
-  assert.equal(page.revealed(), true);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027"]);
+  assert.equal(page.readOnly()?.calendarHtml, juneWithSwimming);
 });
 
 test("a snapshot reply that arrives as the month view is about to leave is kept, and the page asks again 3 seconds later, and follows such a reply from 30 seconds after the press", async () => {
@@ -654,13 +654,13 @@ test("a snapshot reply that arrives as the month view is about to leave is kept,
   for (const [request, wait] of [[2, 15_000], [3, 12_000]] as const) {
     network.requests[request].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
     await settled();
-    assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+    assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027"]);
     display.clock.advance(wait);
     await settled();
   }
   network.requests[4].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
   await settled();
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027", "reload"]);
 });
 
 test("a reply saying the pairing is revoked that arrives as the month view is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {
@@ -722,14 +722,14 @@ test("a check while the page the household pressed for is arriving replaces noth
   assert.equal(await pass(15_000), 2);
   network.requests[1].reply(200, changed());
   await settled();
-  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027"]);
 
   // The browser did not leave after all.
   assert.equal(await pass(14_999), 2);
   assert.equal(await pass(1), 3);
   network.requests[2].reply(200, changed());
   await settled();
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027", "reload"]);
 });
 
 test("a check that fails or is late while the page the household pressed for is arriving is not a lost connection, and one 30 seconds after the press is", async () => {
@@ -750,6 +750,65 @@ test("a check that fails or is late while the page the household pressed for is 
     await goesWrong(2);
     assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune], check);
   }
+});
+
+test("what a check finds may no longer be shown is off the screen at once while the page the household pressed for is arriving, and the page is replaced 30 seconds after a press that came to nothing", async () => {
+  const [busyOnly, empty] = ["<table><tr><td>Busy</td></tr></table>", "<table><tr><td></td></tr></table>"];
+  for (const [what, calendarHtml] of [["the calendar is busy-only", busyOnly], ["the calendar is hidden", empty], ["a person is hidden", empty]]) {
+    // The last answer: the calendar as it became, or as it was before.
+    for (const last of [snapshotReply(calendarHtml, noon, "revision-2"), snapshotReply(june, noon)]) {
+      const { network, page, moments, pass } = await leavingMonthView();
+      await pass(15_000);
+      network.requests[1].reply(200, snapshotReply(calendarHtml, noon + 15_000, "revision-2"));
+      await settled();
+      assert.equal(page.revealed(), false, what);
+      assert.equal(page.readOnly()?.calendarHtml, calendarHtml, what);
+
+      // The page pressed for can still come until then.
+      assert.equal(await pass(14_999), 2, what);
+      assert.deepEqual(moments.map((each) => each.told), ["reveal", "show read-only June 2027"], what);
+
+      assert.equal(await pass(1), 3, what);
+      network.requests[2].reply(200, last);
+      await settled();
+      assert.equal(moments.at(-1)?.told, "reload", what);
+    }
+  }
+});
+
+test("further presses do not put off a changed calendar or a lost server for longer than 30 seconds after the first", async () => {
+  for (const every of [3, 10, 29]) {
+    for (const [what, last] of [["changed", "reload"], ["lost", disconnectedJune]]) {
+      const { display, network, page, moments, pass } = await leavingMonthView();
+      let seconds = 0;
+      while (seconds < 120 && moments.at(-1)?.told !== last) {
+        const asked = network.requests.length;
+        await pass(1000);
+        seconds++;
+        if (network.requests.length > asked) {
+          if (what === "lost") network.requests[asked].fail();
+          else network.requests[asked].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+          await settled();
+        }
+        if (seconds % every === 0) page.startLeaving();
+      }
+      assert.equal(seconds, 30, `${what}, a press every ${every} seconds`);
+    }
+  }
+});
+
+test("a press after a check was followed has 30 seconds of its own", async () => {
+  const { network, page, moments, pass } = await leavingMonthView();
+  for (const [request, wait] of [[1, 15_000], [2, 15_000]] as const) {
+    await pass(wait);
+    network.requests[request].reply(200, snapshotReply(june, noon));
+    await settled();
+  }
+  page.startLeaving();
+  await pass(15_000);
+  network.requests[3].fail();
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
 });
 
 test("a check that finds the pairing revoked while the page the household pressed for is arriving takes the calendar away at once", async () => {
@@ -792,23 +851,6 @@ test("a snapshot reply whose body stops arriving with the month view not about t
   network.requests[1].startReply(200);
   await settled();
   network.requests[1].fail();
-  await settled();
-
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
-});
-
-test("only the request cancelled as the month view was about to leave is excused: one that fails after a later reply is a lost connection", async () => {
-  const { display, network, page, moments } = await refreshedMonthView();
-  // The browser starts to leave with nothing in flight, and does not leave.
-  page.startLeaving();
-  display.clock.advance(15_000);
-  await settled();
-  network.requests[1].reply(200, snapshotReply(june, display.clock.now()));
-  await settled();
-  display.clock.advance(15_000);
-  await settled();
-
-  network.requests[2].fail();
   await settled();
 
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);

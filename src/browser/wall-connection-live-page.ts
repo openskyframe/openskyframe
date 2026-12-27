@@ -87,16 +87,18 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // A request in flight just then can also be answered before the page is left: a reply that would replace the page
   // must not replace the page the browser is leaving for (#59).
   let timesAboutToLeave = 0;
-  // Until when, on the monotonic clock, the page the household pressed for may still be arriving. This page stays on
-  // screen meanwhile and goes on asking, but only a revoked pairing or a restricted event may then replace it.
-  let pressArrivesUntil = -Infinity;
+  // Until when, on the monotonic clock, the page the household pressed for may still be arriving. This page goes on
+  // asking meanwhile, but only a revoked pairing may then replace it. It counts from the first press since a reply was
+  // last followed, so that further presses do not put that off again and again. Undefined with no such press.
+  let pressArrivesUntil: number | undefined;
   // The cancelled request said nothing about the connection, the reply that was not followed has yet to be, and the
   // browser may not leave after all.
   let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
-  // What a reply made of the page while the display was idle, to be followed once it is not: the latest move's. While
-  // there is one nothing of the page as it was is on screen, so it is never dropped: only the page's own replacement ends
-  // it. After a lost server `returnsTo` is the calendar that the disconnected calendar page returns to.
+  // What a reply made of the page while the display was idle, or while the page the household pressed for was arriving,
+  // to be followed once that is over: the latest move's. While there is one nothing of the page as it was is on screen, so
+  // it is never dropped: only the page's own replacement ends it. After a lost server `returnsTo` is the calendar that the
+  // disconnected calendar page returns to.
   let held: { outcome: PageOutcome; timesAboutToLeave: number; returnsTo?: string } | undefined;
   // The last reply, and the revision of the one whose calendar a page that is held shows, for reading only. It is
   // "hidden" while such a page shows nothing, and undefined while the page is not held.
@@ -177,14 +179,19 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       follow(outcome);
       return;
     }
-    const heldAlready = held !== undefined;
-    held = { outcome, timesAboutToLeave, returnsTo };
-    if (heldAlready) return;
-    showHeld();
+    if (!holdFor(outcome, returnsTo)) return;
     idleness.keepTouchesFromPage();
   }
 
-  /** Replaces a page that was held while the display was idle, unless it still is. */
+  /** Holds the page, with nothing on it that is out of date. Returns whether it was not held already. */
+  function holdFor(outcome: PageOutcome, returnsTo?: string) {
+    const heldAlready = held !== undefined;
+    held = { outcome, timesAboutToLeave, returnsTo };
+    if (!heldAlready) showHeld();
+    return !heldAlready;
+  }
+
+  /** Replaces a page that was held, unless the display is idle. */
   function followHeld() {
     if (held && !leaving && !idleness?.holdsPage()) follow(held.outcome);
   }
@@ -243,7 +250,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     stopWaitingForExpiry = clock.wait(Math.min(longestWaitBetweenExpiryChecks, remaining), watchKeptCalendar);
   }
 
-  const pressArrivesFor = () => pressArrivesUntil - clock.monotonic();
+  const pressArrivesFor = () => (pressArrivesUntil ?? -Infinity) - clock.monotonic();
 
   /**
    * The page stays as it is for the page the browser is leaving for, and asks again soon in case it does not leave. After
@@ -368,10 +375,12 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       const plan = await askMealPlanReply(isCurrent);
       if (plan === "not shown" || !isCurrent()) return undefined;
       const outcome = live.afterReply(snapshot, lists, plan);
-      // A reload or a move of the page's own would replace the navigation the household started; the next reply is
-      // followed. An event whose details may no longer be shown leaves the screen at once all the same.
-      if (aboutToLeaveSince() && snapshot.eventState !== "restricted") stay();
-      else followReply(outcome);
+      // A reload or a move of the page's own would replace the navigation the household started, so it waits. What is out
+      // of date may be what may no longer be shown, and leaves the screen now all the same.
+      if (aboutToLeaveSince()) {
+        if (outcome !== "stay") holdFor(outcome, held?.returnsTo);
+        stay();
+      } else followReply(outcome);
       return snapshot;
     } catch {
       if (isCurrent()) requestFailed();
@@ -393,7 +402,10 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     } finally {
       asking = false;
       showHeld();
-      if (!aboutToLeaveSince()) followHeld();
+      if (!aboutToLeaveSince()) {
+        pressArrivesUntil = undefined;
+        followHeld();
+      }
       if (!leaving) waitForNextRequest();
     }
   }
@@ -417,7 +429,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     if (happened === "about to leave") {
       timesAboutToLeave++;
       // A page that leaves by itself asks no more.
-      if (!leaving) pressArrivesUntil = clock.monotonic() + longestDeparture;
+      if (!leaving) pressArrivesUntil ??= clock.monotonic() + longestDeparture;
     } else if (happened === "put away") {
       if (held) hideHeld();
       else page.hide();
@@ -454,7 +466,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     isLeaving: () => leaving,
     /** Asks at once, for a press on this page: the household is still here, and what the server says is followed. */
     askServer() {
-      pressArrivesUntil = -Infinity;
+      pressArrivesUntil = undefined;
       return askServer();
     },
     leave,

@@ -21,6 +21,6 @@ export const longestWaitBetweenExpiryChecks = 60_000;
 
 /**
  * How long the browser has to leave a page that was held while the display was idle, before the page asks the server
- * again; and how long the page the household pressed for may take to arrive before a check can replace the page instead.
+ * again; and how long after a press the page the household pressed for is waited for before a check can replace the page.
  */
 export const longestDeparture = 30_000;
