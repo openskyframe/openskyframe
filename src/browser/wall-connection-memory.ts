@@ -2,10 +2,11 @@
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { Appearance } from "./appearance.ts";
+import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
-  ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -182,9 +183,46 @@ export function inMemoryNetwork(
 }
 
 /**
- * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
+ * An idle wall display with a picture over its page, or with none until `start()` is called. The idle module
+ * (idle-display.ts) is the real one.
+ */
+export function inMemoryIdleness({ covered = true } = {}) {
+  let holds = covered;
+  let ended = false;
+  const calendars: CalendarSnapshot[] = [];
+  const listeners: (() => void)[] = [];
+  const uncoverListeners: (() => void)[] = [];
+  const idleness: WallIdleness = {
+    holdsPage: () => holds,
+    onRelease(listener) { listeners.push(listener); },
+    onUncover(listener) { uncoverListeners.push(listener); },
+    showCalendar(snapshot) { calendars.push(snapshot); },
+    keepTouchesFromPage() {},
+    // This one shows a picture. A test of a dark display runs the idle module itself.
+    holdsLostServer: () => false,
+    end() { ended = true; holds = false; },
+  };
+  return {
+    ...idleness,
+    /** Every calendar given for the picture, oldest first. */
+    calendars,
+    /** Whether the picture was ended for good. */
+    ended: () => ended,
+    /** Nobody has touched the display for a while: a picture covers the page. */
+    start() { holds = true; },
+    /** A touch has ended the picture, and is over itself. */
+    wake() {
+      for (const listener of uncoverListeners) listener();
+      holds = false;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/**
+ * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, and "show editor" on the layout editor.
+ * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" on a calendar view.
  */
 export type PageInstruction = string;
 
@@ -206,24 +244,27 @@ export type RenderedView =
   | MealPlanView
   | ListsConfirmationView
   | ChoresView
-  | Pick<DisconnectedView, "kind" | "shows">
+  | Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">
   | WithoutAccessView;
 
 /**
  * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
  * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
+ * With `followsReadOnly` it comes in place of a page that showed its calendar for reading only.
  */
 export function inMemoryPage(
   rendered: RenderedView | undefined,
   told: (instruction: PageInstruction) => void = () => undefined,
   stated?: Appearance,
+  { followsReadOnly = false } = {},
 ) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
   let appearance = stated;
   let screen: DisconnectedScreen | undefined;
+  let readOnly: ReadOnlyCalendar | undefined;
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
     instructions.push(instruction);
@@ -319,7 +360,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -338,8 +379,11 @@ export function inMemoryPage(
     appearance: () => appearance,
     applyAppearance(applied) { appearance = applied; },
     reveal() { revealed = true; tell("reveal"); },
-    hide() { revealed = false; tell("hide"); },
-    goTo(url) { tell("go to " + url); },
+    hide() { revealed = false; readOnly = undefined; tell("hide"); },
+    hideEverything() { revealed = false; readOnly = undefined; tell("hide everything"); },
+    followsReadOnly: () => followsReadOnly,
+    showReadOnly(calendar) { revealed = false; readOnly = calendar; tell("show read-only " + calendar.title); },
+    goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },
     listen(listener) { listeners.push(listener); },
   };
@@ -373,6 +417,8 @@ export function inMemoryPage(
     },
     /** Every instruction so far, oldest first. */
     instructions,
+    /** The calendar the page shows for reading only, in place of its own. Undefined while it shows none. */
+    readOnly: () => readOnly,
     /** Whether the household can see the view. */
     revealed: () => revealed,
     /**

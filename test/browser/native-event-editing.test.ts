@@ -69,11 +69,12 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   const moved = dayCell(wall, "2027-06-10");
   await moved.getByRole("link", { name: "Dentist checkup" }).waitFor();
   assert.equal(await moved.getByText("11:30 PM", { exact: true }).getAttribute("datetime"), "2027-06-11T04:30:00.000Z");
-  assert.equal(await moved.getByText("11:55 PM", { exact: true }).getAttribute("datetime"), "2027-06-11T04:55:00.000Z");
   assert.equal(await wall.getByRole("link", { name: /Dentist/ }).count(), 1);
   assert.equal(await dayCell(wall, "2027-06-05").getByRole("listitem").count(), 0);
 
+  // The month shows when it starts; its details, when it ends too.
   await moved.getByRole("link", { name: "Dentist checkup" }).click();
+  await wall.getByText(/^Jun 10, 2027, 11:30\s–\s11:55\sPM \(America\/Chicago\)$/).waitFor();
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Event type").selectOption("all-day");
   assert.equal(await start.isVisible(), false);

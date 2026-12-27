@@ -4,7 +4,9 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
+import {
+  endRegionProperty, frameLengthProperties, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty,
+} from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -432,6 +434,10 @@ export const sizes = {
   // the longest whole heading, "September 2027", measured with DejaVu Sans, the widest of the common fonts. The centre's
   // width and the text size alone decide them, so the toolbar has one height in every view.
   toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
+  // In rem, the least width of the centre at which a month's "+N more" stands beside its date's number (#134): a
+  // seventh of it holds the cell's padding, the number, a gap and "+99 more", about 200 px with DejaVu Sans, the widest
+  // of the common fonts. The wall's 1920 x 1080 frame with its default right region is 87.5 rem.
+  monthMoreBesideNumber: 80,
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
     // In rem of the browser's text size, as a media query measures it: the least height of a window in which the calendar
@@ -521,17 +527,20 @@ export function tokenDeclarations() {
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
+    // A dark wall display gives no light, whatever its theme: DESIGN.md §9.
+    "--idle-dark: black;",
     `--hour-height: ${rootRem(sizes.timedRegion.hour)};`,
     `--hour-axis: ${rootRem(sizes.timedRegion.hourAxis)};`,
     `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
     `--week-lane: ${rootRem(sizes.weekView.lane)};`,
     `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
-    `--frame-margin: ${sizes.frame.margin}px;`,
-    `--frame-gap: ${sizes.frame.gap}px;`,
+    `${frameLengthProperties.margin}: ${sizes.frame.margin}px;`,
+    `${frameLengthProperties.gap}: ${sizes.frame.gap}px;`,
+    `${frameLengthProperties.calendarHeight}: ${sizes.frame.calendar.height}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
     // In rem of the 18 px root (rootFontSize): the same px at the default text size, scaled with it.
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
-    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
+    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `${endRegionProperty(name)}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
     // A calendar view's toolbar in its one row (toolbarHeight), and the navigation bar in its one row. What scrolls
     // keeps clear of them by the height the wall page's script measures each at, and by these until it has.
@@ -541,6 +550,9 @@ export function tokenDeclarations() {
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
+    // The height of each week of the month view: a day's least height until the wall page's script shares the room
+    // among the weeks (#134), and less under the profile filter bar (stylesheet.ts).
+    `${monthWeekProperty}: 132px;`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the

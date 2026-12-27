@@ -2,12 +2,15 @@
 // the reply to its latest request, and stops applying anything once it has started to leave. A calendar view, event
 // details, the forms, the layout editor and the meal plan each say what a reply and a lost connection mean for them
 // (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
-// wall-connection-layout-editor.ts, wall-connection-meal-plan.ts).
+// wall-connection-layout-editor.ts, wall-connection-meal-plan.ts). While a picture covers the page of an idle display,
+// or the display is dark, a page that a reply would replace is hidden and stays under it until the display is touched.
+// On a dark display so is a page that a lost server would replace, until the touch that ends dark is over.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";
-import { wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
-import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import { invalidationKey, snapshotKey } from "./calendar-snapshot.ts";
+import { calendarReturnedTo, calendarViewNamed, wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
+import { longestDeparture, refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
 import type { MealPlanReply } from "./meal-plan-reply.ts";
@@ -15,7 +18,7 @@ import type { SnapshotReply } from "./snapshot-reply.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
-export type PageOutcome = "stay" | "reload" | { goTo: string };
+export type PageOutcome = "stay" | "reload" | { goTo: string; keepsPlace?: true };
 
 /** What the lists reply says of what the index or a list's page shows: its revision now, or that the list is gone. */
 export type ListsState = ListsReply | "missing";
@@ -46,6 +49,11 @@ export type LivePage = {
    * meal plan.
    */
   afterReply(reply: SnapshotReply, lists?: ListsState, plan?: MealPlanReply): PageOutcome;
+  /**
+   * Whether the calendar of a snapshot reply is what this page would show if it were loaded again, so that the reply's
+   * calendar can stand in for the page until that is done. Left out, it is not, and the page is hidden until then.
+   */
+  showsReplysCalendar?: true;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
   afterConnectionLoss(): PageOutcome;
   /**
@@ -59,12 +67,15 @@ export type LivePage = {
   nextRequestAfter?(): number;
 };
 
+/** In place of a revision: a held page shows nothing. */
+const hidden = "hidden";
+
 /**
  * Opens a live wall page and keeps it current. Returns what the page needs for a change it sends itself.
  * Only here is a reply checked against the latest request, a revoked pairing followed to the pairing page, and
  * the page put away, restored, or told that the connection went or came back.
  */
-export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapters, snapshots: SnapshotStore, live: LivePage) {
+export function keepLivePageCurrent({ storage, clock, network, page, idleness }: WallDisplayAdapters, snapshots: SnapshotStore, live: LivePage) {
   // Nothing is applied once the page has started to leave.
   let leaving = false;
   let asking = false;
@@ -80,29 +91,121 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   // browser may not leave after all.
   let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
+  // What a reply made of the page while the display was idle, to be followed once it is not: the latest move's. While
+  // there is one nothing of the page as it was is on screen, so it is never dropped: only the page's own replacement ends
+  // it. After a lost server `returnsTo` is the calendar that the disconnected calendar page returns to.
+  let held: { outcome: PageOutcome; timesAboutToLeave: number; returnsTo?: string } | undefined;
+  // The last reply, and the revision of the one whose calendar a page that is held shows, for reading only. It is
+  // "hidden" while such a page shows nothing, and undefined while the page is not held.
+  let lastReply: { snapshot: SnapshotReply; requestedAt: number } | undefined;
+  let readOnly: string | undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
   function startLeaving() {
+    showHeld();
     leaving = true;
     stopWaiting();
-    page.hide();
+    // The last reply's calendar stays until the next page is there.
+    if (readOnly === undefined || readOnly === hidden) page.hide();
+  }
+
+  /**
+   * Has a page that is held show the calendar of the last reply, for reading only, or nothing: on wake it is on screen
+   * until the page is replaced. A page as it was could show what may not be shown any more, and so it never is. Nor is
+   * a calendar for longer than the snapshot of it may be kept, or after another page of this display has cleared that.
+   */
+  function showHeld() {
+    if (!held) return;
+    if (!live.showsReplysCalendar || !lastReply || !snapshots.mayShowReplyOf(lastReply.requestedAt)) {
+      hideHeld();
+      return;
+    }
+    const { snapshot, requestedAt } = lastReply;
+    if (leaving || snapshot.revision === readOnly) return;
+    const { title, calendarHtml, perimeterHtml, refreshedAt } = snapshot;
+    page.showReadOnly({ shows: calendarViewNamed(snapshot), title, calendarHtml, perimeterHtml, refreshedAt, displayTimeAtRefresh: requestedAt });
+    readOnly = snapshot.revision;
+  }
+
+  function hideHeld() {
+    if (readOnly === hidden) return;
+    readOnly = hidden;
+    page.hideEverything();
   }
 
   /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
-  function leave(url?: string) {
+  function leave(url?: string, keepsPlace?: true) {
     startLeaving();
+    // Nothing of a page that was held while the display was idle can be used. Should the browser not leave it after
+    // all, the page asks again, and the answer replaces it.
+    if (held) {
+      stopWaiting = clock.wait(longestDeparture, () => {
+        leaving = false;
+        void refresh();
+      });
+    }
     if (url === undefined) page.reload();
-    else page.goTo(url);
+    else page.goTo(url, keepsPlace);
   }
 
   function follow(outcome: PageOutcome) {
     if (outcome === "reload") leave();
-    else if (outcome !== "stay") leave(outcome.goTo);
+    else if (outcome !== "stay") leave(outcome.goTo, outcome.keepsPlace);
   }
+
+  /**
+   * Follows what a reply means for the page. While a picture covers it, the page would be replaced under a picture that
+   * then starts anew, and one under a dark display would light it: it is held instead, with nothing on it that is out of
+   * date, and replaced on wake.
+   */
+  function followReply(outcome: PageOutcome) {
+    // The server is back after it was lost: the display goes where the disconnected calendar page would have taken it.
+    // The hidden page is not loaded again, whatever the reply means for it.
+    if (held?.returnsTo) hold({ goTo: held.returnsTo }, held.returnsTo);
+    else hold(outcome);
+  }
+
+  function hold(outcome: PageOutcome, returnsTo?: string) {
+    if (outcome === "stay" || !idleness?.holdsPage()) {
+      follow(outcome);
+      return;
+    }
+    const heldAlready = held !== undefined;
+    held = { outcome, timesAboutToLeave, returnsTo };
+    if (heldAlready) return;
+    showHeld();
+    idleness.keepTouchesFromPage();
+  }
+
+  /** Replaces a page that was held while the display was idle, unless it still is. */
+  function followHeld() {
+    if (held && !leaving && !idleness?.holdsPage()) follow(held.outcome);
+  }
+
+  // What may be shown can have ended since the last check: its time is up, or another page of this display learned that
+  // the pairing was revoked, before the touch or while the page waits to be replaced.
+  idleness?.onUncover(showHeld);
+  storage.onChange((key) => {
+    if (key === null || key === invalidationKey || key === snapshotKey) showHeld();
+  });
+
+  idleness?.onRelease(() => {
+    // The household is already on its way to another page. In case the browser does not leave after all, the page is
+    // replaced as the next request ends, whatever its answer.
+    if (held && timesAboutToLeave !== held.timesAboutToLeave) stayAndAskAgainSoon();
+    else followHeld();
+  });
 
   function loseConnection() {
     snapshots.markDisconnected();
-    follow(live.afterConnectionLoss());
+    const outcome = live.afterConnectionLoss();
+    if (!idleness?.holdsLostServer()) {
+      follow(outcome);
+      return;
+    }
+    // The disconnected calendar page, which would clear the kept snapshot as its 24 hours end, does not open.
+    void snapshots.clearExpired();
+    hold(outcome, typeof outcome === "object" ? calendarReturnedTo(outcome.goTo) : undefined);
   }
 
   /** The page stays as it is for the page the browser is leaving for, and asks again soon in case it does not leave. */
@@ -126,9 +229,15 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     return { aboutToLeaveSince, requestFailed };
   }
 
-  /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
+  /**
+   * The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens.
+   * That does not wait for a touch: the picture shows the calendar too.
+   */
   async function returnToPairing() {
+    lastReply = undefined;
+    if (idleness?.holdsPage()) hideHeld();
     startLeaving();
+    idleness?.end();
     await snapshots.clearDisconnected(true);
     page.goTo(wallPairingPath);
   }
@@ -207,7 +316,9 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      lastReply = { snapshot, requestedAt };
       if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
+      idleness?.showCalendar(snapshot);
       const lists = await askListsReply(isCurrent);
       if (lists === "not shown" || !isCurrent()) return undefined;
       const plan = await askMealPlanReply(isCurrent);
@@ -216,7 +327,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       // A reload or a move of the page's own would replace the navigation the household started; the next reply is
       // followed. An event whose details may no longer be shown leaves the screen at once all the same.
       if (aboutToLeaveSince() && snapshot.eventState !== "restricted") stayAndAskAgainSoon();
-      else follow(outcome);
+      else followReply(outcome);
       return snapshot;
     } catch {
       if (isCurrent()) requestFailed();
@@ -232,10 +343,13 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       return;
     }
     asking = true;
+    const { aboutToLeaveSince } = sendingRequest();
     try {
       await askServer();
     } finally {
       asking = false;
+      showHeld();
+      if (!aboutToLeaveSince()) followHeld();
       if (!leaving) waitForNextRequest();
     }
   }
@@ -255,8 +369,10 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
 
   page.listen((happened) => {
     if (happened === "about to leave") timesAboutToLeave++;
-    else if (happened === "put away") page.hide();
-    else if (happened === "restored") leave();
+    else if (happened === "put away") {
+      if (held) hideHeld();
+      else page.hide();
+    } else if (happened === "restored") leave();
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;

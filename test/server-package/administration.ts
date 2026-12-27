@@ -1,19 +1,20 @@
 // What the server package's CI check does in administration, from outside, over HTTPS that trusts only the
 // household's certificate authority, signed in with the password the install check claimed the first administrator
-// with: set up backups, use the configured backup destination, ask for a backup now, and print the Updates notice.
-// It exits 1 when administration refuses.
+// with: set up backups, keeping the recovery key in the file given, use the configured backup destination, ask for a
+// backup now, print the Updates notice, and check that administration says the household was restored (#104). It
+// exits 1 when administration refuses.
 //
-//   node test/server-package/administration.ts <address> <certificate authority file> <action>
+//   node test/server-package/administration.ts <address> <certificate authority file> <action> [<recovery key file>]
 //
-// where <action> is set-up-backups, use-destination, back-up-now or updates.
-import { readFileSync } from "node:fs";
+// where <action> is set-up-backups, use-destination, back-up-now, updates or restored.
+import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { testAdministratorPassword } from "../browser/support.ts";
 
-const actions = ["set-up-backups", "use-destination", "back-up-now", "updates"];
-const [address, certificateAuthority, action] = process.argv.slice(2);
-if (!address || !certificateAuthority || !actions.includes(action ?? "")) {
-  console.error(`Usage: node test/server-package/administration.ts <address> <certificate authority file> ${actions.join(" | ")}`);
+const actions = ["set-up-backups", "use-destination", "back-up-now", "updates", "restored"];
+const [address, certificateAuthority, action, recoveryKeyFile, ...rest] = process.argv.slice(2);
+if (!address || !certificateAuthority || !actions.includes(action ?? "") || rest.length > 0 || (recoveryKeyFile && action !== "set-up-backups")) {
+  console.error(`Usage: node test/server-package/administration.ts <address> <certificate authority file> ${actions.join(" | ")} [<recovery key file>]`);
   process.exit(2);
 }
 const origin = new URL(address).origin;
@@ -48,6 +49,7 @@ if (action === "set-up-backups") {
   const shown = await ask("/admin/backups/recovery-key", "POST", admin, {});
   const recoveryKey = /<code class="recovery-key">([^<]+)<\/code>/.exec(shown.text)?.[1];
   if (!recoveryKey) throw new Error(`No recovery key was shown: ${shown.status}`);
+  if (recoveryKeyFile) writeFileSync(recoveryKeyFile, recoveryKey + "\n", { mode: 0o600 });
   const confirmed = await ask("/admin/backups/recovery-key/confirm", "POST", admin, { recoveryKey });
   if (confirmed.status !== 303) throw new Error(`The recovery key was not confirmed: ${confirmed.status}`);
   console.log("Backups are set up.");
@@ -65,6 +67,11 @@ if (action === "set-up-backups") {
     process.exit(1);
   }
   console.log("A backup was made.");
+} else if (action === "restored") {
+  const page = await ask("/admin", "GET", admin);
+  if (!page.text.includes("<h2>Restored household</h2>")) throw new Error(`Administration does not say the household was restored: ${page.status}`);
+  if (!/Backups are set up\. Recovery key fingerprint/.test(page.text)) throw new Error("Backups are not set up after the restore");
+  console.log("Administration says the household was restored.");
 } else {
   const page = await ask("/admin", "GET", admin);
   const notice = /<h2>Updates<\/h2>([\s\S]*?)<h2>/.exec(page.text)?.[1];

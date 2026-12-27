@@ -232,6 +232,24 @@ test("a range of dates or times is written only through rangeText, which writes 
   assert.deepEqual(found, []);
 });
 
+// A page answered with an error names the field the error is about in the one PageError it is given (admin-view.ts),
+// so that a call says which field it means. Before, the field reached each page in a spelling of its own: a flag,
+// a separate parameter or a separate option, which callers passed as a bare `true`.
+const ownFieldSpellings = /\b(?:passwordRefused|keyInError|addressRefused)\b/g;
+const pagesTakingPageError = ["admin-view.ts", "wall-view.ts", "backup-view.ts", "event-editor.ts"];
+const bareFieldFlag = /\b(?:setupPage|signInPage|connectDisplayPage|recoveryKeyNotConfirmedPage|checkForm|review)\([^;]*?,\s*(?:true|false)\s*\)/g;
+
+test("a page's error and the field it is about reach the page as one PageError, and no call names the field with a bare true or false", () => {
+  assert.notDeepEqual(matches("admin-view.ts", ["comment", "string"], /\bPageError\b/g), [], "admin-view.ts was expected to declare PageError");
+
+  const found = [
+    ...pagesTakingPageError.flatMap((file) => matches(file, ["comment", "string"], ownFieldSpellings)),
+    ...sourceFiles().flatMap((file) => matches(file, ["comment", "string"], bareFieldFlag)),
+  ];
+
+  assert.deepEqual(found, []);
+});
+
 /**
  * The terms GLOSSARY.md lists after _Avoid_. A term that any entry qualifies, with a parenthesis, a following
  * "which" or "on its own", is avoided only in one sense and right in another (a snapshot, a backup, a schedule),

@@ -186,6 +186,21 @@ export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";
 /**
+ * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
+ * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
+ * than its least height (text-size-fit.ts).
+ */
+export const endRegionsAttribute = "data-end-regions";
+/**
+ * The lengths of the frame that the script reads to tell whether the window holds the top and bottom regions beside the
+ * calendar's least height: the frame's margin, its gap and the calendar's least height in px, and a top or bottom
+ * region's height, by its size, in rem.
+ */
+export const frameLengthProperties = { margin: "--frame-margin", gap: "--frame-gap", calendarHeight: "--calendar-least-height" } as const;
+export function endRegionProperty(size: string) {
+  return `--end-region-${size}`;
+}
+/**
  * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
  */
@@ -224,10 +239,28 @@ export const timedRegionHookValues = {
 export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
 
 /**
- * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
- * its third entry, "+N more" for the rest.
+ * A day's cell in the month view as the server writes it: every entry of its date, of which it draws at most three. A
+ * date with more occurrences draws its first two and, as its third entry, "+N more" for the rest. Each date with an
+ * entry ends with its "+N more", hidden while it counts none. On a wall page the script (text-size-fit.ts) then draws
+ * as many as fit the date's week, which shares the calendar's height with the others, and "+N more" for the rest.
  */
 export const monthCell = { mostEntries: 3 } as const;
+
+/** How many of a date's entries the server draws, of `count`: all of them, or as many as leave room for "+N more". */
+export function writtenEntries(count: number) {
+  return count > monthCell.mostEntries ? monthCell.mostEntries - 1 : count;
+}
+
+/** The start of the name of a month date's "+N more", for `count` entries: "1 more event" or "3 more events". */
+export function moreEventsName(count: number) {
+  return `${count} more event${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The height of each week of the month view, which the script keeps on the calendar (text-size-fit.ts): the room
+ * between the calendar's weekday headings and its foot, shared by its weeks.
+ */
+export const monthWeekProperty = "--month-week-height";
 
 /** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
 export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;

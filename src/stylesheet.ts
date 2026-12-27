@@ -3,8 +3,8 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  headingFormClasses, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks,
-  weekHeadingProperty, weekLimits, weekViewHookValues,
+  endRegionsAttribute, headingFormClasses, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues,
+  toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -236,6 +236,10 @@ ${Array.from({ length: frame.rowUnits }, (_, index) => index + 1).map((count) =>
   + `${region("top")} > ${units(count)}, ${region("bottom")} > ${units(count)} { grid-column: span ${count}; }`).join("\n")}
 ${regionsHiddenBelow("width", ["left", "right"], frame.sideRegion, frame.calendar.width + 2 * frame.margin)}
 ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calendar.height + 2 * frame.margin + frame.navigationBar + frame.gap)}
+/* The rules above count the navigation bar in its one row, as it is drawn on the wall display. In a narrow window, or
+   with larger text, it wraps onto more rows, and the script hides the top and bottom regions where those rows leave
+   the calendar less than its least height (text-size-fit.ts). */
+.wall-calendar[${endRegionsAttribute}="hidden"] > :is(${region("top")}, ${region("bottom")}) { display: none; }
 @media ${low} { .wall-calendar > ${region()} { display: none; } }
 /* A widget: a frosted section headed by its title, which draws nothing outside itself but its edge and shadow. Any text on
    it in a colour besides the two text roles has a solid fill of its own. */
@@ -433,6 +437,18 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
 .chore-assignment, .chore-schedule, .chore-archived { color: var(--color-text-secondary); }
 .chore-status { font-weight: 600; }
 .chore-finished { font-weight: 600; }
+/* Under the heading for today and the overdue one, each assignee's occurrences follow a heading with its name. The
+   profile filter sits in the header, a pill for each profile and, while filtered, Show everyone, as the header's other
+   links are; the profile shown is filled, bolder and underlined, as the open view's segment is, with its boundary in
+   the text colour, which keeps its contrast over the glass toolbar in either theme, so that it shows by
+   more than colour, and the words beside it say whose chores are shown. */
+.chores h3 { margin: var(--space-8) 0 0; font-size: var(--type-event); font-weight: 700; line-height: 1.2; }
+.wall-calendar header .chore-filter { flex-wrap: wrap; gap: var(--space-8); }
+.wall-calendar header .chore-filter > a[aria-current] { border-color: var(--color-text-primary); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.wall-calendar header .chore-filter > a[aria-current]:hover { background: var(--accent-hover); }
+.wall-calendar header .chore-filter > a[aria-current]:active { background: var(--accent-pressed); }
+.chore-filter-status { font-size: var(--type-label); font-weight: 600; }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
@@ -492,15 +508,19 @@ nav .add-event:active, .retry:active { background: var(--accent-pressed); }
 .retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
-   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month or an agenda
-   taller than the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as
-   before, so that a month fits the centre's width. The day view scrolls its own timed region (below). */
+   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, an agenda taller than
+   the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so
+   that a month fits the centre's width. A month fits the centre's height too: the script shares the room under its
+   weekday headings among its weeks, and draws in each date as many entries as its week holds (text-size-fit.ts),
+   each one line, its details left to the event view. Where a week's share cannot hold a date's number and its "+N
+   more", as in a window much lower than the wall display's, the month is drawn as the server wrote it, with the
+   weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-calendar); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
 th { height: var(--touch); padding: 0 var(--space-16); color: var(--color-text-secondary);
   font-size: var(--type-label); font-weight: 600; text-align: left; }
-td { height: 132px; padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
+td { height: var(${monthWeekProperty}); padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
 th + th, td + td { border-left: 1px solid var(--color-border); }
 /* A weekend is told by its place, its tint and its lighter figures; a date outside the month has no figure at all. */
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
@@ -558,6 +578,19 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* An entry of the month is one line, at the text size of every entry: the time it starts, or "All day", in at most
+   half of it, then its title, each cut short with an ellipsis where its date's cell is too narrow for it, which its
+   link names in full. The title's link lies under the whole line, touch tall, and the entry's location, notes and
+   profiles are left to its details. */
+td .events { grid-template-columns: minmax(0, 1fr); }
+td .events > li { grid-template-columns: fit-content(50%) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
+td .events > li > strong { grid-area: 1 / 1 / 2 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: none; align-items: center;
+  min-height: var(--touch); padding: 0; }
+td .events > li > strong > a { grid-column: 1 / 3; grid-row: 1; display: grid; grid-template-columns: subgrid; grid-template-rows: none;
+  align-items: center; align-self: stretch; margin: 0; padding: 0; }
+td .events .event-timing { grid-area: 1 / 1; min-width: 0; padding: 0 0 0 var(--space-16); }
+td .events .event-title { grid-area: 1 / 2; min-width: 0; padding: 0 var(--space-8); }
+td .events :is(.event-timing, .event-title) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
    opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
 .events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
@@ -567,6 +600,16 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
 .events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
 .events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
+/* What a date's week has no room for, and "+N more" while it counts none, are not drawn. Where a date's cell is wide
+   enough at its text size, "+N more" stands at the end of the row of its number, so that every entry its week holds
+   has the room under the number; in a narrower one, it heads them, under the number. It is the first item of its
+   list either way, so that it is read and reached where it is drawn. */
+td > ul[hidden], .events > li[hidden] { display: none; }
+td > .events { margin-top: var(--space-4); }
+@container centre (width >= ${sizes.monthMoreBesideNumber}rem) {
+  td:has(> .events) { position: relative; }
+  .events > li${moreOnDate} { position: absolute; top: var(--space-8); right: var(--space-8); max-width: calc(100% - var(--touch) - 3 * var(--space-8)); }
+}
 /* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
    its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
    meal is told from an event by its words and its place and never taken for one. */
@@ -580,6 +623,14 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+/* A month with nothing in it says so inside its grid, at the foot of its last week, where no date draws anything, so
+   that it takes no height from the weeks. */
+.calendar:has(> table) { position: relative; }
+.calendar > table ~ .empty { position: absolute; bottom: var(--space-8); left: 50%; transform: translateX(-50%); max-width: calc(100% - 2 * var(--space-16));
+  padding: var(--space-8) var(--space-24); border: 0; border-radius: var(--radius-pill); background: var(--color-surface-calendar); pointer-events: none; }
+/* Its last week is never too low to hold its numbers, whose figures outgrow their touch-sized boxes at a large text
+   size, with the line under them; a week's share of the room is taller than that at the default size. */
+.calendar:has(> table ~ .empty) tbody > tr:last-child > td { height: max(var(${monthWeekProperty}), calc(max(var(--space-8) + var(--touch), var(--space-8) + var(--touch) / 2 + 0.875rem) + 2rem + var(--space-8))); }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
    down its side, and says so in words when nothing is on it. */
@@ -876,10 +927,9 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
    events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
    Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
 .wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
-/* The bar takes a row of the frame, so a day's least height gives way to it, and the table still stretches its weeks
-   to fill what is left. Six weeks no longer fit whole at 1920 by 1080, with or without the bar, nor five with a
-   profile hidden: see ticket 134. */
-.wall-calendar main:has(> .profile-filter) td { height: 120px; }
+/* The bar takes a row of the frame, so the month's weeks share what is left under it (text-size-fit.ts). Until the
+   script has measured them, a day's least height gives way to the bar. */
+.wall-calendar main:has(> .profile-filter) { ${monthWeekProperty}: 120px; }
 form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
 .profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
@@ -967,10 +1017,13 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .schematic-widget { flex: none; padding: 0 var(--space-4); border-color: var(--color-accent); color: var(--color-accent); }
 ${schematicRules()}
 
-/* The screensaver of an idle wall display (idle-display-browser.ts): a canvas over the whole page. Clear, it stays
-   until the touch that ended the picture is over. */
-.screensaver { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; touch-action: none; cursor: none; }
-.screensaver-over { opacity: 0; }
+/* What lies over the whole page of an idle wall display (idle-display-browser.ts): the screensaver's canvas, or plain
+   black once the display is dark. Clear, it stays until the touch that ended either is over. The page's own scroll bar is
+   beside the layer and not under it: it is drawn in black too, which leaves the page's width and scroll position alone. */
+.idle-layer { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; touch-action: none; cursor: none; }
+.idle-dark { background: var(--idle-dark); forced-color-adjust: none; }
+html:has(> body > .idle-dark) { scrollbar-color: var(--idle-dark) var(--idle-dark); forced-color-adjust: none; }
+.idle-over { opacity: 0; }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
    browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */
@@ -993,6 +1046,8 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
+  /* These links look like links, also in the calendar shown for reading only, where they have no address. */
+  .entries-more, .meals a { color: LinkText; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */
