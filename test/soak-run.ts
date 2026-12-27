@@ -157,6 +157,8 @@ export type WallReading = {
   addEvent: "usable" | "held" | "none";
   /** What the idle module has laid over the page, if anything: its picture, the dark, or the clear layer after a touch. */
   picture?: "picture" | "dark" | "clear layer";
+  /** Whether it says "Connection lost" over its idle picture, which goes on while the server is lost (#365). */
+  connectionLost: boolean;
   /** The address of the page, for a failure message. */
   path: string;
   /** Whether it shows the event expected, on its date, and still the one removed. */
@@ -171,19 +173,36 @@ const pictureNames = { picture: "idle picture", dark: "dark screen", "clear laye
  * calendar snapshot, with the event expected and without the one removed. Under the idle picture or the dark nobody
  * sees the calendar until a touch, and the touch shows at once the calendar held under it (#416): that calendar, for
  * reading only, is what is judged then, and the recovery says it was under the picture. A calendar held for reading
- * only with nothing over it is a page about to be replaced, and is not usable yet.
+ * only with nothing over it is a page about to be replaced, and is not usable yet. A disconnected calendar page that is
+ * covered as the server comes back stays until a touch too, with its calendar brought up to date (#365), and is judged
+ * by that calendar.
  */
 export function judgeWallDisplay(reading: WallReading, { shows, gone }: { shows: string; gone?: string }): Look {
-  if (reading.snapshot) return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
-  if (reading.saysDisconnected) return { recovered: false, reason: "the wall display says it is disconnected" };
+  if (reading.connectionLost) return { recovered: false, reason: 'the wall display says "Connection lost" over its idle picture' };
+  // It says it is disconnected and offers no Add event, whether or not the server is back.
+  const heldSnapshot = reading.snapshot && (reading.picture === "picture" || reading.picture === "dark");
+  if (reading.snapshot && !heldSnapshot) return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
+  if (reading.saysDisconnected && !heldSnapshot) return { recovered: false, reason: "the wall display says it is disconnected" };
   const under = reading.picture && pictureNames[reading.picture];
-  if (under ? reading.addEvent === "none" : reading.addEvent !== "usable") {
+  if (!heldSnapshot && (under ? reading.addEvent === "none" : reading.addEvent !== "usable")) {
     return { recovered: false, reason: under ? `the wall display holds no calendar under its ${under}, at ${reading.path}` : `the wall display shows no usable calendar, at ${reading.path}` };
   }
   const where = under ? ` under its ${under}` : "";
   if (!reading.shows) return { recovered: false, reason: `the wall display does not show "${shows}"${where}` };
   if (gone && reading.stillShowsGone) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed${where}` };
+  if (heldSnapshot) return { recovered: true, note: `under its ${under}, the kept calendar that a touch shows before the live one being current` };
   return under ? { recovered: true, note: `under its ${under}, the calendar that a touch shows at once being current` } : { recovered: true };
+}
+
+/**
+ * What the wall display shows of a network lost for longer than it takes to notice, or undefined while it shows nothing
+ * of it: the disconnected calendar snapshot, or, when its idle picture covers the page, "Connection lost" over the
+ * picture, which goes on (#365). A dark display never shows it, so that it is dark is all there is to see.
+ */
+export function networkLossShown({ snapshot, picture, connectionLost }: Pick<WallReading, "snapshot" | "picture" | "connectionLost">) {
+  if (connectionLost) return 'said "Connection lost" over its idle picture';
+  if (picture === "dark") return "was dark, where it does not say that the server is lost,";
+  return snapshot ? "showed the disconnected calendar snapshot" : undefined;
 }
 export type Watcher = {
   /**

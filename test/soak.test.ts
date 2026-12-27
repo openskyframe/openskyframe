@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  disconnectedShownWithin, interruptionKinds, judgeWallDisplay, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind,
+  disconnectedShownWithin, interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind,
   type SoakOptions, type WallReading,
 } from "./soak-run.ts";
 import { causableKinds, readSoakArguments, soakSeed } from "./soak.ts";
@@ -277,7 +277,7 @@ test("the kiosk adapter is asked for with the packaged client's launcher and a c
 });
 
 /** A look at a wall display that shows the live calendar with the event expected, as the watcher reads it. */
-const live: WallReading = { snapshot: false, saysDisconnected: false, addEvent: "usable", path: "/wall/calendar", shows: true, stillShowsGone: false };
+const live: WallReading = { snapshot: false, saysDisconnected: false, addEvent: "usable", connectionLost: false, path: "/wall/calendar", shows: true, stillShowsGone: false };
 const expected = { shows: "Soak event 2", gone: "Soak event 1" };
 
 test("the watcher takes a wall display to have recovered when it shows the live calendar, usable, with the event expected and without the one removed", () => {
@@ -306,6 +306,33 @@ test("under its idle picture or in the dark, a wall display has recovered when t
     assert.deepEqual(judgeWallDisplay({ ...live, picture, addEvent: "held", shows: false }, expected),
       { recovered: false, reason: `the wall display does not show "Soak event 2" under its ${name}` }, picture);
   }
+});
+
+test("under its idle picture, a wall display that says Connection lost has not recovered; once it no longer says so, the disconnected calendar page held there has, when its calendar is current", () => {
+  for (const snapshot of [false, true]) {
+    assert.deepEqual(judgeWallDisplay({ ...live, snapshot, picture: "picture", connectionLost: true, addEvent: snapshot ? "none" : "held" }, expected),
+      { recovered: false, reason: 'the wall display says "Connection lost" over its idle picture' }, String(snapshot));
+  }
+  // The disconnected calendar page stays under the picture, brought up to date, until a touch (#365). It says it is
+  // disconnected and has no Add event.
+  const heldPage: WallReading = { ...live, snapshot: true, saysDisconnected: true, addEvent: "none" };
+  for (const [picture, name] of [["picture", "idle picture"], ["dark", "dark screen"]] as const) {
+    assert.deepEqual(judgeWallDisplay({ ...heldPage, picture }, expected),
+      { recovered: true, note: `under its ${name}, the kept calendar that a touch shows before the live one being current` }, picture);
+    assert.deepEqual(judgeWallDisplay({ ...heldPage, picture, shows: false }, expected),
+      { recovered: false, reason: `the wall display does not show "Soak event 2" under its ${name}` }, picture);
+  }
+  // After a touch it is on screen, until the live page takes its place.
+  assert.deepEqual(judgeWallDisplay({ ...heldPage, picture: "clear layer" }, expected),
+    { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" });
+});
+
+test("a long network loss is seen on the wall display as the disconnected calendar snapshot, as Connection lost over its idle picture, or not at all in the dark", () => {
+  assert.equal(networkLossShown(live), undefined);
+  assert.equal(networkLossShown({ ...live, picture: "picture" }), undefined);
+  assert.equal(networkLossShown({ ...live, snapshot: true }), "showed the disconnected calendar snapshot");
+  assert.equal(networkLossShown({ ...live, picture: "picture", connectionLost: true }), 'said "Connection lost" over its idle picture');
+  assert.equal(networkLossShown({ ...live, picture: "dark" }), "was dark, where it does not say that the server is lost,");
 });
 
 test("a recovery the watcher saw under the wall display's idle picture is logged as such", async () => {

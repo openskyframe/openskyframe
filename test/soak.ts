@@ -35,8 +35,8 @@ import {
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
 import {
-  interruptionKinds, judgeWallDisplay, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
-  type Look, type Sampler, type SoakResult, type Watcher,
+  interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  type Look, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
 import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
@@ -124,21 +124,21 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
     },
     /**
      * Takes the wall display's network away for the time given, calling `during` meanwhile, and gives it back unless
-     * told not to. A loss that lasts longer than the wall display takes to show the disconnected calendar snapshot must
-     * show it before the network comes back, or the interruption fails.
+     * told not to. A loss that lasts longer than the wall display takes to notice it must be shown before the network
+     * comes back (networkLossShown), or the interruption fails.
      */
-    async loseNetwork(lasts: number, during: () => Promise<void>, { comesBack = true, showsSnapshot = false } = {}) {
+    async loseNetwork(lasts: number, during: () => Promise<void>, { comesBack = true, isShown = false } = {}) {
       await started!.context.setOffline(true);
       const until = Date.now() + lasts;
       await during();
-      let snapshotShown = !showsSnapshot;
+      let shown: string | undefined;
       while (Date.now() < until) {
-        if (!snapshotShown) snapshotShown = await started!.page.getByText(disconnectedSnapshot, { exact: true }).count().catch(() => 0) > 0;
+        if (isShown && !shown) shown = await readCover(started!.page).then(networkLossShown, () => undefined);
         await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, Math.max(0, until - Date.now()))));
       }
       if (comesBack) await started!.context.setOffline(false);
-      if (!snapshotShown) throw new Error(`the wall display did not show the disconnected calendar snapshot while its network was lost for ${lasts / 1000} s`);
-      return showsSnapshot ? "the wall display showed the disconnected calendar snapshot while it lasted" : undefined;
+      if (isShown && !shown) throw new Error(`the wall display showed neither the disconnected calendar snapshot nor "Connection lost" over its idle picture while its network was lost for ${lasts / 1000} s`);
+      return shown && `the wall display ${shown} while it lasted`;
     },
     sampler: {
       name: "wall display",
@@ -150,6 +150,17 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
 
 /** What the disconnected calendar snapshot says of itself. */
 const disconnectedSnapshot = "Disconnected · Calendar read-only";
+
+/** Whether the wall display's page is the disconnected calendar snapshot, and what its idle module has over the page. */
+async function readCover(page: Page): Promise<Pick<WallReading, "snapshot" | "picture" | "connectionLost">> {
+  const layers = await page.locator(".idle-layer").evaluateAll((elements) => elements.map((element) => element.className));
+  return {
+    snapshot: await page.getByText(disconnectedSnapshot, { exact: true }).count() > 0,
+    picture: layers.length === 0 ? undefined : layers.some((name) => name.includes("idle-dark")) ? "dark"
+      : layers.some((name) => name.includes("idle-over")) ? "clear layer" : "picture",
+    connectionLost: await page.locator(".idle-label").count() > 0,
+  };
+}
 
 /** Today's date as the wall display's month view marks it: the household's date, in its timezone. */
 async function householdToday(page: Page) {
@@ -212,17 +223,14 @@ function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents 
  * The watcher, which reads the wall display's page from outside and never touches it, and judges what it read
  * (judgeWallDisplay): the live calendar, not the disconnected calendar snapshot, offering Add event, with the event
  * expected on the date it is on and without the one removed; under the idle picture or the dark, the calendar held
- * under it, whose Add event is there but inert. A page that is being replaced as it is read is read again at the next
- * look.
+ * under it, whose Add event is there but inert, or the disconnected calendar page held there once the server is back.
+ * A page that is being replaced as it is read is read again at the next look.
  */
 function wallWatcher(wall: () => Page, dateOf: (title: string) => string | undefined): Watcher {
   return {
     async look(expected): Promise<Look> {
       const page = wall();
       try {
-        const layers = await page.locator(".idle-layer").evaluateAll((elements) => elements.map((element) => element.className));
-        const picture = layers.length === 0 ? undefined : layers.some((name) => name.includes("idle-dark")) ? "dark" as const
-          : layers.some((name) => name.includes("idle-over")) ? "clear layer" as const : "picture" as const;
         const addEvent = page.locator("a.add-event").first();
         const usable = await addEvent.count() === 0 ? "none" as const
           : await addEvent.evaluate((element) => element.closest("[inert]") !== null) ? "held" as const
@@ -230,10 +238,9 @@ function wallWatcher(wall: () => Page, dateOf: (title: string) => string | undef
         const date = dateOf(expected.shows);
         const shown = date ? dayCell(page, date).getByText(expected.shows, { exact: true }) : page.getByText(expected.shows, { exact: true });
         return judgeWallDisplay({
-          snapshot: await page.getByText(disconnectedSnapshot, { exact: true }).count() > 0,
+          ...await readCover(page),
           saysDisconnected: await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible(),
           addEvent: usable,
-          picture,
           path: new URL(page.url()).pathname,
           shows: await shown.count() > 0,
           stillShowsGone: expected.gone !== undefined && await page.getByText(expected.gone, { exact: true }).count() > 0,
@@ -421,7 +428,7 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       "client restart": ({ during }) => wall.restart(during),
       "server restart": () => adapter.restart(),
       "short network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { comesBack: !asked.preventRecovery }),
-      "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { showsSnapshot: true }),
+      "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { isShown: true }),
       ...(adapter.restartMachine ? { "server machine restart": () => adapter.restartMachine!() } : {}),
       ...(kiosk ? { "blank and wake": kiosk.blankAndWake(() => wall.page, { keptFromWaking: asked.preventRecovery }) } : {}),
       ...(kiosk?.machine ? {
