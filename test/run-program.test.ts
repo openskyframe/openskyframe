@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { kioskShell } from "./soak-kiosk.ts";
+import { runProgram } from "./run-program.ts";
+import { readInstallCheckArguments } from "./install-check.ts";
+import { readSoakArguments } from "./soak.ts";
+
+/** The process group of this process, which is the terminal's when the test is run from one. */
+const ownGroup = () => execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim();
+
+test("a program is given its input and answers with what it printed; one that fails says so with its last line, its status and all it said", async () => {
+  assert.equal(await runProgram("sh", ["-c", "cat; pwd"], { timeout: 10_000, input: "asked\n", cwd: "/" }), "asked\n/\n");
+  await assert.rejects(runProgram("sh", ["-c", "echo first >&2; echo last >&2; exit 3"], { timeout: 10_000 }), (error: Error & { code?: unknown; stderr?: unknown }) => {
+    assert.equal(error.message, "sh -c echo first >&2; echo last >&2; exit 3 failed: last");
+    assert.deepEqual([error.code, error.stderr], [3, "first\nlast\n"]);
+    return true;
+  });
+  await assert.rejects(runProgram("/nowhere/at-all", [], { timeout: 10_000 }), /ENOENT/);
+});
+
+test("a program that ignores being asked to end is killed at its time limit, with what it started when it has a process group of its own", { timeout: 20_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-run-program-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const inOwnGroup of [false, true]) {
+    const pids = join(directory, String(inOwnGroup));
+    const started = Date.now();
+    await assert.rejects(runProgram("sh", ["-c", `trap '' TERM; sleep 15 & echo "$$ $!" >${pids}; wait; sleep 15`], { timeout: 500, ownGroup: inOwnGroup }),
+      /failed: it did not end within 0\.5 s$/);
+    assert.ok(Date.now() - started < 5_000, `Expected the limit to end it, not ${Date.now() - started} ms`);
+    const [shell, child] = readFileSync(pids, "utf8").trim().split(" ");
+    const runs = (pid: string) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(runs(shell), false, "Expected the program to be gone");
+    if (inOwnGroup) assert.equal(runs(child), false, "Expected what it started to be gone");
+    else if (runs(child)) process.kill(Number(child), "SIGKILL");
+  }
+});
+
+test("the soak test's commands run outside the terminal's process group, so that Ctrl-C does not end the ssh or docker that is restarting the server; the install check's run in it, where they can ask for a password and end with it", async (t) => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "openskyframe-run-program-")));
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; rmSync(directory, { recursive: true, force: true }); });
+  // Stands in for ssh and docker: whatever it is asked to run, it prints the process group it runs in.
+  for (const name of ["reaches", "docker"]) {
+    writeFileSync(join(directory, name), "#!/bin/sh\nexec ps -o pgid= -p $$\n");
+    chmodSync(join(directory, name), 0o755);
+  }
+  process.env.PATH = `${directory}:${path}`;
+  const address = ["https://192.168.50.20:8443", "--certificate-authority", "ca.pem", "--adapter"];
+  const group = ownGroup();
+  for (const adapter of [["service", "--through", join(directory, "reaches")], ["container", "--compose-project", "openskyframe"]]) {
+    assert.equal(await readInstallCheckArguments([...address, ...adapter])!.adapter.setupCode(), group, adapter[0]);
+    const inSoak = await readSoakArguments([...address, ...adapter])!.adapter.setupCode();
+    assert.match(inSoak, /^\d+$/);
+    assert.notEqual(inSoak, group, adapter[0]);
+  }
+  assert.notEqual((await kioskShell([join(directory, "reaches")]).asRoot(["true"])).trim(), group);
+});

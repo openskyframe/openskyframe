@@ -13,7 +13,6 @@
 // through the stand-in launcher that attaches to it over WebDriver BiDi (test/client-package/kiosk-session.ts attach),
 // which needs the debugging-port drop-in that check-kiosk-in-systemd.sh installs in CI and that README.md has installed
 // for the run on the reference wall display, and removed after it. A household's machine opens no such port.
-import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { firefox, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
@@ -21,7 +20,8 @@ import {
   commandFailure, displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
   runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
-import { realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
+import { bootIdFile, bootIdOf, realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
+import { runProgram } from "./run-program.ts";
 import type { Cause, Sampler, Usage } from "./soak-run.ts";
 
 export type { KioskShell } from "./client-package/kiosk-display.ts";
@@ -29,20 +29,8 @@ export type { KioskShell } from "./client-package/kiosk-display.ts";
 /** Runs a program with the arguments given, writing the input given to its standard input; resolves with what it printed. */
 export type InputRunner = (program: string, args: string[], input: string) => Promise<string>;
 
-const runWithInput: InputRunner = (program, args, input) => new Promise((resolve, reject) => {
-  const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("error", reject);
-  child.on("close", (code, signal) => {
-    if (code === 0) resolve(stdout);
-    else reject(Object.assign(new Error(`${[program, ...args].join(" ")} failed${stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""}`), { code, signal, stderr }));
-  });
-  child.stdin.on("error", () => undefined);
-  child.stdin.end(input);
-});
+/** As the soak test's other commands, outside the terminal's process group, which Ctrl-C ends. */
+const runWithInput: InputRunner = (program, args, input) => runProgram(program, args, { input, timeout: 120_000, ownGroup: true });
 
 /** A word for sh, quoted whole. */
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
@@ -205,11 +193,7 @@ const sessionBackWithin = 10 * 60_000;
  * machine that never went down, whose session still runs, is not taken to be back.
  */
 export function rebootingMachine(shell: KioskShell, { clock = realClock }: { clock?: Clock } = {}) {
-  const boot = async () => {
-    const id = (await shell.asRoot(["cat", "/proc/sys/kernel/random/boot_id"])).trim();
-    if (!id) throw new Error("the wall display's machine gave no boot id");
-    return id;
-  };
+  const boot = async () => bootIdOf("the wall display's machine", await shell.asRoot(["cat", bootIdFile]));
   let bootBefore: string | undefined;
   let commandFailed = "";
   return {

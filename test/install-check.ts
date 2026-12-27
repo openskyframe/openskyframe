@@ -13,19 +13,18 @@
 // check restarts it, once with the server stopped and once running.
 //
 // It exits 0 when every flow passed, 1 with a line naming the step that failed, and 2 when it was not asked properly.
-import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { get, type RequestOptions } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
   type SignalHandling,
 } from "./browser/support.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
+import { runProgram } from "./run-program.ts";
 
 /** Memory and storage in use, in bytes, as an installation path's own tools report them. */
 export type Usage = { memory?: number; storage?: number };
@@ -420,25 +419,20 @@ export async function runInstallCheck({
 /** Runs `docker` with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
 export type DockerRunner = (args: string[], timeout: number) => Promise<string>;
 
-const runProgram = promisify(execFile);
-
-async function runDocker(args: string[], timeout: number) {
+/** Runs `docker`, in a process group of its own when told to (runProgram). */
+export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (args, timeout) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-docker-"));
   try {
     // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
-    const { stdout } = await runProgram("docker", args, { cwd: directory, timeout });
-    return stdout;
-  } catch (error) {
-    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-    throw new Error(`docker ${args.join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
+    return await runProgram("docker", args, { cwd: directory, timeout, ownGroup });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}
+};
 
 /** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
-export async function restartDockerEngine() {
-  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000 });
+export async function restartDockerEngine({ ownGroup = false } = {}) {
+  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup });
 }
 
 /** How long the container adapter waits for a started server's container to report itself healthy. */
@@ -467,7 +461,7 @@ const duBytes = (printed: string) => {
  * `up --wait` needs the Compose file, so after `start` it reads the container's health from Docker itself.
  */
 export function containerAdapter(project: string, service = "openskyframe", {
-  docker = runDocker,
+  docker = dockerRunner(),
   pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
   restartEngine,
   restart: restarts = restartEngine ? "engine" : "service",
@@ -547,18 +541,19 @@ export function containerAdapter(project: string, service = "openskyframe", {
 /** Runs a program with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
 export type ProgramRunner = (program: string, args: string[], timeout: number) => Promise<string>;
 
-async function runAnyProgram(program: string, args: string[], timeout: number) {
-  try {
-    return (await runProgram(program, args, { timeout })).stdout;
-  } catch (error) {
-    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-    throw new Error(`${[program, ...args].join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
-  }
-}
-
 /** The time, and waiting for some of it to pass: replaced in a test, which then reaches a limit without waiting for it. */
 export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
 export const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
+
+/** Where a machine's kernel gives the id of the boot it runs, a UUID that is new at every boot. */
+export const bootIdFile = "/proc/sys/kernel/random/boot_id";
+
+/** The boot id a machine printed. Anything else, such as a login message, tells no two boots apart, and fails. */
+export function bootIdOf(machine: string, printed: string) {
+  const id = printed.trim();
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(`${machine} gave no boot id: it said ${JSON.stringify(id.slice(0, 80))}`);
+  return id;
+}
 
 /** The native server package's service unit. */
 const serviceUnit = "openskyframe.service";
@@ -573,18 +568,14 @@ const machineUpWithin = 10 * 60_000;
  * resolves only once its own health check after start passes, so the adapter waits for nothing more.
  */
 export function serviceAdapter(through: readonly string[], {
-  run = runAnyProgram, clock = realClock,
+  run = (program, args, timeout) => runProgram(program, args, { timeout }), clock = realClock,
 }: { run?: ProgramRunner; clock?: Clock } = {}): InstallationAdapter {
   const onServer = (args: string[], timeout: number) => {
     const [program, ...rest] = [...through, ...args];
     return run(program, rest, timeout);
   };
   /** The boot the server's machine runs: the kernel's boot id, new at every boot. */
-  async function bootOfMachine() {
-    const id = (await onServer(["cat", "/proc/sys/kernel/random/boot_id"], 30_000)).trim();
-    if (!id) throw new Error("the server's machine gave no boot id");
-    return id;
-  }
+  const bootOfMachine = async () => bootIdOf("the server's machine", await onServer(["cat", bootIdFile], 30_000));
   /**
    * Restarts the server's machine, and resolves once it runs another boot than before with the server's unit active,
    * within ten minutes. The command that asks for the reboot may fail as the machine goes down, as it does when the
@@ -656,8 +647,11 @@ const adapterFlags: Record<string, readonly string[]> = {
   service: ["--through"],
 };
 
-/** Reads the command's arguments, or nothing when it was not asked properly. */
-export function readInstallCheckArguments(args: readonly string[]) {
+/**
+ * Reads the command's arguments, or nothing when it was not asked properly. With `ownGroup`, as the soak test asks, the
+ * adapter's commands run outside the terminal's process group (runProgram).
+ */
+export function readInstallCheckArguments(args: readonly string[], { ownGroup = false } = {}) {
   const [address, ...rest] = args;
   if (!address || rest.length % 2 !== 0) return undefined;
   const flags = new Map<string, string>();
@@ -684,12 +678,12 @@ export function readInstallCheckArguments(args: readonly string[]) {
     if (!project) return undefined;
     const restart = flags.get("--restart") ?? "service";
     if (restart !== "service" && restart !== "engine") return undefined;
-    const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
-    adapter = containerAdapter(project, flags.get("--service"), { restartEngine });
+    const restartEngine = restart === "engine" ? () => restartDockerEngine({ ownGroup }) : undefined;
+    adapter = containerAdapter(project, flags.get("--service"), { docker: dockerRunner({ ownGroup }), restartEngine });
   } else {
     const through = flags.get("--through")?.split(/\s+/).filter(Boolean) ?? [];
     if (flags.has("--through") && through.length === 0) return undefined;
-    adapter = serviceAdapter(through);
+    adapter = serviceAdapter(through, { run: (program, programArgs, timeout) => runProgram(program, programArgs, { timeout, ownGroup }) });
   }
   const launcher = flags.get("--packaged-client");
   return {

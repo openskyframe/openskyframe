@@ -35,7 +35,7 @@ import { pathToFileURL } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
 import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword, type SignalHandling } from "./browser/support.ts";
 import {
-  containerAdapter, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
+  containerAdapter, dockerRunner, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
 import {
@@ -332,13 +332,14 @@ export function readSoakArguments(args: readonly string[]): SoakArguments | unde
   const hours = number("--hours", 72);
   const recoverSeconds = number("--recover-within", (preventRecovery ? preventedRecoversWithin : rehearsal ? rehearsalRecoversWithin : recoveryWithin) / 1000);
   if ([seed, hours, recoverSeconds].some(Number.isNaN)) return undefined;
-  const asked = readInstallCheckArguments(rest);
+  const asked = readInstallCheckArguments(rest, { ownGroup: true });
   if (!asked) return undefined;
   let { adapter } = asked;
   const at = (flag: string) => rest[rest.indexOf(flag) + 1];
   if (at("--adapter") === "container") {
     adapter = containerAdapter(at("--compose-project"), rest.includes("--service") ? at("--service") : undefined, {
-      restartEngine: rest.includes("--restart") && at("--restart") === "engine" ? restartDockerEngine : undefined, restart: "service",
+      docker: dockerRunner({ ownGroup: true }), restart: "service",
+      restartEngine: rest.includes("--restart") && at("--restart") === "engine" ? () => restartDockerEngine({ ownGroup: true }) : undefined,
     });
   }
   let kiosk: KioskAdapter | undefined;

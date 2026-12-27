@@ -251,10 +251,13 @@ function steppedClock() {
  * The server's machine, as the command that reaches it answers: asked to reboot, it goes down 30 s later, comes back
  * after another 60 s as a new boot, and its server is active 10 s after that. While it is down no command reaches it. A
  * reboot may be `refused`, which leaves it running, or `drops` the command that asked for it as the machine goes down;
+ * `bootId` is what it prints for its boot id in every boot, instead of one of its own;
  * `comesBack: false` stands for a machine that stays down, and `unitSays` for what the unit's state is said to be in the
  * new boot, with exit status 0, instead of "active".
  */
-function serverMachine({ refused = false, drops = false, comesBack = true, bootReadable = true, bootId = true, unitSays = "active" } = {}) {
+function serverMachine({ refused = false, drops = false, comesBack = true, bootReadable = true, bootId, unitSays = "active" }: {
+  refused?: boolean; drops?: boolean; comesBack?: boolean; bootReadable?: boolean; bootId?: string; unitSays?: string;
+} = {}) {
   const clock = steppedClock();
   const commands: string[] = [];
   let asked: number | undefined;
@@ -268,8 +271,8 @@ function serverMachine({ refused = false, drops = false, comesBack = true, bootR
     switch (command) {
       case "ssh root@wall-server cat /proc/sys/kernel/random/boot_id":
         if (!bootReadable) throw failed("Permission denied");
-        if (!bootId) return "\n";
-        return firstBoot ? "11111111-aaaa\n" : "22222222-bbbb\n";
+        if (bootId !== undefined) return bootId;
+        return firstBoot ? "1b4e28ba-2fa1-11d2-883f-0016d3cca427\n" : "6fa459ea-ee8a-4ca4-894e-db77e160355e\n";
       case "ssh root@wall-server systemctl reboot":
         if (refused) throw failed("Access denied");
         asked = clock.now();
@@ -317,9 +320,12 @@ test("the server machine restart is not asked for when the boot the machine runs
   const unreadable = serverMachine({ bootReadable: false });
   await assert.rejects(unreadable.restart(), /Permission denied$/);
   assert.equal(unreadable.reboots(), 0);
-  const empty = serverMachine({ bootId: false });
-  await assert.rejects(empty.restart(), /^Error: the server's machine gave no boot id$/);
-  assert.equal(empty.reboots(), 0);
+  // A login message, or an answer that is not whole, would differ from the next one without any restart.
+  for (const bootId of ["\n", "Welcome to the server\n", "1b4e28ba-2fa1\n", "Welcome\n1b4e28ba-2fa1-11d2-883f-0016d3cca427\n"]) {
+    const machine = serverMachine({ bootId });
+    await assert.rejects(machine.restart(), /^Error: the server's machine gave no boot id: it said "/, JSON.stringify(bootId));
+    assert.equal(machine.reboots(), 0, JSON.stringify(bootId));
+  }
 });
 
 test("a unit that answers other than active, with exit status 0, is waited on no longer than the ten-minute limit of the server machine restart", { timeout: 10_000 }, async () => {
