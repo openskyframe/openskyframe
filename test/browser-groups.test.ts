@@ -26,11 +26,14 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
 });
 
-test("each half of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit", () => {
-  const walks = ["test/browser/touch-targets.test.ts", "test/browser/touch-targets-continued.test.ts", "test/browser/touch-targets-dark.test.ts", "test/browser/touch-targets-dark-continued.test.ts"];
-  for (const walk of walks) {
-    const group = groups.find((each) => filesOf(each).includes(walk));
-    assert.ok(group, `Expected ${walk} in a group`);
+test("each of the three parts of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit (#409)", () => {
+  const walks = {
+    "light-walk": "test/browser/touch-targets.test.ts", "light-walk-continued": "test/browser/touch-targets-continued.test.ts",
+    "light-walk-last": "test/browser/touch-targets-last.test.ts", "dark-walk": "test/browser/touch-targets-dark.test.ts",
+    "dark-walk-continued": "test/browser/touch-targets-dark-continued.test.ts", "dark-walk-last": "test/browser/touch-targets-dark-last.test.ts",
+  };
+  for (const [group, walk] of Object.entries(walks)) {
+    assert.ok(groups.includes(group), `Expected a group ${group}`);
     assert.deepEqual(filesOf(group), [walk]);
   }
 });
@@ -98,6 +101,9 @@ test("CI runs each group of the Firefox suite as a job of its own", () => {
   const listed = firefox.match(/^ {8}group: \[(.*)\]$/m);
   assert.ok(listed, "Expected a matrix of groups in the CI workflow");
   assert.deepEqual(JSON.parse(`[${listed[1]}]`), groups);
+  // The pinned Node runs each group on the native ARM64 runner too (spec #90).
+  const arm = [...firefox.matchAll(/^ {10}- \{ node: pinned, group: ([\w-]+), runner: ubuntu-24\.04-arm \}$/gm)].map((entry) => entry[1]);
+  assert.deepEqual(arm, groups, "Expected each group on the ARM64 runner with the pinned Node");
   assert.match(workflow, /GROUP: \$\{\{ matrix\.group \}\}/);
   assert.match(workflow, /npm run "test:browser:\$3"\n {10}' _ "\$PATH" "\$HOME" "\$GROUP"/);
 });
