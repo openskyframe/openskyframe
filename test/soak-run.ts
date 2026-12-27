@@ -4,7 +4,8 @@
 // each one the watcher reads the wall display from outside, without a touch, until it shows a current, usable
 // calendar with the event created during the interruption or just before it, or the time allowed for recovery runs
 // out. Memory and storage are sampled as it goes. The run passes when every interruption was recovered from, the
-// installation's health report is good at the end, and memory and storage did not grow without bound. Its log is
+// installation's health report is good at the end, and memory and storage did not grow without bound; what had too few
+// samples to be judged for growth does not fail the run, and the result names it. Its log is
 // the evidence: one line for each thing that happened, each with its time, and a last line with the result.
 import { refreshInterval, serverAnswerTimeout } from "../src/browser/wall-connection-timing.ts";
 
@@ -138,8 +139,72 @@ export type HouseholdEvents = {
   remove(title: string): Promise<void>;
 };
 
-/** What the watcher reads on the wall display, from outside and without a touch, once. */
-export type Look = { recovered: true } | { recovered: false; reason: string };
+/**
+ * What the watcher reads on the wall display, from outside and without a touch, once. A recovery may carry a note of
+ * what the wall display showed over the calendar, which is logged with it.
+ */
+export type Look = { recovered: true; note?: string } | { recovered: false; reason: string };
+
+/** What one look reads of the wall display's page. */
+export type WallReading = {
+  /** Whether it shows the disconnected calendar snapshot. */
+  snapshot: boolean;
+  /** Whether a status on it says it is disconnected. */
+  saysDisconnected: boolean;
+  /**
+   * Add event: shown and usable; held, there but inert, as on a calendar view held for reading only under the idle
+   * picture or the dark, until the page that replaces it is in place (ADR-0025, #383, #416); or not there.
+   */
+  addEvent: "usable" | "held" | "none";
+  /** What the idle module has laid over the page, if anything: its picture, the dark, or the clear layer after a touch. */
+  picture?: "picture" | "dark" | "clear layer";
+  /** Whether it says "Connection lost" over its idle picture, which goes on while the server is lost (#365). */
+  connectionLost: boolean;
+  /** The address of the page, for a failure message. */
+  path: string;
+  /** Whether it shows the event expected, on its date, and still the one removed. */
+  shows: boolean;
+  stillShowsGone: boolean;
+};
+
+const pictureNames = { picture: "idle picture", dark: "dark screen", "clear layer": "clear layer" } as const;
+
+/**
+ * Whether the wall display has recovered, from one look: a current, usable calendar, live and not the disconnected
+ * calendar snapshot, with the event expected and without the one removed. Under the idle picture or the dark nobody
+ * sees the calendar until a touch, and the touch shows at once the calendar held under it (#416): that calendar, for
+ * reading only, is what is judged then, and the recovery says it was under the picture. A calendar held for reading
+ * only with nothing over it is a page about to be replaced, and is not usable yet. A disconnected calendar page that is
+ * covered as the server comes back stays until a touch too, with its calendar brought up to date (#365), and is judged
+ * by that calendar.
+ */
+export function judgeWallDisplay(reading: WallReading, { shows, gone }: { shows: string; gone?: string }): Look {
+  if (reading.connectionLost) return { recovered: false, reason: 'the wall display says "Connection lost" over its idle picture' };
+  // It says it is disconnected and offers no Add event, whether or not the server is back.
+  const heldSnapshot = reading.snapshot && (reading.picture === "picture" || reading.picture === "dark");
+  if (reading.snapshot && !heldSnapshot) return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
+  if (reading.saysDisconnected && !heldSnapshot) return { recovered: false, reason: "the wall display says it is disconnected" };
+  const under = reading.picture && pictureNames[reading.picture];
+  if (!heldSnapshot && (under ? reading.addEvent === "none" : reading.addEvent !== "usable")) {
+    return { recovered: false, reason: under ? `the wall display holds no calendar under its ${under}, at ${reading.path}` : `the wall display shows no usable calendar, at ${reading.path}` };
+  }
+  const where = under ? ` under its ${under}` : "";
+  if (!reading.shows) return { recovered: false, reason: `the wall display does not show "${shows}"${where}` };
+  if (gone && reading.stillShowsGone) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed${where}` };
+  if (heldSnapshot) return { recovered: true, note: `under its ${under}, the kept calendar that a touch shows before the live one being current` };
+  return under ? { recovered: true, note: `under its ${under}, the calendar that a touch shows at once being current` } : { recovered: true };
+}
+
+/**
+ * What the wall display shows of a network lost for longer than it takes to notice, or undefined while it shows nothing
+ * of it: the disconnected calendar snapshot, or, when its idle picture covers the page, "Connection lost" over the
+ * picture, which goes on (#365). A dark display never shows it, so that it is dark is all there is to see.
+ */
+export function networkLossShown({ snapshot, picture, connectionLost }: Pick<WallReading, "snapshot" | "picture" | "connectionLost">) {
+  if (connectionLost) return 'said "Connection lost" over its idle picture';
+  if (picture === "dark") return "was dark, where it does not say that the server is lost,";
+  return snapshot ? "showed the disconnected calendar snapshot" : undefined;
+}
 export type Watcher = {
   /**
    * Whether the wall display shows a current, usable calendar: the live calendar, not the disconnected calendar
@@ -148,8 +213,8 @@ export type Watcher = {
   look(expected: { shows: string; gone?: string }): Promise<Look>;
 };
 
-/** Memory and storage in use, in bytes, as one machine or process reports them. */
-export type Usage = { memory?: number; storage?: number };
+/** Memory and storage in use, in bytes, as one machine or process reports them, and why one of them was not read. */
+export type Usage = { memory?: number; storage?: number; notRead?: { memory?: string; storage?: string } };
 export type Sampler = { name: string; sample(): Promise<Usage> };
 
 export type SoakOptions = {
@@ -197,22 +262,27 @@ const median = (values: number[]) => {
 
 /**
  * Whether memory or storage grew without bound, as a first rule for the owner to change: once there are enough
- * samples, the median of the last tenth of a sampler's samples more than twice that of the second tenth, the first
- * being a warm-up. Names the first that grew.
+ * readings of one, the median of the last tenth of them more than twice that of the second tenth, the first being a
+ * warm-up. Names the first that grew, and otherwise what was judged and what had too few readings to be.
  */
 function unboundedGrowth(samples: Map<string, Usage[]>, enough: number) {
+  const judged: string[] = [];
+  const unjudged: string[] = [];
   for (const [name, taken] of samples) {
-    if (taken.length < enough) continue;
-    const tenth = Math.max(1, Math.floor(taken.length / 10));
     for (const measure of ["memory", "storage"] as const) {
       const values = taken.map((usage) => usage[measure]).filter((value) => value !== undefined);
-      if (values.length < enough) continue;
+      if (values.length < enough) {
+        unjudged.push(`the ${name}'s ${measure} (${values.length} sample${values.length === 1 ? "" : "s"})`);
+        continue;
+      }
+      const tenth = Math.max(1, Math.floor(values.length / 10));
       const early = median(values.slice(tenth, 2 * tenth));
       const late = median(values.slice(-tenth));
-      if (late > 2 * early) return `the ${name}'s ${measure} grew from ${megabytes(early)} to ${megabytes(late)}`;
+      if (late > 2 * early) return { grew: `the ${name}'s ${measure} grew from ${megabytes(early)} to ${megabytes(late)}` };
+      judged.push(`the ${name}'s ${measure}`);
     }
   }
-  return undefined;
+  return { judged, unjudged };
 }
 
 /** Runs the soak test on the schedule given. Resolves with the result, which is also the log's last line. */
@@ -234,8 +304,10 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
         continue;
       }
       samples.get(sampler.name)!.push(usage);
+      const notRead = (["memory", "storage"] as const).filter((measure) => usage.notRead?.[measure])
+        .map((measure) => `; ${measure} not read: ${usage.notRead![measure]}`).join("");
       const said = [usage.memory === undefined ? "" : `memory ${megabytes(usage.memory)}`, usage.storage === undefined ? "" : `storage ${megabytes(usage.storage)}`];
-      log(`sample ${sampler.name}: ${said.filter(Boolean).join(", ") || "nothing reported"}`);
+      log(`sample ${sampler.name}: ${said.filter(Boolean).join(", ") || "nothing reported"}${notRead}`);
     }
   }
   /** Waits, taking samples when they are due, and gives up the run when it is stopped. */
@@ -324,7 +396,7 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
         await sample();
         return end({ passed: false, reason: `${name} was not recovered from within ${seconds(options.recoverWithin)}: ${look.reason}` });
       }
-      log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}`);
+      log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}${look.note ? `; ${look.note}` : ""}`);
       done = interruption.number;
     }
     if (signal?.aborted) throw stoppedEarly;
@@ -344,7 +416,13 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
   }
   log(`health report at the end: ${health}`);
   if (health !== "working") return end({ passed: false, reason: `the installation's health report at the end said ${health}` });
-  const grew = unboundedGrowth(samples, options.growthAfterSamples ?? 20);
+  const enough = options.growthAfterSamples ?? 20;
+  const { grew, judged = [], unjudged = [] } = unboundedGrowth(samples, enough);
   if (grew) return end({ passed: false, reason: grew });
-  return end({ passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
+  if (unjudged.length === 0) {
+    return end({ passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
+  }
+  return end({ passed: true, reason: "every interruption was recovered from, and the health report was good at the end"
+    + (judged.length ? `; ${judged.join(", ")} did not grow without bound` : "")
+    + `; not checked for growth, which takes ${enough} samples: ${unjudged.join(", ")}` });
 }
