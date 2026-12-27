@@ -555,6 +555,10 @@ async function runAnyProgram(program: string, args: string[], timeout: number) {
   }
 }
 
+/** The time, and waiting for some of it to pass: replaced in a test, which then reaches a limit without waiting for it. */
+export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
+export const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
+
 /** The native server package's service unit. */
 const serviceUnit = "openskyframe.service";
 /** How long a machine asked to reboot is given to go down, and then to have the server's unit active again. */
@@ -568,13 +572,58 @@ const machineUpWithin = 10 * 60_000;
  * resolves only once its own health check after start passes, so the adapter waits for nothing more.
  */
 export function serviceAdapter(through: readonly string[], {
-  run = runAnyProgram,
-  pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
-}: { run?: ProgramRunner; pause?: (milliseconds: number) => Promise<void> } = {}): InstallationAdapter {
+  run = runAnyProgram, clock = realClock,
+}: { run?: ProgramRunner; clock?: Clock } = {}): InstallationAdapter {
   const onServer = (args: string[], timeout: number) => {
     const [program, ...rest] = [...through, ...args];
     return run(program, rest, timeout);
   };
+  /** The boot the server's machine runs: the kernel's boot id, new at every boot. */
+  async function bootOfMachine() {
+    const id = (await onServer(["cat", "/proc/sys/kernel/random/boot_id"], 30_000)).trim();
+    if (!id) throw new Error("the server's machine gave no boot id");
+    return id;
+  }
+  /**
+   * Restarts the server's machine, and resolves once it runs another boot than before with the server's unit active,
+   * within ten minutes. The command that asks for the reboot may fail as the machine goes down, as it does when the
+   * reboot is refused: only another boot id tells that the machine restarted, as the unit is active in the old boot too.
+   */
+  async function restartMachine() {
+    const minutes = machineUpWithin / 60_000;
+    const saidBy = (error: unknown) => error instanceof Error ? error.message : String(error);
+    const bootBefore = await bootOfMachine();
+    let commandFailed = "";
+    await onServer(["systemctl", "reboot"], 60_000).catch((error) => { commandFailed = ` (${saidBy(error)})`; });
+    await clock.pause(machineGoesDownWithin);
+    const deadline = clock.now() + machineUpWithin;
+    const notActive = `${serviceUnit} was not active ${minutes} minutes after the server's machine was asked to restart`;
+    for (;;) {
+      let missing: string;
+      let boot: string | undefined;
+      let unread = "";
+      try {
+        boot = await bootOfMachine();
+      } catch (error) {
+        unread = saidBy(error);
+      }
+      if (boot === undefined) {
+        missing = `${notActive}: the machine could not be reached (${unread})`;
+      } else if (boot === bootBefore) {
+        missing = `the server's machine did not restart within ${minutes} minutes of being asked to: it still runs the boot it ran before${commandFailed}`;
+      } else {
+        try {
+          const state = (await onServer(["systemctl", "is-active", serviceUnit], 30_000)).trim();
+          if (state === "active") return;
+          missing = `${notActive}: its state was "${state}"`;
+        } catch (error) {
+          missing = `${notActive}: ${saidBy(error)}`;
+        }
+      }
+      if (clock.now() >= deadline) throw new Error(missing);
+      await clock.pause(5_000);
+    }
+  }
   return {
     async setupCode() {
       return (await onServer(["openskyframe", "setup-code"], 60_000)).trim();
@@ -582,23 +631,8 @@ export function serviceAdapter(through: readonly string[], {
     async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
     async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
     async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
-    // Only a machine reached through a command can be restarted: never the one the check runs on. The command that
-    // asks for the reboot may fail as the machine goes down; the unit then has ten minutes to be active again.
-    ...(through.length ? {
-      async restartMachine() {
-        await onServer(["systemctl", "reboot"], 60_000).catch(() => undefined);
-        await pause(machineGoesDownWithin);
-        const deadline = Date.now() + machineUpWithin;
-        for (;;) {
-          try {
-            if ((await onServer(["systemctl", "is-active", serviceUnit], 30_000)).trim() === "active") return;
-          } catch (error) {
-            if (Date.now() >= deadline) throw new Error(`${serviceUnit} was not active ${machineUpWithin / 60_000} minutes after the machine restart: ${error}`);
-          }
-          await pause(5_000);
-        }
-      },
-    } : {}),
+    // Only a machine reached through a command can be restarted: never the one the check runs on.
+    ...(through.length ? { restartMachine } : {}),
     async usage() {
       const memory = Number((await onServer(["systemctl", "show", serviceUnit, "--property", "MemoryCurrent", "--value"], 30_000)).trim());
       const storage = duBytes(await onServer(["du", "-sk", "/var/lib/openskyframe"], 60_000));

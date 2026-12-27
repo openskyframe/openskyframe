@@ -21,7 +21,7 @@ import {
   commandFailure, displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
   runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
-import type { WallDisplayBrowser } from "./install-check.ts";
+import { realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
 import type { Cause, Sampler, Usage } from "./soak-run.ts";
 
 export type { KioskShell } from "./client-package/kiosk-display.ts";
@@ -90,9 +90,6 @@ export interface KioskDisplay {
   /** Stops the session's idle watcher, so that no input wakes the display, or lets it go on. */
   holdIdleWatcher(held: boolean): Promise<void>;
 }
-
-export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
-const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
 
 /** The control the waking touch falls on: one that a touch reaching the page would activate. */
 const wakingControl = "Add event";
