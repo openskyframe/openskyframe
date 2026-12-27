@@ -59,6 +59,14 @@ test("the still calendar has the glass look also where the page is drawn without
   assert.ok(same(one.canvas, other.canvas));
 });
 
+test("the weeks of the still calendar share its own room, wherever the page has its weeks", () => {
+  const [one, other] = [screen(), screen()];
+  one.draw();
+  const weeks = Array.from({ length: Math.ceil(june.days.length / 7) }, (_, week) => ({ y: 50 + week * 300, height: 300 }));
+  other.draw({ data: { ...june, place: { ...june.place, calendar: { ...june.place.calendar, weeks } } } });
+  assert.deepEqual(other.words(), one.words());
+});
+
 test("no part of the still calendar reaches the edge of the window, at any of its places", () => {
   for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }, { width: 800, height: 480, pixelRatio: 1.5 }]) {
     const { canvas, draw } = screen(size);

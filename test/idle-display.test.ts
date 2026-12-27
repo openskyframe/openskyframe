@@ -557,6 +557,13 @@ test("a window that gets another size after a reply has the page lay out that re
   assert.deepEqual(wall.layer.stills.map(({ data }) => titlesOf(data)), [[], ["Dentist", "Choir"], ["Dentist"]]);
   wall.page.showCalendar(wide);
   assert.equal(wall.layer.stills.length, 3);
+
+  // A picture that reduced effects put in place of another has the same reply to lay out.
+  wall.page.setLessMotion(false);
+  wall.page.setLessMotion(true);
+  holds = 3;
+  wall.page.resize();
+  assert.deepEqual(titlesOf(wall.layer.stills.at(-1)!.data), ["Dentist", "Choir", "Bins"]);
 });
 
 test("a display clock that is set back leaves the still calendar in no place for a second minute", () => {

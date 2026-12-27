@@ -155,6 +155,20 @@ test("where the page has laid the month out, each date, its number and its lines
   const top = 113 + weeks[1].y + 70;
   const [counted, first, second] = ["+4 more", "First", "Second"].map((text) => screen.placeOf(text)?.y ?? NaN);
   assert.ok(Math.abs(counted - (top + 48)) < 8 && Math.abs(first - (top + 96 + 4 + 24)) < 8 && Math.abs(second - first - 52) < 1, `${[counted, first, second]} from ${top}`);
+
+  // In narrower dates "+4 more" goes on to a second line, as it does on the page.
+  const narrow = start({ ...wordsAlone, data: { ...june, days, place: { ...place, calendar: { ...place.calendar, width: 700 } } } });
+  narrow.draw(1.2);
+  const [count, rest] = ["+4", "more"].map((text) => narrow.placeOf(text)?.y ?? NaN);
+  assert.ok(narrow.placeOf("+4 more") === undefined && rest > count + 10 && count > top && rest < top + 96, `${[count, rest]} from ${top}`);
+});
+
+test("the large time and the date under it are in the primary text colour, which can be read on the ground they stand on", () => {
+  for (const theme of ["light", "dark"] as const) {
+    const screen = start({ ...wordsAlone, theme });
+    screen.draw(inRound(0, heapUp));
+    for (const text of [noon.time, noon.date]) assert.equal(screen.canvas.words.find((words) => words.text === text)?.colour, themeOf(theme).colours.text, text);
+  }
 });
 
 test("the weeks share the room on the page, and a date draws as many entries as its week holds, then a count of the rest beside its number", () => {

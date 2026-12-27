@@ -8,7 +8,7 @@ import type { Brush, PaintedCanvas, RunningScreensaver, ScreensaverStart } from 
 type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
 type Colour = [r: number, g: number, b: number, a: number];
 /** Words on a canvas: the point they were written from, in the canvas's own pixels, and their share of full strength. */
-export type Words = { text: string; x: number; y: number; alpha: number };
+export type Words = { text: string; x: number; y: number; alpha: number; colour: string };
 type Spot = { x: number; y: number };
 type Inside = (x: number, y: number) => boolean;
 
@@ -284,7 +284,7 @@ export class StandInCanvas implements PaintedCanvas {
         if (size * Math.hypot(state.matrix[0], state.matrix[1]) < 5) paint(state.matrix, box, undefined, [r * 0.35, g * 0.35, b * 0.35, 0.35]);
         else paint(state.matrix, box, stroke, colour);
         const [px, py] = at(state.matrix, left, y);
-        if (screen.every === 1 || screen.every === Infinity) canvas.words.push({ text, x: px, y: py, alpha: state.globalAlpha });
+        if (screen.every === 1 || screen.every === Infinity) canvas.words.push({ text, x: px, y: py, alpha: state.globalAlpha, colour: String(state.fillStyle) });
       },
       measureText(text: string) { return { width: [...text].length * fontSize() * 0.54 }; },
       getImageData(x: number, y: number, width: number, height: number) {
@@ -315,7 +315,7 @@ export class StandInCanvas implements PaintedCanvas {
         for (const words of image.words) {
           if (words.x < fromX || words.x > fromX + fromWidth || words.y < fromY || words.y > fromY + fromHeight) continue;
           const [px, py] = at(state.matrix, x + (words.x - fromX) / zoomX, y + (words.y - fromY) / zoomY);
-          if (state.clips.every(({ inside }) => inside(px, py))) canvas.words.push({ text: words.text, x: px, y: py, alpha: words.alpha * state.globalAlpha });
+          if (state.clips.every(({ inside }) => inside(px, py))) canvas.words.push({ text: words.text, x: px, y: py, alpha: words.alpha * state.globalAlpha, colour: words.colour });
         }
       },
     };

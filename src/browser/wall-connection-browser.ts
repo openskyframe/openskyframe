@@ -520,18 +520,17 @@ function fitMonthNow(within: PageElement, watch: (sized: PageElement[], fitAgain
 }
 
 /**
- * Keeps what is scrolled as long as it is until it is let go. A month is shorter while it is fitted, and the browser
+ * Keeps what is scrolled as long as it is, until all of `release` is called. A month is shorter while it is fitted, and the browser
  * would pull what is scrolled up with it and tell the page of a scroll. What holds it lies outside the page's flow, so
  * the month has no more room for it.
  */
-function holdScrolled(browser: Scrolled, centre: PageElement | null): () => void {
-  const held: (() => void)[] = [];
+function holdScrolled(browser: Scrolled, centre: PageElement | null, release: (() => void)[]) {
   // A box's scroll height is told in whole px, so one px more keeps the rest of the last one.
   const hold = (within: PageElement, height: number) => {
     const holder = browser.document.createElement("div") as PageElement & { style: Record<string, string> };
     Object.assign(holder.style, { position: "absolute", top: "0", left: "0", width: "1px", height: `${height + 1}px`, visibility: "hidden" });
+    release.push(() => holder.remove());
     within.append(holder);
-    held.push(() => holder.remove());
   };
   const body = browser.document.querySelector("body");
   if (body && browser.scrollY > 0) hold(body, (browser.document.documentElement as unknown as { scrollHeight: number }).scrollHeight);
@@ -539,14 +538,13 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null): () => void
   if (main && main.scrollTop > 0) {
     const styled = main.hasAttribute("style");
     const { position } = main.style;
-    main.style.position = "relative";
-    hold(main, main.scrollHeight);
-    held.push(() => {
+    release.push(() => {
       main.style.position = position;
       if (!styled) main.removeAttribute("style");
     });
+    main.style.position = "relative";
+    hold(main, main.scrollHeight);
   }
-  return () => { for (const release of held) release(); };
 }
 
 /**
@@ -558,19 +556,20 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null): () => void
 export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
   const place = placeOf(browser);
   const centre = calendar.closest("main");
-  const release = holdScrolled(browser, centre);
-  if (calendarHtml === undefined) {
-    fitMonthNow(centre ?? calendar);
-    release();
-    scrollToPlace(browser, place);
-    return read(calendar);
-  }
   const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
-  const reply = calendar.cloneNode(false);
-  reply.innerHTML = calendarHtml;
-  unwrapLinks(reply);
-  if (calendar.hasAttribute(wallHooks.pairedCalendar)) standInForLinks(browser, reply, calendar.querySelector(unlinkedTitle) === null);
+  let reply: PageElement | undefined;
+  // Whatever goes wrong, nothing of this stays on the page.
+  const release: (() => void)[] = [];
   try {
+    holdScrolled(browser, centre, release);
+    if (calendarHtml === undefined) {
+      fitMonthNow(centre ?? calendar);
+      return read(calendar);
+    }
+    reply = calendar.cloneNode(false);
+    reply.innerHTML = calendarHtml;
+    unwrapLinks(reply);
+    if (calendar.hasAttribute(wallHooks.pairedCalendar)) standInForLinks(browser, reply, calendar.querySelector(unlinkedTitle) === null);
     calendar.after(reply);
     calendar.hidden = true;
     reply.hidden = false;
@@ -578,10 +577,10 @@ export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, cal
     fitMonthNow(reply);
     return read(reply);
   } finally {
-    reply.remove();
+    reply?.remove();
     calendar.hidden = hidden;
     if (centre) centre.hidden = centreHidden;
-    release();
+    for (const letGo of release) letGo();
     scrollToPlace(browser, place);
   }
 }
@@ -785,11 +784,19 @@ function placeOf(browser: Scrolled): Place {
   return { top: browser.scrollY, within };
 }
 
-function scrollToPlace(browser: Scrolled, { top, within = [] }: Place) {
-  if (top > 0) browser.scrollTo({ top, behavior: "instant" });
+/**
+ * Scrolls the page to a place. `byWayOfTop` is for a page that opens: Firefox puts one that replaces another at the same
+ * address back where that one was scrolled to, before the page is fitted, and passes over a scroll to where a scroller
+ * is already. It would then still move the week by what its date headings grew, at some later layout. Elsewhere that way
+ * would only tell the page of a scroll that nobody made.
+ */
+function scrollToPlace(browser: Scrolled, { top, within = [] }: Place, { byWayOfTop = false } = {}) {
+  if (top > 0) for (const to of byWayOfTop ? [0, top] : [top]) browser.scrollTo({ top: to, behavior: "instant" });
   for (const [index, [left, top]] of within.entries()) {
     const scroller = browser.document.querySelector(scrollers[index]) as Scrolling | null;
-    if (scroller && (left > 0 || top > 0)) Object.assign(scroller, { scrollLeft: left, scrollTop: top });
+    if (!scroller || left <= 0 && top <= 0) continue;
+    if (byWayOfTop) Object.assign(scroller, { scrollLeft: 0, scrollTop: 0 });
+    Object.assign(scroller, { scrollLeft: left, scrollTop: top });
   }
 }
 
@@ -846,7 +853,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
-  const returnToPlace = () => scrollToPlace(browser, placeLeft);
+  const returnToPlace = () => scrollToPlace(browser, placeLeft, { byWayOfTop: true });
   /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
   const fitCalendar = (centre: PageElement) => {
     fitRegions?.();
