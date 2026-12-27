@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 24;
+PRAGMA user_version = 25;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -249,12 +249,12 @@ CREATE TABLE chore_definitions (
       first_date TEXT NOT NULL,
       caught_up_to TEXT,
       revision TEXT NOT NULL
-    , schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly')), weekdays TEXT NOT NULL DEFAULT '', archived_on TEXT) STRICT;
+    , schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly')), weekdays TEXT NOT NULL DEFAULT '', archived_on TEXT, profile_id TEXT REFERENCES household_profiles (id), deleted_profile_name TEXT CHECK (deleted_profile_name IS NULL OR profile_id IS NULL)) STRICT;
 
 CREATE TABLE chore_occurrences (
       definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
       due_date TEXT NOT NULL,
-      completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL),
+      completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL), profile_id TEXT REFERENCES household_profiles (id), deleted_profile_name TEXT CHECK (deleted_profile_name IS NULL OR profile_id IS NULL),
       PRIMARY KEY (definition_id, due_date)
     ) STRICT;
 

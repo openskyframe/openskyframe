@@ -292,6 +292,60 @@ test("a receipt, a week whose date headings need more room, regions that do not 
   assert.deepEqual([week.headingRow, week.differs], [await headingRow(wall), same]);
 });
 
+test("a week whose date headings need more room is at its place from the moment the page that replaces it is seen, also while that page waits to keep its calendar", { timeout: 60_000 }, async (t) => {
+  const { wall, display, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  fillHousehold(dataDirectory, Date.now());
+  // The page keeps its calendar under the browser's lock, which is slow from the touch on. A page is told of every place its week is scrolled to.
+  let slow = false;
+  await display.exposeFunction("slowly", () => new Promise<void>((resolve) => { setTimeout(resolve, slow ? 600 : 0); }));
+  await display.addInitScript(() => {
+    const { request } = LockManager.prototype as unknown as { request: (...asked: unknown[]) => Promise<unknown> };
+    Object.assign(LockManager.prototype, {
+      async request(...asked: unknown[]) {
+        await (globalThis as unknown as { slowly(): Promise<void> }).slowly();
+        return Reflect.apply(request, this, asked);
+      },
+    });
+    // The dates are set so high that they need more room than the stylesheet gives them, whatever the fonts.
+    const high = new CSSStyleSheet();
+    high.replaceSync(".week h2 > :first-child { min-block-size: 130px }");
+    document.adoptedStyleSheets = [high];
+    const scrolledTo: number[] = [];
+    Object.assign(globalThis, { scrolledTo });
+    document.addEventListener("scroll", ({ target }) => { if ((target as Element).matches?.(".week-view")) scrolledTo.push((target as Element).scrollTop); }, true);
+  });
+  await wall.setViewportSize({ width: 800, height: 800 });
+  await wall.goto(`${origin}${wallCalendarPath}?view=week&date=2027-09-29`);
+  await wall.locator(".week-view a").first().waitFor();
+  await answered(wall);
+  const [fitted, least] = await wall.evaluate((property) => {
+    const [heading, view] = [document.querySelector(".week h2"), document.querySelector<HTMLElement>(".week-view")];
+    if (!heading || !view) return [0, 0];
+    const height = heading.getBoundingClientRect().height;
+    const needed = view.style.getPropertyValue(property);
+    view.style.removeProperty(property);
+    const without = heading.getBoundingClientRect().height;
+    view.style.setProperty(property, needed);
+    return [height, without];
+  }, weekHeadingProperty);
+  assert.ok(fitted > least + 1, `${fitted} px, ${least} px without the script`);
+  await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 100; });
+  await goesDark(wall);
+  await noMinuteBegins();
+  rename("Judo")(dataDirectory);
+  await jump(wall, 16_000);
+  await showsReadOnly(wall);
+  await answered(wall);
+  slow = true;
+  await wall.touchscreen.tap(400, 400);
+  await wall.clock.runFor(400);
+  await replaced(wall);
+  await wall.waitForTimeout(1500);
+  const scrolledTo = await wall.evaluate(() => (globalThis as unknown as { scrolledTo: number[] }).scrolledTo);
+  assert.ok(scrolledTo.length > 0);
+  assert.deepEqual(scrolledTo.filter((top) => Math.abs(top - 100) >= 1), []);
+});
+
 /**
  * Has the server take its time over each calendar page that is asked for from here on: `until` says how long. The
  * browser's own routes do not see what a page with a service worker asks. Returns how many pages were asked for.
@@ -437,7 +491,8 @@ for (const [what, then, server] of [
       t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in the first two`);
       assert.ok(frames.includes("black"));
       assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
-      assert.deepEqual(since.filter((share) => Number(share) > 0.03), []);
+      // A month without its calendar differs in little more than a hundredth of the window. The agenda moves by more.
+      assert.deepEqual(since.filter((share) => Number(share) > (newDay ? 0.03 : 0.01)), []);
       // Both pictures are one, so no frame shows what either lacks. The disconnected calendar says that it is one.
       if (server === "answers") assert.deepEqual(await difference(shown, last, reader), { sameSize: true, pixels: 0, box: "" });
       if (!newDay) return leftBlack;
