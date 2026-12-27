@@ -6,9 +6,13 @@
 // completable. A change to a definition's title or notes shows on every occurrence at once, as each reads them from its
 // definition, while a change to its schedule applies from the next household date, because today's occurrence was
 // created before the change and tomorrow's is not created yet. The administrator may skip an overdue occurrence that is
-// still open, which marks it as no longer needed, and undo that skip. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
-// nothing about pages, wall displays or the clock: the caller gives it the household date, the instant and how to read
-// the household date of an instant. It makes no outbound request.
+// still open, which marks it as no longer needed, and undo that skip. A definition is assigned to one household
+// profile or is a shared chore, and each occurrence keeps the assignee it had on its date: a change of assignment, as
+// of schedule, applies from the next household date. While a profile exists its name is read from the profiles, so a
+// rename shows everywhere; once it is deleted, what was left of its chores holds its name as text. This module owns
+// the rules and the two tables and knows nothing about pages, wall displays or the clock: the caller gives it the
+// household date, the instant, how to read the household date of an instant and the profiles there are. It makes no
+// outbound request.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { dateOf, dayOf, isCalendarDate, placedDays, weekdayNames, type Weekday } from "./calendar-date.ts";
@@ -49,12 +53,24 @@ export type ChoreSchedule =
   | { kind: "weekly"; from: string; weekdays: readonly Weekday[] };
 
 /** Why a chore definition as typed is refused. */
-export type ChoreRefusal = "title" | "notes" | "schedule" | "date" | "weekdays";
+export type ChoreRefusal = "title" | "notes" | "schedule" | "date" | "weekdays" | "assignee";
+
+/** The value of the chore form's assignment that makes a chore a shared chore, assigned to the household. */
+export const householdAssigneeValue = "household";
+
+/**
+ * Whose a chore definition or a chore occurrence is: the household's, as a shared chore; a household profile's, by its
+ * identity and its name as it is now; or a household profile's that was deleted since, by the name it had then.
+ */
+export type ChoreAssignee =
+  | { kind: "household" }
+  | { kind: "profile"; id: string; name: string }
+  | { kind: "deleted-profile"; name: string };
 
 /**
  * What the administrator typed into the form that adds a chore definition: its title, its notes, the kind of
- * schedule chosen, the date of a one-time chore and the weekdays of a weekly one. Only the fields the chosen kind
- * asks for are read.
+ * schedule chosen, the date of a one-time chore and the weekdays of a weekly one, and its assignment, which is a
+ * household profile's identity or the household's value. Only the fields the chosen kind asks for are read.
  */
 export interface ChoreDraft {
   title: string;
@@ -62,34 +78,46 @@ export interface ChoreDraft {
   schedule: string;
   date: string;
   weekdays: readonly string[];
+  assignee: string;
 }
 
-export const emptyChoreDraft: ChoreDraft = { title: "", notes: "", schedule: "daily", date: "", weekdays: [] };
+export const emptyChoreDraft: ChoreDraft = { title: "", notes: "", schedule: "daily", date: "", weekdays: [], assignee: householdAssigneeValue };
 
 function isWeekday(value: string): value is Weekday {
   return (weekdayNames as readonly string[]).includes(value);
 }
 
 /**
- * A definition as typed, as it is stored on the household's current date: its title and notes trimmed, and its
- * schedule. A one-time chore on a date not allowed, which unless said otherwise is one before today, and a weekly chore
- * with no weekday selected, are refused.
+ * A definition as typed, as it is stored on the household's current date: its title and notes trimmed, its schedule,
+ * and the profile it is assigned to, or nothing for a shared chore. A one-time chore on a date not allowed, which
+ * unless said otherwise is one before today, a weekly chore with no weekday selected, and an assignment to a profile
+ * that is not one of the profiles given, are refused.
  */
 export function readChoreDraft(
-  { title, notes, schedule, date, weekdays }: ChoreDraft, today: string, allowsDate = (date: string) => date >= today,
-): { title: string; notes: string; schedule: ChoreSchedule } | { refusal: ChoreRefusal } {
+  { title, notes, schedule, date, weekdays, assignee }: ChoreDraft, today: string, profiles: readonly string[],
+  allowsDate = (date: string) => date >= today,
+): { title: string; notes: string; schedule: ChoreSchedule; profile: string | null } | { refusal: ChoreRefusal } {
   const trimmed = { title: title.trim(), notes: notes.trim() };
   if (!trimmed.title || trimmed.title.length > choreTitleLimit || trimmed.title.includes("\0")) return { refusal: "title" };
   if (trimmed.notes.length > choreNotesLimit || trimmed.notes.includes("\0")) return { refusal: "notes" };
+  const read = readSchedule(schedule, date, weekdays, today, allowsDate);
+  if ("refusal" in read) return read;
+  if (assignee !== householdAssigneeValue && !profiles.includes(assignee)) return { refusal: "assignee" };
+  return { ...trimmed, schedule: read.schedule, profile: assignee === householdAssigneeValue ? null : assignee };
+}
+
+function readSchedule(
+  schedule: string, date: string, weekdays: readonly string[], today: string, allowsDate: (date: string) => boolean,
+): { schedule: ChoreSchedule } | { refusal: ChoreRefusal } {
   switch (schedule) {
     case "once":
       if (!isCalendarDate(date) || !allowsDate(date)) return { refusal: "date" };
-      return { ...trimmed, schedule: { kind: "once", date } };
+      return { schedule: { kind: "once", date } };
     case "daily":
-      return { ...trimmed, schedule: { kind: "daily", from: today } };
+      return { schedule: { kind: "daily", from: today } };
     case "weekly": {
       if (!weekdays.length || !weekdays.every(isWeekday)) return { refusal: "weekdays" };
-      return { ...trimmed, schedule: { kind: "weekly", from: today, weekdays: weekdayNames.filter((weekday) => weekdays.includes(weekday)) } };
+      return { schedule: { kind: "weekly", from: today, weekdays: weekdayNames.filter((weekday) => weekdays.includes(weekday)) } };
     }
     default: return { refusal: "schedule" };
   }
@@ -117,6 +145,8 @@ export interface ChoreDefinition {
   title: string;
   notes: string;
   schedule: ChoreSchedule;
+  /** Whose it is now: an occurrence created from now on is that assignee's. */
+  assignee: ChoreAssignee;
   /** Drawn anew on every change, so a form filled from an earlier one is known to be out of date. */
   revision: string;
   /** The household date it was archived on, absent while it is current. */
@@ -124,11 +154,22 @@ export interface ChoreDefinition {
 }
 
 /** The draft a form that edits a definition is filled with: the definition as it is stored. */
-export function draftOf({ title, notes, schedule }: ChoreDefinition): ChoreDraft {
+export function draftOf({ title, notes, schedule, assignee }: ChoreDefinition): ChoreDraft {
   return {
     title, notes, schedule: schedule.kind, date: schedule.kind === "once" ? schedule.date : "",
-    weekdays: schedule.kind === "weekly" ? schedule.weekdays : [],
+    weekdays: schedule.kind === "weekly" ? schedule.weekdays : [], assignee: assignee.kind === "profile" ? assignee.id : householdAssigneeValue,
   };
+}
+
+/**
+ * The reason, in words an administrator is shown, why a household profile cannot be deleted while the chores given,
+ * which are not archived, are assigned to it: each named by its title.
+ */
+export function assignedChoresReason(profile: string, titles: readonly string[]) {
+  const named = titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles[titles.length - 1]}`;
+  return titles.length === 1
+    ? `${profile} has a chore that is not archived: ${named}. Reassign or archive it first.`
+    : `${profile} has chores that are not archived: ${named}. Reassign or archive them first.`;
 }
 
 /** A one-time chore whose date has passed: it stays current, marked finished, until the administrator archives it. */
@@ -137,14 +178,15 @@ export function isFinished({ schedule, archivedOn }: ChoreDefinition, today: str
 }
 
 /**
- * A chore occurrence as the wall display and history show it: its definition's title and notes, its due date, and its
- * completion or its skipping, of which it has one at most.
+ * A chore occurrence as the wall display and history show it: its definition's title and notes, its due date, the
+ * assignee it had on that date, and its completion or its skipping, of which it has one at most.
  */
 export interface ChoreOccurrence {
   definition: string;
   title: string;
   notes: string;
   date: string;
+  assignee: ChoreAssignee;
   /** The instant it was completed, absent while it is open or skipped. */
   completedAt?: number;
   /** The instant the administrator skipped it, absent unless it is skipped. */
@@ -167,6 +209,16 @@ export interface HouseholdToday {
 function text(value: unknown) {
   if (typeof value !== "string") throw new Error("A chore is invalid.");
   return value;
+}
+
+/**
+ * The stored assignee of a definition or an occurrence: the profile it refers to, with the profile's name now, the name
+ * kept as text of a profile deleted since, or neither for a shared chore.
+ */
+function storedAssignee(row: Record<string, unknown>): ChoreAssignee {
+  if (row.profile_id !== null) return { kind: "profile", id: text(row.profile_id), name: text(row.profile_name) };
+  if (row.deleted_profile_name !== null) return { kind: "deleted-profile", name: text(row.deleted_profile_name) };
+  return { kind: "household" };
 }
 
 /** A definition's stored schedule columns, read as its schedule. */
@@ -199,33 +251,49 @@ function earliestInstantOn(date: string) {
  * own transaction, with the pairing check, as the household store does; a read or change refuses to run outside one.
  */
 export function prepareChores(database: DatabaseSync) {
-  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, revision, archived_on FROM chore_definitions ORDER BY title, id");
-  const definition = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, revision, archived_on FROM chore_definitions WHERE id = ?");
+  // A definition with its assignee, whose name is the profile's now while the profile exists.
+  const definitionColumns = `
+    definition.id, definition.title, definition.notes, definition.schedule, definition.first_date, definition.weekdays, definition.revision,
+    definition.archived_on, definition.profile_id, definition.deleted_profile_name, profile.name AS profile_name
+    FROM chore_definitions AS definition LEFT JOIN household_profiles AS profile ON profile.id = definition.profile_id`;
+  const definitions = database.prepare(`SELECT ${definitionColumns} ORDER BY definition.title, definition.id`);
+  const definition = database.prepare(`SELECT ${definitionColumns} WHERE definition.id = ?`);
+  const definitionsAssigned = database.prepare(`
+    SELECT ${definitionColumns} WHERE definition.profile_id = ? AND definition.archived_on IS NULL ORDER BY definition.title, definition.id
+  `);
   const updateDefinition = database.prepare(`
-    UPDATE chore_definitions SET title = ?, notes = ?, schedule = ?, first_date = ?, weekdays = ?, revision = ? WHERE id = ?
+    UPDATE chore_definitions SET title = ?, notes = ?, schedule = ?, first_date = ?, weekdays = ?, profile_id = ?, revision = ? WHERE id = ?
   `);
   // An archived definition is not caught up again: it was caught up to the date it was archived on.
-  const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to FROM chore_definitions WHERE archived_on IS NULL");
+  const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to, profile_id FROM chore_definitions WHERE archived_on IS NULL");
+  // An occurrence is assigned as its definition is when it is created, and keeps that assignee.
   const createOccurrence = database.prepare(`
-    INSERT INTO chore_occurrences (definition_id, due_date) VALUES (?, ?) ON CONFLICT (definition_id, due_date) DO NOTHING
+    INSERT INTO chore_occurrences (definition_id, due_date, profile_id) VALUES (?, ?, ?) ON CONFLICT (definition_id, due_date) DO NOTHING
   `);
   const markCaughtUp = database.prepare("UPDATE chore_definitions SET caught_up_to = ? WHERE id = ?");
   const insertDefinition = database.prepare(`
-    INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+    INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, profile_id, revision) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
   `);
+  // What refers to a profile being deleted holds its name as text from then on, and refers to no profile.
+  const keepNameOfDefinitions = database.prepare("UPDATE chore_definitions SET deleted_profile_name = ?, profile_id = NULL WHERE profile_id = ?");
+  const keepNameOfOccurrences = database.prepare("UPDATE chore_occurrences SET deleted_profile_name = ?, profile_id = NULL WHERE profile_id = ?");
+  // An occurrence with its chore's title and notes, and its assignee, whose name is the profile's now while it exists.
+  const occurrenceColumns = `
+    occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes,
+    occurrence.profile_id, occurrence.deleted_profile_name, profile.name AS profile_name
+    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    LEFT JOIN household_profiles AS profile ON profile.id = occurrence.profile_id`;
   // Today's occurrences whatever their state, by their chore's title, then every earlier one that is open or was
   // completed or skipped late enough to be so today, oldest first: which of those was completed or skipped today is read after.
   const occurrencesShown = database.prepare(`
-    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
-    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    SELECT ${occurrenceColumns}
     WHERE occurrence.due_date = :today
       OR (occurrence.due_date < :today AND coalesce(occurrence.completed_at, occurrence.skipped_at, :earliest) >= :earliest)
     ORDER BY occurrence.due_date = :today DESC, occurrence.due_date, definition.title, definition.id
   `);
   // The open overdue occurrences, by their chore's title, then oldest first.
   const occurrencesOverdue = database.prepare(`
-    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
-    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    SELECT ${occurrenceColumns}
     WHERE occurrence.due_date < ? AND occurrence.completed_at IS NULL AND occurrence.skipped_at IS NULL
     ORDER BY definition.title, definition.id, occurrence.due_date
   `);
@@ -236,8 +304,7 @@ export function prepareChores(database: DatabaseSync) {
   const setSkippedAt = database.prepare("UPDATE chore_occurrences SET skipped_at = ? WHERE definition_id = ? AND due_date = ?");
   // The occurrences due in a month, newest first, of one definition when one is given.
   const occurrencesInMonth = database.prepare(`
-    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
-    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    SELECT ${occurrenceColumns}
     WHERE occurrence.due_date >= :first AND occurrence.due_date <= :last AND (:definition IS NULL OR occurrence.definition_id = :definition)
     ORDER BY occurrence.due_date DESC, definition.title, definition.id
   `);
@@ -245,8 +312,8 @@ export function prepareChores(database: DatabaseSync) {
   const markArchived = database.prepare("UPDATE chore_definitions SET archived_on = ?, revision = ? WHERE id = ?");
   const occurrence = database.prepare("SELECT completed_at, skipped_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
   const storedDefinition = (row: Record<string, unknown>): ChoreDefinition => ({
-    id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row), revision: text(row.revision),
-    ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
+    id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row), assignee: storedAssignee(row),
+    revision: text(row.revision), ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
   });
   const setCompletedAt = database.prepare("UPDATE chore_occurrences SET completed_at = ? WHERE definition_id = ? AND due_date = ?");
 
@@ -267,7 +334,8 @@ export function prepareChores(database: DatabaseSync) {
       const schedule = storedSchedule(row);
       const from = row.caught_up_to === null ? -Infinity : dayOf(text(row.caught_up_to)) + 1;
       if (from > to) continue;
-      for (const day of scheduledDays(schedule, { from, to })) createOccurrence.run(id, dateOf(day));
+      const profile = row.profile_id === null ? null : text(row.profile_id);
+      for (const day of scheduledDays(schedule, { from, to })) createOccurrence.run(id, dateOf(day), profile);
       markCaughtUp.run(today, id);
     }
   }
@@ -289,7 +357,7 @@ export function prepareChores(database: DatabaseSync) {
     const skippedAt = instantOf(row.skipped_at);
     return {
       definition: text(row.definition_id), title: text(row.title), notes: text(row.notes), date: text(row.due_date),
-      ...(completedAt === undefined ? {} : { completedAt }), ...(skippedAt === undefined ? {} : { skippedAt }),
+      assignee: storedAssignee(row), ...(completedAt === undefined ? {} : { completedAt }), ...(skippedAt === undefined ? {} : { skippedAt }),
     };
   }
 
@@ -315,40 +383,42 @@ export function prepareChores(database: DatabaseSync) {
       return definitions.all().map(storedDefinition);
     },
     /**
-     * Stores a new shared chore with the schedule drafted, and catches it up, so it has today's occurrence at once
-     * when its schedule falls on today. A draft that cannot be stored is refused.
+     * Stores a new chore with the schedule and the assignment drafted, to one of the household profiles given or to
+     * the household, and catches it up, so it has today's occurrence at once when its schedule falls on today. A draft
+     * that cannot be stored is refused.
      */
-    create(draft: ChoreDraft, today: string) {
+    create(draft: ChoreDraft, today: string, profiles: readonly string[]) {
       inTransaction();
-      const read = readChoreDraft(draft, today);
+      const read = readChoreDraft(draft, today, profiles);
       if ("refusal" in read) return { status: "refused", refusal: read.refusal } as const;
       const id = randomUUID();
-      insertDefinition.run(id, read.title, read.notes, ...scheduleColumns(read.schedule), randomUUID());
+      insertDefinition.run(id, read.title, read.notes, ...scheduleColumns(read.schedule), read.profile, randomUUID());
       catchUp(today);
       return { status: "created", id } as const;
     },
     /**
-     * Changes a definition's title, notes and schedule, as edited from a form filled at the revision given, after
-     * catching it up to the household's current date, so today's and earlier occurrences keep the schedule they were
-     * created by and the new one applies from the next date. A daily or weekly chore that stays daily or weekly keeps
+     * Changes a definition's title, notes, schedule and assignment, as edited from a form filled at the revision
+     * given, to one of the household profiles given or to the household, after catching it up to the household's
+     * current date, so today's and earlier occurrences keep the schedule and the assignee they were created with and
+     * the new ones apply from the next date. A daily or weekly chore that stays daily or weekly keeps
      * its first date. A one-time chore may keep a date that has its occurrence; a new date must be after today, as no
      * occurrence is created for today any more. A definition that does not exist, one archived, one changed since the
      * form was filled, and a draft that cannot be stored, are left as they are; a draft that changes nothing keeps its
      * revision.
      */
-    edit(id: string, revision: string, draft: ChoreDraft, today: string) {
+    edit(id: string, revision: string, draft: ChoreDraft, today: string, profiles: readonly string[]) {
       catchUp(today);
       const row = definition.get(id);
       if (!row) return { status: "missing" } as const;
       const current = storedDefinition(row);
       if (current.archivedOn !== undefined) return { status: "archived", title: current.title } as const;
       if (current.revision !== revision) return { status: "stale", current } as const;
-      const read = readChoreDraft(draft, today, (date) => date > today || occurrence.get(id, date) !== undefined);
+      const read = readChoreDraft(draft, today, profiles, (date) => date > today || occurrence.get(id, date) !== undefined);
       if ("refusal" in read) return { status: "refused", refusal: read.refusal } as const;
       const { schedule } = read;
       const kept = schedule.kind !== "once" && current.schedule.kind !== "once" ? { ...schedule, from: current.schedule.from } : schedule;
-      const columns = [read.title, read.notes, ...scheduleColumns(kept)];
-      const stored = [current.title, current.notes, ...scheduleColumns(current.schedule)];
+      const columns = [read.title, read.notes, ...scheduleColumns(kept), read.profile];
+      const stored = [current.title, current.notes, ...scheduleColumns(current.schedule), current.assignee.kind === "profile" ? current.assignee.id : null];
       if (columns.every((column, index) => column === stored[index])) return { status: "unchanged" } as const;
       updateDefinition.run(...columns, randomUUID(), id);
       return { status: "saved" } as const;
@@ -365,6 +435,24 @@ export function prepareChores(database: DatabaseSync) {
       if (row.archived_on !== null) return { status: "already-archived", title: text(row.title) } as const;
       markArchived.run(today, randomUUID(), id);
       return { status: "archived" } as const;
+    },
+    /**
+     * The definitions not archived that are assigned to a household profile, by title, as they are stored: an
+     * archived one is not asked about, and nothing is caught up.
+     */
+    assignedTo(profile: string): ChoreDefinition[] {
+      inTransaction();
+      return definitionsAssigned.all(profile).map(storedDefinition);
+    },
+    /**
+     * Keeps the name a household profile has now, as text, on every definition and occurrence assigned to it, and
+     * drops their reference to it, as the profile is about to be deleted in the same transaction. Only archived
+     * definitions are assigned to it by then, as a current one refuses the deletion.
+     */
+    keepNameOf({ id, name }: { id: string; name: string }) {
+      inTransaction();
+      keepNameOfDefinitions.run(name, id);
+      keepNameOfOccurrences.run(name, id);
     },
     /**
      * The occurrences the wall display shows on the household's current date: every one due today, by its chore's

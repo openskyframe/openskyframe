@@ -81,6 +81,7 @@ new_installation() {
   local directory=$1 tls=$2 version=$3 project=$4
   mkdir -p "$directory"
   cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh,renew-certificate.sh} "$directory/"
+  cp "$checkout"/packaging/update-loop.sh "$directory/"
   $as_root install -d -o 1000 -g 1000 -m 0755 "$tls"
   # The settings env.example names, and no tunnel setting.
   sed -e "s|^OPENSKYFRAME_VERSION=.*|OPENSKYFRAME_VERSION=$version|" -e "s|^OPENSKYFRAME_ORIGIN=.*|OPENSKYFRAME_ORIGIN=$origin|" \

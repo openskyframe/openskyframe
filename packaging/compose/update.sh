@@ -4,11 +4,12 @@
 #
 #   sh update.sh <version>
 #
-# It needs nothing on the host beyond Docker and Compose. It asks the update command, in a one-off container started
-# from the server's own service definition, for the next part of the install step, performs that one part through
-# Compose, tells the update command the part's result, and asks again, until the update command's last line is
-# "finished:" or "stopped:". The order of the parts and every failure branch, the rollback included, are the update
-# command's: the script holds none of its own.
+# It needs nothing on the host beyond Docker and Compose, and update-loop.sh beside it. It runs the update loop both
+# installation paths share (update-loop.sh), which asks the update command for the next part of the install step,
+# performs that one part, tells the update command the part's result, and asks again, until the update command's last
+# line is "finished:" or "stopped:". This script supplies only how the update command is asked, in a one-off container
+# started from the server's own service definition, and how each part is performed, through Compose. The order of the
+# parts and every failure branch, the rollback included, are the update command's: the script holds none of its own.
 #
 # The install step of this path, one part at a time, as the script performs each part the update command names:
 #
@@ -25,6 +26,12 @@
 # again, and is removed after.
 set -u
 
+if [ ! -f "$(dirname "$0")/update-loop.sh" ]; then
+  echo "There is no update-loop.sh beside $0. Put it in the installation directory, beside update.sh." >&2
+  exit 1
+fi
+. "$(dirname "$0")/update-loop.sh"
+
 service=openskyframe
 start_limit=120
 default_image=ghcr.io/openskyframe/openskyframe
@@ -36,9 +43,7 @@ usage() {
 
 [ "$#" -eq 1 ] || usage
 to=$1
-case $to in
-  '' | [!0-9A-Za-z]* | *[!0-9A-Za-z.+_-]*) usage ;;
-esac
+is_version "$to" || usage
 
 script=$0
 cd "$(dirname "$0")" || exit 1
@@ -78,81 +83,31 @@ if ! image_on_host "$to"; then
   exit 1
 fi
 
-told=
-last_done="nothing yet: the update command was asked for the first part"
-questions=0
-while :; do
-  questions=$((questions + 1))
-  # The update command writes its operational log on standard output and, when it exits non-zero, its own lines on
-  # standard error, after the log: the two are read as one stream, in the order written, whose last line is the
-  # update command's.
-  # shellcheck disable=SC2016,SC2086 # The container's shell expands "$@"; the result told is flags, one word each.
-  answer=$(docker compose run --rm --no-deps -T "$service" sh -c 'exec node src/command.ts "$@" 2>&1' sh update --to "$to" $told)
-  status=$?
-  [ -n "$answer" ] && printf '%s\n' "$answer"
-  last=$(printf '%s\n' "$answer" | tail -n 1)
+# The update command writes its operational log on standard output and, when it exits non-zero, its own lines on
+# standard error, after the log: the two are read as one stream, in the order written, whose last line is the update
+# command's.
+ask_update_command() {
+  # shellcheck disable=SC2016 # The container's shell expands "$@".
+  docker compose run --rm --no-deps -T "$service" sh -c 'exec node src/command.ts "$@" 2>&1' sh update --to "$to" "$@"
+}
 
-  part=
-  case $status:$last in
-    "0:next-part: stop")
-      part=stop
-      docker compose stop "$service"
-      ;;
-    "0:next-part: install "*)
-      version=${last#next-part: install }
-      case $version in
-        '' | [!0-9A-Za-z]* | *[!0-9A-Za-z.+_-]*) ;;
-        *)
-          part=install
-          image_on_host "$version" && record_version "$version"
-          ;;
-      esac
-      ;;
-    "0:next-part: start")
-      part=start
-      docker compose up --detach --wait --wait-timeout "$start_limit" "$service"
-      ;;
-    "0:next-part: check-health "*)
-      expected=${last#next-part: check-health }
-      expected_version=${expected% *}
-      expected_schema=${expected#* }
-      case $expected_version:$expected_schema in
-        *' '* | :* | *: | *:*[!0-9]*) ;;
-        *)
-          part=check-health
-          docker compose exec -T "$service" node src/command.ts health \
-            --expect-version "$expected_version" --expect-schema-version "$expected_schema"
-          ;;
-      esac
-      ;;
-    *":finished: "*)
-      if [ "$status" -eq 0 ] && [ "$previous" != "$to" ]; then
-        docker image rm "$image:$previous" >/dev/null && echo "The image of version $previous was removed from the host."
-      fi
-      exit "$status"
-      ;;
-    *":stopped: "*)
-      echo "The update command stopped the update: ${last#stopped: }"
-      exit 1
-      ;;
+perform_part() {
+  case $1 in
+    stop) docker compose stop "$service" ;;
+    install) image_on_host "$2" && record_version "$2" ;;
+    start) docker compose up --detach --wait --wait-timeout "$start_limit" "$service" ;;
+    check-health)
+      docker compose exec -T "$service" node src/command.ts health --expect-version "$2" --expect-schema-version "$3" ;;
   esac
-  performed=$?
+}
 
-  if [ -z "$part" ]; then
-    {
-      echo "The update command did not name a part (exit status $status). Its last line was: ${last:-nothing}"
-      echo "Last done: $last_done."
-      echo "Nothing further was done. To go on with the update, run the update script again: sh $script $to"
-      echo "To ask the update command by hand: docker compose run --rm --no-deps -T $service node src/command.ts update --to $to${told:+ $told}"
-    } >&2
-    exit 1
+# The previous version's image is removed once an update is completed.
+finish_update() {
+  if [ "$1" -eq 0 ] && [ "$previous" != "$to" ]; then
+    docker image rm "$image:$previous" >/dev/null && echo "The image of version $previous was removed from the host."
   fi
-  if [ "$performed" -eq 0 ]; then result=succeeded; else result=failed; fi
-  echo "The part $part $result."
-  told="--part $part --result $result"
-  last_done="the part $part, which $result"
-  if [ "$questions" -ge 16 ]; then
-    echo "The update command named more parts than an update has. Last done: $last_done." >&2
-    exit 1
-  fi
-done
+}
+
+update_again="sh $script $to"
+update_by_hand="docker compose run --rm --no-deps -T $service node src/command.ts update --to $to"
+run_update_loop

@@ -72,6 +72,7 @@ exit "$(cat "$STATE/status-$count")"`);
   const environment = {
     PATH: `${bin}:${process.env.PATH}`, RECORD: join(root, "record"), STATE: state, CACHE: cache,
     OPENSKYFRAME_PACKAGE_CACHE: cache, OPENSKYFRAME_INSTALL_STEP: join(packaging, "install-step"),
+    OPENSKYFRAME_UPDATE_LOOP: join(packaging, "..", "update-loop.sh"),
   };
   function update(...args: string[]) {
     const run = spawnSync("sh", [join(packaging, "openskyframe-update"), ...args], { env: environment, encoding: "utf8", timeout: 30_000 });
@@ -121,8 +122,8 @@ test("the update script decides nothing itself: it performs exactly the parts th
     `${updateTo} --part start --result succeeded`,
   ]);
   assert.match(result.output, /^Starting\.$/m);
-  assert.match(result.output, new RegExp(`^The part "install ${newVersion}" failed\\.$`, "m"));
-  assert.match(result.output, /^The stand-in's update is finished\.$/m);
+  assert.match(result.output, /^The part install failed\.$/m);
+  assert.match(result.output, /^finished: The stand-in's update is finished\.$/m);
 });
 
 test("when the update command's last line is stopped:, the update script asks the package manager and the service manager for nothing further, exits, and prints that the update command stopped the update", async (t) => {
@@ -135,8 +136,8 @@ test("when the update command's last line is stopped:, the update script asks th
 
   assert.equal(result.status, 1);
   assert.deepEqual(path.asked(), [updateTo, "systemctl stop openskyframe.service", `${updateTo} --part stop --result succeeded`]);
-  assert.match(result.output, /^The stand-in stopped the update\. Run it again\.$/m);
-  assert.match(result.output, /^The update command stopped the update\. Nothing further was done\.$/m);
+  assert.match(result.output, /^The update command stopped the update: The stand-in stopped the update\. Run it again\.$/m);
+  assert.match(result.output, /^Nothing further was done\.$/m);
 });
 
 test("when the update command fails without naming a part, the update script stops at once, exits non-zero, and prints what it last did and how to run the command again", async (t) => {
@@ -149,8 +150,8 @@ test("when the update command fails without naming a part, the update script sto
 
   assert.equal(result.status, 1);
   assert.deepEqual(path.asked(), [updateTo, "systemctl stop openskyframe.service", `${updateTo} --part stop --result succeeded`]);
-  assert.match(result.output, /The last thing done was the part "stop", which succeeded\. Nothing further was done\./);
-  assert.match(result.output, new RegExp(`Run openskyframe-update ${path.newPackage} again to go on with the update\\.`));
+  assert.match(result.output, /^Last done: the part stop, which succeeded\.$/m);
+  assert.match(result.output, new RegExp(`^Nothing further was done\\. To go on with the update, run the update script again: openskyframe-update ${path.newPackage}$`, "m"));
 });
 
 test("when the update command answers nothing at all, the update script says so with its exit status, stops at once and exits non-zero", async (t) => {
@@ -164,8 +165,8 @@ test("when the update command answers nothing at all, the update script says so 
 
   assert.equal(result.status, 1);
   assert.deepEqual(path.asked(), [updateTo, "systemctl stop openskyframe.service", `${updateTo} --part stop --result succeeded`]);
-  assert.match(result.output, /The update command answered nothing, with exit status 0\.\n/);
-  assert.match(result.output, /The update command failed without naming a part\. The last thing done was the part "stop", which succeeded\./);
+  assert.match(result.output, /^The update command did not name a part \(exit status 0\)\. Its last line was: nothing$/m);
+  assert.match(result.output, /^Last done: the part stop, which succeeded\.$/m);
 });
 
 test("in an update the update command completes, the installed version's package is in the root-only cache whenever a part is performed or the command asked, until the last line is finished:, and the cache then holds the new version's package alone", async (t) => {
