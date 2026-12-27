@@ -149,6 +149,16 @@ function readFocus(page: Page, attribute: string) {
   }, attribute);
 }
 
+/** Scrolls the page and every box in it that scrolls to its start, as a page opened from the address bar is. */
+export function scrollToStart(page: Page) {
+  return page.evaluate(() => {
+    scrollTo({ left: 0, top: 0, behavior: "instant" });
+    for (const element of document.querySelectorAll("*")) {
+      if (/auto|scroll/.test(getComputedStyle(element).overflowY)) element.scrollTo({ left: 0, top: 0, behavior: "instant" });
+    }
+  });
+}
+
 /**
  * Resolves once what a move of focus scrolled has come to rest: the window and every box in the page that scrolls are
  * where they were a frame before. Firefox can carry out a scroll that a move of focus asked for a frame after the
@@ -187,13 +197,9 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
   const controls = await markControls(page, attribute);
   assert.deepEqual(controls.filter(({ tabIndex }) => tabIndex > 0).map(({ control }) => control), [],
     `${screen}: expected no control to take focus out of the page's order`);
+  // So that a place on the page is read the same way at each stop (a toolbar that sticks moves with what scrolls under it).
+  await scrollToStart(page);
   await page.evaluate(() => {
-    // As from the address bar: the page and every box in it that scrolls are at their start, so that a place on the
-    // page is read the same way at each stop (a toolbar that sticks moves with what scrolls under it).
-    scrollTo({ left: 0, top: 0, behavior: "instant" });
-    for (const element of document.querySelectorAll("*")) {
-      if (/auto|scroll/.test(getComputedStyle(element).overflowY)) element.scrollTo({ left: 0, top: 0, behavior: "instant" });
-    }
     const start = document.createElement("span");
     start.tabIndex = 0;
     start.dataset.keyboardStart = "";
