@@ -53,9 +53,11 @@ import { administratorPasswordLength, householdTimezones, validAdministratorPass
 import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import {
-  addFormDate, calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView, type EventReceiptKind,
+  addFormDate, calendarBehindPanel, calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView,
+  type DrawnCalendarView, type EventReceiptKind, type ShownReceipt,
 } from "./calendar-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
+import { withCalendarBehind } from "./event-panel.ts";
 import { pageStyleSources, statingAppearance } from "./page-shell.ts";
 import { profilesShown, readProfileFilterChange, showsEveryone, wallProfileFilterPath } from "./profile-filter.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
@@ -1399,7 +1401,7 @@ export function openAdministration({
     if (revision !== event.revision) return staleRevision(current);
     // Cancel on the series review asks for the series form again: it is shown holding the draft the review carried,
     // which that review was shown for. Nothing is saved, so no password is looked at.
-    if (form.has(seriesFormFields.back)) return wallHtml(editSeriesPage(fields, current));
+    if (form.has(seriesFormFields.back)) return wallHtml(editSeriesPage(fields, current, { draftOpen: true }));
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
@@ -2031,7 +2033,7 @@ export function openAdministration({
       savedEventHandler?: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>;
     },
   ) {
-    if (creatingEvent) return createWallEvent(request, url, display, timezone);
+    if (creatingEvent) return overCalendar(display, timezone, await createWallEvent(request, url, display, timezone));
     if (changingFilter) return changeProfileFilter(request, display, timezone);
     if (switchingCalendarOnly) {
       // Anyone at a paired wall display may switch it, with no PIN and no session: it loses nothing, and one press
@@ -2040,34 +2042,18 @@ export function openAdministration({
       const switched = switchCalendarOnly(form, true);
       return switched ?? redirect(wallCalendarReturnAddress(form.get(wallFormFields.returnTo)));
     }
-    if (savedEventHandler) return openSavedWallEvent(request, url, display, timezone, savedEventHandler);
+    if (savedEventHandler) return overCalendar(display, timezone, await openSavedWallEvent(request, url, display, timezone, savedEventHandler));
     if (editingLayout) return editLayoutAtWall(request, url, display, timezone);
-    // The clock is read once for the request: the view period it shows, the date it marks as today and the
-    // revision of what it shows must not come from either side of a household midnight.
     const refreshedAt = now();
     const today = calendarDateFormat(timezone).format(refreshedAt);
-    const calendarView = requestedCalendarView(url.search, today);
-    const period = calendarViewPeriod(calendarView, timezone);
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
-    const clockReading = { householdTimezone: timezone, now: refreshedAt };
-    const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate,
-      (layout) => widgetPeriods(layout, widgetTypes, clockReading));
-    const appearance = store.displays.appearance(display);
-    if (!view || !appearance) {
-      return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-    }
-    const { calendar, layout, widgetCalendars } = view;
     // The view this page's address names, which its navigation bar and widgets carry: at its date when the address
     // names one, and otherwise only its kind, the calendar's default view of today, so that the wall follows today.
-    const addressed = carriedCalendarView(url.search);
-    // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
-    const widgetPage: WidgetPage = {
-      ...clockReading, canEdit: calendar.canEdit, returnTo: carriedCalendarUrl(addressed),
-      calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
-    };
-    const regions = wallRegions(layout, widgetTypes, widgetPage, log);
-    // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
-    const offersEditLayout = store.wallPin.read() !== undefined;
+    const read = readCalendarView(display, timezone, refreshedAt, requestedCalendarView(url.search, today), carriedCalendarView(url.search),
+      refreshingSnapshot ? { event: url.searchParams.get("event"), occurrenceDate } : undefined);
+    if (!read) return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
+    const { calendarView, period, view, appearance, widgetPage, regions, offersEditLayout } = read;
+    const { calendar, layout } = view;
     if (refreshingSnapshot) {
       // A page about an entire series says so, and is told about the series: the occurrence it was reached from
       // may be gone. Every other page about a series is told about its occurrence.
@@ -2102,13 +2088,65 @@ export function openAdministration({
     // it may carry.
     const here = new URL(url);
     here.searchParams.delete("saved");
-    return wallHtml(calendarViewPage(calendarView, period, today, calendar, clockReading, shownReceipt, {
-      layout, regions, offersEditLayout, meals: view.meals, returnTo: here.pathname + here.search,
+    return wallHtml(calendarViewPage(...drawnCalendarView(read, shownReceipt, here.pathname + here.search)));
+  }
+
+  /**
+   * Reads a calendar view for a display, with the regions around it, as its page, its snapshot reply and the calendar
+   * behind an event panel show it. `addressed` is the view as the page's address names it. The clock is read once for
+   * the request: the view period, the date it marks as today and the revision of what it shows must not come from
+   * either side of a household midnight. Undefined when the display is not paired any more.
+   */
+  function readCalendarView(
+    display: string, timezone: string, refreshedAt: number, calendarView: CalendarViewAddress, addressed: CarriedCalendarView,
+    asked?: { event: string | null; occurrenceDate: string | null },
+  ) {
+    const period = calendarViewPeriod(calendarView, timezone);
+    const clockReading = { householdTimezone: timezone, now: refreshedAt };
+    const view = store.readWallCalendar(display, period, asked?.event ?? null, asked?.occurrenceDate ?? null,
+      (layout) => widgetPeriods(layout, widgetTypes, clockReading));
+    const appearance = store.displays.appearance(display);
+    if (!view || !appearance) return undefined;
+    const { calendar, layout, widgetCalendars } = view;
+    // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
+    const widgetPage: WidgetPage = {
+      ...clockReading, canEdit: calendar.canEdit, returnTo: carriedCalendarUrl(addressed),
+      calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
+    };
+    const regions = wallRegions(layout, widgetTypes, widgetPage, log);
+    // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
+    const offersEditLayout = store.wallPin.read() !== undefined;
+    return { calendarView, addressed, period, clockReading, view, appearance, widgetPage, regions, offersEditLayout };
+  }
+
+  /** What a calendar view that was read is drawn from. Its controls return to `here`, the calendar's address. */
+  function drawnCalendarView(
+    { calendarView, addressed, period, clockReading, view, regions, offersEditLayout }: NonNullable<ReturnType<typeof readCalendarView>>,
+    receipt: ShownReceipt | undefined, here: string,
+  ): DrawnCalendarView {
+    const { calendar, layout, meals } = view;
+    const today = calendarDateFormat(clockReading.householdTimezone).format(clockReading.now);
+    return [calendarView, period, today, calendar, clockReading, receipt, {
+      layout, regions, offersEditLayout, meals, returnTo: here,
       navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
-        calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
+        calendarOnly: layout.calendarOnly, returnTo: here,
       // The other destinations carry the view this page's address names, as its widgets do: the wall returns to it.
       }, { editLayout: offersEditLayout, view: addressed, canEdit: calendar.canEdit }),
-    }));
+    }];
+  }
+
+  /**
+   * The answer to a request about an event, with the calendar view that its page leads back to drawn behind the event
+   * panel, whatever that page says. Any other answer is sent as it is. A display whose pairing was revoked since the
+   * page was made has nothing drawn, and learns of it from its next request.
+   */
+  async function overCalendar(display: string, timezone: string, response: Response) {
+    if (!response.headers.get("content-type")?.startsWith("text/html")) return response;
+    const page = withCalendarBehind(await response.text(), (view) => {
+      const read = readCalendarView(display, timezone, now(), view, view);
+      return read ? calendarBehindPanel(...drawnCalendarView(read, undefined, calendarViewUrl(view))) : "";
+    });
+    return new Response(page, { status: response.status, headers: response.headers });
   }
 
   /**

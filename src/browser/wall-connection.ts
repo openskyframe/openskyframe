@@ -226,6 +226,31 @@ export type FormView = {
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
   submitNatively(): void;
+  /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
+  panel?: EventPanel;
+};
+
+/** How the household closes an event panel: Cancel discards what was typed, anything else keeps it. */
+export type PanelDismissal = "keeps the draft" | "discards the draft";
+
+export type EventPanel = {
+  /** The revision of the calendar behind the panel, as the server rendered it. Undefined when it rendered none. */
+  calendarRevision: string | undefined;
+  /** Shows this calendar behind the panel from now on, in place of the one there. */
+  showCalendar(calendar: ReadOnlyCalendar): void;
+  /** Leaves nothing of the calendar behind the panel. */
+  hideCalendar(): void;
+  /**
+   * Keeps what was typed for the next time the form is opened, if anything was. `sent` says that the form is being sent:
+   * it is forgotten when a calendar view says it was saved.
+   */
+  keepDraft(sent?: "sent"): void;
+  /** Forgets what was typed, and when the event is gone, whatever was typed into any form about it. */
+  discardDraft(because?: "gone"): void;
+  /** Takes the panel off the screen, and leaves the calendar behind it there, for reading only, until the next page comes. */
+  close(): void;
+  /** Calls the listener when the household asks to close the panel. */
+  onDismiss(listener: (dismissal: PanelDismissal) => void): void;
 };
 
 /** What a form shows about the connection and the event, all of it decided by this module. */

@@ -16,7 +16,7 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -46,11 +46,11 @@ const smallerForAReason: { screen: string; control: string; reason: string }[] =
 ];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
-// Every link, button, summary and form control showing on the page, measured where the layout put it.
+// Every link, button, summary and form control showing on the page that can be pressed, measured where the layout put it.
 export async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   const controls = await page.evaluate(() => {
     const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
-    return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
+    return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility() && !element.closest("[inert]")).map((element) => {
       const label = "labels" in element ? (element as HTMLInputElement).labels?.[0] : undefined;
       const name = element.getAttribute("aria-label") ?? label?.firstChild?.textContent ?? element.textContent ?? "";
       const { width, height } = element.getBoundingClientRect();
@@ -113,7 +113,7 @@ async function reflowFindings(page: Page) {
   const before = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 256 });
   const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("body *")]
-    .filter((element) => element.checkVisibility() && !element.closest("table") && !element.querySelector("table")
+    .filter((element) => element.checkVisibility() && !element.closest("table, [inert]") && !element.querySelector("table")
       && element.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
     .map((element) => `${element.localName}${[...element.classList].map((name) => "." + name).join("")} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30)}" ends at ${Math.round(element.getBoundingClientRect().right)}px`));
   if (before) await page.setViewportSize(before);
@@ -212,16 +212,12 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
   await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
   // Reduced-effects mode as a wall display's appearance states it on the root element, on any page.
-  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceEffects);
-  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
+  const release = await holdAttribute(page.locator(":root"), wallHooks.appearanceEffects, "reduced");
   await still("in reduced-effects mode");
   // Text keeps its role's size, and nothing scrolls sideways, in reduced-effects mode too. Touch size and contrast
   // are measured again there by assertInReducedEffectsMode.
   await assertReadable(page, `${screen} in reduced-effects mode`, sizes);
-  await page.evaluate(({ hook, stated }) => {
-    if (stated === null) document.documentElement.removeAttribute(hook);
-    else document.documentElement.setAttribute(hook, stated);
-  }, { hook: wallHooks.appearanceEffects, stated });
+  await release();
 }
 
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
@@ -267,7 +263,7 @@ function forcedColoursFindings(page: Page, focused = false) {
     const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
     const marked = ".events > li, .blocks > li, .lanes > li, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .week h2 time[aria-current], .day-view h2 time[aria-current], [role=alert], [role=status]:not(.help)";
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
-      .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
+      .filter((element) => element.checkVisibility() && !element.closest("[inert]") && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
         const style = getComputedStyle(element);
         const sides = ["top", "right", "bottom", "left"].map((side) => ({
@@ -293,7 +289,7 @@ async function assertForcedColoursKeepBoundaries(page: Page, screen: string, pre
   assert.deepEqual(await forcedColoursFindings(page), [], `${screen}: expected boundaries with forced colours`);
   if (focusedInForcedColours.has(screen)) {
     const pressable = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("a[href], button, summary, select, textarea, input:not([type=hidden])")]
-      .filter((element) => element.checkVisibility() && !(element as HTMLButtonElement).disabled).length);
+      .filter((element) => element.checkVisibility() && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled).length);
     // Tab is pressed from a temporary tab stop at the start of the page, as from the address bar.
     await page.evaluate(() => {
       const start = document.body.insertBefore(document.createElement("span"), document.body.firstChild);
@@ -360,8 +356,11 @@ async function assertTheme(page: Page, screen: string, preferences: BrowserPrefe
   await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
 }
 
-/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; and the recovery key shown. */
-type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string };
+/**
+ * The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; the recovery key
+ * shown; and what hides a form's revealed status line again.
+ */
+type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string; hideStatus?: () => Promise<void> };
 
 /**
  * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
@@ -414,6 +413,13 @@ async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
 }
+/** Cancels an event panel, which leads to its calendar view with focus on the event's entry, and opens that again. */
+async function cancelToEvent(wall: Page, event: string) {
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.waitForFunction((title) => document.querySelector("[data-paired-calendar]") && document.activeElement?.textContent?.includes(title), event);
+  await wall.locator(":focus").click();
+  await wall.getByRole("heading", { name: event }).waitFor();
+}
 // The wall display's connection lost, until its disconnected calendar page shows the kept snapshot; and found again,
 // until it shows the live view of that snapshot, headed `heading`, with its Add event.
 async function disconnect(wall: Page, display: Walk["display"]) {
@@ -436,10 +442,12 @@ async function saveWithWrongPin(wall: Page, error: RegExp) {
 }
 const editorSizes = { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 };
 
-// The status line a form shows while its change is unconfirmed, revealed to be measured, then hidden again.
-const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => {
-  for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
-}, reveal);
+/** Reveals the status line a form shows while its change is unconfirmed, to be measured. Returns what hides it again. */
+async function revealStatus(wall: Page) {
+  const releases: (() => Promise<void>)[] = [];
+  for (const element of await wall.locator("[role=status], [role=status] a").all()) releases.push(await holdAttribute(element, "hidden", null));
+  return async () => { for (const release of releases) await release(); };
+}
 
 /**
  * Asserts that the wall's list-sized chores widgets show all they say of each chore: the line under its title, with its
@@ -667,13 +675,14 @@ const entries: Entry[] = [
     await wall.getByLabel("Title").waitFor();
     return wall;
   } },
-  { screen: "add form with its status line", async arrive({ wall }) {
-    await revealStatus(wall, true);
-    return wall;
+  { screen: "add form with its status line", async arrive(walk) {
+    walk.hideStatus = await revealStatus(walk.wall);
+    return walk.wall;
   } },
   // The recurrence controls, which the form shows only for the Repeats and Ends that ask for them.
-  { screen: "add form for a weekly series", async arrive({ wall }) {
-    await revealStatus(wall, false);
+  { screen: "add form for a weekly series", async arrive({ wall, hideStatus }) {
+    assert.ok(hideStatus);
+    await hideStatus();
     await repeats(wall).selectOption({ label: "Weekly" });
     await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
     return wall;
@@ -856,7 +865,7 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "delete confirmation", async arrive({ wall }) {
-    await cancelTo(wall, "Picnic");
+    await cancelToEvent(wall, "Picnic");
     await eventActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Delete event" }).waitFor();
     return wall;
@@ -864,7 +873,7 @@ const entries: Entry[] = [
 
   // A series that occurs on two days: each entry is named for its own day.
   { screen: "month view with a series", sizes: monthSizes, async arrive({ wall }) {
-    await cancelTo(wall, "Picnic");
+    await cancelToEvent(wall, "Picnic");
     await eventActions(wall)[2].press("Enter");
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
     await wall.getByRole("link", { name: "Add event" }).click();
@@ -1016,14 +1025,14 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "occurrence cancellation", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[2].click();
     await wall.getByRole("heading", { name: "Delete this occurrence" }).waitFor();
     return wall;
   } },
   // The entire series: its form, with the recurrence controls and the password field, and its deletion confirmation.
   { screen: "series form", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
     // The series form has the profile checkboxes too, ticked as the series is.
@@ -1048,7 +1057,7 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "series deletion confirmation", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[3].click();
     await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
     return wall;
@@ -1056,7 +1065,7 @@ const entries: Entry[] = [
   // The review of the recurrence exceptions a series edit leaves unmatched: this occurrence is cancelled, and the
   // series is then drafted as an event that does not repeat. The review asks for the password, so none is needed here.
   { screen: "series review", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[2].click();
     await wall.getByRole("button", { name: "Delete occurrence" }).click();
     await wall.getByText("Occurrence cancelled.", { exact: true }).waitFor();

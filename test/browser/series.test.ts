@@ -93,7 +93,7 @@ test("a person at the wall display makes a new event repeat from the add form, a
   await endDate.fill("2027-06-21");
   await ends.selectOption({ label: "After a number of occurrences" });
   await count.fill("4");
-  assert.equal(await wall.locator("form").evaluate((form: HTMLFormElement) => form.checkValidity()), true);
+  assert.equal(await wall.locator("form[data-event-editor]").evaluate((form: HTMLFormElement) => form.checkValidity()), true);
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
