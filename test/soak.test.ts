@@ -47,16 +47,30 @@ test("a rehearsal's schedule causes each kind given exactly once, and no kind th
   }
 });
 
+/** An event of the model's household: its title and the date it is on. */
+type HeldEvent = { title: string; date: string };
+/** The model's today, which the soak test's events are on, and another date of the month its wall display shows. */
+const today = "2026-06-17";
+const anotherDate = "2026-06-24";
+
 /**
- * A small model of an installation and its wall display: the events the household holds, and those the wall display
- * shows, which it catches up with when nothing keeps it from the server. A cause marks the wall display out of touch
- * while it lasts; `stuckAfter` keeps it out of touch from that interruption on, as a wall display that never recovers.
+ * A small model of an installation and its wall display: the events the household holds, those of `holding` from the
+ * start, and those the wall display shows, which it catches up with when nothing keeps it from the server. A cause marks
+ * the wall display out of touch while it lasts; `stuckAfter` keeps it out of touch from that interruption on, as a wall
+ * display that never recovers. An event is renamed and removed by its title on its date, as on a wall display, and fails
+ * when that date holds two of that title. `given` is every title the household was given, in turn.
  */
-function household({ stuckAfter, staleAfter, health = "working", growth = 0 }: {
-  stuckAfter?: number; staleAfter?: number; health?: string; growth?: number;
+function household({ stuckAfter, staleAfter, health = "working", growth = 0, holding = [] }: {
+  stuckAfter?: number; staleAfter?: number; health?: string; growth?: number; holding?: readonly HeldEvent[];
 } = {}) {
-  const held = new Set<string>();
-  let shown = new Set<string>();
+  const held: HeldEvent[] = holding.map((event) => ({ ...event }));
+  const given: string[] = [];
+  const own = (title: string) => {
+    const found = held.filter((event) => event.date === today && event.title === title);
+    if (found.length !== 1) throw new Error(`${found.length} events titled "${title}" on ${today}`);
+    return found[0];
+  };
+  let shown: HeldEvent[] = [];
   let outOfTouch = false;
   let stale = false;
   let interruption = 0;
@@ -78,16 +92,17 @@ function household({ stuckAfter, staleAfter, health = "working", growth = 0 }: {
   const options: Omit<SoakOptions, "schedule" | "log"> = {
     causes,
     household: {
-      async create(title) { held.add(title); },
-      async rename(from, to) { held.delete(from); held.add(to); },
-      async remove(title) { held.delete(title); },
+      async create(title) { given.push(title); held.push({ title, date: today }); },
+      async rename(from, to) { own(from).title = to; given.push(to); },
+      async remove(title) { held.splice(held.indexOf(own(title)), 1); },
+      async holds(title) { return held.some((event) => event.date === today && event.title === title); },
     },
     watcher: {
       async look({ shows, gone }) {
-        if (!outOfTouch && !stale) shown = new Set(held);
+        if (!outOfTouch && !stale) shown = held.map((event) => ({ ...event }));
         if (outOfTouch) return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
-        if (!shown.has(shows)) return { recovered: false, reason: `the wall display does not show "${shows}"` };
-        if (gone && shown.has(gone)) return { recovered: false, reason: `the wall display still shows "${gone}"` };
+        if (!shown.some(({ title, date }) => title === shows && date === today)) return { recovered: false, reason: `the wall display does not show "${shows}"` };
+        if (gone && shown.some(({ title }) => title === gone)) return { recovered: false, reason: `the wall display still shows "${gone}"` };
         return { recovered: true };
       },
     },
@@ -100,7 +115,7 @@ function household({ stuckAfter, staleAfter, health = "working", growth = 0 }: {
     lookEvery: 5,
     sampleEvery: 1,
   };
-  return { options, caused, held };
+  return { options, caused, held, given };
 }
 
 const fastSchedule = (kinds: readonly InterruptionKind[] = allKinds) => soakSchedule({
@@ -132,11 +147,170 @@ test("a run in which the wall display recovers from every interruption passes, a
 
 test("the household's events are created, renamed and removed between interruptions, and one is created during each interruption that leaves the server up", async () => {
   const model = household();
+  let most = 0;
+  const { create } = model.options.household;
+  model.options.household.create = async (title) => { await create(title); most = Math.max(most, model.held.length); };
   const { log } = await soak(model);
   assert.ok(log.some((line) => /changed: renamed "Soak event \d+" to "Soak event \d+, moved"/.test(line)), log.join("\n"));
   assert.ok(log.some((line) => /changed: removed "Soak event \d+/.test(line)), log.join("\n"));
   for (const { kind, changedDuring } of model.caused) assert.equal(changedDuring, !kind.startsWith("server"), kind);
-  assert.ok(model.held.size <= 3, `Expected at most three of the soak's events held at once, got ${[...model.held].join(", ")}`);
+  assert.ok(most <= 3, `Expected at most three of the soak's events held at once, got ${most}`);
+});
+
+test("two runs against one household, with the same seed and with different ones, give it no event of the same title", async () => {
+  const model = household();
+  const given: string[][] = [];
+  for (const seed of [91, 91, 7]) {
+    model.given.length = 0;
+    const { result } = await soak(model, soakSchedule({ seed, kinds: allKinds, eachKindOnce: true, waits: { shortest: 1, longest: 3 }, lasting: { short: [1, 2], long: [3, 4], blank: [1, 2] } }));
+    assert.equal(result.passed, true, result.reason);
+    assert.ok(model.given.length > allKinds.length, "Expected the run to have created and renamed events");
+    given.push([...model.given]);
+  }
+  const titles = given.flat();
+  assert.deepEqual(titles.filter((title, at) => titles.indexOf(title) !== at), [], "Expected no title given twice");
+});
+
+test("a run against a household that holds the events an earlier run left behind, on the same date and on another date of the month shown, recovers from every interruption and passes, and leaves them there", async () => {
+  // Every event an earlier run gave the household, as one that was killed at any moment may have left it, and those of a
+  // run from before each run had titles of its own.
+  const earlier = household();
+  await soak(earlier);
+  const titles = [...earlier.given, "Soak event 1", "Soak event 2", "Soak event 1, moved", "Soak event 2, moved"];
+  const holding = titles.flatMap((title) => [{ title, date: today }, { title, date: anotherDate }]);
+  const model = household({ holding });
+  const { result, log } = await soak(model);
+  assert.equal(result.passed, true, result.reason);
+  assert.equal(log.filter((line) => /: recovered /.test(line)).length, allKinds.length);
+  assert.deepEqual(model.held, holding);
+});
+
+/** Events of the household's own, one of them titled as an event of an earlier run of the soak test. */
+const householdsOwn: readonly HeldEvent[] = [{ title: "Dentist", date: today }, { title: "Soak event 1", date: today }, { title: "Swimming", date: anotherDate }];
+
+test("after a run that passed, one that failed, one whose change to an event failed and one that was stopped early, the household holds none of the run's events and still holds every other event, and the last line of the log is the result", async () => {
+  const passed = household({ holding: householdsOwn });
+  const passing = await soak(passed);
+  assert.equal(passing.result.passed, true);
+  assert.deepEqual(passed.held, householdsOwn);
+  assert.match(passing.log.at(-1)!, / result: pass: /);
+  assert.match(passing.log.at(-2)!, / changed: removed "Soak event \d+(, moved)?" at the end of the run$/);
+
+  const failed = household({ stuckAfter: 3, holding: householdsOwn });
+  const failing = await soak(failed);
+  assert.match(failing.result.reason, /^interruption 3 \(.*\) was not recovered from/);
+  assert.deepEqual(failed.held, householdsOwn);
+  assert.match(failing.log.at(-1)!, / result: fail: interruption 3 /);
+
+  const broken = household({ holding: householdsOwn });
+  const { rename } = broken.options.household;
+  let renames = 0;
+  // The household is given the change, and its confirmation is lost: which title the event has is not known.
+  broken.options.household.rename = async (from, to) => { await rename(from, to); if (++renames === 2) throw new Error("the page did not say Event saved."); };
+  await assert.rejects(soak(broken), /^Error: the page did not say Event saved\.$/);
+  assert.deepEqual(broken.held, householdsOwn);
+
+  const stopped = household({ holding: householdsOwn });
+  const controller = new AbortController();
+  const log: string[] = [];
+  await runSoak({ ...stopped.options, schedule: fastSchedule(), signal: controller.signal, log(line) {
+    log.push(line);
+    if (line.includes("interruption 2 (") && line.includes(": caused")) controller.abort();
+  } });
+  assert.deepEqual(stopped.held, householdsOwn);
+  assert.match(log.at(-1)!, / result: stopped early, after interruption 1$/);
+});
+
+test("an event whose creation failed is removed at the end when the household was given it all the same, and nothing is said of it when it was not", async () => {
+  for (const given of [true, false]) {
+    const model = household({ holding: householdsOwn });
+    const { create } = model.options.household;
+    let failedTitle = "";
+    model.options.household.create = async (title) => { failedTitle = title; if (given) await create(title); throw new Error("the page did not say Event saved."); };
+    const log: string[] = [];
+    await assert.rejects(runSoak({ ...model.options, schedule: fastSchedule(), log: (line) => log.push(line) }), /^Error: the page did not say Event saved\.$/);
+    assert.deepEqual(model.held, householdsOwn);
+    assert.deepEqual(log.filter((line) => line.includes("Soak event")).map((line) => line.replace(/^\S+ \S+ /, "")),
+      given ? [`changed: removed "${failedTitle}" at the end of the run`] : []);
+  }
+});
+
+test("when an event cannot be removed at the end, the log names it and why, the other events are still removed, and the result stays what it was", async () => {
+  const outcomes: { stuckAfter?: number; stop?: boolean; passed: boolean; last: RegExp }[] = [
+    { passed: true, last: / result: pass: every interruption was recovered from/ },
+    { stuckAfter: 2, passed: false, last: / result: fail: interruption 2 \(.*\) was not recovered from/ },
+    { stop: true, passed: false, last: / result: stopped early, after interruption 2$/ },
+  ];
+  for (const { stuckAfter, stop, passed, last } of outcomes) {
+    const undisturbed = await soak(household({ stuckAfter }), fastSchedule(), { growthAfterSamples: 2 });
+    const model = household({ stuckAfter, holding: householdsOwn });
+    const controller = new AbortController();
+    const { remove } = model.options.household;
+    let refused = "";
+    let atTheEnd = false;
+    model.options.household.remove = async (title) => {
+      if (atTheEnd && (!refused || refused === title)) {
+        refused = title;
+        throw new Error("the server did not answer\nCall log: opening the page");
+      }
+      await remove(title);
+    };
+    model.options.health = async () => { atTheEnd = true; return { status: "working" }; };
+    const log: string[] = [];
+    const result = await runSoak({ ...model.options, schedule: fastSchedule(), growthAfterSamples: 2, signal: controller.signal, log(line) {
+      log.push(line);
+      if (line.includes("interruption 2 (") && line.includes("recovered")) {
+        if (stuckAfter || stop) atTheEnd = true;
+        if (stop) controller.abort();
+      }
+    } });
+    assert.ok(refused, "Expected an event to be left");
+    assert.ok(log.some((line) => line.endsWith(` changed: could not remove "${refused}" at the end of the run, and the household may still hold it: the server did not answer`)), log.join("\n"));
+    assert.deepEqual(model.held, [...householdsOwn, { title: refused, date: today }]);
+    assert.equal(result.passed, passed);
+    if (!stop) assert.deepEqual(result, undisturbed.result);
+    assert.match(log.at(-1)!, last);
+  }
+});
+
+test("an event of the run that the household itself gave another title is left as it is, and the log names it as not removed", async () => {
+  const model = household();
+  model.options.health = async () => { model.held.at(-1)!.title = "Renamed by the household"; return { status: "working" }; };
+  const { result, log } = await soak(model);
+  assert.equal(result.passed, true);
+  assert.deepEqual(model.held.map(({ title }) => title), ["Renamed by the household"]);
+  assert.ok(log.some((line) => / changed: could not remove "Soak event \d+" at the end of the run, .*: the household shows no event of that title on its date$/.test(line)), log.join("\n"));
+});
+
+test("removing the events at the end is given up after the time allowed, naming each event it did not get to, so that a household that never answers does not keep the result from the log", { timeout: 10_000 }, async () => {
+  const model = household();
+  model.options.health = async () => { model.options.household.holds = () => new Promise(() => undefined); return { status: "working" }; };
+  const { result, log } = await soak(model, fastSchedule(), { removeWithin: 50 });
+  assert.equal(result.passed, true);
+  const left = log.filter((line) => line.includes(" could not remove "));
+  assert.equal(left.length, model.held.length, log.join("\n"));
+  for (const { title } of model.held) assert.ok(left.some((line) => line.includes(`"${title}"`) && line.endsWith(": the household did not answer in time")), left.join("\n"));
+  assert.match(log.at(-1)!, / result: pass: /);
+});
+
+test("each line of the log about an event gives the title the event has in the household at that moment", async () => {
+  const model = household();
+  const about: string[] = [];
+  const log = (line: string) => {
+    const titles = [...line.matchAll(/"(Soak event [^"]*)"/g)].map(([, title]) => title);
+    if (!titles.length) return;
+    about.push(line);
+    const held = model.held.map(({ title }) => title);
+    const [first, second] = titles;
+    const cases: [RegExp, string | undefined, string | undefined][] = [
+      [/ changed: created /, first, undefined], [/ changed: renamed /, second, first], [/ changed: removed /, undefined, first], [/ recovered .* showing /, first, second],
+    ];
+    const [, has, hasNot] = cases.find(([pattern]) => pattern.test(line)) ?? assert.fail(`Unexpected line about an event: ${line}`);
+    if (has) assert.ok(held.includes(has), `Expected the household to hold "${has}", as "${line}" says; it holds ${held.join("; ")}`);
+    if (hasNot) assert.ok(!held.includes(hasNot) && model.given.includes(hasNot), `Expected "${hasNot}" to be a title the household had, as "${line}" says`);
+  };
+  await runSoak({ ...model.options, schedule: fastSchedule(), log });
+  for (const said of ["created", "renamed", "removed", "recovered"]) assert.ok(about.some((line) => line.includes(` ${said} `)), `Expected a line of an event ${said}`);
 });
 
 test("a run in which the wall display is kept from recovering fails, names the interruption, and causes nothing after it", async () => {
@@ -216,6 +390,16 @@ test("a run stopped early ends its log with a line that says so and names the la
   assert.deepEqual(result, { passed: false, reason: "the run was stopped early, after interruption 2" });
   assert.match(log.at(-1)!, /result: stopped early, after interruption 2$/);
   assert.equal(model.caused.length, 2);
+});
+
+test("an interruption that fails because the run was stopped while it lasted, as Ctrl-C ends the command that causes it too, leaves the run stopped early and not failed", async () => {
+  const model = household({ holding: householdsOwn });
+  const controller = new AbortController();
+  model.options.causes = { "server restart": async () => { controller.abort(); throw new Error("ssh was ended by SIGINT"); } };
+  const { result, log } = await soak(model, fastSchedule(["server restart"]), { signal: controller.signal });
+  assert.deepEqual(result, { passed: false, reason: "the run was stopped early, before any interruption was recovered from" });
+  assert.match(log.at(-1)!, / result: stopped early, before any interruption was recovered from$/);
+  assert.deepEqual(model.held, householdsOwn);
 });
 
 test("the log names the kinds of interruption the run does not cause, those that none of its adapters can cause", async () => {

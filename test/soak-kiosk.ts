@@ -255,11 +255,11 @@ export function kioskWallDisplay(launcher: string, shell: KioskShell): WallDispl
   let starts = 0;
   return {
     packagedClient: true,
-    async start(directory) {
+    async start(directory, _certificateAuthority, signals) {
       await kioskWindowLoaded(shell, windowLoadsWithin);
       starts += 1;
       const context = await firefox.launchPersistentContext(join(directory, `kiosk-${starts}`), {
-        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000, ...signals,
       });
       const page = await oneKioskWindow(shell, context, `OpenSkyframe soak ${process.pid}-${starts}`);
       await page.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`, { timeout: 90_000 }).catch(() => undefined);

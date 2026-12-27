@@ -7,6 +7,9 @@
 // installation's health report is good at the end, and memory and storage did not grow without bound; what had too few
 // samples to be judged for growth does not fail the run, and the result names it. Its log is
 // the evidence: one line for each thing that happened, each with its time, and a last line with the result.
+// The household may be a real one, and may hold the events of an earlier run: each run titles its events as no other run
+// does, changes and removes only those, and removes the last of them when it ends, however it ends.
+import { randomInt } from "node:crypto";
 import { refreshInterval, serverAnswerTimeout } from "../src/browser/wall-connection-timing.ts";
 
 /** What the driver can do to an installation and its wall display. */
@@ -137,6 +140,8 @@ export type HouseholdEvents = {
   create(title: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(title: string): Promise<void>;
+  /** Whether the household holds the event created here with that title, or renamed to it, on the date it was created on. */
+  holds(title: string): Promise<boolean>;
 };
 
 /**
@@ -233,6 +238,8 @@ export type SoakOptions = {
   sampleEvery: number;
   /** From how many samples on memory and storage are judged for growth. */
   growthAfterSamples?: number;
+  /** How long removing the run's events when it ends may take in all. */
+  removeWithin?: number;
   log(line: string): void;
   /** Stops the run early: it then ends its log with a line that says so. */
   signal?: AbortSignal;
@@ -244,7 +251,27 @@ export type SoakResult = { passed: boolean; reason: string };
 /** The recovery the spec states as a first value for the owner to change: within five minutes of the interruption ending. */
 export const recoveryWithin = 5 * minute;
 
+/** How long a run that ends has to remove its events: enough for each, and little beside a run whose server is gone. */
+const removesWithin = 2 * minute;
+
+/**
+ * The titles of one run's events, in turn, which no other run gives: "Soak event", then ten random digits that are the
+ * run's own, whatever its seed, and the event's number in four digits or more.
+ */
+function titlesOfThisRun() {
+  const run = randomInt(1_000_000_000, 10_000_000_000);
+  let created = 0;
+  return () => `Soak event ${run}${String(created += 1).padStart(4, "0")}`;
+}
+
+/**
+ * An event the run created: its title, and the one a rename under way or failed may have given it. It is `unsure`
+ * whether the household holds it while its creation or its removal is under way or has failed.
+ */
+type OwnEvent = { title: string; renamedTo?: string; unsure: boolean };
+
 const stoppedEarly = Symbol("stopped early");
+const firstLine = (error: unknown) => error instanceof Error ? error.message.split("\n")[0] : String(error);
 
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 const seconds = (milliseconds: number) => `${Math.round(milliseconds / 100) / 10} s`;
@@ -285,7 +312,10 @@ function unboundedGrowth(samples: Map<string, Usage[]>, enough: number) {
   return { judged, unjudged };
 }
 
-/** Runs the soak test on the schedule given. Resolves with the result, which is also the log's last line. */
+/**
+ * Runs the soak test on the schedule given, and removes the events it created. Resolves with the result, which is also
+ * the log's last line; what could not be removed changes neither.
+ */
 export async function runSoak(options: SoakOptions): Promise<SoakResult> {
   const { schedule, causes, household, watcher, samplers, signal, now = Date.now } = options;
   const started = now();
@@ -300,7 +330,7 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
       try {
         usage = await sampler.sample();
       } catch (error) {
-        log(`sample ${sampler.name}: could not be taken: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+        log(`sample ${sampler.name}: could not be taken: ${firstLine(error)}`);
         continue;
       }
       samples.get(sampler.name)!.push(usage);
@@ -324,10 +354,6 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
       });
     }
   }
-  const end = (result: SoakResult, word = result.passed ? "pass" : "fail") => {
-    log(`result: ${word}: ${result.reason}`);
-    return result;
-  };
 
   const notCaused = interruptionKinds.filter((kind) => !causes[kind]);
   log(`soak test: ${schedule.length} interruption${schedule.length === 1 ? "" : "s"}, each to be recovered from within ${seconds(options.recoverWithin)} of its end`);
@@ -335,94 +361,150 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
 
   // The soak's own events: the newest is the one the wall display must show. Before each interruption the newest is
   // renamed and the older ones removed, so that the household holds at most three of them and each change is ordinary.
-  const kept: string[] = [];
-  let created = 0;
+  // Each is kept here from before it is created until it is known to be removed.
+  const own: OwnEvent[] = [];
+  const nextTitle = titlesOfThisRun();
   let lastRemoved: string | undefined;
   async function create(when: string) {
-    created += 1;
-    const title = `Soak event ${created}`;
-    await household.create(title);
-    kept.push(title);
-    log(`changed: created "${title}" ${when}`);
-    return title;
+    const event: OwnEvent = { title: nextTitle(), unsure: true };
+    own.push(event);
+    await household.create(event.title);
+    event.unsure = false;
+    log(`changed: created "${event.title}" ${when}`);
+    return event.title;
   }
   async function changeBetween() {
-    if (kept.length >= 1) {
-      const from = kept[kept.length - 1];
+    const newest = own.at(-1);
+    if (newest) {
+      const from = newest.title;
       const to = `${from}, moved`;
+      newest.renamedTo = to;
       await household.rename(from, to);
-      kept[kept.length - 1] = to;
+      newest.title = to;
+      newest.renamedTo = undefined;
       log(`changed: renamed "${from}" to "${to}"`);
     }
-    while (kept.length >= 2) {
-      lastRemoved = kept.shift()!;
-      await household.remove(lastRemoved);
+    while (own.length >= 2) {
+      const [oldest] = own;
+      oldest.unsure = true;
+      await household.remove(oldest.title);
+      own.shift();
+      lastRemoved = oldest.title;
       log(`changed: removed "${lastRemoved}"`);
+    }
+  }
+  /**
+   * Removes the events the run created and has not removed, and no other, as far as the household can be reached in the
+   * time allowed. It names in the log each one it could not remove, and never fails.
+   */
+  async function removeOwnEvents() {
+    const deadline = Date.now() + (options.removeWithin ?? removesWithin);
+    async function inTime<T>(action: () => Promise<T>): Promise<T> {
+      const late = new Error("the household did not answer in time");
+      const left = deadline - Date.now();
+      if (left <= 0) throw late;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([action(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(late), left); })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    for (const { title, renamedTo, unsure } of own) {
+      const titles = renamedTo === undefined ? [title] : [renamedTo, title];
+      try {
+        let removed: string | undefined;
+        for (const each of titles) {
+          if (removed !== undefined || !await inTime(() => household.holds(each))) continue;
+          await inTime(() => household.remove(each));
+          removed = each;
+        }
+        if (removed !== undefined) log(`changed: removed "${removed}" at the end of the run`);
+        else if (!unsure) throw new Error("the household shows no event of that title on its date");
+      } catch (error) {
+        log(`changed: could not remove ${titles.map((each) => `"${each}"`).join(" or ")} at the end of the run, `
+          + `and the household may still hold it: ${firstLine(error)}`);
+      }
     }
   }
 
   let done = 0;
-  try {
-    await sample();
-    for (const interruption of schedule) {
-      const name = `interruption ${interruption.number} (${interruption.kind})`;
-      const cause = causes[interruption.kind];
-      if (!cause) return end({ passed: false, reason: `${name} has no adapter that can cause it` });
-      await wait(interruption.waitBefore);
-      await changeBetween();
-      let shows = await create("just before the interruption");
-      const caused = now();
-      log(`${name}: caused${interruption.lasts === undefined ? "" : `, to last ${seconds(interruption.lasts)}`}`);
-      let saw: string | void;
-      try {
-        saw = await cause({
-          lasts: interruption.lasts,
-          async during() { shows = await create("during the interruption"); },
-        });
-      } catch (error) {
-        return end({ passed: false, reason: `${name} failed while it lasted: ${error instanceof Error ? error.message.split("\n")[0] : error}` });
+  /** Causes each interruption in turn and judges the run. */
+  async function drive(): Promise<SoakResult & { stopped?: string }> {
+    const failed = (reason: string) => ({ passed: false, reason });
+    try {
+      await sample();
+      for (const interruption of schedule) {
+        const name = `interruption ${interruption.number} (${interruption.kind})`;
+        const cause = causes[interruption.kind];
+        if (!cause) return failed(`${name} has no adapter that can cause it`);
+        await wait(interruption.waitBefore);
+        await changeBetween();
+        let shows = await create("just before the interruption");
+        const caused = now();
+        log(`${name}: caused${interruption.lasts === undefined ? "" : `, to last ${seconds(interruption.lasts)}`}`);
+        let saw: string | void;
+        try {
+          saw = await cause({
+            lasts: interruption.lasts,
+            async during() { shows = await create("during the interruption"); },
+          });
+        } catch (error) {
+          // Ctrl-C reaches the command that causes it too, which then fails because the run is stopped.
+          if (signal?.aborted) throw stoppedEarly;
+          return failed(`${name} failed while it lasted: ${firstLine(error)}`);
+        }
+        const ended = now();
+        log(`${name}: ended ${seconds(ended - caused)} after it was caused${saw ? `; ${saw}` : ""}`);
+        let look: Look;
+        for (;;) {
+          if (signal?.aborted) throw stoppedEarly;
+          look = await watcher.look({ shows, gone: lastRemoved });
+          if (look.recovered || now() - ended >= options.recoverWithin) break;
+          await new Promise((resolve) => setTimeout(resolve, options.lookEvery));
+        }
+        if (!look.recovered) {
+          log(`${name}: not recovered from within ${seconds(options.recoverWithin)} of its end: ${look.reason}`);
+          await sample();
+          return failed(`${name} was not recovered from within ${seconds(options.recoverWithin)}: ${look.reason}`);
+        }
+        log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}${look.note ? `; ${look.note}` : ""}`);
+        done = interruption.number;
       }
-      const ended = now();
-      log(`${name}: ended ${seconds(ended - caused)} after it was caused${saw ? `; ${saw}` : ""}`);
-      let look: Look;
-      for (;;) {
-        if (signal?.aborted) throw stoppedEarly;
-        look = await watcher.look({ shows, gone: lastRemoved });
-        if (look.recovered || now() - ended >= options.recoverWithin) break;
-        await new Promise((resolve) => setTimeout(resolve, options.lookEvery));
-      }
-      if (!look.recovered) {
-        log(`${name}: not recovered from within ${seconds(options.recoverWithin)} of its end: ${look.reason}`);
-        await sample();
-        return end({ passed: false, reason: `${name} was not recovered from within ${seconds(options.recoverWithin)}: ${look.reason}` });
-      }
-      log(`${name}: recovered ${seconds(now() - ended)} after it ended, showing "${shows}"${lastRemoved ? ` and not "${lastRemoved}"` : ""}${look.note ? `; ${look.note}` : ""}`);
-      done = interruption.number;
+      if (signal?.aborted) throw stoppedEarly;
+      await sample();
+    } catch (error) {
+      if (error !== stoppedEarly) throw error;
+      const stopped = done ? `after interruption ${done}` : "before any interruption was recovered from";
+      return { stopped, ...failed(`the run was stopped early, ${stopped}`) };
     }
-    if (signal?.aborted) throw stoppedEarly;
-    await sample();
-  } catch (error) {
-    if (error !== stoppedEarly) throw error;
-    const reason = `the run was stopped early, ${done ? `after interruption ${done}` : "before any interruption was recovered from"}`;
-    log(`result: stopped early, ${done ? `after interruption ${done}` : "before any interruption was recovered from"}`);
-    return { passed: false, reason };
+
+    let health: string;
+    try {
+      health = (await options.health()).status;
+    } catch (error) {
+      health = `nothing: ${firstLine(error)}`;
+    }
+    log(`health report at the end: ${health}`);
+    if (health !== "working") return failed(`the installation's health report at the end said ${health}`);
+    const enough = options.growthAfterSamples ?? 20;
+    const { grew, judged = [], unjudged = [] } = unboundedGrowth(samples, enough);
+    if (grew) return failed(grew);
+    if (unjudged.length === 0) {
+      return { passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" };
+    }
+    return { passed: true, reason: "every interruption was recovered from, and the health report was good at the end"
+      + (judged.length ? `; ${judged.join(", ")} did not grow without bound` : "")
+      + `; not checked for growth, which takes ${enough} samples: ${unjudged.join(", ")}` };
   }
 
-  let health: string;
+  let ended: Awaited<ReturnType<typeof drive>>;
   try {
-    health = (await options.health()).status;
-  } catch (error) {
-    health = `nothing: ${error instanceof Error ? error.message.split("\n")[0] : error}`;
+    ended = await drive();
+  } finally {
+    await removeOwnEvents();
   }
-  log(`health report at the end: ${health}`);
-  if (health !== "working") return end({ passed: false, reason: `the installation's health report at the end said ${health}` });
-  const enough = options.growthAfterSamples ?? 20;
-  const { grew, judged = [], unjudged = [] } = unboundedGrowth(samples, enough);
-  if (grew) return end({ passed: false, reason: grew });
-  if (unjudged.length === 0) {
-    return end({ passed: true, reason: "every interruption was recovered from, the health report was good at the end, and memory and storage did not grow without bound" });
-  }
-  return end({ passed: true, reason: "every interruption was recovered from, and the health report was good at the end"
-    + (judged.length ? `; ${judged.join(", ")} did not grow without bound` : "")
-    + `; not checked for growth, which takes ${enough} samples: ${unjudged.join(", ")}` });
+  const { stopped, passed, reason } = ended;
+  log(stopped ? `result: stopped early, ${stopped}` : `result: ${passed ? "pass" : "fail"}: ${reason}`);
+  return { passed, reason };
 }

@@ -23,6 +23,7 @@ import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
+  type SignalHandling,
 } from "./browser/support.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 
@@ -49,7 +50,7 @@ export interface InstallationAdapter {
 /** The browser the wall display runs in, which the check starts and, for the packaged client, restarts. */
 export interface WallDisplayBrowser {
   /** Starts it, in the scratch directory given, trusting the certificate authority given; resolves with the page it shows. */
-  start(directory: string, certificateAuthority: string): Promise<{ context: BrowserContext; page: Page }>;
+  start(directory: string, certificateAuthority: string, signals?: SignalHandling): Promise<{ context: BrowserContext; page: Page }>;
   /** Whether it is the packaged client, which is given the server's address on its setup screen and is restarted. */
   packagedClient: boolean;
 }
@@ -57,8 +58,8 @@ export interface WallDisplayBrowser {
 /** A Firefox of the check's own, trusting the installation's certificate authority, as any browser on the LAN is. */
 export const firefoxWallDisplay: WallDisplayBrowser = {
   packagedClient: false,
-  async start(directory, certificateAuthority) {
-    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority);
+  async start(directory, certificateAuthority, signals) {
+    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority, signals);
     return { context, page: await context.newPage() };
   },
 };
@@ -72,11 +73,11 @@ export function packagedClientWallDisplay(launcher: string): WallDisplayBrowser 
   let starts = 0;
   return {
     packagedClient: true,
-    async start(directory) {
+    async start(directory, _certificateAuthority, signals) {
       starts += 1;
       // The launcher leaves out the profile given here: it is only where Playwright writes its own preferences.
       const context = await firefox.launchPersistentContext(join(directory, `packaged-client-${starts}`), {
-        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false,
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, ...signals,
       });
       // Firefox does not report to the check the tab it opened from its command line, so the check opens the
       // client's start page itself, in the client's Firefox, as the launcher had Firefox do: the launcher's own page

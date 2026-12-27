@@ -6,6 +6,10 @@
 // display, makes the household's ordinary changes to its events. Each line of the run's log is written to the log
 // file as it happens, so a run stopped early, with Ctrl-C or a signal, leaves a readable log that says so.
 //
+// The household may be a real one. The run changes and removes only events it created, titled as no other run's are, and
+// removes the last of them when it ends, naming in the log any it could not remove. A run stopped early first lets the
+// interruption under way end, then removes its events; a second Ctrl-C ends it at once and leaves them.
+//
 //   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
 //     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
 //     [--kiosk <command> [--restart-client-machine]] [--causes <kind>,<kind>...]
@@ -29,7 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
-import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
+import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword, type SignalHandling } from "./browser/support.ts";
 import {
   containerAdapter, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
@@ -50,6 +54,12 @@ export const soakSeed = 91;
 const rehearsalRecoversWithin = 90_000;
 /** What the rehearsal that is kept from recovering allows, to fail in under a minute. */
 const preventedRecoversWithin = 30_000;
+
+/**
+ * The signals that stop the run leave its browsers to it: Playwright would otherwise close them and end the process at
+ * Ctrl-C, before the run removes its events and says in its log that it was stopped.
+ */
+const outlivesStop: SignalHandling = { handleSIGINT: false, handleSIGTERM: false };
 
 /** Every file under a directory, with its size: what a wall display's profile holds. */
 function directorySize(directory: string): number {
@@ -109,7 +119,7 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
       return started.page;
     },
     async start() {
-      started = await browser.start(directory, certificateAuthority);
+      started = await browser.start(directory, certificateAuthority, outlivesStop);
       return started.page;
     },
     /**
@@ -119,7 +129,7 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
     async restart(during: () => Promise<void>) {
       await closeWithin(started?.context);
       await during();
-      started = await browser.start(directory, certificateAuthority);
+      started = await browser.start(directory, certificateAuthority, outlivesStop);
       if (!browser.packagedClient) await started.page.goto(origin + "/wall", { timeout: shownWithin }).catch(() => undefined);
     },
     /**
@@ -173,49 +183,69 @@ const dayCell = (page: Page, date: string) => page.getByRole("cell").filter({ ha
 
 /**
  * The household's ordinary changes, made on a second wall display as a member of the household makes them there: each
- * event timed on the household's date of the moment, renamed and removed from its own date's cell.
+ * event timed on the household's date of the moment, and renamed and removed from its details, opened from its own
+ * date's cell. Only an event created here is changed or removed, and only once its details say that they are its own:
+ * the household may be a real one.
  */
 function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents & { dateOf(title: string): string | undefined } {
+  /** The date of each event created here, by its title, from before the household is given the event or the title. */
   const dates = new Map<string, string>();
   let current = paired;
-  /** A new page of the wall display, at the month of the date given or of today, as a live page is never navigated. */
-  const month = async (date?: string) => {
-    current = await replaceWithNewPage(current, origin + "/wall/calendar" + (date ? `?month=${date.slice(0, 7)}` : ""));
+  const open = async (address: string) => {
+    // A new page each time, as a live page is never navigated.
+    current = await replaceWithNewPage(current, new URL(address, origin).href);
     return current;
+  };
+  /** The links of the events of that title on the date it was created on, those the month view does not draw as well. */
+  const entriesOf = async (title: string) => {
+    const date = dates.get(title);
+    if (!date) return undefined;
+    const page = await open(`/wall/calendar?month=${date.slice(0, 7)}`);
+    await dayCell(page, date).waitFor({ timeout: shownWithin });
+    return dayCell(page, date).locator("a").filter({ has: page.getByText(title, { exact: true }) });
+  };
+  /**
+   * The details of the event of that title, at the address its entry links to: a date with more events than the month
+   * view draws has the entry counted in "+N more", where it cannot be touched.
+   */
+  const detailsOf = async (title: string) => {
+    const entries = await entriesOf(title);
+    const found = await entries?.count() ?? 0;
+    if (found !== 1) throw new Error(`the household shows ${found} events titled "${title}" on the date it was created on`);
+    const page = await open((await entries!.getAttribute("href"))!);
+    await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor({ timeout: shownWithin });
+    return page;
   };
   return {
     dateOf: (title) => dates.get(title),
     async create(title: string) {
-      const page = await month();
+      const page = await open("/wall/calendar");
       const date = await householdToday(page);
       await page.getByRole("link", { name: "Add event" }).click();
       await page.getByLabel("Title").fill(title);
       await page.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
       await page.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
+      dates.set(title, date);
       await page.getByRole("button", { name: "Save event" }).click();
       await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
-      dates.set(title, date);
     },
     async rename(from: string, to: string) {
-      const date = dates.get(from)!;
-      const page = await month(date);
-      await dayCell(page, date).getByText(from, { exact: true }).click();
+      const page = await detailsOf(from);
       await page.getByRole("link", { name: "Edit", exact: true }).click();
       await page.getByLabel("Title").fill(to);
+      dates.set(to, dates.get(from)!);
       await page.getByRole("button", { name: "Save event" }).click();
       await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
       dates.delete(from);
-      dates.set(to, date);
     },
     async remove(title: string) {
-      const date = dates.get(title)!;
-      const page = await month(date);
-      await dayCell(page, date).getByText(title, { exact: true }).click();
+      const page = await detailsOf(title);
       await page.getByRole("link", { name: "Delete", exact: true }).click();
       await page.getByRole("button", { name: "Delete event" }).click();
       await page.getByRole("status").filter({ hasText: "Event deleted." }).waitFor({ timeout: shownWithin });
       dates.delete(title);
     },
+    async holds(title: string) { return (await (await entriesOf(title))?.count() ?? 0) > 0; },
   };
 }
 
@@ -371,7 +401,7 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   try {
     // The household: claimed by the run when it is not yet, the administrator signed in, wall editing allowed, and
     // the watched wall display and the household's own paired.
-    admin = await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority);
+    admin = await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority, outlivesStop);
     const administrator = await admin.newPage();
     await administrator.goto(origin + "/admin");
     const password = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword;
@@ -412,7 +442,7 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       return "approved";
     };
     const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
-    editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority);
+    editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority, outlivesStop);
     const editorPage = await editor.newPage();
     await pair(editorPage, false);
     header(watched === "kept" ? "the watched wall display kept the display pairing it had; paired the household's wall display"
@@ -468,6 +498,9 @@ const usage = "Usage: npm run soak -- <address> --certificate-authority <file> "
   + "machine restart restarts the container engine on the machine the run is on, which must then be the server. "
   + "A claimed household is signed in to with the password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD.";
 
+/** Two signals this close, in milliseconds, are one stop: at Ctrl-C the terminal sends one, and npm passes on another. */
+const sameStopWithin = 1_000;
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const asked = readSoakArguments(process.argv.slice(2));
   if (!asked) {
@@ -475,7 +508,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 2;
   } else {
     const controller = new AbortController();
-    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
+    let stoppedAt: number | undefined;
+    const stop = () => {
+      if (stoppedAt === undefined) {
+        stoppedAt = Date.now();
+        controller.abort();
+        console.error("Stopping: the interruption under way ends first, and then the run removes its events. Press Ctrl-C again to end it at once and leave them.");
+      } else if (Date.now() - stoppedAt >= sameStopWithin) {
+        const said = `${new Date().toISOString()} result: stopped early, at once: the household may still hold events of the run`;
+        if (asked.log) appendFileSync(asked.log, said + "\n");
+        console.error(said);
+        process.exit(1);
+      }
+    };
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, stop);
     try {
       const result = await soak(asked, { signal: controller.signal });
       process.exitCode = result.passed ? 0 : 1;

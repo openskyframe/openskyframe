@@ -176,7 +176,15 @@ soak_rehearsal() {
   if [ "$status" -ne 1 ]; then echo "The soak rehearsal kept from recovering ended with exit status $status, not 1"; exit 1; fi
   tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (short network loss) was not recovered from within 30 s: " >/dev/null \
     || { echo "The soak rehearsal kept from recovering does not end naming the interruption:"; tail -n 1 "$prevented"; exit 1; }
-  echo "The soak rehearsal kept from recovering failed, naming the interruption."
+  # Both runs were against one household: each has titles of its own, and removes its events, the failed one as well (#440).
+  local run runs=()
+  for run in "$log" "$prevented"; do
+    grep -E ' changed: removed "Soak event [0-9]+(, moved)?" at the end of the run$' "$run" >/dev/null || { echo "A soak rehearsal removed no event at its end: $run"; exit 1; }
+    if grep -F " could not remove " "$run"; then echo "A soak rehearsal left an event in the household"; exit 1; fi
+    runs+=("$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)[0-9]{4}" .*/\1/p' "$run" | sort -u)")
+  done
+  if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
+  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events."
 }
 
 set_up_backups() {
