@@ -85,7 +85,7 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
-  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts"]);
+  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);

@@ -34,7 +34,7 @@
     "test:browser:dark-walk-last": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-last.test.ts",
     "test:browser:navigation-bar": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/navigation-bar.test.ts",
     "test:browser:layout": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/wall-regions.test.ts test/browser/layout-editor.test.ts",
-    "test:browser:idle-display": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/idle-month-view.test.ts",
+    "test:browser:idle-display": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/idle-month-view.test.ts test/browser/idle-server-lost.test.ts",
     "test:browser:idle-dark": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/idle-dark.test.ts",
     "test:browser:floating-bars": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/floating-bars.test.ts",
     "test:browser:lists-disconnected": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/lists-disconnected.test.ts test/browser/lists-wall-pin.test.ts test/browser/meals-disconnected.test.ts test/browser/chores-disconnected.test.ts",

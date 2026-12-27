@@ -1,7 +1,7 @@
 // In-memory adapters for the idle module: a wall display that exists only in a test. With the clock and the storage of
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
-import type { IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
+import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage } from "./idle-display.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar } from "./still-calendar.ts";
@@ -103,6 +103,7 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
 export function inMemoryLayer({ fails = false } = {}) {
   let over: "nothing" | "picture" | "still calendar" | "black" | "clear layer" = "nothing";
   let size: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 };
+  let label: IdleLabel | undefined;
   const stills: (StillCalendar & { size: ScreenSize })[] = [];
   const drawing = new Set<(time: number) => void>();
   const layer: IdleLayer = {
@@ -123,11 +124,14 @@ export function inMemoryLayer({ fails = false } = {}) {
     },
     turnClear() { over = "clear layer"; },
     remove() { over = "nothing"; },
+    label(said) { label = said; },
   };
   return {
     ...layer,
     /** What lies over the page. */
     over: () => over,
+    /** What is said over the picture, and how far from its middle place. */
+    says: () => label,
     /** Every drawing of a still calendar so far. */
     stills,
     /** The screen is drawn at this time. */
