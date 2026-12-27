@@ -202,6 +202,15 @@ test("the record's runtime section names the one exact Node 24 version .node-ver
   assert.match(runtime(), /^- \*\*Node 22\*\*: runs in CI only, as a development configuration, and is not a supported installation\./m);
 });
 
+test("the runtime section says how each artefact's Node is checked: the image's comes from the Node image the Dockerfile pins by digest, and only the two packages' against nodejs.org's checksum", () => {
+  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+  const image = /^FROM (node:\S+)@sha256:[0-9a-f]{64} AS node$/m.exec(dockerfile)?.[1];
+  assert.ok(image, "the Dockerfile's Node stage is not a node image pinned by digest");
+  const pin = /^- \*\*Pinned Node version\*\*: .+$/m.exec(runtime())?.[0] ?? "";
+  assert.ok(pin.includes(`The runtime image copies its Node from Docker Hub's \`${image}\` image, which the \`Dockerfile\` pins by digest`), pin);
+  assert.ok(pin.includes("The native server package and the packaged client take theirs from nodejs.org's archive, used only when its SHA-256 checksum is the one nodejs.org publishes for it"), pin);
+});
+
 /** The rows of the runtime section's table of the Node features the server relies on. */
 const features = () => tableRows(section(record, "Node features the server relies on"));
 
