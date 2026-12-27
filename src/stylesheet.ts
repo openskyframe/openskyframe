@@ -28,11 +28,21 @@ const moreOnDate = `[${wallHooks.moreOnDate}]`;
 const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
+const panelPage = `main[${wallHooks.eventPanel}]`;
+const panel = `${panelPage} > section`;
+/** The room at either side of what an event panel holds: less in a narrow window. */
+const panelInset = "clamp(var(--space-16), 4vw, var(--space-32))";
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 // The surfaces of glass, each a capsule: a toolbar's heading and its controls, and the navigation bar.
 const glass = ".wall-calendar header > *, .navigation-bar";
 // A frame with any region in it, which holds the viewport and scrolls its centre within it. Any other scrolls the window.
 const heldFrame = `.wall-calendar:has(> ${region()})`;
+// The one lens edge, which every surface of glass has, frosted ones and the event panel among them.
+const lensEdge = {
+  surface: "position: relative; border: 0; box-shadow: var(--lens);",
+  rim: `content: ""; position: absolute; inset: 0; padding: 2px; border-radius: inherit; background: var(--rim); pointer-events: none;
+  mask: linear-gradient(currentColor 0 0) content-box exclude, linear-gradient(currentColor 0 0);`,
+};
 const frame = sizes.frame;
 // A window tall enough, at its text size, for the calendar to scroll between bars that float over it. In a lower one, as
 // wide as the calendar's least width, a frame with regions scrolls the window, without them, and its navigation bar
@@ -146,9 +156,8 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
    the foot and right, a hairline and a low shadow. None lies within another, since a backdrop filter blurs only what
    lies behind the nearest surface that has one. Only the toolbar and the navigation bar blur what scrolls. */
 :is(${glass}) { background: var(--glass); backdrop-filter: var(--glass-backdrop); }
-:is(${glass}, .widget) { position: relative; border: 0; box-shadow: var(--lens); }
-:is(${glass}, .widget)::before { content: ""; position: absolute; inset: 0; padding: 2px; border-radius: inherit; background: var(--rim); pointer-events: none;
-  mask: linear-gradient(currentColor 0 0) content-box exclude, linear-gradient(currentColor 0 0); }
+:is(${glass}, .widget) { ${lensEdge.surface} }
+:is(${glass}, .widget)::before { ${lensEdge.rim} }
 :is(${glass}) :focus-visible { outline-color: var(--color-text-primary); }
 /* The skip link to the centre, out of sight until it has the keyboard's focus. Focused, it takes a place of its own at
    the top of the frame and moves the rest down, so that nothing lies over it or its outline, the glass toolbar included. */
@@ -878,6 +887,57 @@ textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]
 .sheet p:not(.event-actions, .actions) a:not(.cancel):active { color: var(--accent-pressed); background: var(--fill-accent-pressed); }
 .sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
 
+/* The panel an event is added, edited or deleted in (event-panel.ts), over the calendar it was opened from. A browser
+   without scripts has no use for the calendar, which it could not close the panel to: the page is a sheet like the others. */
+.over-calendar > .sheet { min-height: calc(100dvh - 2 * var(--frame-margin)); }
+.over-calendar > .wall-calendar { display: none; }
+@media (scripting: enabled) {
+.over-calendar { min-height: 0; padding: 0; }
+.over-calendar::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--wash); }
+/* The calendar is blurred as one picture, once: nothing in it moves, and what is typed is drawn on layers over it. Its own
+   glass blurs nothing meanwhile, which would be blurred a second time. */
+.over-calendar > .wall-calendar { position: fixed; inset: 0; display: flex; padding: var(--frame-margin); overflow: hidden; }
+.over-calendar > .sheet:not([hidden]) + .wall-calendar { filter: var(--behind); }
+.over-calendar > ${heldFrame} { display: grid; }
+.over-calendar > .sheet:not([hidden]) + .wall-calendar :is(header > *, .navigation-bar, .widget) { backdrop-filter: none; }
+.over-calendar > .sheet { position: fixed; inset: 0; z-index: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-content: stretch; align-items: center;
+  min-height: 0; padding: var(--frame-margin); background: var(--dim); }
+${panelPage} { display: flex; max-height: min(100%, 920px); }
+${panelPage} > .brand { display: none; }
+/* The panel: its heading and what it says about the form at its head and the form's buttons at its foot stay where they
+   are, and the fields scroll between them. */
+${panel} { ${lensEdge.surface} flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0;
+  border-radius: var(--radius-capsule); background: var(--panel); }
+${panel}::before { ${lensEdge.rim} }
+${panel} > * { flex: none; margin: 0 ${panelInset} var(--space-12); }
+${panel} > h1 { margin: var(--space-24) ${panelInset} var(--space-16); line-height: 1.15; }
+${panel} > form { flex: 0 1 auto; grid-template-rows: minmax(0, 1fr); gap: 0 var(--space-12); min-height: 0; margin: 0; }
+${panel} > form[hidden] { display: grid !important; visibility: hidden; }
+${panel} .panel-fields { min-height: 0; padding: var(--space-24) ${panelInset}; overflow-y: auto; overscroll-behavior: contain;
+  border: solid var(--color-border); border-width: 1px 0; }
+${panel} .panel-fields:focus-visible { outline-offset: -3px; }
+${panel} .panel-fields > :last-child { margin-bottom: 0; }
+${panel} > form > :is(button, .cancel) { margin: var(--space-16) 0 var(--space-24); }
+${panel} > form > .panel-fields + button { margin-left: ${panelInset}; }
+${panel} > form > :focus-visible, ${panel} .panel-fields:focus-visible { outline-color: var(--color-text-primary); }
+/* Text on the glass itself is in the one colour that reads on it, and what has a colour of its own lies on a solid fill. */
+${panel} :is(.help, legend) { color: var(--color-text-primary); }
+${panel} fieldset { background: var(--color-surface-calendar); }
+/* Above an on-screen keyboard the panel takes all the height there is, and gives most of it to the fields. */
+@media (max-height: 38rem) {
+  .over-calendar > .sheet { padding: var(--space-8); }
+  ${panel} > h1 { margin-block: var(--space-12) var(--space-8); font-size: var(--type-heading); }
+  ${panel} .panel-fields { padding-block: var(--space-16); }
+  ${panel} > form > :is(button, .cancel) { margin-block: var(--space-8); }
+}
+/* Too low for its text size to keep anything in place, as with doubled text above a keyboard: all of it scrolls. */
+@media (max-height: 18rem) {
+  ${panel} { overflow-y: auto; }
+  ${panel} > form { flex: none; }
+  ${panel} .panel-fields { overflow: visible; }
+}
+}
+
 /* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
 output { display: block; margin-bottom: var(--space-24); padding: var(--space-32) var(--space-24); border-radius: var(--radius-card);
   background: var(--fill-weekend); text-align: center; }
@@ -1042,8 +1102,9 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
-  :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none; }
-  :is(${glass}, .widget) { outline: 1px solid; outline-offset: -1px; }
+  :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
+    --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
+  :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }

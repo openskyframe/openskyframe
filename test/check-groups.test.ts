@@ -1,6 +1,7 @@
 // The application tests in groups of files (#384): each group is a script test:<group> of package.json, and a script
 // check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a CI job of its own, so that
-// no one run comes near that limit as tests arrive. npm test runs every group, so npm run check still runs them all.
+// no one run comes near that limit as tests arrive. npm run check runs every group's check, one after the other, each
+// under that group's own limit (#423).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -42,9 +43,9 @@ test("each group's check stops itself after 5 minutes, and exactly one of them r
   assert.equal(typechecked.length, 1, `Expected the typecheck in exactly one group, got ${typechecked.join(", ")}`);
 });
 
-test("npm test runs every group, so npm run check runs the typecheck and every group under its 5-minute limit", () => {
+test("npm run check runs every group's check one after the other, each under its own 5-minute limit, with none around them all", () => {
   assert.equal(scripts.test, groups.map((group) => `npm run test:${group}`).join(" && "));
-  assert.equal(scripts.check, `${limit}sh -c 'npm run typecheck && npm test'`);
+  assert.equal(scripts.check, groups.map((group) => `npm run check:${group}`).join(" && "));
 });
 
 test("CI runs each group as a job of its own, on every Node of the checks job and of the newer-node job", () => {

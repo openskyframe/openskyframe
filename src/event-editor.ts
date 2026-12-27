@@ -9,6 +9,7 @@ import {
   eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText,
   weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
+import { eventPanelPage } from "./event-panel.ts";
 import { householdTimezones } from "./household.ts";
 import { calendarViewShowing } from "./calendar-view.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
@@ -302,6 +303,18 @@ function mutationError(error?: string) {
   return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
+/** What stays under a panel's heading: the error line and the status line. */
+function panelMessages(returnView: CalendarViewAddress, error?: string) {
+  return `${mutationError(error)}
+    ${mutationStatus(returnView)}`;
+}
+
+/**
+ * What scrolls in a deletion confirmation, as it opens. It may hold nothing but words, which the keyboard scrolls only
+ * where they can take focus.
+ */
+const deletedFields = '<div class="panel-fields" tabindex="0" role="group" aria-label="What will be deleted">';
+
 /** What a deletion confirmation says when its event, or the series of its occurrence, changed since it was opened. */
 export function staleDeletionMessage({ occurrence }: EventView) {
   return occurrence
@@ -327,17 +340,18 @@ export function wallEventDeletionPage(view: EventView, { stale = false, error }:
   const { event, returnView, occurrence } = view;
   const back = viewUrl(wallEventDetailsPath, view);
   const action = viewUrl(wallEventDeletePath, view, occurrence && "occurrence");
-  return adminPage(occurrence ? "Delete this occurrence" : "Delete event", `
-    ${mutationError(stale ? staleDeletionMessage(view) : error)}
-    <div ${wallHooks.reviewedEvent}>
-      ${deletionPanel(view)}
-    </div>
-    ${mutationStatus(returnView)}
-    <form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
+  return eventPanelPage(occurrence ? "Delete this occurrence" : "Delete event", returnView, {
+    messages: panelMessages(returnView, stale ? staleDeletionMessage(view) : error),
+    form: `<form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(returnView, event, occurrence, occurrence && "occurrence")}
+      ${deletedFields}
+      <div ${wallHooks.reviewedEvent}>
+      ${deletionPanel(view)}
+      </div>
+      </div>
       <button class="delete-event" type="submit">${occurrence ? "Delete occurrence" : "Delete event"}</button>
       <a class="cancel" href="${back}">Cancel</a>
-    </form>`, wallScriptPath);
+    </form>` });
 }
 
 /**
@@ -365,6 +379,8 @@ interface EventEditorOptions {
    */
   error?: PageError<typeof profilesField | typeof seriesFormFields.password>;
   showCurrent?: boolean;
+  /** Whether the form holds a draft that was posted, as one shown with an error does without saying so. */
+  draftOpen?: boolean;
 }
 
 export function newEventPage(
@@ -424,20 +440,23 @@ function seriesCancelUrl(view: SeriesView) {
  */
 export function seriesDeletionPage(view: SeriesView, { error }: { error?: PageError<typeof seriesFormFields.password> } = {}) {
   const { event, returnView, occurrence } = view;
-  return adminPage("Delete entire series", `
-    ${mutationError(error?.message)}
-    <div ${wallHooks.reviewedEvent}>
+  return eventPanelPage("Delete entire series", returnView, {
+    messages: panelMessages(returnView, error?.message),
+    form: `<form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
+      ${mutationFields(returnView, event, occurrence, "series")}
+      <div class="panel-fields">
+      <div ${wallHooks.reviewedEvent}>
       <h2>${escapeHtml(event.title)}</h2>
       ${seriesDetails(view)}
       <p>This removes every occurrence of the series, including past occurrences and occurrences that were changed.</p>
-    </div>
-    ${mutationStatus(returnView)}
-    <form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
-      ${mutationFields(returnView, event, occurrence, "series")}
+      </div>
+      <div class="event-fields">
       ${passwordField("this deletion", error?.field === seriesFormFields.password)}
+      </div>
+      </div>
       <button class="delete-event" type="submit">Delete series</button>
       <a class="cancel" href="${seriesCancelUrl(view)}">Cancel</a>
-    </form>`, wallScriptPath);
+    </form>` });
 }
 
 const exceptionDate = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" });
@@ -497,12 +516,12 @@ export function seriesReviewPage(
       changed ?? "It was cancelled."}</li>`;
   });
   const draft = seriesDraft(fields).map(([name, value]) => carried(name, value));
-  return adminPage("Review occurrences this edit removes", `
-    <p>Native calendar</p>
-    ${mutationError(error?.message)}
-    ${mutationStatus(returnView)}
-    <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" hidden>
+  return eventPanelPage("Review occurrences this edit removes", returnView, {
+    messages: panelMessages(returnView, error?.message),
+    form: `<form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" ${wallHooks.draftOpen} hidden>
       ${mutationFields(returnView, event, occurrence, "series")}
+      <div class="panel-fields">
+      <p>Native calendar</p>
       <div class="event-fields" ${wallHooks.eventDraft}>
       <p>${unmatched.length === 1 ? "One occurrence" : `${unmatched.length} occurrences`} of “${escapeHtml(event.title)}” that ${
         unmatched.length === 1 ? "was" : "were"} changed or cancelled on ${unmatched.length === 1 ? "its" : "their"} own no longer ${
@@ -516,6 +535,7 @@ export function seriesReviewPage(
       ${carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(","))}
       ${passwordField("this edit", error?.field === seriesFormFields.password)}
       </div>
+      </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
       <button class="cancel" type="submit" form="${backToSeriesForm}">Cancel</button>
     </form>
@@ -523,7 +543,7 @@ export function seriesReviewPage(
       ${mutationFields(returnView, event, occurrence, "series")}
       ${draft.join("\n      ")}
       ${carried(seriesFormFields.back, "form")}
-    </form>`, wallScriptPath);
+    </form>` });
 }
 
 /**
@@ -569,25 +589,26 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
         <div class="help">Times are in the series' event timezone, ${escapeHtml(fields.timezone)}.</div>
       </fieldset>`;
-  return adminPage("Edit this occurrence", `
-    <p>Native calendar</p>
-    <p>Only this occurrence changes. The rest of the series stays as it is.</p>
-    ${mutationError(error?.message)}
-    <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
-      ${showCurrent ? currentOccurrencePanel(editing) : ""}
-    </div>
-    ${mutationStatus(returnView)}
-    <form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
+  return eventPanelPage("Edit this occurrence", returnView, {
+    messages: panelMessages(returnView, error?.message),
+    form: `<form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error ? ` ${wallHooks.draftOpen}` : ""} hidden>
       ${mutationFields(returnView, event, occurrence, "occurrence")}
+      <div class="panel-fields">
+      <p>Native calendar</p>
+      <p>Only this occurrence changes. The rest of the series stays as it is.</p>
+      <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
+      ${showCurrent ? currentOccurrencePanel(editing) : ""}
+      </div>
       <div class="event-fields" ${wallHooks.eventDraft}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
       ${timing}${profileChoices(editing.profiles, fields.profiles, errorId)}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>
       </div>
+      </div>
       <button type="submit">Save occurrence</button>
       <a class="cancel" href="${viewUrl(wallEventDetailsPath, editing)}">Cancel</a>
-    </form>`, wallScriptPath);
+    </form>` });
 }
 
 /**
@@ -670,7 +691,7 @@ export function currentEventPanel(view: EventView) {
 
 function eventEditorPage(
   fields: EventFields, returnView: CalendarViewAddress,
-  { error, showCurrent, profiles, editing, entireSeries = false }: EventEditorOptions & {
+  { error, showCurrent, draftOpen = false, profiles, editing, entireSeries = false }: EventEditorOptions & {
     profiles: readonly HouseholdProfile[]; editing?: SeriesView; entireSeries?: boolean;
   },
 ) {
@@ -695,15 +716,16 @@ function eventEditorPage(
   const reach = isSeries
     ? "This changes every occurrence of the series, including past ones. An occurrence that was changed or cancelled on its own stays as it is. To change only later occurrences, end this series on a date and create a new one."
     : "Choose how often this event repeats: saving then makes it a series that starts on the event's own date.";
-  return adminPage(heading, `
-    <p>Native calendar</p>${entireSeries ? `
-    <p>${reach}</p>` : ""}
-    ${editing ? mutationError(error?.message) : errorMessage(error?.message)}
-    ${current}
-    ${mutationStatus(returnView)}
-    <form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
+  return eventPanelPage(heading, returnView, {
+    // The browser sends the add form: no script changes what its error line says.
+    messages: editing ? panelMessages(returnView, error?.message) : errorMessage(error?.message) + mutationStatus(returnView),
+    form: `<form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error || draftOpen ? ` ${wallHooks.draftOpen}` : ""} hidden>
       ${mutationFields(returnView, editing?.event, entireSeries ? editing?.occurrence : undefined, entireSeries ? "series" : undefined)}
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
+      <div class="panel-fields">
+      <p>Native calendar</p>${entireSeries ? `
+      <p>${reach}</p>` : ""}
+      ${current}
       <div class="event-fields"${editing ? ` ${wallHooks.eventDraft}` : ""}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
       <label>Event type<select name="${wallFormFields.kind}">
@@ -729,7 +751,8 @@ function eventEditorPage(
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>${entireSeries ? `
       ${passwordField("this edit", error?.field === seriesFormFields.password)}` : ""}
       </div>
+      </div>
       <button type="submit">${entireSeries ? "Save series" : "Save event"}</button>
       <a class="cancel" href="${back}">Cancel</a>
-    </form>`, wallScriptPath);
+    </form>` });
 }

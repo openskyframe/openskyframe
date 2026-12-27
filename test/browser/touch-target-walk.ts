@@ -46,11 +46,11 @@ const smallerForAReason: { screen: string; control: string; reason: string }[] =
 ];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
-// Every link, button, summary and form control showing on the page, measured where the layout put it.
+// Every link, button, summary and form control showing on the page that can be pressed, measured where the layout put it.
 export async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   const controls = await page.evaluate(() => {
     const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
-    return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
+    return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility() && !element.closest("[inert]")).map((element) => {
       const label = "labels" in element ? (element as HTMLInputElement).labels?.[0] : undefined;
       const name = element.getAttribute("aria-label") ?? label?.firstChild?.textContent ?? element.textContent ?? "";
       const { width, height } = element.getBoundingClientRect();
@@ -113,7 +113,7 @@ async function reflowFindings(page: Page) {
   const before = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 256 });
   const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("body *")]
-    .filter((element) => element.checkVisibility() && !element.closest("table") && !element.querySelector("table")
+    .filter((element) => element.checkVisibility() && !element.closest("table, [inert]") && !element.querySelector("table")
       && element.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
     .map((element) => `${element.localName}${[...element.classList].map((name) => "." + name).join("")} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30)}" ends at ${Math.round(element.getBoundingClientRect().right)}px`));
   if (before) await page.setViewportSize(before);
@@ -265,7 +265,7 @@ function forcedColoursFindings(page: Page, focused = false) {
     const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
     const marked = ".events > li, .blocks > li, .lanes > li, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .week h2 time[aria-current], .day-view h2 time[aria-current], [role=alert], [role=status]:not(.help)";
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
-      .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
+      .filter((element) => element.checkVisibility() && !element.closest("[inert]") && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
         const style = getComputedStyle(element);
         const sides = ["top", "right", "bottom", "left"].map((side) => ({
@@ -291,7 +291,7 @@ async function assertForcedColoursKeepBoundaries(page: Page, screen: string, pre
   assert.deepEqual(await forcedColoursFindings(page), [], `${screen}: expected boundaries with forced colours`);
   if (focusedInForcedColours.has(screen)) {
     const pressable = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("a[href], button, summary, select, textarea, input:not([type=hidden])")]
-      .filter((element) => element.checkVisibility() && !(element as HTMLButtonElement).disabled).length);
+      .filter((element) => element.checkVisibility() && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled).length);
     // Tab is pressed from a temporary tab stop at the start of the page, as from the address bar.
     await page.evaluate(() => {
       const start = document.body.insertBefore(document.createElement("span"), document.body.firstChild);
@@ -411,6 +411,13 @@ function labelledName(control: Locator) {
 async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
+}
+/** Cancels an event panel, which leads to its calendar view with focus on the event's entry, and opens that again. */
+async function cancelToEvent(wall: Page, event: string) {
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.waitForFunction((title) => document.querySelector("[data-paired-calendar]") && document.activeElement?.textContent?.includes(title), event);
+  await wall.locator(":focus").click();
+  await wall.getByRole("heading", { name: event }).waitFor();
 }
 // The wall display's connection lost, until its disconnected calendar page shows the kept snapshot; and found again,
 // until it shows the live view of that snapshot, headed `heading`, with its Add event.
@@ -828,7 +835,7 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "delete confirmation", async arrive({ wall }) {
-    await cancelTo(wall, "Picnic");
+    await cancelToEvent(wall, "Picnic");
     await eventActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Delete event" }).waitFor();
     return wall;
@@ -836,7 +843,7 @@ const entries: Entry[] = [
 
   // A series that occurs on two days: each entry is named for its own day.
   { screen: "month view with a series", sizes: monthSizes, async arrive({ wall }) {
-    await cancelTo(wall, "Picnic");
+    await cancelToEvent(wall, "Picnic");
     await eventActions(wall)[2].press("Enter");
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
     await wall.getByRole("link", { name: "Add event" }).click();
@@ -988,14 +995,14 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "occurrence cancellation", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[2].click();
     await wall.getByRole("heading", { name: "Delete this occurrence" }).waitFor();
     return wall;
   } },
   // The entire series: its form, with the recurrence controls and the password field, and its deletion confirmation.
   { screen: "series form", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
     // The series form has the profile checkboxes too, ticked as the series is.
@@ -1020,7 +1027,7 @@ const entries: Entry[] = [
     return wall;
   } },
   { screen: "series deletion confirmation", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[3].click();
     await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
     return wall;
@@ -1028,7 +1035,7 @@ const entries: Entry[] = [
   // The review of the recurrence exceptions a series edit leaves unmatched: this occurrence is cancelled, and the
   // series is then drafted as an event that does not repeat. The review asks for the password, so none is needed here.
   { screen: "series review", async arrive({ wall }) {
-    await cancelTo(wall, "Chess club");
+    await cancelToEvent(wall, "Chess club");
     await occurrenceActions(wall)[2].click();
     await wall.getByRole("button", { name: "Delete occurrence" }).click();
     await wall.getByText("Occurrence cancelled.", { exact: true }).waitFor();

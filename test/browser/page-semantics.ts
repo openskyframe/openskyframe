@@ -14,13 +14,13 @@ const controlSelector = "a[href], button, summary, select, textarea, input:not([
 /**
  * Marks every control that is shown and can take focus with its place in the page's order, and describes each: a
  * field by its name, any other control by what it says. Controls inside a closed disclosure, behind `hidden`, or
- * disabled are not shown or cannot be focused.
+ * disabled, or on the inert calendar behind an event panel, are not shown or cannot be focused.
  */
 function markControls(page: Page, attribute: string) {
   return page.evaluate(({ selector, attribute }) => {
     for (const marked of document.querySelectorAll(`[${attribute}]`)) marked.removeAttribute(attribute);
     const focusable = [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.checkVisibility({ visibilityProperty: true })
-      && !(element as HTMLButtonElement).disabled
+      && !(element as HTMLButtonElement).disabled && !element.closest("[inert]")
       // A summary takes focus only as its details' first summary.
       && (element.localName !== "summary" || element.parentElement?.querySelector(":scope > summary") === element));
     return focusable.map((element, index) => {
@@ -309,7 +309,9 @@ const wallChangeForm = [wallHooks.eventMutation, wallHooks.wallLayoutEditor].map
  */
 export async function assertPageStructure(page: Page, screen: string) {
   const found = await page.evaluate(({ messages, wallChangeForm }) => {
-    const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.checkVisibility());
+    // Nothing inert is exposed, such as the calendar behind an event panel.
+    const exposed = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => !element.closest("[inert]"));
+    const shown = (selector: string) => exposed(selector).filter((element) => element.checkVisibility());
     const text = (element: Element | null | undefined) => (element?.textContent ?? "").trim().replace(/\s+/g, " ");
     const describe = (element: Element) => `${element.localName}${element.getAttribute("name") ? `[name=${element.getAttribute("name")}]` : ""} "${text(element).slice(0, 40)}"`;
     const findings: string[] = [];
@@ -318,7 +320,7 @@ export async function assertPageStructure(page: Page, screen: string) {
     // A calendar view's heading holds each of its forms and is named by its full one (toolbar-heading.ts).
     const headingName = headings[0]?.getAttribute("aria-label") ?? text(headings[0]);
     if (document.title !== `${headingName} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${headingName}"`);
-    if (document.querySelectorAll("main").length !== 1) findings.push(`expected one main landmark, found ${document.querySelectorAll("main").length}`);
+    if (exposed("main").length !== 1) findings.push(`expected one main landmark, found ${exposed("main").length}`);
     for (const nav of shown("nav")) {
       const name = nav.getAttribute("aria-label") ?? text(document.getElementById(nav.getAttribute("aria-labelledby") ?? ""));
       if (!name.trim()) findings.push("a navigation landmark has no name");

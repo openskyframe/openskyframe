@@ -109,13 +109,13 @@ test("when the on-screen keyboard shrinks the wall page, the focused field of th
 });
 
 test("a resize of the wall page with no form field focused leaves its scroll position where it was", { timeout: 60_000 }, async (t) => {
-  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: fullScreen });
-  const wall = await replaceWithNewPage(paired, origin + "/wall/events/new?month=2027-06");
-  await wall.getByRole("heading", { name: "Add event" }).waitFor();
-  const title = wall.getByLabel("Title");
+  const { admin, wall, origin, setupCode } = await unclaimedHousehold(t, { viewport: fullScreen });
+  await claimHousehold(admin, origin, setupCode);
+  await wall.goto(origin + "/wall");
+  const field = wall.getByLabel("Server URL");
   // The page is made taller than the viewport, scrolled part of the way down, and nothing on it has focus.
-  await placeFieldAt(title, 2 * fullScreen.height);
-  const scrolled = await title.evaluate((element) => {
+  await placeFieldAt(field, 2 * fullScreen.height);
+  const scrolled = await field.evaluate((element) => {
     (document.activeElement as HTMLElement | null)?.blur();
     const scroller = document.scrollingElement ?? document.documentElement;
     scroller.scrollTop = 300;
