@@ -348,17 +348,21 @@ export function currentItemContent(item: ListItem) {
 
 /**
  * The form that renames a list, holding the draft and the revision it is saved against. After a save refused
- * because the list changed, the list's current name is shown beside the draft for review.
+ * because the list changed, the list's current name is shown beside the draft for review. A draft refused for what
+ * it holds, or because the list changed, marks the name field in error (`draftRefused`).
  */
 export function renameListPage(
-  list: SharedList, { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CarriedCalendarView },
+  list: SharedList,
+  { draft, error, draftRefused = false, stale = false, view }: {
+    draft: ListEditDraft; error?: string; draftRefused?: boolean; stale?: boolean; view?: CarriedCalendarView;
+  },
 ) {
   return adminPage("Rename list", `
     ${draftLines(error)}${reviewedPanel(stale ? currentNameContent(list) : undefined)}
     <form method="post" action="${escapeHtml(wallListRenameUrl(list.id, view))}" ${wallHooks.storedForm}="List">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">
-      <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
+      <label>List name<input name="${listFormFields.name}" required autocomplete="off"${fieldErrorAttributes(draftRefused, "list-name-help")} value="${escapeHtml(draft.typed)}"></label>
       <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
       <button type="submit">Save name</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(list.id, view))}">Cancel</a>
@@ -367,11 +371,14 @@ export function renameListPage(
 
 /**
  * The form that edits an item's text, holding the draft and the revision of its list it is saved against. After a
- * save refused because the list changed, the item's current text is shown beside the draft for review.
+ * save refused because the list changed, the item's current text is shown beside the draft for review. A draft
+ * refused for what it holds, or because the list changed, marks the item field in error (`draftRefused`).
  */
 export function editItemPage(
   listId: string, item: ListItem,
-  { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CarriedCalendarView },
+  { draft, error, draftRefused = false, stale = false, view }: {
+    draft: ListEditDraft; error?: string; draftRefused?: boolean; stale?: boolean; view?: CarriedCalendarView;
+  },
 ) {
   return adminPage("Edit item", `
     ${draftLines(error)}${reviewedPanel(stale ? currentItemContent(item) : undefined)}
@@ -379,7 +386,7 @@ export function editItemPage(
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
       <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">
-      <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
+      <label>Item<input name="${listFormFields.text}" required autocomplete="off"${fieldErrorAttributes(draftRefused, "item-text-help")} value="${escapeHtml(draft.typed)}"></label>
       <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
       <button type="submit">Save item</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(listId, view))}">Cancel</a>

@@ -938,6 +938,48 @@ test("an invalid name or text is refused with status 400 and the draft kept, aft
   assert.equal((await home.post(rename.path, withFields(rename.fields, { list: gone, name: "" }), home.wall)).status, 404);
 });
 
+test("a rename or item edit refused for what it holds, or because the list changed, marks its field in error, described by the error and focused; one refused while writes are paused, or a form opened without an error, marks no field", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename, edit } = await editableList(home, ["Milk"]);
+  await home.listAddress("Packing");
+  const marked = (page: string, name: string, help: string) => {
+    assert.match(fieldTag(page, name), new RegExp(` aria-describedby="page-error ${help}" aria-invalid="true" autofocus`), name);
+    assert.equal(page.match(/aria-invalid/g)?.length, 1, name);
+  };
+  const unmarked = (page: string, name: string) => assert.doesNotMatch(fieldTag(page, name), /aria-invalid|autofocus|page-error/, name);
+
+  for (const [form, field, help, typed] of [
+    [rename, "name", "list-name-help", " "],
+    [rename, "name", "list-name-help", "n".repeat(81)],
+    [rename, "name", "list-name-help", "packing"],
+    [edit, "text", "item-text-help", " "],
+    [edit, "text", "item-text-help", "x".repeat(201)],
+  ] as const) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: typed }), home.wall);
+    assert.equal(response.status, 400, typed);
+    marked(await response.text(), field, help);
+  }
+  for (const [form, name] of [[rename, "name"], [edit, "text"]] as const) unmarked(form.page, name);
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const [form, field] of [[rename, "name"], [edit, "text"]] as const) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: "" }), home.wall);
+    assert.equal(response.status, 503, field);
+    const page = await response.text();
+    unmarked(page, field);
+    assert.doesNotMatch(page, /aria-invalid/, field);
+  }
+  rmSync(join(home.directory, updateHoldFile));
+
+  // The stale answer keeps the draft beside the list or the item as it is now, with its field in error.
+  assert.equal((await home.addItem(address, "Bread")).status, 303);
+  for (const [form, field, help] of [[rename, "name", "list-name-help"], [edit, "text", "item-text-help"]] as const) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: "Shopping" }), home.wall);
+    assert.equal(response.status, 409, field);
+    marked(await response.text(), field, help);
+  }
+});
+
 test("an edit of an item that was removed is answered with status 404 and a link back to the list, and a rename of a deleted list with a link back to Lists", async (t) => {
   const home = await listsHousehold(t);
   const { address, rename, edit } = await editableList(home, ["Milk"]);
