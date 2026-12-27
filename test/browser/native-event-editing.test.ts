@@ -169,6 +169,8 @@ test("a wall display opens, edits, saves, and deletes a native event using only 
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
   async function tabTo(target: Locator) {
     await target.waitFor();
+    // An event that was just changed has focus on the calendar.
+    if (await target.evaluate((element) => element === document.activeElement)) return;
     for (let presses = 0; presses < 40; presses++) {
       await wall.keyboard.press("Tab");
       if (await target.evaluate((element) => element === document.activeElement)) return;
@@ -196,6 +198,9 @@ test("a wall display opens, edits, saves, and deletes a native event using only 
   await retype(title, "Discarded draft");
   assert.equal(await title.inputValue(), "Discarded draft");
   await activate(cancel);
+  // The calendar again, with focus on the event that was being changed.
+  await wall.waitForFunction((title) => document.activeElement?.matches("[data-paired-calendar] a") && document.activeElement.textContent?.includes(title), "Swim lesson");
+  await wall.keyboard.press("Enter");
   await wall.getByRole("heading", { name: "Swim lesson" }).waitFor();
 
   await activate(edit);
@@ -215,6 +220,8 @@ test("a wall display opens, edits, saves, and deletes a native event using only 
   await activate(deletion);
   await wall.getByRole("heading", { name: "Delete event" }).waitFor();
   await activate(cancel);
+  await wall.waitForFunction((title) => document.activeElement?.matches("[data-paired-calendar] a") && document.activeElement.textContent?.includes(title), "Swim practice");
+  await wall.keyboard.press("Enter");
   await wall.getByRole("heading", { name: "Swim practice" }).waitFor();
   assert.equal(await wall.getByRole("heading", { name: "Delete event" }).count(), 0);
 

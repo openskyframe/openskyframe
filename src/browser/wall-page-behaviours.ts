@@ -4,6 +4,8 @@
 // Browser source (ADR-0013). With the browser adapters (wall-connection-browser.ts) this is the only place a wall
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { keepAllDayLength } from "./all-day-length.ts";
+import { eventDrafts } from "./event-drafts.ts";
+import { openEventPanel } from "./event-panel-browser.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
@@ -21,6 +23,7 @@ import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
+import type { PanelWindow } from "./event-panel-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
 
@@ -111,7 +114,7 @@ export function startWallPage(browser: WallPageWindow) {
   }
   // A week view's row of date headings grows when a heading needs a third line, a month view's weeks fit its calendar,
   // and what takes focus is brought clear of the headings and of the bars.
-  const centre = find("main");
+  const centre = find(".wall-calendar main") ?? find("main");
   if (centre) {
     fitWeekHeadings(browser, centre);
     fitMonth(browser, centre);
@@ -147,6 +150,12 @@ export function startWallPage(browser: WallPageWindow) {
       later: (action, delay) => { browser.setTimeout(action, delay); },
     });
   }
+
+  // The draft of an event form is put back before the fields' own behaviours start, which then show what belongs to it.
+  const drafts = eventDrafts({ clock: browserClock(browser), session: browserSession(browser) });
+  if (find(hookSelector(wallHooks.clearCalendarSnapshot))) drafts.forgetAll();
+  if (find(hookSelector(wallHooks.pairedCalendar)) && find(".receipt")) drafts.forgetSent();
+  const panel = openEventPanel(browser as unknown as PanelWindow, drafts);
 
   const eventEditor = find(hookSelector(wallHooks.eventEditor));
   const eventType = eventEditor?.querySelector('select[name="' + wallFormFields.kind + '"]') as Field | null | undefined;
@@ -203,5 +212,5 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);
 
-  connectBrowserWallDisplay(browser, idleness, fitRegions);
+  connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
 }
