@@ -157,9 +157,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await wall.getByRole("button", { name: "Save event" }).click();
     await wall.getByText("Event saved.", { exact: true }).waitFor();
 
-    // The month view: the month steps, the Add event link, an event's title link and its disclosure.
+    // The month view: the month steps, the Add event link and an event's link, the whole of its one line; then the
+    // agenda, where the event's disclosure is, which the month leaves to its details (#134).
     assertStates("month step", await looksOf(wall, wall.getByRole("link", { name: "Next month" }), pressable));
     assertStates("Add event link", await looksOf(wall, wall.getByRole("link", { name: "Add event" }), pressable));
+    assertStates("month entry link", await looksOf(wall, wall.getByRole("link", { name: "Chess club" }), pressable));
+    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
     const eventLink = wall.getByRole("link", { name: "Chess club" });
     assertStates("event title link", await looksOf(wall, eventLink, pressable));
     assertStates("disclosure", await looksOf(wall, wall.locator("summary", { hasText: "Details" }), pressable));

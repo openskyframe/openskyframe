@@ -1,11 +1,12 @@
-// Browser adapters for the idle module: what is done at the real window, the real page, and a canvas over it.
+// Browser adapters for the idle module: what is done at the real window, the real page, and what is laid over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
-import { hookDataKey, hookSelector, wallHooks } from "./wall-markup.ts";
+import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
@@ -16,7 +17,7 @@ type IdleElement = ReadElement & {
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
-type LayerElement = PaintedCanvas & { className: string; setAttribute(name: string, value: string): void; remove(): void };
+type LayerElement = { className: string; textContent: string; style: { setProperty(name: string, value: string): void }; setAttribute(name: string, value: string): void; remove(): void };
 
 /** An event of a pointer, a wheel, a key or a field, with what the adapter reads of it. */
 type InputEvent = {
@@ -60,7 +61,7 @@ export type IdleWindow = {
 
 /** What the page's script already has of the display: its clock, its storage and the page's sizes. */
 type OfThePage = Omit<IdleDisplay, "inputs" | "page" | "layer" | "screensaver"> & {
-  /** The display's clock at the page's refresh. */
+  /** The display's clock at the page's refresh, on a page whose calendar does not state it. */
   displayTimeAtRefresh: number;
   whenResized: (elements: unknown[]) => (action: () => void) => unknown;
 };
@@ -81,10 +82,14 @@ const pictureColours = {
   border: "--color-border", accent: "--color-accent", weekend: "--fill-weekend", fill: "--fill-accent",
 };
 
-/** Starts the idle module on a live wall page. A page without the month view starts no screensaver and counts its touches. */
-export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
+/**
+ * Starts the idle module on a wall page, live or disconnected. A page without the month view shows no picture, counts its touches
+ * and goes dark as the others do.
+ * Returns the connection module's side of it.
+ */
+export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
   const { inputs, layer } = coveredInputs(browser);
-  startIdleDisplay({ clock, storage, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
+  return startIdleDisplay({ clock, storage, session, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
 }
 
 function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtRefresh: number, whenResized: OfThePage["whenResized"]): IdlePage {
@@ -92,7 +97,9 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   const root = document.documentElement;
   const find = (selector: string) => document.querySelector(selector) as IdleElement | null;
   const lessMotion = browser.matchMedia?.("(prefers-reduced-motion: reduce)");
-  const calendarOnPage = () => find(hookSelector(wallHooks.pairedCalendar));
+  // The live page's calendar, or the kept snapshot's on the disconnected calendar page. Each names its view.
+  const calendarHook = find(hookSelector(wallHooks.pairedCalendar)) ? wallHooks.pairedCalendar : wallHooks.snapshotCalendar;
+  const calendarOnPage = () => find(hookSelector(calendarHook));
 
   function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
@@ -106,29 +113,36 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 
   return {
     hidden: () => document.hidden,
+    paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
     calendar() {
       const calendar = calendarOnPage();
       const heading = find("h1");
-      const mark = calendar?.dataset[hookDataKey(wallHooks.pairedCalendar)];
+      const mark = calendar?.dataset[hookDataKey(calendarHook)];
       if (!calendar || !heading || !mark || calendarViewMarked(mark).kind !== "month") return undefined;
       const place = placeOf(calendar, heading);
       // The calendar has no size until the page shows it.
       if (place.calendar.width === 0) return undefined;
       return { ...monthCalendar(calendar, heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? ""), place };
     },
+    calendarOf({ title, month, calendarHtml }) {
+      // The snapshot of a month alone names it so.
+      if (month === undefined) return undefined;
+      const calendar = document.createElement("div") as ReadElement & { innerHTML: string };
+      calendar.innerHTML = calendarHtml;
+      return monthCalendar(calendar, title);
+    },
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
       return screensaverNow({
         householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt)) || undefined,
-        displayTimeAtRefresh, displayTime: displayTime(),
+        displayTimeAtRefresh: Number(calendarOnPage()?.getAttribute(displayTimeAtRefreshAttribute)) || displayTimeAtRefresh, displayTime: displayTime(),
       });
     },
-    theme(): ScreensaverTheme {
+    theme({ profiles }): ScreensaverTheme {
       const computed = browser.getComputedStyle(root);
       const valueOf = (name: string) => computed.getPropertyValue(name).trim();
       const colours = Object.fromEntries(Object.entries(pictureColours).map(([name, property]) => [name, valueOf(property)]));
-      const calendar = calendarOnPage();
-      for (const { colour } of calendar ? monthCalendar(calendar, "").profiles : []) colours[colour] = valueOf(`--profile-${colour}`);
+      for (const { colour } of profiles) colours[colour] = valueOf(`--profile-${colour}`);
       return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours };
     },
     wantsLessMotion: () => root.dataset[hookDataKey(wallHooks.appearanceEffects)] === "reduced" || (lessMotion?.matches ?? false),
@@ -155,7 +169,10 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 /** The window's input and the layer, which are one adapter: while the layer is there, it takes everything a pointer does. */
 function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
-  let canvas: LayerElement | undefined;
+  let laid: LayerElement | undefined;
+  let label: LayerElement | undefined;
+  /** Draws the still calendar again, while that is what is laid over the page. */
+  let drawStillAgain: ReturnType<typeof stillCalendarOn> | undefined;
   const moves = pointerMoves();
 
   function inputOf(event: InputEvent): IdleInput | undefined {
@@ -179,11 +196,29 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     event.stopImmediatePropagation();
   }
   const takeForPage: InputListener = (event) => {
-    if (!canvas) take(event);
+    if (!laid) take(event);
   };
   // A page that scrolls does not wait for a passive listener. The layer's are not passive: they stop the scroll.
   const passive = { capture: true, passive: true } as const;
   const stopping = { capture: true, passive: false } as const;
+
+  /** Lays an element over the page, in place of what is there. */
+  function lay(element: LayerElement) {
+    element.setAttribute("aria-hidden", "true");
+    browser.document.body.append(element);
+    laid?.remove();
+    laid = element;
+    drawStillAgain = undefined;
+    for (const type of layerEvents) browser.addEventListener(type, take, stopping);
+  }
+
+  function canvasOf({ width, height, pixelRatio }: ScreenSize) {
+    const canvas = browser.document.createElement("canvas") as LayerElement & PaintedCanvas;
+    canvas.className = "idle-layer";
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    return canvas;
+  }
 
   const size = (): ScreenSize => ({ width: browser.innerWidth, height: browser.innerHeight, pixelRatio: browser.devicePixelRatio || 1 });
   return {
@@ -197,15 +232,24 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     layer: {
       size,
       cover() {
-        const { width, height, pixelRatio } = size();
-        canvas = browser.document.createElement("canvas") as LayerElement;
-        canvas.className = "screensaver";
-        canvas.setAttribute("aria-hidden", "true");
-        canvas.width = Math.round(width * pixelRatio);
-        canvas.height = Math.round(height * pixelRatio);
-        browser.document.body.append(canvas);
-        for (const type of layerEvents) browser.addEventListener(type, take, stopping);
-        return { canvas, size: { width, height, pixelRatio } };
+        const window = size();
+        const canvas = canvasOf(window);
+        lay(canvas);
+        return { canvas, size: window };
+      },
+      drawStillCalendar(still) {
+        if (drawStillAgain) return drawStillAgain(size(), still);
+        const canvas = canvasOf(size());
+        const draw = stillCalendarOn(canvas);
+        // Drawn before it covers anything.
+        draw(size(), still);
+        lay(canvas);
+        drawStillAgain = draw;
+      },
+      coverInBlack() {
+        const black = browser.document.createElement("div") as LayerElement;
+        black.className = "idle-layer idle-dark";
+        lay(black);
       },
       eachFrame(draw) {
         let request = browser.requestAnimationFrame(function next(time) {
@@ -215,12 +259,30 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         return () => browser.cancelAnimationFrame(request);
       },
       turnClear() {
-        if (canvas) canvas.className = "screensaver screensaver-over";
+        if (!laid) lay(browser.document.createElement("div") as LayerElement);
+        if (laid) laid.className = "idle-layer idle-over";
       },
       remove() {
-        canvas?.remove();
-        canvas = undefined;
+        laid?.remove();
+        laid = drawStillAgain = undefined;
         for (const type of layerEvents) browser.removeEventListener(type, take, stopping);
+      },
+      label(said) {
+        if (!said) {
+          label?.remove();
+          label = undefined;
+          return;
+        }
+        const element = label ?? browser.document.createElement("p") as LayerElement;
+        element.style.setProperty(labelPlaceProperties.across, `${said.place.x}px`);
+        element.style.setProperty(labelPlaceProperties.down, `${said.place.y}px`);
+        if (label) return;
+        element.className = "idle-label";
+        element.textContent = said.words;
+        // The page under it says so itself, to who does not see the picture.
+        element.setAttribute("aria-hidden", "true");
+        browser.document.body.append(element);
+        label = element;
       },
     },
   };

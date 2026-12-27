@@ -6,7 +6,7 @@ The owner's standing rules for bringing `main` down into a spec branch (a **flow
 
 Spec PRs land on `main` in a fixed order, and migration numbers follow that order densely: each PR's migrations take the numbers after the last one on `main` when it lands. A branch's own migrations always come after `main`'s last. A merged migration never changes ([CODING_STANDARDS.md](../../CODING_STANDARDS.md), Test seams).
 
-- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration), #294 → 17, #304 → 18–19, #291 → 20–23, #296 → 24.
+- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration), #294 → 17, #304 → 18–19, #291 → 20–23, #296 → 24, #161 → 25.
 - **Still to land, in this order:** none.
 
 - **One migration-adding flow** is in flight at a time.
@@ -25,7 +25,7 @@ Keep a progress note, `FLOW-NOTES.md` in your scratch folder (outside the reposi
    - docs and ADRs that cite migration numbers.
 3. Run `timeout --signal=TERM --kill-after=10s 60s node --test test/schema-recordings.test.ts`. It proves each recording is what its migration makes of the one before, and names the version and schema rows of any recording that came through the merge with the right name and the wrong content.
 4. Run `npm run record` and review the diff of `test/recorded/`.
-5. Run `npm run check`.
+5. Run `npm run check`: each group in turn, under a limit of its own (below).
 6. Run every Firefox group (`npm run test:browser:<group>`, the groups in `package.json`), then `pages` once more under DejaVu fonts (below).
 7. Push, fast-forward only (below).
 8. Wait for CI with `npm run ci:wait` until every job is green (below).
@@ -54,7 +54,7 @@ Every test command runs under `timeout --signal=TERM --kill-after=10s <limit>`; 
 
 **Firefox groups:** split a group when it passes about 330 s locally or about 450 s in a CI step (`ci:wait` prints each step's time). The 600 s limit stays. Every file of `test/browser/` is in exactly one group, which `test/browser-groups.test.ts` enforces.
 
-**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
+**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. `npm run check`, which every commit runs, runs the groups one after the other, each under its own 300 s limit, so a whole check or commit takes up to about 10 minutes: a `timeout` around either must be at least 660 s. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
 
 ## CI
 

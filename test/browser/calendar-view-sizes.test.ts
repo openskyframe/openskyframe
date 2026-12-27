@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { toolbarHeight } from "../../src/design-tokens.ts";
+import { sizes, toolbarHeight } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
@@ -41,9 +41,9 @@ test("at the calendar's least size, 1,120 by 620, two columns in a day of the we
     ...Array.from({ length: 6 }, (_, index): [string, string, string] => [`Lesson ${index + 1}`, "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z"]),
   ]);
   const wall = await replaceWithNewPage(household.wall);
-  // The centre's least size beside the frame's margins, clear of the navigation bar, 72 px, and the gap above it; no
-  // region fits.
-  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + 72 + 16 });
+  // The centre's least size beside the frame's margins, clear of the navigation bar as tall as the frame counts it, and
+  // the gap above it; no region fits.
+  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + sizes.frame.navigationBar + 16 });
   const drawnAtLeastSize = async () => {
     const [toolbar, calendar, bar] = await Promise.all(["[data-toolbar]", "[data-paired-calendar]", "nav.navigation-bar"].map((part) => wall.locator(part).boundingBox()));
     assert.ok(toolbar && calendar && bar);
@@ -192,7 +192,7 @@ test("a week view's date headings show their full date at 1920 by 1080 and their
 
   for (const [screen, viewport, expected] of [
     ["1920 by 1080", { width: 1920, height: 1080 }, ["Sunday, June 20", "Monday, June 21", "Tuesday, June 22", "Wednesday, June 23", "Thursday, June 24", "Friday, June 25", "Saturday, June 26"]],
-    ["the calendar's least size", { width: 1120 + 2 * 24, height: 620 + 2 * 24 + 74 + 16 }, ["Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26"]],
+    ["the calendar's least size", { width: 1120 + 2 * 24, height: 620 + 2 * 24 + sizes.frame.navigationBar + 16 }, ["Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26"]],
   ] as const) {
     await wall.setViewportSize(viewport);
     await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
@@ -321,11 +321,10 @@ test("today's week date heading shows its full date, with its link and focus out
 });
 
 // The meal overlay on a crowded date of a six-week month at the reference screen (owner's ruling on the spec #86
-// flow-down): a date's meal lines sit outside its capped entries, so that they count neither toward the three entries
-// it draws nor in its "+N more", and every one of them is shown, a touch target each. Its week row is taller for them:
-// at 1920 by 1080 with the default regions, seven events and four meals make it 542 px against 252 px with the overlay
-// hidden, and the centre scrolls by that much more (reported on PR #304 for the owner's decision).
-test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay shows every meal, each a touch target, outside the date's three entries, whose \"+N more\" counts its events alone", { timeout: 60_000 }, async (t) => {
+// flow-down): a date's meal lines sit outside its entries, so that they count neither toward the entries it draws nor
+// in its "+N more", and every one of them is shown, a touch target each. They take room from the entries its week
+// holds (#134), and where they need more than the week's share, its row is taller for them and the centre scrolls.
+test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay shows every meal, each a touch target, outside the date's entries, whose \"+N more\" counts its events alone", { timeout: 60_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   // October 2027 starts on a Friday and has 31 days: six weeks. Wednesday October 20 holds seven events from 8:00 AM
   // in America/Chicago (UTC-5) and all four meal slots, with the overlay shown.
@@ -344,8 +343,9 @@ test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay sh
   assert.equal(await wall.locator("tbody tr").count(), 6);
 
   const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') });
-  assert.equal(await cell.locator(".events > li").count(), 3);
-  assert.equal(await cell.getByRole("link", { name: "5 more events, Wednesday, October 20", exact: true }).innerText(), "+5 more");
+  const drawn = await cell.getByRole("link", { name: /^Errand \d,/ }).count();
+  assert.ok(drawn < 7, `Expected October 20 to hide some of its seven events, it draws ${drawn}`);
+  assert.equal(await cell.getByRole("link", { name: `${7 - drawn} more events, Wednesday, October 20`, exact: true }).innerText(), `+${7 - drawn} more`);
   const shown = cell.getByRole("list", { name: "Meals" }).getByRole("link");
   assert.deepEqual(await shown.allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s+/g, " "))),
     ["Breakfast Pancakes and fruit", "Lunch Leftover soup", "Dinner Tacos, rice and salad", "Snack Apples and peanut butter"]);

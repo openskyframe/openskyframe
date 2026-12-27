@@ -72,6 +72,11 @@ export type ScreensaverStart = {
   theme: ScreensaverTheme;
   /** Whether the display says so when a screensaver shows the calendar out of its real order. */
   notice: { shown: boolean };
+  /**
+   * Whether it takes the place of another picture. Its first frame then covers the whole screen, so that the page does
+   * not show between the two. Over the page itself it may arrive as it likes.
+   */
+  replaces: boolean;
   /** Says that the first item has just been put out of its real order. */
   moved(): void;
 };
@@ -97,7 +102,8 @@ export type Screensaver = { start(options: ScreensaverStart): RunningScreensaver
 export type PaintedCanvas = {
   width: number;
   height: number;
-  getContext(kind: "2d"): Brush | null;
+  /** `willReadFrequently` keeps the pixels where they can be read without waiting for what draws. */
+  getContext(kind: "2d", options?: { willReadFrequently: boolean }): Brush | null;
 };
 
 type Gradient = { addColorStop(offset: number, colour: string): void };
@@ -139,4 +145,6 @@ export type Brush = {
     image: PaintedCanvas, fromX: number, fromY: number, fromWidth: number, fromHeight: number,
     x: number, y: number, width: number, height: number,
   ): void;
+  /** Four numbers for each pixel, from 0 to 255: red, green, blue and opacity. */
+  getImageData(x: number, y: number, width: number, height: number): { width: number; height: number; data: Uint8ClampedArray };
 };

@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
+import { sizes } from "../../src/design-tokens.ts";
+import { defaultRegions, prepareWallLayout, type RegionSize } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
@@ -109,6 +110,71 @@ test("at a viewport of 1280 by 720 no region is displayed, and the calendar and 
   assert.equal(await wall.getByRole("navigation", { name: "Navigation bar" }).isVisible(), true);
 });
 
+// The height a window needs to show the top and bottom regions that are on beside the calendar's least height: the
+// frame's margins, the navigation bar as tall as it is drawn, the gap above it, and each region's height and gap.
+function endRegionsBreakpoint(bar: number, ...regions: (keyof typeof sizes.frame.endRegion)[]) {
+  const { margin, gap, calendar, endRegion } = sizes.frame;
+  return calendar.height + 2 * margin + bar + gap + regions.reduce((total, size) => total + endRegion[size] + gap, 0);
+}
+
+test("the navigation bar is drawn as tall as the frame counts it, and a top or bottom region is shown from the height that leaves the calendar its least height, and hidden 1 px below it", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  let wall = paired;
+  const combinations: [string, (keyof typeof sizes.frame.endRegion)[], { on: boolean; size: RegionSize }, { on: boolean; size: RegionSize }][] = [
+    ["a short top region", ["short"], { on: true, size: "short" }, { on: false, size: "tall" }],
+    ["a medium bottom region", ["medium"], { on: false, size: "tall" }, { on: true, size: "medium" }],
+    ["a tall top region and a short bottom region", ["tall", "short"], { on: true, size: "tall" }, { on: true, size: "short" }],
+  ];
+  for (const [named, shown, top, bottom] of combinations) {
+    withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+      top: { ...top, placements: [] }, bottom: { ...bottom, placements: [] },
+      right: { on: false, size: "wide", placements: [] }, left: { on: false, size: "wide", placements: [] },
+    }));
+    wall = await replaceWithNewPage(wall);
+    await wall.setViewportSize({ width: 1920, height: 1080 });
+    await wall.goto(origin + "/wall/calendar?month=2027-06");
+    await wall.locator("[data-paired-calendar]").waitFor();
+    const bar = await wall.getByRole("navigation", { name: "Navigation bar" }).boundingBox();
+    assert.equal(bar?.height, sizes.frame.navigationBar, `${named}: the navigation bar is drawn ${bar?.height} px tall`);
+
+    const breakpoint = endRegionsBreakpoint(sizes.frame.navigationBar, ...shown);
+    await wall.setViewportSize({ width: 1920, height: breakpoint - 1 });
+    await wall.waitForFunction(() => [...document.querySelectorAll("[data-region]")].every((region) => getComputedStyle(region).display === "none"));
+    await wall.setViewportSize({ width: 1920, height: breakpoint });
+    await wall.getByRole("complementary").first().waitFor();
+    const laidOut = await boxes(wall);
+    assert.equal(laidOut.filter(({ name }) => name.endsWith("region")).length, shown.length, `${named} at ${breakpoint} px`);
+    const calendar = laidOut.find(({ name }) => name === "calendar")?.box;
+    assert.ok(calendar && calendar.height >= sizes.frame.calendar.height, `${named} at ${breakpoint} px: the calendar is ${JSON.stringify(calendar)}`);
+  }
+});
+
+// In a narrow window the navigation bar wraps its links onto more rows, and a region is shown only from the height
+// that leaves the calendar its least height under the bar as tall as it is drawn.
+test("in a window 600 px wide, where the navigation bar wraps onto more rows, a short top region is shown from the height that leaves the calendar its least height under the bar as drawn, and hidden 1 px below it", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    top: { on: true, size: "short", placements: [] }, bottom: { on: false, size: "tall", placements: [] },
+    right: { on: false, size: "wide", placements: [] }, left: { on: false, size: "wide", placements: [] },
+  }));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 600, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  const drawn = (await wall.getByRole("navigation", { name: "Navigation bar" }).boundingBox())?.height ?? 0;
+  assert.ok(drawn > sizes.frame.navigationBar, `Expected the navigation bar to wrap at 600 px wide, it is ${drawn} px tall`);
+  const breakpoint = Math.ceil(endRegionsBreakpoint(drawn, "short"));
+  const top = wall.getByRole("complementary", { name: "Top region" });
+
+  // Below it, and above the breakpoint the bar's one row would give.
+  await wall.setViewportSize({ width: 600, height: breakpoint - 1 });
+  await top.waitFor({ state: "hidden" });
+  await wall.setViewportSize({ width: 600, height: breakpoint });
+  await top.waitFor();
+  const calendar = (await boxes(wall)).find(({ name }) => name === "calendar")?.box;
+  assert.ok(calendar && calendar.height >= sizes.frame.calendar.height, `At ${breakpoint} px: the calendar is ${JSON.stringify(calendar)}`);
+});
+
 test("the clock shows the time the server's household clock gives, on a wall display whose own clock is hours out, and advances to the next minute", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
@@ -174,11 +240,12 @@ test("with the server stopped, the disconnected calendar page shows the right re
 // The skip link takes a place of its own at the top of the frame while it has focus, so the centre, which scrolls
 // what it holds when the frame holds regions, is shorter then by the skip link's height. A calendar that is taller
 // than the centre only while the skip link shows lets the centre scroll only until Tab has left the skip link (#306).
+// The calendar is the agenda's, whose height is its own: the month's weeks share whatever height the centre has (#134).
 test("Tab from the skip link reaches the centre's first control and focus stays there, when the centre scrolls only while the skip link shows", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
   await wall.setViewportSize({ width: 1920, height: 1080 });
-  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.goto(origin + "/wall/calendar?view=agenda&date=2027-06-01");
   await wall.locator("[data-paired-calendar]").waitFor();
 
   // The calendar's own height depends on the fonts, and with some it is taller than the centre at 1080 high, so the

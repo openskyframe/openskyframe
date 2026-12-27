@@ -261,7 +261,7 @@ test("with the calendar switched to busy-only while a filter is stored, every ev
   const busy = await home.monthView();
   assert.equal(hasFilterBar(busy), false);
   assert.equal(hiddenLine(busy), undefined);
-  // The five events of June and the lesson's six occurrences, each a busy card.
+  // The five events of June and the lesson's six occurrences, each a busy entry.
   assert.equal(busy.match(/<strong><span class="event-title">Busy<\/span><\/strong>/g)?.length, 11);
   assert.equal(namesFor(busy), undefined);
 
@@ -604,18 +604,21 @@ test("with the filter showing everyone again, the event for the profile that was
   }
 });
 
-test("an entry of the Up next widget and of the Today widget shows the same profile labels as its event shows on the month", async (t) => {
+test("an entry of the Up next widget and of the Today widget shows the same profile labels as its event shows in the agenda view, while the month's entry shows none", async (t) => {
   const home = await widgetHousehold(t);
 
   const page = await home.monthView("2027-01");
-  // The month's own markup, as the snapshot reply holds it, without the widgets beside it.
+  // The month's own markup, as the snapshot reply holds it, without the widgets beside it: one line an entry (#134).
   const { calendarHtml: month } = await snapshot(home, "2027-01");
-  const onTheMonth = namesFor(cardOf(month, "Concert"));
-  assert.deepEqual(onTheMonth, ["Parent", "Teen"]);
-  assert.deepEqual(namesFor(cardOf(month, "Choir")), ["Teen"]);
+  for (const title of ["Concert", "Choir"]) assert.doesNotMatch(cardOf(month, title), /Parent|Teen|profile/, title);
+  // The agenda's own list, without the widgets beside it.
+  const agenda = (await home.agendaView("2027-01-04")).match(/<ol class="agenda"[\s\S]*?<\/ol>/)?.[0] ?? "";
+  const inTheAgenda = namesFor(cardOf(agenda, "Concert"));
+  assert.deepEqual(inTheAgenda, ["Parent", "Teen"]);
+  assert.deepEqual(namesFor(cardOf(agenda, "Choir")), ["Teen"]);
   for (const type of ["upcoming", "agenda"] as const) {
     const widget = widgetOf(page, type);
-    assert.deepEqual(namesFor(widgetEntry(widget, "Concert") ?? ""), onTheMonth, type);
+    assert.deepEqual(namesFor(widgetEntry(widget, "Concert") ?? ""), inTheAgenda, type);
     assert.deepEqual(namesFor(widgetEntry(widget, "Choir") ?? ""), ["Teen"], type);
   }
 });

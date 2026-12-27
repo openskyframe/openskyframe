@@ -38,20 +38,23 @@ export function monthCalendar(calendar: ReadElement, title: string): Omit<Calend
       profiles.set(name, { id: name, name, colour });
       return name;
     });
-    const shown = [date, time, wordsOf(entry.querySelector(".event-title")), ...isFor].join(" · ");
-    const alike = (seen.get(shown) ?? 0) + 1;
-    seen.set(shown, alike);
+    const title = wordsOf(entry.querySelector(".event-title"));
+    // Each part kept apart from the next, so that no title reads like another entry's title, profile or count.
+    const shown = [date, time, title, isFor];
+    const alike = (seen.get(JSON.stringify(shown)) ?? 0) + 1;
+    seen.set(JSON.stringify(shown), alike);
     return {
-      id: alike === 1 ? shown : `${shown} · ${alike}`,
-      title: wordsOf(entry.querySelector(".event-title")), time, allDay, from: null, to: null, profiles: isFor,
+      id: JSON.stringify([...shown, alike]), title, time, allDay, from: null, to: null, profiles: isFor,
     };
   }
 
   function readDay(cell: ReadElement, column: number): CalendarDay {
     const number = cell.querySelector(".day-number");
     const date = number?.getAttribute("datetime") ?? null;
-    const entries = Array.from(cell.querySelectorAll(".events li")).filter((entry) => entry.querySelector(".event-title") !== null);
-    const more = cell.querySelector(hookSelector(wallHooks.moreOnDate));
+    // What the date draws: the entries its week holds, and its "+N more" while it counts any (text-size-fit.ts).
+    const drawn = (element: ReadElement) => !element.hasAttribute("hidden");
+    const entries = Array.from(cell.querySelectorAll(".events li")).filter((entry) => drawn(entry) && entry.querySelector(".event-title") !== null);
+    const more = Array.from(cell.querySelectorAll(hookSelector(wallHooks.moreOnDate))).find(drawn);
     return {
       date, day: number ? Number(wordsOf(number)) : null, heading: wordsOf(number),
       weekend: column === 0 || column === 6, today: number?.hasAttribute("aria-current") ?? false,
