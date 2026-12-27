@@ -6,7 +6,7 @@
 // check script over stand-in groups.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { after, test } from "node:test";
@@ -182,32 +182,36 @@ function runGroups(name: string, server: string, household: string): Promise<Run
   const { check } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   const scripts = { check, "check:server": server, "check:household": household };
   writeFileSync(join(main, "package.json"), JSON.stringify({ name: "groups", version: "0.0.0", private: true, scripts }));
+  cpSync(fileURLToPath(new URL("../scripts", import.meta.url)), join(main, "scripts"), { recursive: true });
   return runHook(main, name, 0, { PATH: process.env.PATH ?? "" });
 }
 
 const outOfTime = "timeout --signal=TERM --kill-after=10s 0.2s sleep 20";
 
-test("when the first group runs out of time, the commit is refused with exit status 124, the hook names that group and the second does not start", async () => {
-  const run = await runGroups("server-out-of-time", outOfTime, "echo household ran");
-  assert.equal(run.status, 124, run.output);
-  assert.match(run.output, /^pre-commit: check:server ran out of time\.$/m);
-  assert.doesNotMatch(readFileSync(run.log, "utf8"), /^household ran$/m, "Expected the second group not to start");
+test("when a group runs out of time, the commit is refused with exit status 124 and the hook names that group alone", async () => {
+  const server = await runGroups("server-out-of-time", outOfTime, "echo household ran");
+  assert.equal(server.status, 124, server.output);
+  assert.match(server.output, /^pre-commit: check:server ran out of time\.$/m);
+  assert.doesNotMatch(server.output, /check:household/);
+  const household = await runGroups("household-out-of-time", "echo server ran", outOfTime);
+  assert.equal(household.status, 124, household.output);
+  assert.match(household.output, /^pre-commit: check:household ran out of time\.$/m);
+  assert.doesNotMatch(household.output, /check:server/);
 });
 
-test("when the second group runs out of time, the commit is refused with exit status 124 and the hook names that group alone", async () => {
-  const run = await runGroups("household-out-of-time", "echo server ran", outOfTime);
-  assert.equal(run.status, 124, run.output);
-  assert.match(readFileSync(run.log, "utf8"), /^server ran$/m);
+test("when one group fails and the other runs out of time, the commit is refused with the first one's exit status, and the hook names both and shows the failing test", async () => {
+  const run = await runGroups("both-fail", "echo 'not ok 1 - broken'; exit 7", outOfTime);
+  assert.equal(run.status, 7, run.output);
+  assert.match(run.output, /^not ok 1 - broken$/m);
+  assert.match(run.output, /^pre-commit: check:server failed with exit status 7\.$/m);
   assert.match(run.output, /^pre-commit: check:household ran out of time\.$/m);
-  assert.doesNotMatch(run.output, /check:server/);
 });
 
-test("when the first group fails, the commit is refused with that group's exit status, the second does not start and nothing is said of time", async () => {
+test("when a group fails, the commit is refused with that group's exit status and nothing is said of time", async () => {
   const run = await runGroups("server-fails", "echo 'not ok 1 - broken'; exit 7", "echo household ran");
   assert.equal(run.status, 7, run.output);
   assert.match(run.output, /^not ok 1 - broken$/m);
   assert.doesNotMatch(run.output, /ran out of time/);
-  assert.doesNotMatch(readFileSync(run.log, "utf8"), /^household ran$/m, "Expected the second group not to start");
 });
 
 test("a check that exits with status 124 without naming a group is still reported as out of time", async () => {

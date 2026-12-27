@@ -22,7 +22,7 @@ You merge one implementer's finished ticket into the integration branch. The orc
 
 ## Rules
 
-- **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit. The time limit of each of its groups (300 s) bounds `npm run check`, at about 10 minutes, and a `git commit` first waits up to 30 minutes for the checks of commits from other worktrees, so neither needs a `timeout`; run every other test command under `timeout --signal=TERM --kill-after=10s <limit>`.
+- **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit. The time limit of each of its groups (300 s) bounds `npm run check`, at about 5 minutes, and a `git commit` first waits up to 30 minutes for the checks of commits from other worktrees, so neither needs a `timeout`; run every other test command under `timeout --signal=TERM --kill-after=10s <limit>`.
 - **Node.** The repository pins its Node version in `.node-version` and the commit hook uses it; run the check by hand as the implementer brief's **Node** rule says.
 - **Commits.** End each commit message with the attribution line the session gives.
 - **Scope.** Merge one ticket per run. A conflict whose right resolution you cannot tell from the ticket, the notes or both sides' tests goes back to the orchestrator unmerged.

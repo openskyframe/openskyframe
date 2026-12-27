@@ -1,10 +1,10 @@
 #!/bin/sh
 # Enabled by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath).
-# Checks the working tree with npm run check: the checks CI runs, one group of tests after the other, each stopping
+# Checks the working tree with npm run check: the checks CI runs, the groups of tests side by side, each stopping
 # itself at its own time limit (#423). The hook puts no limit on the check. The check's full output goes to a log in the
 # git directory, which is never committed; when the check fails the hook prints the failing tests and type errors and
-# where the log is, so a terminal that cuts the output off still shows what failed, and names the group that ran out of
-# time. The commit is refused with the check's exit status.
+# where the log is, so a terminal that cuts the output off still shows what failed, and names each group that failed
+# or ran out of time. The commit is refused with the check's exit status.
 # The check runs under the Node version .node-version pins. Where mise is installed the hook asks it for that
 # version by name, since mise reads .node-version only when its idiomatic version files are turned on for Node;
 # elsewhere it runs under whatever Node is on the PATH.
@@ -51,10 +51,11 @@ pinned npm run check >"$log" 2>&1 9>&-
 status=$?
 if [ "$status" -ne 0 ]; then
   echo "pre-commit: npm run check failed with exit status $status."
-  if [ "$status" -eq 124 ]; then
-    # npm prints "> <package>@<version> check:<group>" as each group starts, so the last one is the group that stopped.
-    group="$(sed -nE 's/^> [^ ]+ (check:[a-z-]+)$/\1/p' "$log" | tail -n 1)"
-    echo "pre-commit: ${group:-the check} ran out of time."
+  # scripts/check.sh names each group that failed or ran out of time on a line of its own.
+  if grep -q '^check: check:' "$log"; then
+    sed -n 's/^check: check:/pre-commit: check:/p' "$log"
+  elif [ "$status" -eq 124 ]; then
+    echo "pre-commit: the check ran out of time."
   fi
   # The type errors, then the failing tests: the spec reporter lists them after "failing tests:", each after the
   # file and line it starts at; the TAP reporter marks each with "not ok".

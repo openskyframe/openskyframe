@@ -24,7 +24,7 @@ Keep a progress note, `FLOW-NOTES.md` in your scratch folder (outside the reposi
    - docs and ADRs that cite migration numbers.
 3. Run `timeout --signal=TERM --kill-after=10s 60s node --test test/schema-recordings.test.ts`. It proves each recording is what its migration makes of the one before, and names the version and schema rows of any recording that came through the merge with the right name and the wrong content.
 4. Run `npm run record` and review the diff of `test/recorded/`.
-5. Run `npm run check`: each group in turn, under [a limit of its own](ticket-flow.md#tests).
+5. Run `npm run check`: the groups side by side, each under [a limit of its own](ticket-flow.md#tests).
 6. Run every Firefox group (`npm run test:browser:<group>`, the groups in `test/groups/browser/`), then `pages` once more under DejaVu fonts (below).
 7. [Push](ticket-flow.md#pushes).
 8. Wait for CI with `npm run ci:wait` until every job is green ([CI](ticket-flow.md#ci)).

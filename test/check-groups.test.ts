@@ -1,8 +1,8 @@
 // The application tests in groups of files (#384): each group is a list of test files, test/groups/<group>.txt, one to a
 // line (#427), a script test:<group> of package.json that runs the files of the list (scripts/test-group.sh), and a script
 // check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a CI job of its own, so that
-// no one run comes near that limit as tests arrive. npm run check runs every group's check, one after the other, each
-// under that group's own limit (#423).
+// no one run comes near that limit as tests arrive. npm run check runs every group's check side by side
+// (scripts/check.sh, #428), each under that group's own limit (#423).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -17,7 +17,9 @@ const suiteFiles = [
   ...testFiles(".agents/skills").filter((file) => file.split("/").length === 4),
 ];
 
-const limit = "timeout --signal=TERM --kill-after=10s 300s ";
+// npm hands a signal to the shell it starts, and exec puts the timeout in that shell's place, so that a check that is
+// stopped stops the tests: Debian's sh would end and leave them running.
+const limit = "exec timeout --signal=TERM --kill-after=10s 300s ";
 const groups = Object.keys(scripts).filter((name) => /^check:[\w-]+$/.test(name)).map((name) => name.slice("check:".length));
 
 test("each group runs the files of its own list, and no list is without a group", () => {
@@ -44,9 +46,9 @@ test("each group's check stops itself after 5 minutes, and exactly one of them r
   assert.equal(typechecked.length, 1, `Expected the typecheck in exactly one group, got ${typechecked.join(", ")}`);
 });
 
-test("npm run check runs every group's check one after the other, each under its own 5-minute limit, with none around them all", () => {
+test("npm run check runs every group's check side by side, each under its own 5-minute limit, with none around them all", () => {
   assert.equal(scripts.test, groups.map((group) => `npm run test:${group}`).join(" && "));
-  assert.equal(scripts.check, groups.map((group) => `npm run check:${group}`).join(" && "));
+  assert.equal(scripts.check, `sh scripts/check.sh ${groups.join(" ")}`);
 });
 
 test("CI runs each group as a job of its own, on every Node of the checks job and of the newer-node job", () => {

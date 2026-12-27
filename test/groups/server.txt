@@ -7,6 +7,7 @@ test/backups.test.ts
 test/browser-groups.test.ts
 test/certificate-setup.test.ts
 test/check-groups.test.ts
+test/check.test.ts
 test/ci-wait.test.ts
 test/client-package.test.ts
 test/command.test.ts
