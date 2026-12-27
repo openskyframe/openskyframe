@@ -1,7 +1,7 @@
 #!/bin/sh
 # Enabled by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath).
 # Checks the working tree with npm run check: the checks CI runs, one group of tests after the other, each stopping
-# itself at its own time limit (#423). The hook has no limit of its own. The check's full output goes to a log in the
+# itself at its own time limit (#423). The hook puts no limit on the check. The check's full output goes to a log in the
 # git directory, which is never committed; when the check fails the hook prints the failing tests and type errors and
 # where the log is, so a terminal that cuts the output off still shows what failed, and names the group that ran out of
 # time. The commit is refused with the check's exit status.
@@ -15,13 +15,39 @@ pinned() {
     "$@"
   fi
 }
+# Commits take turns: each holds a lock while its check runs, on a file in the git folder that every worktree of this
+# clone shares, so that checks of several worktrees never overload the machine into the time limits together (#426). The
+# wait comes before the check, outside the groups' time limits, and is bounded: after PRE_COMMIT_LOCK_WAIT seconds (30
+# minutes unless set) the commit is refused with exit status 75, which no group of the check uses. The lock is on file
+# descriptor 9 of this shell alone and is free as soon as the shell ends, however it ends: the check is started without
+# the descriptor (9>&-), so a process that a test leaves behind does not hold it.
+if command -v flock >/dev/null 2>&1; then
+  shared="$(git rev-parse --git-common-dir)" || exit 1
+  lock="$shared/pre-commit-check.lock"
+  exec 9>"$lock" || exit 1
+  if ! flock -n 9; then
+    wait="${PRE_COMMIT_LOCK_WAIT:-1800}"
+    echo "pre-commit: waiting up to $wait s for the check of another commit to end (it holds $lock)."
+    flock -w "$wait" -E 75 9
+    status=$?
+    if [ "$status" -eq 75 ]; then
+      echo "pre-commit: refused, as the check of another commit still held the lock after $wait s. No test ran; commit again when that check has ended."
+    elif [ "$status" -ne 0 ]; then
+      echo "pre-commit: refused, as flock could not lock $lock (exit status $status). No test ran."
+    fi
+    [ "$status" -eq 0 ] || exit "$status"
+  fi
+else
+  echo "pre-commit: flock is not installed, so this check does not wait for the checks of other commits."
+fi
 # Each run writes a log of its own in the git folder of the worktree the commit is made from, so that commits at the
-# same time, in one worktree or in several, never write to one log. The logs of runs more than a day old are removed.
+# same time, in one worktree or in several, never write to one log, also where they do not take turns. The logs of runs
+# more than a day old are removed.
 gitdir="$(git rev-parse --absolute-git-dir)" || exit 1
 find "$gitdir" -maxdepth 1 -type f -name 'pre-commit-check-*' -mtime +0 -exec rm -f {} + 2>/dev/null
 log="$(mktemp "$gitdir/pre-commit-check-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")" || exit 1
-echo "pre-commit: running npm run check on Node $(pinned node --version), full output in $log"
-pinned npm run check >"$log" 2>&1
+echo "pre-commit: running npm run check on Node $(pinned node --version 9>&-), full output in $log"
+pinned npm run check >"$log" 2>&1 9>&-
 status=$?
 if [ "$status" -ne 0 ]; then
   echo "pre-commit: npm run check failed with exit status $status."

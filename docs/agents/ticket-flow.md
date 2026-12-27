@@ -43,7 +43,7 @@ Every test command runs under `timeout --signal=TERM --kill-after=10s <limit>`; 
 
 **Firefox groups:** split a group when it passes about 330 s locally or about 450 s in a CI step (`ci:wait` prints each step's time). The 600 s limit stays. Every file of `test/browser/` is in exactly one group, which `test/browser-groups.test.ts` enforces.
 
-**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. `npm run check`, which every commit runs, runs the groups one after the other, each under its own 300 s limit, so a whole check or commit takes up to about 10 minutes: a `timeout` around either must be at least 660 s. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
+**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. `npm run check`, which every commit runs, runs the groups one after the other, each under its own 300 s limit, so a whole check takes up to about 10 minutes: a `timeout` around it must be at least 660 s. A commit first waits, up to 30 minutes, while the check of a commit from another worktree runs, and says so (`.githooks/pre-commit`). A `timeout` around `git commit` counts that wait, so commit without one, or give it at least 2460 s. Exit status 75 is a commit refused after that wait, with no test run: commit again. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
 
 ## CI
 
