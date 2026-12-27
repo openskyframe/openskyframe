@@ -201,7 +201,7 @@ function openDisconnectedPage(
   });
   runInContext(script, page);
   /** The browser tells the page of something a person did, or with `isTrusted` false of what a script did. */
-  const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener({ isTrusted: true, ...event }); };
+  const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener({ type, isTrusted: true, ...event }); };
   /** The browser hides the page, or shows it again. */
   const turn = (hidden: boolean) => {
     document.hidden = hidden;
@@ -461,7 +461,10 @@ test("the script served with the month view keeps the calendar that page shows, 
   const clock = { now: noon + 1_500 };
   const main = { hidden: true, querySelector: () => null };
   const calendar = {
-    dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
+    dataset: {
+      pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1",
+      householdTimezone: "America/Chicago",
+    },
     cloneNode: () => ({ innerHTML: juneSnapshot.calendarHtml, querySelectorAll: () => [] }),
     closest: (selector: string) => selector === "main" ? main : null,
   };
@@ -476,7 +479,7 @@ test("the script served with the month view keeps the calendar that page shows, 
 
   // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
   // A page whose body has no region keeps no region.
-  const kept = { ...juneSnapshot, perimeterHtml: "", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
+  const kept = { ...juneSnapshot, perimeterHtml: "", householdTimezone: "America/Chicago", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
   assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 1_500 });
   // The page's address, the calendar's own, names no month: it is the month of today, which the wall follows.
   assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1"]);
@@ -490,6 +493,11 @@ test("the script served with the month view keeps the calendar that page shows, 
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
+  // Its picture is of this month, and tells the household's time by the server's clock.
+  assert.deepEqual(element("[data-snapshot-calendar]").attributes, {
+    "data-snapshot-calendar": "2027-06", "data-refreshed-at": String(juneSnapshot.refreshedAt),
+    "data-household-timezone": "America/Chicago", "data-display-time-at-refresh": String(noon + 1_500),
+  });
   assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 2_000 });
   // It is drawn in the appearance the month view stated, which the snapshot kept.
   assert.deepEqual(root.attributes, { "data-theme": "dark", "data-effects": "reduced" });
@@ -500,6 +508,7 @@ test("the script served with the month view keeps the calendar that page shows, 
   await settled();
   assert.equal(expired.element("h1").textContent, "Connection lost");
   assert.deepEqual(expired.root.attributes, {});
+  assert.deepEqual(expired.element("[data-snapshot-calendar]").attributes, { "data-snapshot-calendar": "" });
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {

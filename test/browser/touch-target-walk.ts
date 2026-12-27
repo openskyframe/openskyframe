@@ -1,7 +1,7 @@
-// The walk of every page and state, wall and administration, that touch-targets.test.ts and
-// touch-targets-continued.test.ts run in a light colour scheme and touch-targets-dark.test.ts and
-// touch-targets-dark-continued.test.ts in a dark one, a half of the walk each: each half is a group of its own in the
-// Firefox suite (#303).
+// The walk of every page and state, wall and administration, that touch-targets.test.ts,
+// touch-targets-continued.test.ts and touch-targets-last.test.ts run in a light colour scheme and
+// touch-targets-dark.test.ts, touch-targets-dark-continued.test.ts and touch-targets-dark-last.test.ts in a dark one, a
+// third of the walk each: each part is a group of its own in the Firefox suite (#303, #409).
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1597,38 +1597,41 @@ async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
 }
 
 /**
- * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
- * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the day view of a crowded
- * date, so that with the chores screens (spec #85) each half stays near that: before the chores page grouped by
- * assignee and filtered to a profile (#161) the second half, then from the month view with a series, took up to
- * 370 s in CI and the first up to 300 s, so the month views with a series, with profile labels in its widgets and
- * with a crowded date moved to the first half.
+ * The walk runs in three parts, each a test file in a Firefox group of its own, as the whole walk in one took over
+ * 360 s, past the 330 s at which a group is split, and in two halves the first half took 326 to 359 s in CI (#409).
+ * The second part starts at the wall layout editor in a refusal period and the third at the lists index, so that the
+ * entries each part checks take about a third of the walk's time each: about 215 s, 187 s and 196 s on a development
+ * machine. Every part after the first also opens the earlier parts' entries, which takes about a twentieth of the time
+ * checking them takes, so the later parts check a little less.
  */
-const secondHalfStartsAt = "day view of a crowded date";
-export type WalkHalf = "first" | "second";
+const partsStartAt = ["wall layout editor in a refusal period", "lists index"];
+export const walkParts = ["first", "second", "third"] as const;
+export type WalkPart = typeof walkParts[number];
 
 /**
- * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
- * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
- * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
- * and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends and
- * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
+ * Opens every entry of `part` in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the
+ * browser drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving
+ * under reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a
+ * keyboard and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends
+ * and messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
  * focus outline whole; by the automated audit of WCAG 2.2 A and AA; and at 320 CSS px wide, where nothing but a data
- * table scrolls sideways. The touch, contrast, name, focus and audit
- * checks run again in reduced-effects mode. Another colour-scheme preference is one more call for each half, in test
- * files of their own.
+ * table scrolls sideways. The touch, contrast, name, focus and audit checks run again in reduced-effects mode. The
+ * three parts together check every entry once. Another colour-scheme preference is one more call for each part, in
+ * test files of their own.
  */
-export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, half: WalkHalf) {
+export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, part: WalkPart) {
   const walkScreens = new Set(entries.map((entry) => entry.screen));
   assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
     "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
-  const secondHalf = entries.findIndex((entry) => entry.screen === secondHalfStartsAt);
-  assert.ok(secondHalf > 0, `Expected the walk to hold "${secondHalfStartsAt}"`);
-  const walked = half === "first" ? entries.slice(0, secondHalf) : entries.slice(secondHalf);
-  // The second half opens the first half's entries, checking only the browser each opens on, so that it meets each of
+  const starts = [0, ...partsStartAt.map((screen) => entries.findIndex((entry) => entry.screen === screen)), entries.length];
+  assert.ok(starts.every((at, index) => index === 0 || at > starts[index - 1]),
+    `Expected the walk to hold ${partsStartAt.map((screen) => `"${screen}"`).join(" and ")}, in that order and after its first entry`);
+  const index = walkParts.indexOf(part);
+  const walked = entries.slice(starts[index], starts[index + 1]);
+  // A later part opens the earlier parts' entries, checking only the browser each opens on, so that it meets each of
   // its own in the same state.
-  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await arriveOnItsBrowser(entry, walk);
+  for (const entry of entries.slice(0, starts[index])) await arriveOnItsBrowser(entry, walk);
   for (const entry of walked) {
     const page = await arriveOnItsBrowser(entry, walk);
     // Read first, as the page opened: where focus is when it opens with an error.
@@ -1646,7 +1649,7 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertReflows(page, entry.screen);
     if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
-  // Each half answers for the exemptions and reasons of its own entries.
+  // Each part answers for the exemptions and reasons of its own entries.
   const screens = new Set(walked.flatMap((entry) => [entry.screen, `${entry.screen} in reduced-effects mode`]));
   assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => screens.has(screen) && !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
   assert.deepEqual(smallerForAReason.filter((entry) => screens.has(entry.screen) && !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
