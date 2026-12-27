@@ -26,6 +26,11 @@ export const wallCalendarPath = wallRootPath + "/calendar";
 export const wallSnapshotPath = wallRootPath + "/snapshot";
 export const wallSnapshotWorkerPath = wallRootPath + "/snapshot-worker.js";
 export const wallScriptPath = wallRootPath + "/client.js";
+/**
+ * The About page, which a paired wall display opens from its navigation bar and an administrator from administration.
+ * It is outside the wall's addresses because it is served to both.
+ */
+export const aboutPath = "/about";
 export const wallEventsPath = wallRootPath + "/events";
 export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
