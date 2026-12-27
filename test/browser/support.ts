@@ -18,7 +18,7 @@ export { testCertificates };
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });

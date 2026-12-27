@@ -1,5 +1,6 @@
 // The connection module while a picture covers an idle wall display (#360): the page is held under the picture and
-// replaced once the display wakes, and a revoked pairing is followed at once. First with an idleness that a test sets,
+// replaced once the display wakes, and a revoked pairing is followed at once. A held calendar view shows the calendar of
+// the last reply, for reading only, until it is replaced (#383), and any other page nothing. First with an idleness that a test sets,
 // then with the idle module itself, which says when the display wakes. A display that has gone dark (#364) holds its page
 // in the same way, and a lost server does not light it either.
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
-import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import { snapshotKey, snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
 import type { SnapshotReply } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
@@ -63,25 +64,26 @@ async function open(rendered: RenderedView, { covered = true, first = reply() } 
 }
 const openMonthView = () => open(monthView);
 
-test("a changed calendar hides an idle page and does not reload it; on wake it reloads once, however often the calendar changed", async () => {
+test("an idle page takes the calendar of every reply that changed it, for reading only, and is not reloaded; on wake it reloads once, and that calendar stays on screen until then", async () => {
   const { page, idleness, snapshots, clock, nextCheck } = await openMonthView();
 
   await nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
-  assert.deepEqual(page.instructions, ["reveal", "hide everything"]);
-  assert.equal(page.revealed(), false);
+  assert.deepEqual(page.instructions, ["reveal", "show read-only June 2027"]);
+  assert.equal(page.readOnly()?.calendarHtml, withSwimming);
   assert.equal(snapshots.lastKept()?.calendarHtml, withSwimming);
-  for (const revision of ["revision-3", "revision-4", "revision-4", "revision-5"]) await nextCheck(200, reply({ revision }));
-  assert.deepEqual(page.instructions, ["reveal", "hide everything"]);
+  for (const revision of ["revision-3", "revision-4", "revision-4", "revision-5"]) await nextCheck(200, reply({ revision, calendarHtml: revision }));
+  assert.deepEqual(page.instructions, ["reveal", ...Array(4).fill("show read-only June 2027")]);
 
   idleness.wake();
-  assert.deepEqual(page.instructions, ["reveal", "hide everything", "hide", "reload"]);
+  assert.deepEqual(page.instructions.slice(5), ["reload"]);
+  assert.deepEqual(page.readOnly(), { shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: "revision-5", perimeterHtml: undefined, refreshedAt: noon, displayTimeAtRefresh: clock.now() });
   idleness.wake();
   clock.advance(29_999);
   await settled();
   assert.equal(page.instructions.filter((told) => told === "reload").length, 1);
 });
 
-test("a hidden page that the browser does not leave as it is told to asks again after half a minute, and the answer replaces it, or a lost server does", async () => {
+test("a held page that the browser does not leave as it is told to asks again after half a minute, and the answer replaces it, or a lost server does", async () => {
   for (const [answers, goesTo] of [[true, "reload"], [false, "go to /wall/calendar?disconnected=1&month=2027-06"]] as const) {
     const { page, idleness, clock, network, nextCheck } = await openMonthView();
     await nextCheck(200, reply({ revision: "revision-2" }));
@@ -94,18 +96,19 @@ test("a hidden page that the browser does not leave as it is told to asks again 
       if (answers) network.requests[asked].reply(200, reply({ revision: "revision-2" }));
       else network.requests[asked].fail();
       await settled();
-      assert.deepEqual(page.instructions.slice(told), ["hide", goesTo]);
+      assert.deepEqual(page.instructions.slice(told), [goesTo]);
     }
     assert.equal(clock.waiting(), 1);
   }
 });
 
-test("a page whose calendar is changed and then changed back while it is idle is replaced on wake all the same", async () => {
+test("a page whose calendar is changed and then changed back while it is idle shows it as it is now, and is replaced on wake all the same", async () => {
   const { page, idleness, nextCheck } = await openMonthView();
   await nextCheck(200, reply({ revision: "revision-2" }));
   await nextCheck(200, reply());
+  assert.equal(page.readOnly()?.calendarHtml, june);
   idleness.wake();
-  assert.deepEqual(page.instructions, ["reveal", "hide everything", "hide", "reload"]);
+  assert.deepEqual(page.instructions, ["reveal", "show read-only June 2027", "show read-only June 2027", "reload"]);
 });
 
 test("an idle page whose calendar has not changed is neither hidden nor reloaded, during the picture or on wake, and goes on asking", async () => {
@@ -125,7 +128,8 @@ test("a held page goes on asking for days with one timer, and holds one move", a
   for (let check = 0; check < 200; check++) await nextCheck(200, reply({ revision: `revision-${check + 2}` }));
   assert.equal(clock.waiting(), waiting);
   idleness.wake();
-  assert.deepEqual(page.instructions, ["reveal", "hide everything", "hide", "reload"]);
+  assert.equal(page.instructions.at(-1), "reload");
+  assert.equal(page.instructions.filter((told) => told === "reload").length, 1);
 });
 
 test("the picture is given the calendar of every reply, and nothing of a page that nobody left idle is held", async () => {
@@ -143,6 +147,7 @@ test("a pairing revoked while the display is idle ends the picture, clears the k
     await nextCheck(403, "<h1>Display access required</h1>");
     assert.equal(idleness.ended(), true);
     assert.equal(page.revealed(), false);
+    assert.equal(page.readOnly(), undefined);
     assert.ok(page.instructions.includes("hide everything"));
     assert.equal(page.instructions.at(-1), "go to /wall");
     assert.equal(keptWhenTold.at(-1), undefined);
@@ -176,6 +181,83 @@ test("a server lost while the display is idle is followed at once, whether or no
   }
 });
 
+test("a held calendar is on screen no longer than a snapshot may be: with none kept any more, or 24 hours after it was asked for, the page is hidden", async () => {
+  for (const ends of ["the kept snapshot is gone", "24 hours have passed"]) {
+    const { page, storage, clock, network, nextCheck } = await openMonthView();
+    await nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+    assert.ok(page.readOnly(), ends);
+    if (ends === "24 hours have passed") clock.advance(day - 15_000);
+    else storage.entries.clear();
+    clock.advance(15_000);
+    await settled();
+    network.requests.at(-1)?.fail();
+    await settled();
+    assert.equal(page.readOnly(), undefined, ends);
+    assert.equal(page.revealed(), false, ends);
+    assert.ok(page.instructions.includes("hide everything"), ends);
+  }
+});
+
+test("a held calendar that another window's page has cleared since, as one that learns of a revoked pairing does, is not on screen on wake, nor while the page waits to be replaced, also when that window keeps a new one", async () => {
+  const cleared = ({ snapshots, storage }: Pick<Awaited<ReturnType<typeof openMonthView>>, "snapshots" | "storage">, told: boolean) => {
+    const done = snapshots.clearDisconnected(true);
+    return done.then(() => { if (told) storage.changedElsewhere(snapshotKey); });
+  };
+  // The browser may tell of the change only after the touch: the page looks as it wakes.
+  for (const told of [false, true]) {
+    const display = await openMonthView();
+    await display.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+    await cleared(display, told);
+    assert.equal(display.page.readOnly() === undefined, told);
+    display.idleness.wake();
+    assert.deepEqual(display.page.instructions.slice(2), ["hide everything", "hide", "reload"]);
+    assert.deepEqual([display.page.readOnly(), display.page.revealed()], [undefined, false]);
+  }
+
+  // Another window cleared all that is kept, which the browser tells of without saying what.
+  const emptied = await openMonthView();
+  await emptied.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  emptied.storage.clearedElsewhere();
+  assert.deepEqual([emptied.page.readOnly(), emptied.page.instructions.at(-1)], [undefined, "hide everything"]);
+
+  // On its way to the next page, which is slow to come.
+  const leaving = await openMonthView();
+  await leaving.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  leaving.idleness.wake();
+  assert.ok(leaving.page.readOnly());
+  await cleared(leaving, true);
+  assert.deepEqual([leaving.page.readOnly(), leaving.page.instructions.at(-1)], [undefined, "hide everything"]);
+
+  // The display was paired again there. What this page was told before that is not shown, and what it is told next is.
+  const again = await openMonthView();
+  await again.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  await cleared(again, true);
+  again.clock.advance(1);
+  assert.equal(await again.snapshots.keep(reply({ calendarHtml: june }), again.clock.now(), true), true);
+  again.storage.changedElsewhere(snapshotKey);
+  assert.equal(again.page.readOnly(), undefined);
+  await again.nextCheck(200, reply({ calendarHtml: june, revision: "revision-3" }));
+  assert.equal(again.page.readOnly()?.calendarHtml, june);
+});
+
+test("a held page that the browser puts away keeps nothing of the calendar, its regions among that", async () => {
+  const { page, nextCheck } = await openMonthView();
+  await nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  page.putAway();
+  assert.deepEqual([page.instructions.at(-1), page.readOnly()], ["hide everything", undefined]);
+});
+
+test("a calendar view that comes in place of one that showed it for reading only is on screen before it has kept its snapshot, unless the display was disconnected", async () => {
+  for (const [followsReadOnly, disconnected, atOnce] of [[true, false, true], [false, false, false], [true, true, false]]) {
+    const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+    const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
+    if (disconnected) snapshots.markDisconnected();
+    const page = inMemoryPage(monthView, undefined, undefined, { followsReadOnly });
+    connectWallDisplay({ storage, clock, network: inMemoryNetwork(clock), page, idleness: inMemoryIdleness({ covered: false }) });
+    assert.equal(page.revealed(), atOnce, `${followsReadOnly} ${disconnected}`);
+  }
+});
+
 test("a draft on a form stays through a picture and a wake, whatever the server says of its event", async () => {
   const form: RenderedView = {
     kind: "form", action: "Saving", address: "/wall/events/event-7/edit",
@@ -196,7 +278,7 @@ test("a page the household is leaving as the display is let go is not reloaded i
   await nextCheck(200, reply({ revision: "revision-2" }));
   page.startLeaving();
   idleness.wake();
-  assert.deepEqual(page.instructions, ["reveal", "hide everything"]);
+  assert.deepEqual(page.instructions, ["reveal", "show read-only June 2027"]);
 
   // The browser did not leave after all.
   const asked = network.requests.length;
@@ -208,7 +290,7 @@ test("a page the household is leaving as the display is let go is not reloaded i
   assert.equal(page.instructions.at(-1), "reload");
 });
 
-test("a hidden page that the browser did not leave after all is replaced on the next answer, whatever that says", async () => {
+test("a held page that the browser did not leave after all is replaced on the next answer, whatever that says", async () => {
   for (const [name, status, body] of [
     ["the calendar has changed back", 200, reply()], ["a server error", 500, "<h1>Error</h1>"], ["no snapshot", 200, "<h1>Sign in to the network</h1>"],
     ["a snapshot that cannot be kept", 200, { version: 1 }],
@@ -217,16 +299,17 @@ test("a hidden page that the browser did not leave after all is replaced on the 
     await nextCheck(200, reply({ revision: "revision-2" }));
     page.startLeaving();
     idleness.wake();
-    assert.deepEqual(page.instructions, ["reveal", "hide everything"], name);
+    assert.deepEqual(page.instructions, ["reveal", "show read-only June 2027"], name);
     clock.advance(3000);
     await settled();
     network.requests.at(-1)?.reply(status, body);
     await settled();
-    assert.deepEqual(page.instructions.slice(2), ["hide", "reload"], name);
+    assert.deepEqual(page.instructions.slice(2).filter((told) => !told.startsWith("show read-only")), ["reload"], name);
+    assert.ok(page.readOnly(), name);
   }
 });
 
-test("whatever the server answers and whenever the display is touched or left, a page that is hidden is never left so: once nobody is idle or leaving, one answer replaces it", async () => {
+test("whatever the server answers and whenever the display is touched or left, a page that is held is never left so: once nobody is idle or leaving, one answer replaces it", async () => {
   const outcomes = { shown: 0, replaced: 0 };
   for (let run = 0; run < 400; run++) {
     const next = seeded(run + 1);
@@ -264,7 +347,7 @@ test("whatever the server answers and whenever the display is touched or left, a
       await settled();
       await answer(answers[0]);
     }
-    assert.ok(page.revealed() || replaced(), `hidden for good after ${steps.join(", ")}`);
+    assert.ok(page.revealed() || replaced(), `held for good after ${steps.join(", ")}`);
     outcomes[page.revealed() ? "shown" : "replaced"]++;
   }
   // The runs reach both ends.
@@ -322,39 +405,41 @@ async function idleDisplay({ rendered = monthView, ...given }: { rendered?: Rend
 }
 
 test("a picture takes three changes, and a touch then reaches nothing and has the page loaded once, after its click", async () => {
-  const { inputs, seen, told, pass, answered } = await idleDisplay();
+  const { inputs, seen, told, page, pass, answered } = await idleDisplay();
   for (const [index, titles] of [["Dentist"], ["Dentist", "Swimming"], ["Swimming"]].entries()) {
     await pass(15_000);
     await answered(200, reply({ calendarHtml: calendarWith(...titles), revision: `revision-${index + 2}` }));
   }
   assert.deepEqual(told.filter((each) => each.startsWith("update")), ["update June 2027: Dentist", "update June 2027: Dentist, Swimming", "update June 2027: Swimming"]);
   assert.equal(told.filter((each) => each.startsWith("start")).length, 1);
-  assert.deepEqual(seen, ["hide everything under picture"]);
+  assert.deepEqual(seen, Array(3).fill("show read-only June 2027 under picture"));
 
   const touch = inputs.press();
   await pass(100);
-  assert.deepEqual(seen, ["hide everything under picture"]);
+  assert.equal(page.readOnly()?.calendarHtml, calendarWith("Swimming"));
+  assert.equal(seen.length, 3);
   touch.lift();
   assert.equal(touch.reachedPage(), false);
   await pass(300);
-  assert.deepEqual(seen.slice(1), ["hide under nothing", "reload under nothing"]);
+  assert.deepEqual(seen.slice(3), ["reload under clear layer"]);
   await pass(20_000);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
 });
 
-test("a change that arrives while the waking touch is still down hides the page at once, and it is loaded when that touch is over", async () => {
+test("a change that arrives while the waking touch is still down is on screen at once, and the page is loaded when that touch is over", async () => {
   const { inputs, seen, layer, pass, answered } = await idleDisplay();
   await pass(15_000);
   const touch = inputs.press();
   await answered(200, reply({ calendarHtml: calendarWith("Swimming"), revision: "revision-2" }));
-  assert.deepEqual(seen, ["hide everything under clear layer"]);
+  assert.deepEqual(seen, ["show read-only June 2027 under clear layer"]);
   await pass(5000);
   assert.equal(seen.length, 1);
   touch.lift();
   assert.equal(touch.reachedPage(), false);
   await pass(1000);
-  assert.deepEqual(seen.slice(1), ["hide under nothing", "reload under nothing"]);
-  assert.equal(layer.over(), "nothing");
+  assert.deepEqual(seen.slice(1), ["reload under clear layer"]);
+  // Until the next page is there nothing reaches this one.
+  assert.equal(layer.over(), "clear layer");
 });
 
 test("a pairing revoked as the picture runs, or while the waking touch is down, leaves for pairing without waiting for the touch, which reaches nothing", async () => {
@@ -371,6 +456,20 @@ test("a pairing revoked as the picture runs, or while the waking touch is down, 
     assert.equal(late.reachedPage(), false);
     await pass(20 * minute);
     assert.equal(seen.length, 3);
+  }
+});
+
+test("a held calendar that may no longer be shown is gone in the moment a finger or a key wakes the display, and not only once it is lifted", async () => {
+  for (const wakes of ["a finger", "a key"]) {
+    const { inputs, seen, page, layer, snapshots, checks } = await idleDisplay();
+    await checks(1, reply({ calendarHtml: calendarWith("Dentist"), revision: "revision-2" }));
+    assert.ok(page.readOnly());
+    // By another window, of which this one has not been told yet.
+    await snapshots.clearDisconnected(true);
+    if (wakes === "a finger") inputs.press();
+    else inputs.does({ kind: "key down", key: "Enter", repeats: false });
+    assert.deepEqual([page.readOnly(), page.revealed(), layer.over()], [undefined, false, "clear layer"], wakes);
+    assert.deepEqual(seen.slice(1), ["hide everything under clear layer"]);
   }
 });
 
@@ -403,9 +502,9 @@ test("a dark display stays dark through hours of changed calendars, another appe
   // The day ends, and with it the month.
   await checks(200, reply({ calendarHtml: calendarWith("Swimming"), title: "July 2027", month: "2027-07", revision: "revision-3" }));
   assert.deepEqual([layer.over(), layer.isDrawing(), clock.waiting()], ["black", false, waiting]);
-  assert.deepEqual(seen, ["hide everything under black"]);
+  assert.deepEqual(seen, ["show read-only June 2027 under black", "show read-only July 2027 under black"]);
   assert.equal(told.length, before);
-  assert.deepEqual(await tap(), ["hide under nothing", "reload under nothing"]);
+  assert.deepEqual(await tap(), ["reload under clear layer"]);
 });
 
 test("an unchanged calendar is on screen again as a dark display is touched, and is not loaded anew", async () => {
@@ -419,8 +518,8 @@ test("a dark display that is hidden with a changed calendar under it has the pag
   const { layer, seen, checks, idlePage } = await darkDisplay();
   await checks(1, reply({ revision: "revision-2" }));
   idlePage.hide();
-  assert.deepEqual(seen.slice(1), ["hide under nothing", "reload under nothing"]);
-  assert.equal(layer.over(), "nothing");
+  assert.deepEqual(seen.slice(1), ["reload under clear layer"]);
+  assert.equal(layer.over(), "clear layer");
 });
 
 test("an event that may no longer be shown leaves the page of a dark display at once, and is not seen on wake", async () => {
@@ -428,7 +527,7 @@ test("an event that may no longer be shown leaves the page of a dark display at 
   await checks(1, reply({ eventState: "restricted", canEdit: false }));
   assert.deepEqual(seen, ["hide everything under black"]);
   assert.equal(page.revealed(), false);
-  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?month=2027-06 under nothing"]);
+  assert.deepEqual(await tap(), ["hide under clear layer", "go to /wall/calendar?month=2027-06 under clear layer"]);
 });
 
 test("a pairing revoked while the display is dark clears the kept snapshot and leaves for pairing at once, without a touch, whether or not the server was lost before", async () => {
@@ -443,7 +542,8 @@ test("a pairing revoked while the display is dark clears the kept snapshot and l
     await answered(403);
     assert.equal(page.revealed(), false);
     assert.equal(seen.at(-1)?.split(" under ")[0], "go to /wall");
-    assert.ok(seen.every((each) => /^(hide|go to \/wall under)/.test(each)), seen.join(", "));
+    assert.equal(page.readOnly(), undefined);
+    assert.equal(seen.at(-3)?.split(" under ")[0], "hide everything");
     assert.doesNotMatch(JSON.stringify([...storage.entries]), /calendarHtml/);
   }
 });
@@ -459,16 +559,16 @@ test("a server lost while the display is dark does not light it: a touch then go
     network.requests.at(-1)?.fail();
     await pass(0);
   }
-  assert.deepEqual([layer.over(), seen], ["black", ["hide everything under black"]]);
-  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"]);
+  assert.deepEqual([layer.over(), seen], ["black", ["show read-only June 2027 under black"]]);
+  assert.deepEqual(await tap(), ["go to /wall/calendar?disconnected=1&month=2027-06 under clear layer"]);
   assert.ok(snapshots.read());
 });
 
 test("a browser that says it went offline does not light a dark display either", async () => {
   const { layer, seen, network, tap } = await darkDisplay();
   network.goOffline();
-  assert.deepEqual([layer.over(), seen], ["black", ["hide everything under black"]]);
-  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"]);
+  assert.deepEqual([layer.over(), seen], ["black", ["show read-only June 2027 under black"]]);
+  assert.deepEqual(await tap(), ["go to /wall/calendar?disconnected=1&month=2027-06 under clear layer"]);
 });
 
 test("a server that is lost and back while the display is dark leaves it dark, and a touch then opens the live calendar and not the disconnected one, with no page loaded again, whether or not the calendar changed", async () => {
@@ -480,7 +580,7 @@ test("a server that is lost and back while the display is dark leaves it dark, a
     await checks(20, reply({ revision }));
     assert.equal(layer.over(), "black");
     assert.equal(snapshots.wasDisconnected(), false);
-    assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?month=2027-06 under nothing"]);
+    assert.deepEqual(await tap(), ["go to /wall/calendar?month=2027-06 under clear layer"]);
   }
 });
 
@@ -504,7 +604,7 @@ test("whichever page a dark display was left on, one that a lost server would re
       await answered(200, reply({ revision: "revision-2" }));
     }
     assert.equal(layer.over(), "black", name);
-    assert.deepEqual(await tap(), ["hide under nothing", `go to ${goesTo} under nothing`], name);
+    assert.deepEqual(await tap(), [...rendered.kind === "calendar" ? [] : ["hide under clear layer"], `go to ${goesTo} under clear layer`], name);
   }
 });
 
@@ -521,11 +621,11 @@ test("a server found lost while the touch that ends dark is still down is follow
     await pass(15_000);
     network.requests.at(-1)?.fail();
     await pass(0);
-    assert.deepEqual(seen.map((each) => each.split(" under ")[0]), ["hide everything"], before);
+    assert.deepEqual(seen.map((each) => each.split(" under ")[0]), ["show read-only June 2027"], before);
     touch.lift();
     assert.equal(touch.reachedPage(), false);
     await pass(1000);
-    assert.deepEqual(seen.slice(1), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"], before);
+    assert.deepEqual(seen.slice(1), ["go to /wall/calendar?disconnected=1&month=2027-06 under clear layer"], before);
   }
 });
 

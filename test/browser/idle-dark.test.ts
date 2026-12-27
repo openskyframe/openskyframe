@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { sizes } from "../../src/design-tokens.ts";
 import { prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, dark, idleWall, jump, lit, minutes, readable, run, runningPicture, scrolledToFocus, turn, untilDark } from "./idle-wall.ts";
+import { answered, dark, idleWall, jump, lit, minutes, readable, replaced, run, runningPicture, scrolledToFocus, showsReadOnly, turn, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
 /** The forms a page sends from here on, and what the browser asks, which is answered so. */
@@ -113,7 +113,7 @@ test("titles that are hidden and a server that is lost while the display is dark
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   await setWallAppearance(admin, 1, { theme: "dark" });
   await nextCheck();
-  await wall.locator("main").waitFor({ state: "hidden" });
+  await showsReadOnly(wall);
   assert.equal(await wall.locator("html").getAttribute("data-theme"), "dark");
   assert.equal((await lit(wall, admin)).pixels, 0);
   // Every page of the display is looked at from here on.
@@ -129,6 +129,7 @@ test("titles that are hidden and a server that is lost while the display is dark
   await wall.touchscreen.tap(960, 540);
   assert.deepEqual(await sawTitle(), []);
   await run(wall, 1000);
+  await replaced(wall);
   await wall.locator("td .event-title", { hasText: "Busy" }).first().waitFor();
   assert.deepEqual(await sawTitle(), []);
   assert.equal(await wall.locator(dark).count(), 0);
@@ -139,7 +140,7 @@ test("titles that are hidden and a server that is lost while the display is dark
   await stopServer();
   // Several checks find nobody.
   for (let check = 0; check < 3; check++) await jump(wall, 16_000);
-  await wall.locator("main").waitFor({ state: "hidden" });
+  await showsReadOnly(wall);
   assert.equal(await wall.locator(dark).count(), 1);
   assert.equal((await lit(wall, admin)).pixels, 0);
   await wall.touchscreen.tap(960, 540);
@@ -382,7 +383,7 @@ test("a dark display stays wholly black as its window gets another size, and a f
   assert.deepEqual([wall.url(), sent, await title.inputValue()], [address, [], "Swimming gala"]);
 });
 
-test("a window that gets another size while the display is dark has its top region fitted by the time it wakes, and one that is hidden because the calendar changed stays hidden though the window holds it", { timeout: 90_000 }, async (t) => {
+test("a window that gets another size while the display is dark has its top region fitted by the time it wakes, and so has one whose calendar changed meanwhile", { timeout: 90_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory, event, settle } = await idleWall(t, { hasTouch: true });
   const off = { on: false, size: "wide", placements: [] } as const;
   withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
@@ -421,11 +422,12 @@ test("a window that gets another size while the display is dark has its top regi
   await answered(wall);
   withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
   await jump(wall, 16_000);
-  await wall.locator("main").waitFor({ state: "hidden" });
+  await showsReadOnly(wall);
   await resizedInTheDark(1080, "shown");
-  assert.equal(await displayed(), false);
   await wall.touchscreen.tap(300, 400);
-  assert.equal(await displayed(), false);
+  // The region of the last reply, for reading only.
+  assert.equal(await displayed(), true);
+  await showsReadOnly(wall);
   await run(wall, 1000);
   await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
   await top.waitFor();

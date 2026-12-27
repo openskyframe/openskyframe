@@ -7,7 +7,7 @@ import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, idleWall, jump, minutes, readable, run, runningPicture, scrolledToFocus } from "./idle-wall.ts";
+import { answered, idleWall, jump, minutes, readable, replaced, run, runningPicture, scrolledToFocus, showsReadOnly } from "./idle-wall.ts";
 import { fingersOn, replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 test("a month view nobody touches for ten minutes is covered by a picture, and the touch that ends it, however it is made, follows no link and tells the page nothing; the next touch follows the link", { timeout: 90_000 }, async (t) => {
@@ -189,7 +189,8 @@ test("an event added on another wall display while the picture runs is drawn in 
   await afterOpening();
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
   await assertSamePicture();
-  assert.doesNotMatch(await readable(wall), /Dentist/);
+  await showsReadOnly(wall);
+  assert.match(await readable(wall), /Swimming gala/);
   // Its card is painted once more on its own as it comes loose, long after the checks that follow.
   // Checks that bring nothing new leave it as it is.
   const drawn = (await written()).filter((words) => words === "Swimming gala").length;
@@ -199,10 +200,10 @@ test("an event added on another wall display while the picture runs is drawn in 
 
   const fingers = fingersOn(wall);
   await fingers.press([960, 540]);
-  // Held down for a while: the page that is out of date is not shown, and is not replaced under the finger.
+  // Held down for a while: the changed calendar is there at once, and its page is not replaced under the finger.
   await run(wall, 2000);
   assert.equal(await wall.locator("canvas").evaluate((layer) => getComputedStyle(layer).opacity), "0");
-  assert.doesNotMatch(await readable(wall), /Dentist|Choir practice/);
+  assert.match(await readable(wall), /Swimming gala/);
   assert.deepEqual(await told(), []);
   await fingers.lift([960, 540]);
   assert.deepEqual(await told(), []);
@@ -260,6 +261,7 @@ test("titles the administrator hides, and a new appearance, reach a running pict
   const sawTitle = () => wall.evaluate(() => (globalThis as unknown as { sawTitle: string[] }).sawTitle);
   assert.deepEqual(await sawTitle(), []);
   await run(wall, 1000);
+  await replaced(wall);
   await wall.locator("td .event-title", { hasText: "Busy" }).first().waitFor();
   assert.deepEqual(await sawTitle(), []);
 });
@@ -285,7 +287,7 @@ for (const how of ["refuses", "takes connections and never answers"]) {
     withDatabase(dataDirectory, (database) => { database.prepare("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'").run(); });
     await nextCheck();
     await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("Orthodontist"));
-    await wall.locator("main").waitFor({ state: "hidden" });
+    await showsReadOnly(wall);
     await stopServer();
     if (how !== "refuses") {
       const taken = new Set<Socket>();
@@ -467,9 +469,9 @@ test("as effects go back to full, the screensaver takes the place of the still c
     if (held) {
       withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
       await nextCheck();
-      await wall.locator("main").waitFor({ state: "hidden" });
+      await showsReadOnly(wall);
     }
-    assert.equal(await wall.locator("main").isVisible(), !held, name);
+    assert.equal(await wall.locator("main [inert]").count() > 0, held, name);
     const pictures = [await wall.screenshot()];
     await wall.emulateMedia({ reducedMotion: "no-preference" });
     await wall.waitForFunction(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);

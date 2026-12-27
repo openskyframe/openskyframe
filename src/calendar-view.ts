@@ -5,6 +5,7 @@
 // week view (week-view.ts), the day view (day-view.ts) and the agenda view (agenda-view.ts).
 import { escapeHtml } from "./admin-view.ts";
 import { agendaView } from "./agenda-view.ts";
+import { shorterHeadings } from "./browser/calendar-heading.ts";
 import {
   calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewTodayUrl, calendarViewUrl,
   newWallEventUrl, returnViewParameters, wallCalendarPath, type CalendarViewAddress,
@@ -41,11 +42,6 @@ export type CalendarViewKind = {
     calendarHtml: string;
     calendarRevision: string;
   };
-  /**
-   * The shorter forms of the view's heading, longest first, which its toolbar shows where the full heading does not
-   * fit (toolbar-heading.ts): "Sep 2027" for a month, "Sep 26 – Oct 2, 2027" then "9/26 – 10/2/27" for a week.
-   */
-  shorterHeadings(period: Period): readonly [string] | readonly [string, string];
   /** The view that Previous and Next open, and their names, which say what they move by. */
   previous(view: CalendarViewAddress): { view: CalendarViewAddress; name: string };
   next(view: CalendarViewAddress): { view: CalendarViewAddress; name: string };
@@ -212,7 +208,7 @@ export function calendarViewPage(
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>
       <div>
-        ${toolbarHeading(heading, kind.shorterHeadings(period))}
+        ${toolbarHeading(heading, shorterHeadings(view.kind, period))}
         ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">

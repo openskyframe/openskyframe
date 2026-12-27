@@ -1,9 +1,10 @@
 // The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
 import { escapeHtml } from "./admin-view.ts";
-import { dateOf, dayOf } from "./browser/calendar-date.ts";
+import { dayOf } from "./browser/calendar-date.ts";
+import { firstDateOfWeek, shownDates } from "./browser/calendar-heading.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { moreEventsName, wallHooks, writtenEntries } from "./browser/wall-markup.ts";
-import { dateWithWeekday, shortMonthText } from "./calendar-date.ts";
+import { dateWithWeekday } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -35,20 +36,10 @@ function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddre
 /** An entry the server writes and does not draw, for the script to draw where its date's week has room for it. */
 const undrawn = (card: string) => card.replace(/^<li\b([^>]*)>/, '<li$1 hidden="">');
 
-/**
- * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
- * starts on, so that the rows of the month view and the week view start on the same day. The date returned can lie
- * before the year 1000.
- */
-export function firstDateOfWeek(date: string) {
-  return dateOf(dayOf(date) - new Date(date).getUTCDay());
-}
-
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
 export function monthPeriod(month: string, householdTimezone: string) {
-  const lastDay = new Date(`${month}-01T00:00:00Z`);
-  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
-  return householdPeriod(`${month}-01`, lastDay.toISOString().slice(0, 10), householdTimezone);
+  const { firstDate, lastDate } = shownDates({ kind: "month", date: `${month}-01` });
+  return householdPeriod(firstDate, lastDate, householdTimezone);
 }
 
 /**
@@ -128,7 +119,6 @@ function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarView
 export const monthView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
   calendar: wallMonth,
-  shorterHeadings: ({ firstDate }) => [shortMonthText(firstDate.slice(0, 7))],
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
   next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
   showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),
