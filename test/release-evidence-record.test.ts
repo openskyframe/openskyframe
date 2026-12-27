@@ -189,3 +189,74 @@ test("the accessibility row names the automated audit, run on every page of the 
   for (const file of named) assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `Expected ${file}, which the N-05 evidence names, to exist`);
   assert.match(evidence, /what automation covers/i);
 });
+
+// The runtime section (#250): the one Node every supported installation runs, and what Node's documentation says, on
+// that version, of each Node feature the server relies on that Node has not always called stable.
+const pinnedNode = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
+const runtime = () => section(record, "Runtime");
+
+test("the record's runtime section names the one exact Node 24 version .node-version pins, and Node 22 as CI's development configuration only", () => {
+  assert.match(pinnedNode, /^24\.\d+\.\d+$/);
+  const named = /^- \*\*Pinned Node version\*\*: (\S+), /m.exec(runtime())?.[1];
+  assert.equal(named, pinnedNode, `the runtime section names ${named} as the pin, .node-version holds ${pinnedNode}`);
+  assert.match(runtime(), /^- \*\*Node 22\*\*: runs in CI only, as a development configuration, and is not a supported installation\./m);
+});
+
+test("the runtime section says how each artefact's Node is checked: the image's comes from the Node image the Dockerfile pins by digest, and only the two packages' against nodejs.org's checksum", () => {
+  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+  const image = /^FROM (node:\S+)@sha256:[0-9a-f]{64} AS node$/m.exec(dockerfile)?.[1];
+  assert.ok(image, "the Dockerfile's Node stage is not a node image pinned by digest");
+  const pin = /^- \*\*Pinned Node version\*\*: .+$/m.exec(runtime())?.[0] ?? "";
+  assert.ok(pin.includes(`The runtime image copies its Node from Docker Hub's \`${image}\` image, which the \`Dockerfile\` pins by digest`), pin);
+  assert.ok(pin.includes("The native server package and the packaged client take theirs from nodejs.org's archive, used only when its SHA-256 checksum is the one nodejs.org publishes for it"), pin);
+});
+
+test("the runtime section records, as a limitation accepted for v0.1 with its date, which copy of the pinned Node the fast suite and the Firefox suite run on", () => {
+  const limitation = /^- \*\*Accepted limitation for v0\.1\*\*: .+$/m.exec(runtime())?.[0] ?? "";
+  for (const stated of [
+    "The fast suite runs on the server package's copy of Node only, not on the image's or the packaged client's",
+    `the Firefox suite runs on the same version, ${pinnedNode}, as \`actions/setup-node\` installs it, not on a packaged copy`,
+    "Every copy is the same version",
+  ]) assert.ok(limitation.includes(stated), `Expected "${stated}": ${limitation}`);
+  assert.match(limitation, /The owner accepted this on \d{4}-\d\d-\d\d\.$/);
+  assert.doesNotMatch(runtime(), /for the owner to confirm|not yet accepted/);
+});
+
+/** The rows of the runtime section's table of the Node features the server relies on. */
+const features = () => tableRows(section(record, "Node features the server relies on"));
+
+test("the runtime section gives, for each of the three Node features the server relies on, the stability level Node's documentation of the pinned version gives it and the date it was read", () => {
+  const levels = new Set([
+    "0 - Deprecated", "1 - Experimental", "1.0 - Early development", "1.1 - Active development", "1.2 - Release candidate",
+    "2 - Stable", "3 - Legacy",
+  ]);
+  const rows = features();
+  assert.deepEqual(rows.map((row) => row["Feature"]), [
+    "The built-in SQLite module, `node:sqlite`",
+    "`module.stripTypeScriptTypes`, which strips the browser source at start",
+    "Running the server's own TypeScript sources directly (type stripping)",
+  ]);
+  for (const row of rows) {
+    const feature = row["Feature"]!;
+    assert.ok(levels.has(row[`Stability on Node ${pinnedNode}`] ?? ""), `${feature}: stability "${row[`Stability on Node ${pinnedNode}`]}"`);
+    const read = row["Read on"] ?? "";
+    assert.match(read, /^\d{4}-\d\d-\d\d$/, `${feature}: read on "${read}"`);
+    assert.equal(new Date(`${read}T00:00:00Z`).toISOString().slice(0, 10), read, `${feature}: ${read} is no date`);
+    assert.ok(row["Node's documentation"]?.includes(`https://nodejs.org/docs/v${pinnedNode}/api/`), `${feature}: not read from the documentation of Node ${pinnedNode}`);
+  }
+});
+
+test("the runtime section records the mitigation and the fallbacks, and that raising the pin after the release is an update through backup and rollback", () => {
+  const text = runtime();
+  for (const part of ["Mitigation", "Fallbacks", "Raising the pin after the release"]) {
+    assert.match(text, new RegExp(`^- \\*\\*${part}\\*\\*: .+`, "m"), part);
+  }
+  assert.match(text, /Raising the pin after the release\*\*: an update like any other, which goes through `backups-updates`' backup and rollback/);
+});
+
+test("the runtime section records the administrator guide's sentence on the supported runtime, naming the pinned version and the refusal", () => {
+  const sentence = /^- \*\*Administrator guide's requirements sentence\*\* \(#260\): "(.+)"$/m.exec(runtime())?.[1];
+  assert.ok(sentence, "no sentence recorded for the administrator guide");
+  assert.ok(sentence.includes(`Node.js ${pinnedNode}`), sentence);
+  assert.match(sentence, /refuses to start/);
+});
