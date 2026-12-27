@@ -28,6 +28,15 @@ export function adminPage(title: string, content: string, scriptPath?: string | 
 /** The id of a page's error, by which the field the error is about is described. */
 export const pageErrorId = "page-error";
 
+/**
+ * A page's error, and the field it is about: `field` names the field, which the page then marks with
+ * `fieldErrorAttributes`. An error about no field leaves `field` out.
+ */
+export interface PageError<Field = never> {
+  message: string;
+  field?: Field;
+}
+
 export function errorMessage(error?: string) {
   return error ? `<p class="error" role="alert" id="${pageErrorId}">${escapeHtml(error)}</p>` : "";
 }
@@ -67,15 +76,15 @@ export function administratorPasswordField(name: string, authorizes: string, ref
       <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
 }
 
-export function setupPage(error?: string, inError?: "setupCode" | "password") {
+export function setupPage(error?: PageError<"setupCode" | "password">) {
   const { min, max } = administratorPasswordLength;
   return adminPage("Claim this installation", `
     <p>Use the one-time setup code that the setup-code command shows on the server.</p>
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="/setup">
       ${administratorAccount}
-      <label>Setup code<input name="setupCode" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(inError === "setupCode")}></label>
-      <label>Administrator password<input name="password" type="password" required minlength="${min}" maxlength="${max}" autocomplete="new-password"${fieldErrorAttributes(inError === "password", "password-help")}></label>
+      <label>Setup code<input name="setupCode" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(error?.field === "setupCode")}></label>
+      <label>Administrator password<input name="password" type="password" required minlength="${min}" maxlength="${max}" autocomplete="new-password"${fieldErrorAttributes(error?.field === "password", "password-help")}></label>
       <div id="password-help" class="help">Use at least ${min} characters.</div>
       <label>Household timezone<select name="timezone" required>
         ${householdTimezones.map((timezone) => `<option>${escapeHtml(timezone)}</option>`).join("")}
@@ -84,12 +93,12 @@ export function setupPage(error?: string, inError?: "setupCode" | "password") {
     </form>`);
 }
 
-export function signInPage(error?: string, passwordRefused = false) {
+export function signInPage(error?: PageError<"password">) {
   return adminPage("Administrator sign-in", `
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="/sign-in">
       ${administratorAccount}
-      <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"${fieldErrorAttributes(passwordRefused)}></label>
+      <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"${fieldErrorAttributes(error?.field === "password")}></label>
       <button type="submit">Sign in</button>
     </form>
     <p class="actions"><a href="${wallPairingPath}">Set up a wall display</a></p>`);
@@ -143,24 +152,25 @@ export function householdPage(
   displays: { id: number; appearance: Appearance }[],
   calendar: CalendarSettings,
   {
-    error, inError, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
+    error, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
     wallLayout = "", version = applicationVersion,
   }: {
-    error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
+    error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
     backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
   const saved = displays.find(({ id }) => id === appearanceSaved);
+  const fieldInError = error?.field;
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     ${restored}
     ${updates}
     ${backupFailure}
     <h2>Native calendar</h2>
     ${calendarSaved ? '<p role="status">Calendar settings saved.</p>' : ""}
     <form method="post" action="/admin/calendar">
-      <label>Calendar visibility<select name="visibility"${fieldErrorAttributes(inError === "visibility")}>
+      <label>Calendar visibility<select name="visibility"${fieldErrorAttributes(fieldInError === "visibility")}>
         ${Object.entries(calendarVisibilityLabels).map(([value, label]) =>
           `<option value="${value}"${value === calendar.visibility ? " selected" : ""}>${label}</option>`).join("")}
       </select></label>
@@ -173,10 +183,10 @@ export function householdPage(
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     ${saved ? `<p role="status">Appearance of wall display ${saved.id} saved: ${themeLabels[saved.appearance.theme].toLowerCase()} theme, ${effectsLabels[saved.appearance.effects].toLowerCase()} effects.</p>` : ""}
     <form method="post" action="/admin/displays">
-      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(inError === "code")}></label>
+      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
-    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, inError)).join("")}</ul>` : ""}
+    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, fieldInError)).join("")}</ul>` : ""}
     ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>

@@ -5,25 +5,35 @@
  * npm or any other package manager, the systemd unit and the commands in `packaging/server/`, and nothing of a
  * household: the data directory is made by the package's scripts on the machine it is installed on.
  *
- * Usage: node packaging/server-package.ts <release tree> <Node archive> <SHASUMS256.txt> <output directory>
- *
- * The architecture is the one the Node archive is built for. The package's version is the release tree's, with "~"
- * wherever the version has "-", so that a pre-release sorts before its release. Building needs dpkg-deb and tar.
+ * It is built through packaging/packages.ts, the one entry point of the package builds. The architecture is the one
+ * the Node archive is built for. The package's version is the release tree's, with "~" wherever the version has "-"
+ * (packaging/version.ts), so that a pre-release sorts before its release. Building needs dpkg-deb and tar.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isVersion, packagedVersion } from "./version.ts";
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
-const commands = join(repository, "packaging", "server");
+const packaging = join(repository, "packaging");
+const commands = join(packaging, "server");
 
 export class PackageRefused extends Error {}
 
-/** The Debian architecture of each Node build the package is made for. */
-export const architectures = { x64: "amd64", arm64: "arm64" } as const;
+/** The Node build of each Debian architecture the packages are made for. */
+export const nodeArchitectures = { amd64: "x64", arm64: "arm64" } as const;
+export type DebianArchitecture = keyof typeof nodeArchitectures;
+
+/** The Debian architecture of each Node build the packages are made for. */
+export const architectures = { x64: "amd64", arm64: "arm64" } as const satisfies Record<(typeof nodeArchitectures)[DebianArchitecture], DebianArchitecture>;
+
+/** The file name nodejs.org publishes the Linux archive of a Node version under, for an architecture. */
+export function nodeArchiveName(version: string, architecture: DebianArchitecture) {
+  return `node-v${version}-linux-${nodeArchitectures[architecture]}.tar.xz`;
+}
 
 /** The exact Node version supported installations run. */
 export function pinnedNodeVersion() {
@@ -51,8 +61,8 @@ export function verifiedNodeArchive(archive: Buffer, name: string, checksums: st
 
 /** The version of the package that carries a release's version: "~" wherever the version has "-". */
 export function packageVersion(version: string) {
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new PackageRefused(`${version} is not a release tree's version.`);
-  return version.replaceAll("-", "~");
+  if (!isVersion(version)) throw new PackageRefused(`${version} is not a release tree's version.`);
+  return packagedVersion(version);
 }
 
 /** The version a release tree carries, as its version file holds it. */
@@ -82,14 +92,18 @@ export function controlFile({ version, architecture, installedSize }: { version:
   ].join("\n");
 }
 
-/** Where each file the package installs comes from in packaging/server/, and its mode. */
+/**
+ * Where each file the package installs comes from in packaging/, and its mode. The update loop, which the update
+ * script sources, goes beside the install step.
+ */
 const installed: readonly [string, string, number][] = [
-  ["openskyframe.service", "usr/lib/systemd/system/openskyframe.service", 0o644],
-  ["openskyframe.env", "etc/openskyframe/openskyframe.env", 0o644],
-  ["openskyframe", "usr/bin/openskyframe", 0o755],
-  ["openskyframe-setup", "usr/sbin/openskyframe-setup", 0o755],
-  ["openskyframe-update", "usr/sbin/openskyframe-update", 0o755],
-  ["install-step", "usr/lib/openskyframe/install-step", 0o755],
+  ["server/openskyframe.service", "usr/lib/systemd/system/openskyframe.service", 0o644],
+  ["server/openskyframe.env", "etc/openskyframe/openskyframe.env", 0o644],
+  ["server/openskyframe", "usr/bin/openskyframe", 0o755],
+  ["server/openskyframe-setup", "usr/sbin/openskyframe-setup", 0o755],
+  ["server/openskyframe-update", "usr/sbin/openskyframe-update", 0o755],
+  ["update-loop.sh", "usr/lib/openskyframe/update-loop.sh", 0o644],
+  ["server/install-step", "usr/lib/openskyframe/install-step", 0o755],
 ];
 
 function directorySize(path: string): number {
@@ -117,7 +131,7 @@ export function buildServerPackage({ tree, archive, checksums, output }: { tree:
     cpSync(tree, join(prefix, "app"), { recursive: true });
     for (const [from, to, mode] of installed) {
       mkdirSync(dirname(join(root, to)), { recursive: true });
-      cpSync(join(commands, from), join(root, to));
+      cpSync(join(packaging, from), join(root, to));
       chmodSync(join(root, to), mode);
     }
     const documentation = join(root, "usr", "share", "doc", "openskyframe");
@@ -140,21 +154,5 @@ export function buildServerPackage({ tree, archive, checksums, output }: { tree:
     return { file, version, architecture };
   } finally {
     rmSync(root, { recursive: true, force: true });
-  }
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [tree, archive, checksums, output, ...rest] = process.argv.slice(2);
-  if (!tree || !archive || !checksums || !output || rest.length !== 0) {
-    console.error("Usage: node packaging/server-package.ts <release tree> <Node archive> <SHASUMS256.txt> <output directory>");
-    process.exit(2);
-  }
-  try {
-    const { file, version, architecture } = buildServerPackage({ tree: resolve(tree), archive: resolve(archive), checksums: resolve(checksums), output: resolve(output) });
-    console.log(`Built OpenSkyframe ${version} for ${architecture}, with Node ${pinnedNodeVersion()} checked against its published checksum, in ${file}.`);
-  } catch (error) {
-    if (!(error instanceof PackageRefused)) throw error;
-    console.error(error.message);
-    process.exit(1);
   }
 }

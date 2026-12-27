@@ -1,7 +1,8 @@
 // The pre-commit hook (.githooks/pre-commit, #326): each run keeps the output of its check in a log no other run
 // writes, inside the git folder of the worktree the commit is made from, and prints that log's path. The hook runs
 // here in a throwaway repository with a stand-in npm on the PATH, which prints the mark of its run, waits, prints it
-// again and exits with the status it is given, so that runs at the same time overlap.
+// again and exits with the status it is given, so that runs at the same time overlap. Where a group of the check stops
+// it (#423), the real npm runs this repository's own check script over stand-in groups.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -28,9 +29,10 @@ writeFileSync(join(tools, "npm"), [
 ].join("\n"));
 chmodSync(join(tools, "npm"), 0o755);
 
-// The environment of the hook and of each git command: none of the git variables of the commit that runs this test.
+// The environment of the hook and of each git command: none of the git variables of the commit that runs this test, nor
+// the npm settings of the npm run that does.
 function environment(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_") && !name.startsWith("npm_config_")));
   return {
     ...kept, PATH: `${tools}:${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid",
@@ -65,9 +67,9 @@ function repository(name: string, worktrees: string[]): { main: string; worktree
 type Run = { status: number | null; output: string; log: string };
 
 // Runs the hook as git runs it: from the top of the worktree.
-function runHook(cwd: string, mark: string, checkStatus = 0): Promise<Run> {
+function runHook(cwd: string, mark: string, checkStatus = 0, extra: Record<string, string> = {}): Promise<Run> {
   return new Promise((done, failed) => {
-    const child = spawn("sh", [hook], { cwd, env: environment({ RUN_MARK: mark, CHECK_STATUS: String(checkStatus) }) });
+    const child = spawn("sh", [hook], { cwd, env: environment({ RUN_MARK: mark, CHECK_STATUS: String(checkStatus), ...extra }) });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -130,4 +132,45 @@ test("a commit removes the logs of runs more than a day old and keeps the newer 
   const third = await runHook(worktree, "run-three");
   assert.ok(!existsSync(first.log), "Expected the log of a run two days old to be removed");
   assert.ok(existsSync(second.log) && existsSync(third.log), "Expected the logs of today's runs to be kept");
+});
+
+// Runs the hook with the real npm on this repository's own check script, whose two groups are the given commands.
+function runGroups(name: string, server: string, household: string): Promise<Run> {
+  const { main } = repository(name, []);
+  const { check } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+  const scripts = { check, "check:server": server, "check:household": household };
+  writeFileSync(join(main, "package.json"), JSON.stringify({ name: "groups", version: "0.0.0", private: true, scripts }));
+  return runHook(main, name, 0, { PATH: process.env.PATH ?? "" });
+}
+
+const outOfTime = "timeout --signal=TERM --kill-after=10s 0.2s sleep 20";
+
+test("when the first group runs out of time, the commit is refused with exit status 124, the hook names that group and the second does not start", async () => {
+  const run = await runGroups("server-out-of-time", outOfTime, "echo household ran");
+  assert.equal(run.status, 124, run.output);
+  assert.match(run.output, /^pre-commit: check:server ran out of time\.$/m);
+  assert.doesNotMatch(readFileSync(run.log, "utf8"), /^household ran$/m, "Expected the second group not to start");
+});
+
+test("when the second group runs out of time, the commit is refused with exit status 124 and the hook names that group alone", async () => {
+  const run = await runGroups("household-out-of-time", "echo server ran", outOfTime);
+  assert.equal(run.status, 124, run.output);
+  assert.match(readFileSync(run.log, "utf8"), /^server ran$/m);
+  assert.match(run.output, /^pre-commit: check:household ran out of time\.$/m);
+  assert.doesNotMatch(run.output, /check:server/);
+});
+
+test("when the first group fails, the commit is refused with that group's exit status, the second does not start and nothing is said of time", async () => {
+  const run = await runGroups("server-fails", "echo 'not ok 1 - broken'; exit 7", "echo household ran");
+  assert.equal(run.status, 7, run.output);
+  assert.match(run.output, /^not ok 1 - broken$/m);
+  assert.doesNotMatch(run.output, /ran out of time/);
+  assert.doesNotMatch(readFileSync(run.log, "utf8"), /^household ran$/m, "Expected the second group not to start");
+});
+
+test("a check that exits with status 124 without naming a group is still reported as out of time", async () => {
+  const { main } = repository("no-group", []);
+  const run = await runHook(main, "run-main", 124);
+  assert.equal(run.status, 124);
+  assert.match(run.output, /^pre-commit: the check ran out of time\.$/m);
 });

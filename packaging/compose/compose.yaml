@@ -2,8 +2,8 @@
 # the wall displays and the administrator reach the server over HTTPS on the LAN, with a certificate issued by the
 # household's own certificate authority. (The hosted preview is docker-compose.yml at the repository's root.)
 #
-# The installation directory holds this file, its .env (from env.example), update.sh and renew-certificate.sh. Once,
-# as root:
+# The installation directory holds this file, its .env (from env.example), update.sh, update-loop.sh and
+# renew-certificate.sh. update.sh runs the update loop that update-loop.sh holds, beside it. Once, as root:
 #
 #   install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls   # or the directory OPENSKYFRAME_TLS_DIR names
 #   docker compose run --rm certificate-setup set-up-certificates <the server's LAN address>

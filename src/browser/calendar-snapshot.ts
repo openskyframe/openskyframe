@@ -36,6 +36,11 @@ export type CalendarSnapshot = {
    * snapshot kept before the regions were, which is shown with the calendar alone; empty when no region is on.
    */
   perimeterHtml?: string;
+  /**
+   * The household timezone, which a picture of the snapshot on the disconnected calendar page tells the time in. A
+   * snapshot kept before it was carried has none, and its picture has no time and no date.
+   */
+  householdTimezone?: string;
   /** The wall display's appearance. A snapshot kept before it was carried has none: light theme, full effects. */
   appearance?: Appearance;
 };
@@ -72,6 +77,7 @@ function validSnapshot(value: unknown): value is CalendarSnapshot {
     && typeof snapshot.expiresAt === "number" && Number.isSafeInteger(snapshot.expiresAt)
     && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime
     && (snapshot.perimeterHtml === undefined || typeof snapshot.perimeterHtml === "string")
+    && (snapshot.householdTimezone === undefined || typeof snapshot.householdTimezone === "string")
     && (snapshot.appearance === undefined || isAppearance(snapshot.appearance));
 }
 
@@ -119,6 +125,15 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     return snapshot && !clockWentBack(time, snapshot) && time - snapshot.requestedAt < snapshotLifetime ? snapshot : undefined;
   }
 
+  /**
+   * Whether the calendar of a reply that was asked for at `requestedAt` may still be shown: a snapshot is kept that may
+   * be, and what was kept has not been cleared since then, as it is when any page of this display learns that its
+   * pairing was revoked.
+   */
+  function mayShowReplyOf(requestedAt: number) {
+    return read() !== undefined && requestedAt > invalidatedAt();
+  }
+
   function clear() {
     try { storage.removeItem(snapshotKey); } catch { /* Storage can be disabled. */ }
   }
@@ -148,6 +163,15 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     }).catch(() => false);
   }
 
+  /** Clears the kept snapshot if it may not be shown any more, and records this look at it otherwise. */
+  function clearExpired() {
+    return withLock(() => {
+      const kept = read();
+      if (kept) checked(kept, now());
+      else clear();
+    }).catch(clear);
+  }
+
   /** Resolves to false when the snapshot was refused. `requestedAt` is the display's clock at the start of the request. */
   function keep(snapshot: unknown, requestedAt: number, authorizedRefresh = false) {
     return withLock(() => {
@@ -169,10 +193,11 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
         }
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
-        const { version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance } = snapshot;
+        const { version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance } = snapshot;
         const checkedAt = Math.max(time, previous?.checkedAt ?? time);
         const kept: KeptSnapshot = {
-          version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance, requestedAt, checkedAt,
+          version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance,
+          requestedAt, checkedAt,
         };
         storage.setItem(snapshotKey, JSON.stringify(kept));
       } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
@@ -180,7 +205,7 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     });
   }
 
-  return { keep, read, checked, lastKept, clear, clearDisconnected, markDisconnected, wasDisconnected, withLock };
+  return { keep, read, mayShowReplyOf, checked, lastKept, clear, clearExpired, clearDisconnected, markDisconnected, wasDisconnected, withLock };
 }
 
 /** The disconnected calendar snapshot as one wall display keeps it. */

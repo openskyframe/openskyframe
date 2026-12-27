@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
+import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { startAdministrationServer } from "../../src/server.ts";
+import { answered, idleWall, jump } from "./idle-wall.ts";
 import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const storageKey = "openskyframe.disconnectedCalendar";
@@ -74,20 +76,18 @@ test("a paired display keeps its month view without links, shows it when the ser
   // The live month view links to the event and to the add form. What it keeps for a disconnection does not.
   await wall.getByRole("link", { name: "Add event" }).waitFor();
   await wall.getByRole("link", { name: eventTitle }).waitFor();
-  const full = await storedSnapshot(wall, eventNotes);
+  const full = await storedSnapshot(wall, eventTitle);
   // The display's clock is an hour behind the server's: the snapshot's request time is the display's own.
   assert.ok(full.refreshedAt - full.requestedAt > 59 * 60 * 1000);
-  assert.ok(full.raw.includes(eventTitle));
-  assert.ok(full.raw.includes(eventLocation));
+  // It keeps the month as it is drawn: the event's one line, its location and notes left to its details (#134).
   assert.doesNotMatch(full.raw, /Add event|\/wall\/events|private-snapshot-id/);
+  assert.ok(!full.raw.includes(eventLocation) && !full.raw.includes(eventNotes));
 
   await server.close();
   server = undefined;
   await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByRole("heading", { name: "May 2027" }).waitFor();
-  // The event's details open from its disclosure, as on the live month view.
-  await wall.getByText("Details", { exact: true }).click();
-  await wall.getByText(eventNotes, { exact: true }).waitFor();
+  await wall.getByText(eventTitle, { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Add event" }).count(), 0);
   assert.equal(await wall.locator("form").count(), 0);
   const beforeRestart = await storedSnapshot(wall, eventTitle);
@@ -186,3 +186,38 @@ test("a paired display showing the agenda keeps it without links, shows it when 
   await restartedWall.getByRole("heading", { name: agendaHeading }).waitFor();
   await restartedWall.getByRole("link", { name: eventTitle }).waitFor();
 });
+
+for (const [view, width] of [["month", 600], ["week", 1920]] as const) {
+  test(`the ${view} on the disconnected calendar page stays where it was scrolled to as "Try again" has it drawn anew`, { timeout: 60_000 }, async (t) => {
+    const { wall, origin, stopServer } = await idleWall(t, { hasTouch: true });
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await wall.setViewportSize({ width, height: 800 });
+    await wall.goto(`${origin}${wallCalendarPath}?view=${view}`);
+    await wall.locator("[data-paired-calendar] a").first().waitFor();
+    // A month's snapshot names no view.
+    await wall.waitForFunction(({ key, view }) => {
+      const kept = JSON.parse(localStorage.getItem(key) ?? "null");
+      return kept && (kept.view ?? "month") === view;
+    }, { key: storageKey, view });
+    await answered(wall);
+    await stopServer();
+    await jump(wall, 16_000);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    await answered(wall);
+    const places = () => wall.evaluate(() => [document.scrollingElement, ...document.querySelectorAll("main, .week-view")].map((each) => each?.scrollTop));
+    // In so low a window both scroll further than this at every hour of the day.
+    await wall.evaluate(() => { for (const each of document.querySelectorAll("main, .week-view")) each.scrollTop = 60; });
+    const left = await places();
+    assert.ok(left.includes(60), String(left));
+    await wall.evaluate(() => {
+      const drawn: (string | null | undefined)[] = [];
+      Object.assign(globalThis, { drawn });
+      new MutationObserver(() => drawn.push(document.querySelector("[data-connection-message]")?.textContent))
+        .observe(document.querySelector("[data-snapshot-calendar]")!, { childList: true });
+    });
+    await wall.getByRole("link", { name: "Try again" }).click();
+    await wall.waitForFunction(() => (globalThis as unknown as { drawn: string[] }).drawn.length >= 2);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    assert.deepEqual(await places(), left);
+  });
+}

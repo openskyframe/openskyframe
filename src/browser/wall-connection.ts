@@ -18,6 +18,7 @@ import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import { connectAboutView } from "./wall-connection-about.ts";
 import type { Appearance } from "./appearance.ts";
+import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
@@ -87,6 +88,8 @@ export type CalendarView = {
   perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
+  /** Undefined on a page rendered before it stated one. */
+  householdTimezone?: string;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
   revision: string | undefined;
   /** The wall display's clock when it asked for this page. */
@@ -296,6 +299,12 @@ export type DisconnectedView = {
    * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
    */
   shows: CarriedCalendarView | undefined;
+  /**
+   * Whether the page is the answer to a chore's Complete or Undo that could not reach the server, as its address, the
+   * completion address, says: the service worker answers such a post with this page, and sends it no further. The
+   * page says that nothing was recorded, and never loads itself again, which would send the post.
+   */
+  answersChorePress?: boolean;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -310,9 +319,13 @@ export type DisconnectedScreen = {
    * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
    * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
    * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
-   * calendar, no region and no refresh time.
+   * calendar, no region and no refresh time. `shows` is the calendar view, which a snapshot kept before it named one
+   * leaves out, and `householdTimezone` what a picture of the calendar tells the time in.
    */
-  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
+  calendar: {
+    refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string;
+    shows?: CalendarViewAddress; householdTimezone?: string;
+  } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
 };
@@ -360,6 +373,10 @@ export type WallView =
   | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | AboutView
   | DisconnectedView | WithoutAccessView;
 
+/** The calendar of a snapshot reply and the view it is of, with the wall display's clock when it was asked for. */
+export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt">
+  & { shows: CalendarViewAddress | undefined; displayTimeAtRefresh: number };
+
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
@@ -371,8 +388,17 @@ export type WallPage = {
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
-  /** Replaces this page with the one at `url`. */
-  goTo(url: string): void;
+  /** Hides the view and the regions around it, so that nothing of the calendar is left on the page. */
+  hideEverything(): void;
+  /**
+   * On a calendar view: shows this calendar and its regions in place of the page's own, for reading only, scrolled to
+   * where the page was. Nothing of the page's own calendar and regions is left on it, and none of its controls can be used.
+   */
+  showReadOnly(calendar: ReadOnlyCalendar): void;
+  /** Whether this page comes in place of one that showed its calendar for reading only until now. */
+  followsReadOnly(): boolean;
+  /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
+  goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
@@ -393,7 +419,34 @@ export type WallPageEvent =
   // Someone pressed "Try again" on the disconnected calendar page.
   | "retry";
 
-export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
+/**
+ * Idleness adapter: the picture that an idle wall display draws over the page, the black it goes dark in, and the touch
+ * that ends either. The idle module (idle-display.ts) is the one that decides about them.
+ */
+export type WallIdleness = {
+  /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
+  holdsPage(): boolean;
+  /** Calls the listener when that is so no more. It can be called when nothing was held. */
+  onRelease(listener: () => void): void;
+  /** Calls the listener in the moment that what covers the page ends, before the browser draws the page. */
+  onUncover(listener: () => void): void;
+  /** Gives the calendar as the server has it now, which the picture shows from now on. The server is not lost any more. */
+  showCalendar(snapshot: CalendarSnapshot): void;
+  /** The server is lost: a picture goes on with the calendar it has, and says so until it is given the next one. */
+  loseServer(): void;
+  /** What a picture shows may not be shown any more: ends it without a touch. The display still goes dark at its time, and one that is dark stays so. */
+  endPicture(): void;
+  /**
+   * The page is to be replaced: from now on nothing that is done to the display reaches it, also once it is on screen
+   * again and the touch that woke it is over.
+   */
+  keepTouchesFromPage(): void;
+  /** Ends the picture or dark for good, without a touch. */
+  end(): void;
+};
+
+/** `idleness` is left out where no page is ever covered, as in a test of the rest. */
+export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage; idleness?: WallIdleness };
 
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
 export function connectWallDisplay(adapters: WallDisplayAdapters) {

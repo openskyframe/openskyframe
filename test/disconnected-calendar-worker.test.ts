@@ -126,7 +126,11 @@ async function assertDisconnectedCalendarPage(response: Response | undefined) {
   assert.equal(styles.length, 1);
   assert.equal(styles[0][1], "");
   assert.equal(styles[0][2], stylesheet);
-  assert.equal(policy.get("style-src"), `'sha256-${createHash("sha256").update(styles[0][2]).digest("base64")}'`);
+  const ownStyles = `'sha256-${createHash("sha256").update(styles[0][2]).digest("base64")}'`;
+  assert.equal(policy.get("style-src"), ownStyles);
+  // Whatever its script does, a screensaver among that, the page may do no more than this (#365).
+  assert.equal(response.headers.get("Content-Security-Policy"), `default-src 'none'; script-src ${ownScript}; connect-src 'self'; style-src ${ownStyles}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
+  for (const behaviour of ["startIdleDisplay", "startFallingPieces", "stillCalendarOn"]) assert.match(script, new RegExp(`^(?:export )?(?:function|const) ${behaviour}\\b`, "m"), behaviour);
   assert.doesNotMatch(page, /<link\b|\sstyle\s*=/);
 }
 

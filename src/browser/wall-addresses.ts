@@ -133,6 +133,16 @@ export function wallMealPlanReplyUrl(week: string | null) {
  */
 export const wallChoresPath = wallRootPath + "/chores";
 export const wallChoreCompletionPath = wallChoresPath + "/completion";
+/**
+ * The query parameter of the chores page, and of its completion address, that filters it to one household profile's
+ * chore occurrences, by the profile's identity. It filters what is shown and nothing else.
+ */
+export const choreProfileParameter = "profile";
+
+/** A chores address, the page's or its completion's, filtered to the profile given when one is, before the view it carries. */
+export function choresAddress(path: typeof wallChoresPath | typeof wallChoreCompletionPath, profile: string | undefined, view: CarriedCalendarView | undefined) {
+  return carryingCalendarView(profile === undefined ? path : path + "?" + new URLSearchParams({ [choreProfileParameter]: profile }), view);
+}
 
 /**
  * The form of one meal slot, carrying the calendar view given; opened from the meal overlay of that view, it carries the
@@ -171,6 +181,12 @@ export function disconnectedPageReturnView(path: string, query: string): Carried
   const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath
     && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath) && !path.startsWith(wallChoresPath);
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
+}
+
+/** The live calendar that a disconnected calendar page returns to, by that page's address. */
+export function calendarReturnedTo(disconnectedUrl: string) {
+  const [path, query = ""] = disconnectedUrl.split("?");
+  return carriedCalendarUrl(disconnectedPageReturnView(path, query));
 }
 
 /** The query that names a carried view: empty for the month of today. */

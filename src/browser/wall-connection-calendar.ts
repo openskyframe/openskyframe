@@ -21,12 +21,16 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
     snapshotQuery: () => ({ ...asks }),
     /** Keeps the page's own calendar before anyone sees it. */
     async open() {
+      // The calendar is on screen already, from the page before this one, and does not go away while this one waits for
+      // the lock to keep it. A display that was disconnected since then waits for the answer below, as any does.
+      if (page.followsReadOnly() && !snapshots.wasDisconnected()) page.reveal();
       const retained = await snapshots.keep({
         version: 1,
         title: view.title,
         ...parameters,
         calendarHtml: view.calendarHtml,
         perimeterHtml: view.perimeterHtml,
+        householdTimezone: view.householdTimezone,
         refreshedAt: view.refreshedAt,
         expiresAt: view.refreshedAt + snapshotLifetime,
         appearance: page.appearance(),
@@ -40,6 +44,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       return true;
     },
     afterReply: (reply) => reply.revision === view.revision ? "stay" : "reload",
+    showsReplysCalendar: true,
     afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(dropsTo) }),
   });
 }

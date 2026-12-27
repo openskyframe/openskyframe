@@ -4,7 +4,7 @@ The **Packaged client** is a `.deb` that launches the distribution's Firefox ESR
 
 The native server of the container-free **Installation path** is one `.deb` per architecture, built from the **Release tree**. It holds the application source, the exact pinned Node 24 runtime (checksum-verified, without npm) and a systemd unit that runs the server as an unprivileged account, confined to the **Data directory**, at boot and again after a failure. Removing the package keeps the data directory, and purging deletes it.
 
-Debian 13 stays the provisional Linux release on both architectures. The release is settled on the **Reference hardware**, as ADR-0011, as amended, says.
+The owner has chosen Debian 13 as the supported Linux release on both architectures (#240). The choice stays provisional until the ARM64 hardware checks (#239) pass, and is settled on the **Reference hardware**, as ADR-0011, as amended, says.
 
 ## Context
 
