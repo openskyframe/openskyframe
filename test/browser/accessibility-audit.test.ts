@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startAdministrationServer } from "../../src/server.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { assertNoWcagViolations, audit, reviewedElsewhere } from "./accessibility-audit.ts";
 import { assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
-import { launchTrustedFirefox, testCertificates } from "./support.ts";
+import { launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 /** What a failed check found, one finding per item. */
 async function findings(check: Promise<unknown>) {
@@ -90,4 +91,59 @@ test("a refusal page, in light, in dark and in reduced-effects mode, has no WCAG
     assert.deepEqual(describeShortContrast(screen, (await measureContrast(page)).short), []);
     await assertPageStructure(page, screen);
   }
+});
+
+// A date's meals can need more than its week's share of the screen: the month then scrolls (text-size-fit.ts), and the
+// profile filter passes beneath the toolbar as it does. The touch-target walk has an event today, a meal today and one
+// on the week's first date, so that on a Sunday one date holds all three; in a month of five weeks the walk's Tab to the
+// last control then left the page scrolled to its end with 12 px of the filter's buttons in sight (#432). The dates here
+// stand in months of four, five and six weeks, at the ends of months and of the year.
+test("the audit judges a month that scrolls as it opens, with the profile filter whole, wherever it was left scrolled, and still fails a control that is partly covered as the page opens", { timeout: 120_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const { admin, origin, dataDirectory } = household;
+  await admin.goto(origin + "/admin/profiles");
+  for (const name of ["Parent", "Teen"]) {
+    await admin.getByLabel("Name", { exact: true }).fill(name);
+    await admin.getByRole("button", { name: "Add profile" }).click();
+    await admin.getByRole("link", { name: `Edit ${name}` }).waitFor();
+  }
+  // With the left region on, as in the walk, the toolbar takes two rows, and its controls lie over the filter's.
+  await admin.goto(origin + "/admin/layout");
+  await admin.getByRole("button", { name: "Turn on the left region" }).click();
+  await admin.getByRole("button", { name: "Save wall layout" }).click();
+  await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+  withDatabase(dataDirectory, (database) => { database.prepare("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)").run(); });
+
+  let wall = household.wall;
+  const scrolledBy: Record<string, number> = {};
+  for (const date of ["2026-02-22", "2026-12-06", "2026-12-27", "2026-12-31", "2027-01-01", "2027-01-31"]) {
+    withDatabase(dataDirectory, (database) => {
+      database.exec("DELETE FROM meal_slots; DELETE FROM native_calendar_events");
+      const insert = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+      for (const [index, slot] of ["breakfast", "dinner"].entries()) insert.run(date, slot, "Tacos", `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5b`);
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b', 'timed', ?, ?, 'Swimming', '', '', 'America/Chicago')`).run(`${date}T18:00:00.000Z`, `${date}T19:00:00.000Z`);
+    });
+    wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?month=${date.slice(0, 7)}`);
+    await wall.setViewportSize({ width: 1920, height: 1080 });
+    await wall.getByRole("link", { name: /^Dinner, Tacos, / }).waitFor();
+    await wall.evaluate(() => document.fonts.ready);
+    // Scrolled until 12 px of the filter's buttons are in sight under the toolbar's controls, or to the page's end.
+    scrolledBy[date] = await wall.evaluate(() => {
+      const bottom = (selector: string) => Math.max(...[...document.querySelectorAll(selector)].map((control) => control.getBoundingClientRect().bottom));
+      const main = document.querySelector("main")!;
+      main.scrollTo({ top: bottom(".profile-filter > button") - bottom("main > header :is(a, button)") - 12, behavior: "instant" });
+      return main.scrollTop;
+    });
+    await assertNoWcagViolations(wall, `${date} scrolled by ${scrolledBy[date]} px`);
+  }
+  for (const date of ["2026-12-27", "2027-01-31"]) assert.ok(scrolledBy[date] > 48, `Expected the month of ${date} to scroll: ${JSON.stringify(scrolledBy)}`);
+
+  // A control covered as the page opens is not one that a person scrolled away: with the toolbar drawn as far down over
+  // the filter as the scrolling brought the filter up under it, the audit names the filter's buttons.
+  await wall.evaluate((down) => {
+    document.querySelector<HTMLElement>("main > header")!.style.transform = `translateY(${down}px)`;
+  }, scrolledBy["2027-01-31"]);
+  const found = await findings(assertNoWcagViolations(wall, "covered"));
+  assert.ok(found.some((finding) => finding.startsWith("covered: target-size ") && finding.includes("Hide events for Parent")), found.join("; "));
 });
