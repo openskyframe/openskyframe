@@ -34,6 +34,11 @@ export type DraftEntries = [name: string, value: string][];
 export type Draft = {
   units: string[];
   entries: DraftEntries;
+  /**
+   * The starts whose day somebody typed, by field name. Once typed a day stays so until the draft is discarded or saved,
+   * also through a form that is opened for that very day, where it is no change.
+   */
+  typedStarts: string[];
   /** The date an add form was opened for, as the server rendered it. Left out where it is not known. */
   openedFor?: string;
 };
@@ -45,9 +50,10 @@ export type DraftKeeping = { clock: Pick<WallClock, "now">; session: Pick<WallSt
 
 type KeptDraft = Draft & { keptAt: number; sent: boolean };
 
+const timingUnit = "timing";
 const unitOfField = new Map<string, string>([
   ...[wallFormFields.kind, wallFormFields.startsAt, "endsAt", wallFormFields.date, wallFormFields.lastDate, "timezone"]
-    .map((name) => [name, "timing"] as const),
+    .map((name) => [name, timingUnit] as const),
   ...[wallFormFields.repeats, wallFormFields.weekdays, wallFormFields.ends, wallFormFields.endDate, wallFormFields.count]
     .map((name) => [name, "recurrence"] as const),
 ]);
@@ -78,25 +84,52 @@ export function isChanged(field: DraftField) {
 
 const dayPart = (value: string) => value.slice(0, 10);
 
+/** An event's two pairs of times, of which its kind says which one it has. */
+const timings = [[wallFormFields.startsAt, "endsAt"], [wallFormFields.date, wallFormFields.lastDate]] as const;
+
 /** The date an add form was opened for: the server rendered it into both kinds of its start. */
-export function dateOpenedFor(fields: Iterable<DraftField>) {
-  const start = Array.from(fields).find(({ name }) => name === wallFormFields.startsAt);
+function dateOpenedFor(fields: DraftField[]) {
+  const start = fields.find(({ name }) => name === wallFormFields.startsAt);
   return start && dayPart(renderedValue(start));
 }
 
+/** What a field holds: a value, and of a checkbox whether it is ticked. */
+type Held = Pick<DraftField, "value" | "checked">;
+const asRendered = (field: DraftField): Held => ({ value: renderedValue(field), checked: field.defaultChecked });
+
 /**
- * The draft in a form: what differs from what the server rendered. A form that the server answered with holds what was
- * posted as rendered: `earlier` is then the draft that was sent, or "unknown", which takes the form as a whole.
+ * The draft in a form, for the next time it is opened. `kept` is the draft it was opened with, if there was one: what
+ * nobody touched since is as much a change as it was then, whatever the form was opened for meanwhile. Undefined when
+ * there is nothing to keep. A form that the server `answered` with holds as rendered what was sent, which is what was
+ * kept as it was sent; without that, all of it is taken for typed.
  */
-export function draftIn(all: Iterable<DraftField>, earlier?: Draft | "unknown"): Draft | undefined {
+export function draftIn(all: Iterable<DraftField>, kept?: Draft, answered = false): Draft | undefined {
   const fields = Array.from(all).filter(holdsDraft);
-  const units = new Set(fields.filter((field) => isChanged(field) || (earlier === "unknown" && !hiddenInDraft.has(field.name))).map(unitOf));
-  if (typeof earlier === "object") for (const unit of earlier.units) units.add(unit);
+  const opened = kept && !answered ? heldWith(kept, fields).held : fields.map(asRendered);
+  const isTouched = (field: DraftField, index: number) => field.type === "checkbox"
+    ? field.disabled !== true && field.checked !== opened[index].checked
+    : field.type !== "hidden" && field.value !== opened[index].value;
+  const takesAll = answered && !kept;
+  const typedStarts = timings.map(([start]) => start).filter((start) => {
+    const at = fields.findIndex(({ name }) => name === start);
+    if (at === -1 || !isCalendarDate(dayPart(fields[at].value))) return false;
+    return takesAll || kept?.typedStarts.includes(start) || dayPart(fields[at].value) !== dayPart(opened[at].value);
+  });
+  const touched = new Set(fields.filter(isTouched).map(unitOf));
+  const units = new Set(fields.filter((field) => {
+    if (hiddenInDraft.has(field.name)) return false;
+    const unit = unitOf(field);
+    // What was put back to what the server rendered is no change any more, but a day that was typed is.
+    return takesAll || (touched.has(unit) ? isChanged(field) : kept?.units.includes(unit)) || (unit === timingUnit && typedStarts.length > 0);
+  }).map(unitOf));
   if (units.size === 0) return undefined;
-  const entries = fields.filter((field) => (hiddenInDraft.has(field.name) || units.has(unitOf(field)))
-    && (field.type !== "checkbox" || (field.checked === true && (field.disabled !== true || field.defaultChecked === true))))
-    .map(({ name, value }): DraftEntries[number] => [name, value]);
-  return { units: [...units], entries, openedFor: earlier === undefined ? dateOpenedFor(fields) : earlier === "unknown" ? undefined : earlier.openedFor };
+  const entries = fields.flatMap((field, index): DraftEntries => {
+    if (!hiddenInDraft.has(field.name) && !units.has(unitOf(field))) return [];
+    // The page itself ticks and disables the start's weekday: what counts is whether it was ticked before.
+    const isTicked = field.disabled === true ? opened[index].checked : field.checked;
+    return field.type !== "checkbox" || isTicked === true ? [[field.name, field.value]] : [];
+  });
+  return { units: [...units], entries, typedStarts, openedFor: answered ? kept?.openedFor : dateOpenedFor(fields) };
 }
 
 /** How a draft was put back: as it was typed, with its times on another date, or without some of what was typed. */
@@ -115,26 +148,25 @@ export const restoredMessages: Record<Restored, string> = {
  * an event over several days keeps its length. A start or an end that is not whole, or an end before its start, is not
  * moved: the form keeps its own. Nor is a last day of the series that is before the start then.
  */
-function movedTo(opened: string, { entries, openedFor }: Draft, rendered: Map<string, string>): { entries: DraftEntries; restored: Restored } {
-  const { kind, startsAt, date, lastDate, repeats, ends, endDate } = wallFormFields;
+function movedTo(opened: string, { entries, typedStarts }: Draft, rendered: Map<string, string>): { entries: DraftEntries; restored: Restored } {
+  const { kind, repeats, ends, endDate } = wallFormFields;
   const valueOf = (name: string) => entries.find(([each]) => each === name)?.[1] ?? "";
   const moved = new Map<string, string | undefined>();
-  for (const [start, end] of [[startsAt, "endsAt"], [date, lastDate]]) {
+  for (const [start, end] of timings) {
+    if (typedStarts.includes(start)) continue;
     const [from, to] = [valueOf(start), valueOf(end)];
-    const startDay = dayPart(from);
-    if (openedFor === undefined || (isCalendarDate(startDay) && startDay !== openedFor)) continue;
     const move = (value: string) => {
-      const day = dateOf(dayOf(dayPart(value)) + dayOf(opened) - dayOf(startDay));
+      const day = dateOf(dayOf(dayPart(value)) + dayOf(opened) - dayOf(dayPart(from)));
       return isCalendarDate(day) ? day + value.slice(10) : undefined;
     };
-    const whole = [startDay, dayPart(to)].every(isCalendarDate) && from <= to;
+    const whole = [from, to].every((value) => isCalendarDate(dayPart(value))) && from <= to;
     const [newStart, newEnd] = whole ? [move(from), move(to)] : [];
     moved.set(start, newEnd && newStart).set(end, newStart && newEnd);
   }
   // The one of the two starts that the event has.
-  const [start, end] = valueOf(kind) === "all-day" ? [date, lastDate] : [startsAt, "endsAt"];
+  const [start, end] = timings[valueOf(kind) === "all-day" ? 1 : 0];
   const lastDay = valueOf(endDate);
-  if (lastDay !== "" && (moved.has(start) || valueOf(start) === "") && lastDay < opened) moved.set(endDate, undefined);
+  if (lastDay !== "" && !typedStarts.includes(start) && lastDay < opened) moved.set(endDate, undefined);
   const left = entries.flatMap(([name, value]): DraftEntries => {
     if (!moved.has(name)) return [[name, value]];
     const now = moved.get(name);
@@ -147,26 +179,38 @@ function movedTo(opened: string, { entries, openedFor }: Draft, rendered: Map<st
   return { entries: left, restored: valueOf(kind) !== "" && differs ? "moved" : "as typed" };
 }
 
-/**
- * Puts a draft into a form as the server rendered it now. A field the draft does not name, as one nobody changed or one
- * that is new since, stays as it was rendered. Undefined when the form holds nothing else than before.
- */
-export function putDraft(all: Iterable<DraftField>, draft: Draft): Restored | undefined {
-  const fields = Array.from(all);
+/** What each field of a form, as the server rendered it, holds with a draft put into it. */
+function heldWith(draft: Draft, fields: DraftField[]): { held: Held[]; restored: Restored } {
   const opened = fields.some(({ name }) => name === "requestId") ? dateOpenedFor(fields) : undefined;
   const isForAnotherDate = opened !== undefined && isCalendarDate(opened) && opened !== draft.openedFor;
   const { entries, restored }: { entries: DraftEntries; restored: Restored } = isForAnotherDate
     ? movedTo(opened, draft, new Map(fields.map((field) => [field.name, renderedValue(field)])))
     : { entries: draft.entries, restored: "as typed" };
   const left = [...entries];
-  for (const field of fields) {
-    if (!holdsDraft(field) || (field.type === "hidden" && !hiddenInDraft.has(field.name))) continue;
+  const held = fields.map((field) => {
+    const rendered = asRendered(field);
+    if (!holdsDraft(field) || (field.type === "hidden" && !hiddenInDraft.has(field.name))) return rendered;
     if (field.type === "checkbox") {
-      if (draft.units.includes(unitOf(field))) field.checked = draft.entries.some(([name, value]) => name === field.name && value === field.value);
-      continue;
+      if (!draft.units.includes(unitOf(field))) return rendered;
+      return { ...rendered, checked: draft.entries.some(([name, value]) => name === field.name && value === field.value) };
     }
     const at = left.findIndex(([name]) => name === field.name);
-    if (at !== -1) field.value = left.splice(at, 1)[0][1];
+    return at === -1 ? rendered : { ...rendered, value: left.splice(at, 1)[0][1] };
+  });
+  return { held, restored };
+}
+
+/**
+ * Puts a draft into a form as the server rendered it now. A field the draft does not name, as one nobody changed or one
+ * that is new since, stays as it was rendered. Undefined when the form holds nothing else than before.
+ */
+export function putDraft(all: Iterable<DraftField>, draft: Draft): Restored | undefined {
+  const fields = Array.from(all);
+  const { held, restored } = heldWith(draft, fields);
+  for (const [index, field] of fields.entries()) {
+    if (!holdsDraft(field)) continue;
+    if (field.type === "checkbox") field.checked = held[index].checked;
+    else if (field.value !== held[index].value) field.value = held[index].value;
   }
   return fields.some(isChanged) ? restored : undefined;
 }
@@ -174,7 +218,9 @@ export function putDraft(all: Iterable<DraftField>, draft: Draft): Restored | un
 function isDraft(value: unknown): value is KeptDraft {
   const draft = value as Partial<KeptDraft> | null;
   const isText = (part: unknown) => typeof part === "string";
-  return typeof draft === "object" && draft !== null && typeof draft.keptAt === "number" && Array.isArray(draft.units) && draft.units.every(isText)
+  // One without all of it, as an earlier build kept, is none.
+  return typeof draft === "object" && draft !== null && typeof draft.keptAt === "number"
+    && [draft.units, draft.typedStarts].every((names) => Array.isArray(names) && names.every(isText))
     && Array.isArray(draft.entries) && draft.entries.every((entry) => Array.isArray(entry) && entry.length === 2 && entry.every(isText));
 }
 

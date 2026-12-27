@@ -23,7 +23,7 @@ function addForm(day: string) {
     values: (...names: string[]) => names.map((name) => fields.find((field) => field.name === name)?.value),
   };
 }
-const titled = (title: string): Draft => ({ units: ["title"], entries: [["title", title]] });
+const titled = (title: string): Draft => ({ units: ["title"], entries: [["title", title]], typedStarts: [] });
 const titleOf = (draft: Draft | undefined) => draft?.entries[0][1];
 
 function display() {
@@ -100,6 +100,8 @@ test("what is not a draft is none, and a browser without session storage keeps n
     session.setItem("openskyframe.wall.eventDrafts", broken);
     assert.equal(eventDrafts({ session, clock }).kept({}), undefined, broken);
   }
+  session.setItem("openskyframe.wall.eventDrafts", '{"[\\"\\",\\"\\",\\"\\"]":{"units":["title"],"entries":[["title","Kept by an earlier build"]],"keptAt":1}}');
+  assert.equal(eventDrafts({ session, clock: { now: () => 2 } }).kept({}), undefined);
   const refuses = () => { throw new Error("disabled"); };
   const without = eventDrafts({ clock, session: { getItem: refuses, setItem: refuses, removeItem: refuses } });
   without.keep({}, titled("New"));
@@ -112,22 +114,25 @@ test("a draft holds only what differs from what the server rendered, with its re
     box("profiles", "a", true, false), box("profiles", "b"), { ...box("weekdays", "monday", false, true), disabled: true },
     { name: "password", type: "password", value: "secret", defaultValue: "" }, { name: "", type: "submit", value: "" },
   ];
-  assert.deepEqual(draftIn(fields), { units: ["title", "profiles"], entries: [["revision", "r1"], ["title", "Dentist, moved"]], openedFor: undefined });
+  assert.deepEqual(draftIn(fields), { units: ["title", "profiles"], entries: [["revision", "r1"], ["title", "Dentist, moved"]], typedStarts: [], openedFor: undefined });
   assert.equal(draftIn(addForm("2027-06-09").fields), undefined);
 });
 
 test("a form the server answered with holds what was sent as rendered: the draft that was sent says which of it was changed", () => {
   const answer = addForm("2027-06-12");
   answer.fields[2] = text("title", "Dentist");
-  const sent: Draft = { units: ["title"], entries: [], openedFor: "2027-06-09" };
-  assert.deepEqual(draftIn(answer.fields, sent), {
-    units: ["title"], entries: [["requestId", "request for 2027-06-12"], ["title", "Dentist"]], openedFor: "2027-06-09",
+  const sent: Draft = { units: ["title"], entries: [], typedStarts: [], openedFor: "2027-06-09" };
+  assert.deepEqual(draftIn(answer.fields, sent, true), {
+    units: ["title"], entries: [["requestId", "request for 2027-06-12"], ["title", "Dentist"]], typedStarts: [], openedFor: "2027-06-09",
   });
   answer.type({ notes: "Bring the referral" });
-  assert.deepEqual(draftIn(answer.fields, sent)?.units, ["notes", "title"]);
+  assert.deepEqual(draftIn(answer.fields, sent, true)?.units, ["title", "notes"]);
+  // A day that was typed before it was sent stays typed, though the answer has it as rendered.
+  const typedDay = draftIn(addForm("2027-07-15").fields, { units: ["timing"], entries: [], typedStarts: ["startsAt"], openedFor: "2027-06-09" }, true);
+  assert.deepEqual([typedDay?.typedStarts, typedDay?.openedFor], [["startsAt"], "2027-06-09"]);
   // Without it the form is taken as a whole, and nothing says what date it was opened for.
-  const whole = draftIn(answer.fields, "unknown");
-  assert.deepEqual([whole?.units, whole?.openedFor], [["title", "timing", "recurrence", "notes"], undefined]);
+  const whole = draftIn(answer.fields, undefined, true);
+  assert.deepEqual([whole?.units, whole?.typedStarts, whole?.openedFor], [["title", "timing", "recurrence", "notes"], ["startsAt", "date"], undefined]);
 });
 
 test("a title typed for one date is put into the form for another, which keeps its own date", () => {
@@ -145,8 +150,9 @@ function reopened(typed: Record<string, string>, openedFor: string, now: string,
   const before = addForm(openedFor);
   before.type(typed);
   const again = addForm(now);
-  const said = putDraft(again.fields, draftIn(before.fields)!);
-  return { values: again.values(...read), said, again };
+  const draft = draftIn(before.fields)!;
+  const said = putDraft(again.fields, draft);
+  return { values: again.values(...read), said, again, draft };
 }
 
 test("what was typed is there again as it was for the same date, whatever it says", () => {
@@ -159,16 +165,107 @@ test("a start whose day was typed is there again with its end as both were typed
   const timed = { title: "Dentist", startsAt: "2027-07-15T14:30", endsAt: "2027-07-15T15:00" };
   // From another month's view, and from the same month once the day it opens for is another, after midnight.
   for (const now of ["2027-07-01", "2027-06-10"]) {
-    const { values, said, again } = reopened(timed, "2027-06-09", now);
+    const { values, said, again, draft: before } = reopened(timed, "2027-06-09", now);
     assert.deepEqual(values, ["2027-07-15T14:30", "2027-07-15T15:00", now, now]);
     assert.equal(said, "as typed");
     // It stays so when the form is closed and opened once more.
     const third = addForm("2027-08-01");
-    putDraft(third.fields, draftIn(again.fields)!);
+    putDraft(third.fields, draftIn(again.fields, before)!);
     assert.deepEqual(third.values("startsAt", "endsAt"), ["2027-07-15T14:30", "2027-07-15T15:00"]);
   }
   const allDay = reopened({ kind: "all-day", date: "2027-07-15", lastDate: "2027-07-17" }, "2027-06-09", "2027-07-01");
   assert.deepEqual([allDay.values, allDay.said], [["2027-07-01T09:00", "2027-07-01T10:00", "2027-07-15", "2027-07-17"], "as typed"]);
+});
+
+test("a typed day stays through a form that is opened for that very day, with and without a typed time", () => {
+  for (const typed of [
+    { startsAt: "2027-07-15T09:00", endsAt: "2027-07-15T10:00" }, { startsAt: "2027-07-15T14:30", endsAt: "2027-07-15T15:00" },
+    { kind: "all-day", date: "2027-07-15", lastDate: "2027-07-15" },
+  ] as Record<string, string>[]) {
+    let form = addForm("2027-06-01");
+    form.type(typed);
+    let kept: Draft | undefined;
+    for (const opened of ["2027-07-15", "2027-07-01", "2027-07-15", "2027-08-01"]) {
+      kept = draftIn(form.fields, kept);
+      assert.ok(kept, opened);
+      form = addForm(opened);
+      const said = putDraft(form.fields, kept);
+      assert.deepEqual(form.values(...Object.keys(typed)), Object.values(typed), opened);
+      assert.equal(said, opened === "2027-07-15" && typed.endsAt === "2027-07-15T10:00" ? undefined : "as typed", opened);
+    }
+  }
+});
+
+test("what was changed back, as a title that was cleared, is no draft any more", () => {
+  const before = addForm("2027-06-09");
+  before.type({ title: "Dentist", notes: "Bring the referral", repeats: "weekly" });
+  const kept = draftIn(before.fields)!;
+  const again = addForm("2027-06-09");
+  putDraft(again.fields, kept);
+  again.type({ title: "", repeats: "none" });
+  assert.deepEqual(draftIn(again.fields, kept)?.units, ["notes"]);
+  again.type({ notes: "" });
+  assert.equal(draftIn(again.fields, kept), undefined);
+});
+
+test("through any four openings, the start is on the day typed last or on the date the form is opened for, all else is as it was left, and the panel says what is so", () => {
+  const dates = ["2027-06-01", "2027-06-09", "2027-07-01", "2027-07-15"];
+  const later = (day: string, days: number) => new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
+  /** What somebody typed so far. A pair without a typed `day` starts on the date the form is opened for. */
+  type Typed = { title: string; kind: string; repeats: string; timed: { day?: string; nights: number; half: boolean }; allDay: { day?: string; nights: number } };
+  const shown = ({ title, kind, repeats, timed, allDay }: Typed, opened: string) => {
+    const [start, first] = [timed.day ?? opened, allDay.day ?? opened];
+    return { title, kind, repeats, startsAt: start + (timed.half ? "T14:30" : "T09:00"), endsAt: later(start, timed.nights) + (timed.half ? "T15:00" : "T10:00"),
+      date: first, lastDate: later(first, allDay.nights) };
+  };
+  const untouched = (): Typed => ({ title: "", kind: "timed", repeats: "none", timed: { nights: 0, half: false }, allDay: { nights: 0 } });
+  const steps: ((typed: Typed) => void)[] = [
+    (typed) => { typed.title = "Dentist"; }, (typed) => { typed.title = ""; },
+    (typed) => { typed.kind = "all-day"; }, (typed) => { typed.kind = "timed"; },
+    (typed) => { typed.repeats = "weekly"; }, (typed) => { typed.repeats = "none"; },
+    (typed) => { typed.timed.half = true; }, (typed) => { typed.timed.half = false; },
+    (typed) => { typed.timed.nights = 2; }, (typed) => { typed.timed.nights = 0; },
+    (typed) => { typed.allDay.nights = 3; }, (typed) => { typed.allDay.nights = 0; },
+    ...["2027-06-09", "2027-07-15"].flatMap((day) => [
+      (typed: Typed) => { typed.timed.day = day; }, (typed: Typed) => { typed.allDay.day = day; },
+    ]),
+  ];
+  // The same sequences each time: a small generator of its own (mulberry32) picks them.
+  let seed = 353;
+  const pick = (from: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % from;
+  };
+  const seen = new Set<string>();
+  for (let sequence = 0; sequence < 5_000; sequence++) {
+    const typed = untouched();
+    let kept: Draft | undefined;
+    const told: string[] = [];
+    for (let opening = 0; opening < 4; opening++) {
+      const opened = dates[pick(dates.length)];
+      const form = addForm(opened);
+      const said = kept && putDraft(form.fields, kept);
+      const expected = shown(typed, opened);
+      const names = Object.keys(expected);
+      told.push(`${opened} ${JSON.stringify(expected)}`);
+      assert.deepEqual(form.values(...names), Object.values(expected), told.join("\n"));
+      const pair = typed.kind === "all-day" ? { ...typed.allDay, half: false } : typed.timed;
+      const isMoved = kept?.openedFor !== opened && pair.day === undefined && (pair.nights > 0 || pair.half);
+      const differs = JSON.stringify(expected) !== JSON.stringify(shown(untouched(), opened));
+      const line = !differs ? undefined : isMoved ? "moved" : "as typed";
+      assert.equal(said, line, told.join("\n"));
+      seen.add(String(line));
+      const before = [typed.timed.day, typed.allDay.day];
+      for (let times = pick(4); times > 0; times--) steps[pick(steps.length)](typed);
+      form.type(shown(typed, opened));
+      // A day that is, as the form closes, the one it opened with was not changed: it is typed only if it was before.
+      for (const [index, pair] of [typed.timed, typed.allDay].entries()) if (pair.day === (before[index] ?? opened)) pair.day = before[index];
+      kept = draftIn(form.fields, kept);
+    }
+  }
+  assert.deepEqual([...seen].sort(), ["as typed", "moved", "undefined"]);
 });
 
 test("a changed time alone, and a last day alone, start on the date the form is opened for with the length they had", () => {
@@ -208,7 +305,7 @@ test("a draft of a saved event is put into the fields it names, with the revisio
     { name: "password", type: "password", value: "" },
   ];
   putDraft(fields, {
-    units: ["title", "profiles", "timing"], openedFor: "2027-06-09",
+    units: ["title", "profiles", "timing"], typedStarts: [], openedFor: "2027-06-09",
     entries: [["month", "2027-06"], ["revision", "r1"], ["title", "Typed"], ["profiles", "a"], ["password", "x"],
       ["startsAt", "2027-06-09T11:00"], ["endsAt", "2027-06-09T12:00"]],
   });

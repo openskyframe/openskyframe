@@ -200,6 +200,30 @@ test("an event typed for a day of another month is there again as it was typed w
   assert.equal(await wall.getByLabel("Start", { exact: true }).inputValue(), "2027-07-15T14:30");
 });
 
+test("the day typed for an all-day event stays through a panel that is opened for that very day, and the event is saved on it", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  const firstDay = wall.getByLabel("First day", { exact: true });
+  await openAdd(wall);
+  await wall.getByLabel("Event type").selectOption("all-day");
+  await firstDay.fill("2027-07-15");
+  await wall.getByLabel("Last day", { exact: true }).fill("2027-07-15");
+  await keepTyped(wall, "Swimming gala");
+  for (const view of ["view=day&date=2027-07-15", "month=2027-07"]) {
+    await wall.goto(`${origin}/wall/calendar?${view}`);
+    await openAdd(wall);
+    assert.equal(await firstDay.inputValue(), "2027-07-15", view);
+    if (view !== "month=2027-07") await keepTyped(wall, "Swimming gala");
+  }
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  for (const [day, events] of [["2027-07-01", 0], ["2027-07-15", 1]] as const) {
+    await wall.goto(`${origin}/wall/calendar?view=day&date=${day}`);
+    await calendarShown(wall);
+    assert.equal(await wall.getByRole("link", { name: "Swimming gala" }).count(), events, day);
+  }
+});
+
 test("a draft is gone once its event is saved, deleted or may not be shown any more", { timeout: 90_000 }, async (t) => {
   const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
   const wall = await replaceWithNewPage(paired, origin + june);

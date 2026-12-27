@@ -67,8 +67,8 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   const kept = holdsDraft ? drafts.kept(subject) : undefined;
   // The server's answer to a form holds the draft that was posted as rendered, and the one that was kept as it was sent
   // says what of it was changed. A page the browser loaded again has its fields filled in by the browser, later than any.
-  const earlier = form.hasAttribute(wallHooks.draftOpen) ? kept ?? "unknown" : undefined;
-  if (kept && !earlier && !fields().some(isChanged)) {
+  const answered = form.hasAttribute(wallHooks.draftOpen);
+  if (kept && !answered && !fields().some(isChanged)) {
     const restored = putDraft(fields(), kept);
     const line = form.querySelector(hookSelector(wallHooks.draftRestored));
     if (line && restored) {
@@ -94,7 +94,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
             if (sent) drafts.markGoneAsSent(subject);
             return;
           }
-          const draft = draftIn(fields(), earlier);
+          const draft = draftIn(fields(), kept, answered);
           if (draft) drafts.keep(subject, draft, sent !== undefined);
           else drafts.forget(subject);
         },
