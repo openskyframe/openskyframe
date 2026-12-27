@@ -5,7 +5,8 @@
 // a page for a paired wall display in the theme of the display's appearance.
 
 import {
-  endRegionProperty, frameLengthProperties, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty,
+  endRegionProperty, frameLengthProperties, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks,
+  weekHeadingProperty,
 } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
@@ -310,6 +311,7 @@ export const pairings: Pairing[] = [
   { what: "secondary text on the page", colour: "color.text.secondary", on: "color.background", atLeast: text },
   { what: "a link on the page", colour: "color.accent", on: "color.background", atLeast: text },
   { what: "text on a solid surface", colour: "color.text.primary", on: "color.surface.calendar", atLeast: text },
+  { what: "the label Connection lost over a picture", colour: "color.text.primary", on: "color.surface.calendar", atLeast: text },
   { what: "secondary text on a solid surface", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: text },
   { what: "a link or an outlined control's label on a solid surface", colour: "color.accent", on: "color.surface.calendar", atLeast: text },
   { what: "the boundary of a field or an outlined control on a solid surface", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: graphic },
@@ -550,6 +552,8 @@ export function tokenDeclarations() {
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
+    `${labelPlaceProperties.across}: 0px;`,
+    `${labelPlaceProperties.down}: 0px;`,
     // The height of each week of the month view: a day's least height until the wall page's script shares the room
     // among the weeks (#134), and less under the profile filter bar (stylesheet.ts).
     `${monthWeekProperty}: 132px;`,

@@ -11,7 +11,7 @@ import { cameByItself, keptLastTouch } from "./last-touch.ts";
 import { stillPlace } from "./still-calendar.ts";
 import type { IdleShows } from "./idle-timing.ts";
 import type { CalendarData, CalendarPlace, PaintedCanvas, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
-import type { StillCalendar } from "./still-calendar.ts";
+import type { StillCalendar, StillPlace } from "./still-calendar.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { WallClock, WallIdleness, WallStorage } from "./wall-connection.ts";
 
@@ -73,7 +73,11 @@ export type IdleLayer = {
   /** Shows the page and lies over it, so that what is done to the display lands on the layer. */
   turnClear(): void;
   remove(): void;
+  /** Says something over a picture, at the bottom right and this far from its middle place there. Undefined: says nothing. */
+  label(said: IdleLabel | undefined): void;
 };
+
+export type IdleLabel = { words: string; place: StillPlace };
 
 export type IdleDisplay = {
   clock: Pick<WallClock, "now" | "wait">;
@@ -105,6 +109,12 @@ const leastFrameTime = 1000 / 30 - 4;
 /** The most a screensaver's time moves on in one frame, so that a pause does not make it jump. */
 const mostFrameTime = 100;
 
+/**
+ * The least time between two changes of whether a picture says that the connection is lost. A network that comes and goes
+ * many times a second would have the label flash.
+ */
+const leastBetweenLabels = 2000;
+
 /** What a picture shows. */
 type Shown = { data: CalendarData; now: ScreensaverNow; theme: ScreensaverTheme };
 /** What is new for a picture. `place`: the window has another size, and the calendar this place on the page. */
@@ -125,12 +135,13 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let picture: Picture | undefined;
   /** The page is covered in black. There is no picture then. */
   let dark = false;
-  /** Dark is what covers the page, or covered it last. */
-  let lastDark = false;
   /** Gives a field the focus it lost as the page was covered. */
   let giveFocusBack = () => {};
-  /** A screensaver that failed is not started again before the next touch. */
-  let failed = false;
+  /** No picture starts before the next touch: the last one failed, or what it showed may not be shown any more. */
+  let awaitsTouch = false;
+  let serverLost = false;
+  /** Whether the picture says so, since when it does or does not, and the wait until it may change that. */
+  const label: { shown: boolean; changedAt: number; stopWaiting?: () => void } = { shown: false, changedAt: -Infinity };
   /** While the clear layer waits for the waking touch to be over: what is still down, since when, and the wait. */
   let waking: { down: Set<number>; changedAt: number; stopWaiting?: () => void } | undefined;
   /** What was still down when the clear layer went, and when the last of it was lifted: its click is the waking touch's. */
@@ -169,7 +180,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   }
 
   function touched() {
-    failed = false;
+    awaitsTouch = false;
     lastTouch.touched();
     // A look that waits for the ten minutes finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
@@ -186,7 +197,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (lookAgainIn !== undefined) stopWaiting = clock.wait(lookAgainIn, look);
     if (shows === "dark") goDark();
     // The page says when any of this changes. A picture that runs goes on.
-    else if (shows === "screensaver" && !picture && !failed) {
+    else if (shows === "screensaver" && !picture && !awaitsTouch) {
       const data = page.calendar();
       if (data) start(data);
     }
@@ -197,7 +208,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     // A picture has taken the focus already.
     if (picture) picture.end();
     else giveFocusBack = page.releaseField();
-    dark = lastDark = true;
+    dark = true;
     layer.coverInBlack();
   }
 
@@ -209,6 +220,38 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     dark = false;
     giveFocusBack();
     giveFocusBack = () => {};
+  }
+
+  /** Has a picture that runs say that the connection is lost while the server is, a few px from where it was each minute. */
+  function labelPicture() {
+    label.stopWaiting?.();
+    label.stopWaiting = undefined;
+    if (label.shown !== serverLost) {
+      const wait = leastBetweenLabels - Math.abs(clock.now() - label.changedAt);
+      if (wait > 0) label.stopWaiting = clock.wait(wait, () => picture?.attempt(labelPicture));
+      else Object.assign(label, { shown: serverLost, changedAt: clock.now() });
+    }
+    layer.label(label.shown ? { words: "Connection lost", place: stillPlace(minuteOf(page.time().now.instant)) } : undefined);
+  }
+
+  function takeLabelAway() {
+    label.stopWaiting?.();
+    Object.assign(label, { shown: false, changedAt: -Infinity, stopWaiting: undefined });
+    layer.label(undefined);
+  }
+
+  function setServerLost(lost: boolean) {
+    serverLost = lost;
+    picture?.attempt(labelPicture);
+  }
+
+  /** Ends the picture and shows the page, with nobody touching the display. No other starts before the next touch. */
+  function giveUpPicture(end: () => void) {
+    awaitsTouch = true;
+    end();
+    uncover();
+    clearAway();
+    release();
   }
 
   /** Has the screensaver draw on a canvas over the page. */
@@ -246,7 +289,6 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /** Starts a picture of the calendar, a still one if less motion is asked for, in place of the one that is there. */
   function start(data: CalendarData) {
     letGoOfTouch();
-    lastDark = false;
     const replaces = picture !== undefined;
     // A picture has taken the focus already.
     if (picture) picture.end();
@@ -258,6 +300,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     const end = () => {
       stopFrames();
       stopClock();
+      takeLabelAway();
       picture = undefined;
       try { drawing?.stop(); } catch { /* It is over whatever it says. */ }
     };
@@ -266,11 +309,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       try {
         action();
       } catch {
-        failed = true;
-        end();
-        uncover();
-        clearAway();
-        release();
+        giveUpPicture(end);
       }
     };
     attempt(() => {
@@ -279,6 +318,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       const started = still ? startStillCalendar({ data, now, theme }) : startScreensaver({ data, now, theme }, replaces);
       drawing = started;
       picture = { still, data, theme, tell: started.tell, attempt, end };
+      labelPicture();
       if (started.frame) {
         started.frame(0);
         let shownFor = 0;
@@ -296,7 +336,10 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         stopClock = clock.wait(page.time().untilNextMinute, () => attempt(() => {
           const { now } = page.time();
           // A wait can end a moment before the minute does.
-          if (minuteOf(now.instant) !== told) started.tell({ now });
+          if (minuteOf(now.instant) !== told) {
+            started.tell({ now });
+            labelPicture();
+          }
           told = minuteOf(now.instant);
           tellEachMinute();
         }));
@@ -460,10 +503,10 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   return {
     holdsPage,
-    holdsLostServer: () => lastDark && holdsPage(),
     onRelease(listener) { releaseListeners.push(listener); },
     onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) {
+      setServerLost(false);
       const told = picture;
       told?.attempt(() => {
         const calendar = page.calendarOf(snapshot);
@@ -473,6 +516,10 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         told.data = data;
         told.tell({ data, ...newTheme(told, data) });
       });
+    },
+    loseServer: () => setServerLost(true),
+    endPicture() {
+      if (picture) giveUpPicture(picture.end);
     },
     keepTouchesFromPage() {
       toBeReplaced = true;

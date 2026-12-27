@@ -292,17 +292,18 @@ test("a receipt, a week whose date headings need more room, regions that do not 
   assert.deepEqual([week.headingRow, week.differs], [await headingRow(wall), same]);
 });
 
-test("a week whose date headings need more room is at its place from the moment the page that replaces it is seen, also while that page waits to keep its calendar", { timeout: 60_000 }, async (t) => {
+test("a week whose date headings need more room is at its place from the moment the page that replaces it is seen, and one that is scrolled while that page still waits to keep its calendar stays there", { timeout: 60_000 }, async (t) => {
   const { wall, display, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
   fillHousehold(dataDirectory, Date.now());
-  // The page keeps its calendar under the browser's lock, which is slow from the touch on. A page is told of every place its week is scrolled to.
-  let slow = false;
-  await display.exposeFunction("slowly", () => new Promise<void>((resolve) => { setTimeout(resolve, slow ? 600 : 0); }));
+  // The page keeps its calendar under the browser's lock, which is not to be had from the touch until the test lets go of
+  // it. A page notes every place its week is scrolled to.
+  let lock = Promise.resolve();
+  await display.exposeFunction("lockFree", () => lock);
   await display.addInitScript(() => {
     const { request } = LockManager.prototype as unknown as { request: (...asked: unknown[]) => Promise<unknown> };
     Object.assign(LockManager.prototype, {
       async request(...asked: unknown[]) {
-        await (globalThis as unknown as { slowly(): Promise<void> }).slowly();
+        await (globalThis as unknown as { lockFree(): Promise<void> }).lockFree();
         return Reflect.apply(request, this, asked);
       },
     });
@@ -336,14 +337,24 @@ test("a week whose date headings need more room is at its place from the moment 
   await jump(wall, 16_000);
   await showsReadOnly(wall);
   await answered(wall);
-  slow = true;
+  let letGo = () => {};
+  lock = new Promise((resolve) => { letGo = resolve; });
   await wall.touchscreen.tap(400, 400);
   await wall.clock.runFor(400);
   await replaced(wall);
-  await wall.waitForTimeout(1500);
+  await wall.locator(".week-view a").first().waitFor();
+  await wall.waitForTimeout(500);
   const scrolledTo = await wall.evaluate(() => (globalThis as unknown as { scrolledTo: number[] }).scrolledTo);
   assert.ok(scrolledTo.length > 0);
   assert.deepEqual(scrolledTo.filter((top) => Math.abs(top - 100) >= 1), []);
+
+  // The household scrolls it before the page has kept its calendar. It asks the server only once it has.
+  await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 40; });
+  assert.equal(await wall.evaluate(() => (globalThis as unknown as { asked: { times: number } }).asked.times), 0);
+  letGo();
+  await answered(wall);
+  const top = await wall.evaluate(() => document.querySelector(".week-view")?.scrollTop ?? 0);
+  assert.ok(Math.abs(top - 40) < 1, `${top} px`);
 });
 
 /**

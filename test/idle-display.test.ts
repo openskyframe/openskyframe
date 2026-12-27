@@ -1083,22 +1083,117 @@ test("a field gives up focus as a page with no picture goes dark, and has it aga
 
 test("the page is held through the picture and dark alike, and let go once, when the touch that ends dark is over or as the page is hidden", () => {
   const wall = dark();
-  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [true, true, 0]);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [true, 0]);
   const touch = wall.inputs.press();
-  assert.deepEqual([wall.sees(), wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], ["calendar", true, true, 0]);
+  assert.deepEqual([wall.sees(), wall.idleness.holdsPage(), wall.released()], ["calendar", true, 0]);
   touch.lift();
   wall.clock.advance(second);
-  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [false, false, 1]);
-  // Not so under a picture, nor under the touch that ends one, even after a night.
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [false, 1]);
   wall.clock.advance(10 * minute);
-  assert.deepEqual([wall.sees(), wall.idleness.holdsLostServer()], ["screensaver", false]);
-  wall.inputs.press();
-  assert.equal(wall.idleness.holdsLostServer(), false);
+  assert.deepEqual([wall.sees(), wall.idleness.holdsPage()], ["screensaver", true]);
 
   const hidden = dark();
   hidden.page.hide();
-  assert.deepEqual([hidden.idleness.holdsPage(), hidden.idleness.holdsLostServer(), hidden.released()], [false, false, 1]);
+  assert.deepEqual([hidden.idleness.holdsPage(), hidden.released()], [false, 1]);
 });
+
+// #365: the server is lost.
+
+for (const [picture, start] of [["screensaver", idle], ["still calendar", still]] as const) {
+  test(`a ${picture} goes on with the calendar it has while the server is lost, under "Connection lost", which goes when the server answers again as the ${picture} gets the calendar of now`, () => {
+    const wall = start();
+    assert.equal(wall.layer.says(), undefined);
+    wall.idleness.loseServer();
+    assert.equal(wall.layer.says()?.words, "Connection lost");
+    wall.clock.advance(5 * minute);
+    // Every check that finds nobody says so again.
+    wall.idleness.loseServer();
+    assert.deepEqual([wall.sees(), wall.layer.says()?.words], [picture, "Connection lost"]);
+    assert.ok(!wall.told.some((told) => told.startsWith("update")));
+
+    wall.idleness.showCalendar(replyWith([dayWith("Swimming")]));
+    assert.deepEqual([wall.sees(), wall.layer.says()], [picture, undefined]);
+    if (picture === "screensaver") assert.equal(wall.told.at(-1), "update June 2027: Swimming");
+    else assert.deepEqual(titlesOf(wall.layer.stills.at(-1)!.data), ["Swimming"]);
+  });
+}
+
+test("\"Connection lost\" is a few px from where it was in each new minute, across and down, and never far from its middle place", () => {
+  const wall = idle();
+  wall.idleness.loseServer();
+  const places = [wall.layer.says()!.place];
+  for (let minutes = 0; minutes < 240; minutes++) {
+    wall.clock.advance(minute);
+    places.push(wall.layer.says()!.place);
+  }
+  for (const [index, { x, y }] of places.entries()) {
+    assert.ok(Math.abs(x) <= 8 && Math.abs(y) <= 8, `${x} ${y}`);
+    if (index === 0) continue;
+    const [across, down] = [Math.abs(x - places[index - 1].x), Math.abs(y - places[index - 1].y)];
+    assert.ok(across > 0 && across <= 5 && down > 0 && down <= 5, `${across} ${down}`);
+  }
+});
+
+test("only a picture says that the server is lost: not the calendar before it, nor the calendar a touch shows, nor a dark display", () => {
+  const wall = open();
+  wall.idleness.loseServer();
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.layer.says(), undefined);
+  // A picture that starts with the server lost says so from the first.
+  wall.clock.advance(1);
+  assert.deepEqual([wall.sees(), wall.layer.says()?.words], ["screensaver", "Connection lost"]);
+  wall.inputs.press().lift();
+  assert.deepEqual([wall.sees(), wall.layer.says()], ["calendar", undefined]);
+  wall.clock.advance(360 * minute);
+  assert.deepEqual([wall.sees(), wall.layer.says()], ["dark", undefined]);
+  wall.idleness.loseServer();
+  assert.deepEqual([wall.sees(), wall.layer.says()], ["dark", undefined]);
+  assert.equal(wall.clock.waiting(), 0);
+});
+
+test("\"Connection lost\" does not come and go more than once in two seconds however often the connection does, and says in the end what is so", () => {
+  const wall = idle();
+  let changes = 0;
+  let said = false;
+  const look = () => {
+    if ((wall.layer.says() !== undefined) !== said) changes++;
+    said = wall.layer.says() !== undefined;
+  };
+  for (let step = 0; step < 100; step++) {
+    if (step % 2 === 0) wall.idleness.loseServer();
+    else wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+    look();
+    wall.clock.advance(100);
+    look();
+  }
+  assert.ok(changes >= 2 && changes <= 6, String(changes));
+  wall.clock.advance(2 * second);
+  assert.equal(wall.layer.says(), undefined);
+  wall.idleness.loseServer();
+  wall.clock.advance(2 * second);
+  assert.equal(wall.layer.says()?.words, "Connection lost");
+});
+
+for (const [picture, start] of [["screensaver", idle], ["still calendar", still]] as const) {
+  test(`a ${picture} whose calendar may not be shown any more ends without a touch and does not start again, and the display is dark six hours after the last touch`, () => {
+    const wall = start();
+    wall.idleness.loseServer();
+    wall.clock.advance(50 * minute);
+    wall.idleness.endPicture();
+    assert.deepEqual([wall.sees(), wall.layer.over(), wall.layer.says(), wall.released()], ["calendar", "nothing", undefined, 1]);
+    wall.page.stateAppearanceAgain();
+    wall.clock.advance(300 * minute - 1);
+    assert.equal(wall.sees(), "calendar");
+    wall.clock.advance(1);
+    assert.equal(wall.sees(), "dark");
+    // Nor does that light a dark display.
+    wall.idleness.endPicture();
+    assert.equal(wall.sees(), "dark");
+    wall.inputs.press().lift();
+    wall.clock.advance(10 * minute);
+    assert.equal(wall.sees(), picture);
+  });
+}
 
 test("a display whose access is gone ends its picture for good, and what is touched then reaches nothing", () => {
   const running = idle();
