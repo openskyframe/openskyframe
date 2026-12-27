@@ -34,8 +34,8 @@ export type CalendarViewKind = {
   /**
    * The view's heading, its calendar and the calendar's revision, from the wall calendar as it was read for the
    * view period. `today` is the household date the request read; with `linksBackTo` the full-detail occurrences
-   * link to their details, which lead back to that view. With `meals`, which only the month view is given, the
-   * meal overlay is drawn. Reads no clock and no store.
+   * link to their details, which lead back to that view. With `meals`, the filled meal slots of the view period,
+   * the meal overlay is drawn: each date's after its events. Reads no clock and no store.
    */
   calendar(period: Period, today: string, calendar: WallCalendar, linksBackTo: CalendarViewAddress | undefined, meals?: readonly ShownMeal[]): {
     heading: string;
@@ -106,12 +106,12 @@ export function calendarViewPeriod(view: CalendarViewAddress, householdTimezone:
 /**
  * A calendar view's heading, its calendar without links, as the disconnected calendar snapshot keeps it, and the
  * calendar's revision, with the parameters that name the view in a snapshot reply. With `meals`, the meal overlay is
- * drawn on the month view, and on no other.
+ * drawn.
  */
 export function calendarViewSnapshot(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, meals?: readonly ShownMeal[],
 ) {
-  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined, monthOnly(view, meals));
+  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined, meals);
   return { title: heading, parameters: calendarViewParameters(view), calendarHtml, calendarRevision };
 }
 
@@ -136,15 +136,6 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
   return `<span class="view-selector" role="group" aria-label="Calendar view">
         ${links.join("\n        ")}
         </span>`;
-}
-
-/**
- * The meals a view draws: the month view's, and none for the week, day and agenda views, which carry no meal overlay
- * and no control to show or hide it until #179 decides how they show meals, as decided in the spec #86 flow-down.
- * Their pages and snapshots are drawn as if the overlay were hidden.
- */
-function monthOnly(view: CalendarViewAddress, meals: readonly ShownMeal[] | undefined) {
-  return view.kind === "month" ? meals : undefined;
 }
 
 /**
@@ -185,8 +176,8 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
 
 /**
  * The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and
- * the regions given. The month view's toolbar holds the meal overlay's control, which returns to `returnTo`, this
- * page's own address, and with `meals` the overlay is shown; the week, day and agenda views have neither (monthOnly).
+ * the regions given. The toolbar holds the meal overlay's control, which returns to `returnTo`, this page's own
+ * address, and with `meals` the overlay is shown.
  */
 export function calendarViewPage(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, { now: refreshedAt, householdTimezone }: { now: number; householdTimezone: string },
@@ -202,7 +193,7 @@ export function calendarViewPage(
   },
 ) {
   const kind = kinds[view.kind];
-  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, monthOnly(view, meals));
+  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, meals);
   const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
@@ -213,7 +204,7 @@ export function calendarViewPage(
       </div>
       <nav aria-label="Calendar navigation">
         ${viewSelector(view, period, today)}
-        ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
+        ${mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view))}
         <span class="month-steps">
         ${stepLink("back", kind.previous(view))}
         <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>

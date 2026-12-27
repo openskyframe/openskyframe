@@ -57,8 +57,8 @@ const timedRegionPlaces = [
 ].join("\n");
 
 // The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
-// its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
-// timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// its all-day region draws, one as tall as the longest list of meals under them, then one for the dates' timed regions. The
+// headings and the lanes stay in place while the meals and the timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
 // The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
 // measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
 // dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
@@ -68,12 +68,12 @@ const timedRegionPlaces = [
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
 const weekPlaces = [
-  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}min-content auto; }
 .week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
 .week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
     const date = hook(wallHooks.dayOfWeek, day);
-    return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
+    return `${date} > h2, ${date} > .blocks, ${date} > .meals, ${date}::before, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
   }),
   ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
@@ -336,11 +336,12 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* A calendar view's heading takes its capsule beside any receipt and keeps to one line, showing the longest
    of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
    size, against the width each form needs, so that a larger text size asks for more room. It keeps the room its
-   shortest form needs, "Sep 2027" or "12/27/26 – 1/2/27", and a receipt beside it takes a second line in its pill for
-   the rest, inside the toolbar's one height. Should even its shortest form not fit, it ends in an ellipsis. */
-.wall-calendar ${toolbar} h1 { flex: 1 1 0; min-width: min(6em, 100%); container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
-.wall-calendar ${toolbar} h1[${wallHooks.shortHeadingNeeds}] { min-width: min(10em, 100%); }
-.wall-calendar ${toolbar} .receipt { flex: 0 1 auto; padding: var(--space-4) var(--space-12); line-height: 1.2; }
+   shortest form needs, "Sep 2027" or "12/15/27 – 1/11/28", in figures of its own font, and a receipt beside it takes a
+   second line in its pill for the rest, inside the toolbar's one height. Should even its shortest form not fit beside
+   the receipt's longest word, as in a wide font, the heading gives way and ends in an ellipsis. */
+.wall-calendar ${toolbar} h1 { flex: 1 1 6em; min-width: 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar ${toolbar} h1[${wallHooks.shortHeadingNeeds}] { flex-basis: 15ch; }
+.wall-calendar ${toolbar} .receipt { flex: 0 9999 auto; min-width: min-content; padding: var(--space-4) var(--space-12); line-height: 1.2; }
 ${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
 ${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
   ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
@@ -490,7 +491,7 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
 /* The meal overlay's toggle (meals-view.ts), beside the view selector: an outlined pill, as a segment of the selector
-   is, since it changes what the month shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
+   is, since it changes what the calendar shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
    open view's segment is, so that its state shows by more than colour. */
 .meal-overlay-switch { display: flex; margin: 0; }
 .meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); border-radius: var(--radius-pill);
@@ -622,6 +623,16 @@ td > .events { margin-top: var(--space-4); }
 .meals a:hover { background: var(--fill-accent); }
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
+/* In the agenda and the day view the meals stand beside each other under the date's events, in the events' columns. */
+.agenda .meals, .all-day-region .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
+/* The rule parts them from the events they follow, and is not drawn where they follow none. */
+.agenda h2 + .meals, .all-day-region h3 + .meals { padding-top: 0; border-top: 0; }
+/* In the week view each date's are the last of its all-day region, in the row under the lanes. That row scrolls away
+   with the timed regions, since a date's meals have no limit and what stays in place takes its room from the hours. A
+   line under it, as under the lanes, ends the all-day region, and each date has its column in it, with meals or none. */
+.week .meals { grid-row: -3 / -2; align-content: start; min-width: 0; margin: 0; padding: var(--space-4); border-top: 0; }
+.week-view:has(.meals) .week > li::before { content: ""; grid-row: -3 / -2; border-left: 1px solid var(--color-border); }
+.week-view:has(.meals)::after { content: ""; grid-column: 1 / -1; grid-row: -3 / -2; align-self: end; border-bottom: 2px solid var(--color-border); }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 /* A month with nothing in it says so inside its grid, at the foot of its last week, where no date draws anything, so
    that it takes no height from the weeks. */
@@ -724,7 +735,7 @@ ${timedRegionPlaces}
 .week h2 time[aria-current] { padding-inline: var(--space-4); border-radius: var(--radius-date); text-align: center; }
 .week h2 a { border-radius: var(--radius-date); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
-${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
+${weekend.map((date) => `${date} > .blocks, ${date}::before`).join(", ")} { background: var(--fill-weekend); }
 .week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);
   grid-template-columns: 0 repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
 .week-view > .hours { grid-column: 1 / -1; grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none;

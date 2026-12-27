@@ -66,6 +66,13 @@ async function overlayHousehold(t: TestContext) {
       }, wall);
       assert.equal(response.status, 303, title);
     },
+    async addAllDayEvent(title: string, date: string) {
+      await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
+      const response = await post("/wall/events", {
+        month: "2027-06", requestId: crypto.randomUUID(), kind: "all-day", title, location: "", notes: "", date, lastDate: date,
+      }, wall);
+      assert.equal(response.status, 303, title);
+    },
     restart() {
       app.close();
       app = open();
@@ -80,17 +87,40 @@ interface ShownMeal {
   label?: string;
 }
 
+/** The event titles and the meals that a date's markup shows, and whether its meals are the last of it. */
+function shownIn(content: string) {
+  const events = Array.from(content.matchAll(/<span class="event-title">([^<]+)<\/span>/g), ([, title]) => title);
+  const mealList = content.match(/<ul class="meals" aria-label="Meals">(.*?)<\/ul>$/s)?.[1];
+  const meals = Array.from((mealList ?? "").matchAll(
+    /<li>(?:<a href="([^"]+)" aria-label="([^"]+)">)?<span class="meal-slot-name">([^<]+)<\/span> <span class="meal-entry">([^<]*)<\/span>(?:<\/a>)?<\/li>/g),
+  ([, href, label, slot, entry]): ShownMeal => ({ slot, entry, ...(href ? { href: href.replaceAll("&amp;", "&"), label } : {}) }));
+  return { events, meals, mealsLast: mealList === undefined || content.trimEnd().endsWith("</ul>") };
+}
+
 /** What each date of a month page or snapshot shows: its event titles, and its meals in the list after them. */
 function daysShown(page: string) {
   const cells = page.matchAll(/<td>(?:<a [^>]*>)?<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*((?:(?!<\/td>)[\s\S])*)<\/td>/g);
-  return Object.fromEntries(Array.from(cells, ([, date, content]) => {
-    const events = Array.from(content.matchAll(/<span class="event-title">([^<]+)<\/span>/g), ([, title]) => title);
-    const mealList = content.match(/<ul class="meals" aria-label="Meals">(.*?)<\/ul>$/s)?.[1];
-    const meals = Array.from((mealList ?? "").matchAll(
-      /<li>(?:<a href="([^"]+)" aria-label="([^"]+)">)?<span class="meal-slot-name">([^<]+)<\/span> <span class="meal-entry">([^<]*)<\/span>(?:<\/a>)?<\/li>/g),
-    ([, href, label, slot, entry]): ShownMeal => ({ slot, entry, ...(href ? { href: href.replaceAll("&amp;", "&"), label } : {}) }));
-    return [date, { events, meals, mealsLast: mealList === undefined || content.trimEnd().endsWith("</ul>") }];
-  }));
+  return Object.fromEntries(Array.from(cells, ([, date, content]) => [date, shownIn(content)]));
+}
+
+/**
+ * What each date of a week, day or agenda page or snapshot shows where its meals belong: in the week and the day its
+ * all-day region, which ends where its timed region starts, and in the agenda all that is under its heading.
+ */
+function datesShown(kind: string, page: string) {
+  const markup = {
+    week: /<li data-day-of-week="\d"><h2[^>]*>.*?<time datetime="([^"]+)".*?<\/h2>(.*?)<ol class="blocks"/gs,
+    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="all-day-region">(.*?)<\/div>\s*<div class="timed-region"/gs,
+    agenda: /<li><h2>(?:<a [^>]*>)?<time datetime="([^"]+)".*?<\/h2>(.*?)<\/li>(?=\s*(?:<li><h2>|<\/ol>))/gs,
+  }[kind];
+  assert.ok(markup, kind);
+  return Object.fromEntries(Array.from(page.matchAll(markup), ([, date, content]) => [date, shownIn(content.trimEnd())]));
+}
+
+/** Each date of a view that shows a meal, with its meals as "Dinner: Tacos". */
+function mealsIn(kind: string, page: string) {
+  return Object.fromEntries(Object.entries(datesShown(kind, page)).filter(([, { meals }]) => meals.length)
+    .map(([date, { meals }]) => [date, meals.map(({ slot, entry }) => `${slot}: ${entry}`)]));
 }
 
 /** The meals of each date that shows any, by date. */
@@ -456,23 +486,217 @@ test("the recorded database at the schema version of the meal overlay shows its 
   assert.equal(overlayControl(page)?.pressed, "true");
 });
 
-// --- The meal overlay beside spec #81's calendar views (owner's ruling on the spec #86 flow-down: month view only) ---
+// --- The meal overlay in the week, day and agenda views (#179) ---
 
-test("with the overlay shown, the week, day and agenda views draw no meal and no control to show or hide them, and their snapshot replies carry no meal, until #179", async (t) => {
+/** The household of the tests below: an all-day event on June 10 and meals on it and on June 12, saved out of slot order. */
+async function viewsHousehold(t: TestContext) {
+  const home = await overlayHousehold(t);
+  await home.addAllDayEvent("School fair", "2027-06-10");
+  await home.plan("2027-06-10", "snack", "Apples");
+  await home.plan("2027-06-10", "dinner", "Tacos");
+  await home.plan("2027-06-10", "breakfast", "Pancakes");
+  await home.plan("2027-06-12", "lunch", "Soup");
+  return home;
+}
+const june10 = ["Breakfast: Pancakes", "Dinner: Tacos", "Snack: Apples"];
+
+test("with the overlay shown, the week view shows each date's filled slots in slot order in its all-day region, after its all-day events, and none with it hidden", async (t) => {
+  const home = await viewsHousehold(t);
+  const week = "/wall/calendar?view=week&date=2027-06-10";
+  assert.doesNotMatch(await home.page(week), /class="meals"|Tacos/);
+
+  await home.switchOverlay("shown");
+
+  const page = await home.page(week);
+  assert.deepEqual(mealsIn("week", page), { "2027-06-10": june10, "2027-06-12": ["Lunch: Soup"] });
+  const thursday = datesShown("week", page)["2027-06-10"];
+  assert.deepEqual(thursday.events, ["School fair"]);
+  assert.ok(thursday.mealsLast, "Expected the meals after the date's all-day events");
+  await home.switchOverlay("hidden");
+  assert.doesNotMatch(await home.page(week), /class="meals"|Tacos/);
+});
+
+test("with the overlay shown, the day view shows its date's filled slots in slot order in its all-day region, after its all-day events or with none, and none with it hidden", async (t) => {
+  const home = await viewsHousehold(t);
+  const day = (date: string) => `/wall/calendar?view=day&date=${date}`;
+  assert.doesNotMatch(await home.page(day("2027-06-10")), /class="meals"|Tacos/);
+
+  await home.switchOverlay("shown");
+
+  const page = await home.page(day("2027-06-10"));
+  assert.deepEqual(mealsIn("day", page), { "2027-06-10": june10 });
+  const { events, mealsLast } = datesShown("day", page)["2027-06-10"];
+  assert.deepEqual(events, ["School fair"]);
+  assert.ok(mealsLast, "Expected the meals after the date's all-day events");
+  // A date with no event at all shows its meals too, and one with no filled slot shows no list of meals.
+  assert.deepEqual(mealsIn("day", await home.page(day("2027-06-12"))), { "2027-06-12": ["Lunch: Soup"] });
+  assert.doesNotMatch(await home.page(day("2027-06-11")), /class="meals"/);
+  await home.switchOverlay("hidden");
+  assert.doesNotMatch(await home.page(day("2027-06-10")), /class="meals"|Tacos/);
+});
+
+test("with the overlay shown, the agenda view shows each date's filled slots in slot order under its heading, after its events, a date with meals alone included, and none with it hidden", async (t) => {
+  const home = await viewsHousehold(t);
+  const agenda = "/wall/calendar?view=agenda&date=2027-06-09";
+  const hidden = await home.page(agenda);
+  assert.deepEqual(Object.keys(datesShown("agenda", hidden)), ["2027-06-10"]);
+  assert.doesNotMatch(hidden, /class="meals"|Tacos/);
+
+  await home.switchOverlay("shown");
+
+  const page = await home.page(agenda);
+  assert.deepEqual(mealsIn("agenda", page), { "2027-06-10": june10, "2027-06-12": ["Lunch: Soup"] });
+  const dates = datesShown("agenda", page);
+  assert.deepEqual(Object.keys(dates), ["2027-06-10", "2027-06-12"]);
+  assert.deepEqual(dates["2027-06-10"].events, ["School fair"]);
+  assert.ok(dates["2027-06-10"].mealsLast, "Expected the meals after the date's events");
+  await home.switchOverlay("hidden");
+  assert.equal(await home.page(agenda), hidden);
+});
+
+test("with the overlay shown, the agenda says that nothing is scheduled today when today has meals and no event, and shows them", async (t) => {
   const home = await overlayHousehold(t);
   await home.plan("2027-06-10", "dinner", "Tacos");
   await home.switchOverlay("shown");
-  assert.equal(mealsByDate(await home.page())["2027-06-10"]?.[0].entry, "Tacos");
 
-  for (const view of ["week", "day", "agenda"]) {
-    for (const query of [`view=${view}&date=2027-06-10`, `view=${view}`]) {
-      const page = await home.page(`/wall/calendar?${query}`);
-      assert.equal(overlayControl(page), undefined, query);
-      assert.doesNotMatch(page, /class="meals"|Tacos/, query);
-      const reply = await (await home.send(`/wall/snapshot?${query}`, home.wall)).json() as { calendarHtml: string };
-      assert.doesNotMatch(reply.calendarHtml, /class="meals"|Tacos/, query);
+  const page = await home.page("/wall/calendar?view=agenda&date=2027-06-10");
+
+  assert.match(page, /<p class="nothing-scheduled">Nothing scheduled today.<\/p><ul class="meals"/);
+  assert.deepEqual(mealsIn("agenda", page), { "2027-06-10": ["Dinner: Tacos"] });
+});
+
+const otherViews = ["week", "day", "agenda"] as const;
+
+test("the week, day and agenda views have the month view's control, whether the calendar may be edited or not, which returns to the view and period it was pressed on", async (t) => {
+  const home = await viewsHousehold(t);
+  const controlOf = (page: string) => page.match(/<nav aria-label="Calendar navigation">[\s\S]*?<\/span>\s*(<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">.*?<\/form>)\s*<span class="month-steps">/)?.[1];
+  for (const wallEditing of ["on", ""]) {
+    assert.equal((await home.post("/admin/calendar", { visibility: "public", ...(wallEditing ? { wallEditing } : {}) }, home.admin)).status, 303);
+    for (const view of otherViews) {
+      for (const address of [`/wall/calendar?view=${view}&date=2027-06-10`, `/wall/calendar?view=${view}`]) {
+        for (const [pressed, asks] of [["false", "shown"], ["true", "hidden"]]) {
+          const page = await home.page(address);
+          assert.deepEqual(overlayControl(page), { asks, returnTo: address, button: "Meals", pressed, name: "Meals on the calendar" }, address);
+          // The month view's own, but for the address it returns to.
+          assert.equal(controlOf(page)?.replace(address.replace("&", "&amp;"), june), controlOf(await home.page(june)), address);
+          const { path, fields } = postedBy(page.match(/<form method="post" action="\/wall\/meals\/overlay"[\s\S]*?<\/form>/)?.[0] ?? "");
+          const response = await home.post(path, fields, home.wall);
+          assert.equal(response.status, 303, address);
+          assert.equal(response.headers.get("location"), address);
+        }
+      }
     }
   }
+});
+
+test("the calendar revision of a week, a day and an agenda changes when a meal it shows is saved or cleared and when the setting changes, and not for a meal outside its period or while the overlay is hidden", async (t) => {
+  const home = await overlayHousehold(t);
+  // A date outside every one of the three periods, which are the week, the day and the 28 dates from June 10.
+  const outside = "2027-06-05";
+  for (const view of otherViews) {
+    const revision = async () => {
+      const query = `view=${view}&date=2027-06-10`;
+      const reply = await (await home.send(`/wall/snapshot?${query}`, home.wall)).json() as { revision: string };
+      const page = pageRevision(await home.page(`/wall/calendar?${query}`));
+      assert.equal(reply.revision, page, `Expected the snapshot reply to repeat the ${view} view's revision`);
+      return page;
+    };
+    const initial = await revision();
+    await home.plan("2027-06-10", "dinner", "Tacos");
+    assert.equal(await revision(), initial, `${view}: saved while hidden`);
+    await home.switchOverlay("shown");
+    const shown = await revision();
+    assert.notEqual(shown, initial, `${view}: shown`);
+    await home.plan("2027-06-10", "dinner", "Pizza");
+    const changed = await revision();
+    assert.notEqual(changed, shown, `${view}: saved`);
+    await home.plan(outside, "lunch", `Soup for the ${view}`);
+    assert.equal(await revision(), changed, `${view}: saved outside its period`);
+    await home.plan("2027-06-10", "dinner", "");
+    const cleared = await revision();
+    assert.ok(![initial, shown, changed].includes(cleared), `${view}: cleared`);
+    await home.switchOverlay("hidden");
+    assert.equal(await revision(), initial, `${view}: hidden again`);
+  }
+});
+
+test("each meal in the live week, day and agenda views links to its slot form, named by its slot, its entry and its date, and saving, clearing or cancelling that form returns to the view and period", async (t) => {
+  const home = await overlayHousehold(t);
+  await home.plan("2027-07-02", "dinner", "Tacos");
+  await home.switchOverlay("shown");
+  for (const view of otherViews) {
+    // Anchored on a date before the meal's, where the period is more than that date, so that the period is what is kept.
+    const query = `view=${view}&date=${view === "day" ? "2027-07-02" : "2027-06-28"}`;
+    const address = `/wall/calendar?${query}`;
+
+    const [meal] = datesShown(view, await home.page(address))["2027-07-02"].meals;
+
+    assert.equal(meal.href, `${slotAddress("2027-07-02", "dinner")}&from=calendar&${query}`);
+    assert.equal(meal.label, "Dinner, Tacos, Friday, July 2");
+    const form = await home.page(meal.href);
+    assert.equal(form.match(/<a class="cancel" href="([^"]+)">Cancel<\/a>/)?.[1].replaceAll("&amp;", "&"), address);
+    for (const entry of ["Pizza", "", "Tacos"]) {
+      const saved = await home.plan("2027-07-02", "dinner", entry, meal.href);
+      assert.equal(saved.status, 303, `${view}: ${entry}`);
+      assert.equal(saved.headers.get("location"), address, `${view}: ${entry}`);
+      assert.deepEqual(mealsIn(view, await home.page(address)), entry ? { "2027-07-02": [`Dinner: ${entry}`] } : {}, `${view}: ${entry}`);
+    }
+  }
+});
+
+test("a snapshot reply for a week, a day and an agenda with the overlay shown carries the meals its page shows, without links or the control, and keeps its keys and its version", async (t) => {
+  const home = await viewsHousehold(t);
+  const snapshot = async (view: string) =>
+    await (await home.send(`/wall/snapshot?view=${view}&date=2027-06-10`, home.wall)).json() as { version: number; calendarHtml: string };
+  for (const view of otherViews) {
+    const hidden = await snapshot(view);
+    assert.doesNotMatch(hidden.calendarHtml, /class="meals"|Tacos/, view);
+    await home.switchOverlay("shown");
+
+    const reply = await snapshot(view);
+
+    assert.deepEqual(Object.keys(reply), Object.keys(hidden), view);
+    assert.equal(reply.version, 1, view);
+    assert.deepEqual(mealsIn(view, reply.calendarHtml), { "2027-06-10": june10, ...(view === "day" ? {} : { "2027-06-12": ["Lunch: Soup"] }) }, view);
+    assert.deepEqual(mealsIn(view, reply.calendarHtml), mealsIn(view, await home.page(`/wall/calendar?view=${view}&date=2027-06-10`)), view);
+    assert.doesNotMatch(reply.calendarHtml, /<a\b|<form|<button|aria-pressed|\/wall\/meals/, view);
+    await home.switchOverlay("hidden");
+  }
+});
+
+test("a meal in the week, day and agenda views is marked as a meal by its slot's name and a list of its own named Meals, and has none of the markup of an event, whatever the native calendar's visibility is", async (t) => {
+  const home = await viewsHousehold(t);
+  await home.addEvent("Dinner with friends", "2027-06-10T18:00", "2027-06-10T20:00");
+  await home.switchOverlay("shown");
+  for (const visibility of ["public", "busy-only", "hidden"]) {
+    assert.equal((await home.post("/admin/calendar", { visibility }, home.admin)).status, 303, visibility);
+    for (const view of otherViews) {
+      const page = await home.page(`/wall/calendar?view=${view}&date=2027-06-10`);
+      const [, meals] = page.match(/<ul class="meals" aria-label="Meals">(.*?)<\/ul>/s) ?? [];
+      assert.match(meals ?? "", /<span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span>/, `${view}, ${visibility}`);
+      assert.doesNotMatch(meals ?? "", /<strong>|event-title|event-timing|<details|<time/, `${view}, ${visibility}`);
+      // No list of events, lanes or blocks holds a meal.
+      for (const [list] of page.matchAll(/<[uo]l class="(?:events|lanes|blocks)".*?<\/[uo]l>/gs)) assert.doesNotMatch(list, /Tacos|meal-/, `${view}, ${visibility}`);
+    }
+  }
+});
+
+test("in a week, a date's meals take no lane of its all-day region and its \"N more\" does not count them, and every one is shown", async (t) => {
+  const home = await overlayHousehold(t);
+  for (const title of ["School fair", "Bin day", "Car service", "Library books"]) await home.addAllDayEvent(title, "2027-06-10");
+  for (const slot of ["breakfast", "lunch", "dinner", "snack"]) await home.plan("2027-06-10", slot, `${slot} entry`);
+  const week = "/wall/calendar?view=week&date=2027-06-10";
+  const lanes = (page: string) => page.match(/<ul class="lanes"[^>]*>.*?<\/ul>/s)?.[0];
+  const lanesDrawn = (page: string) => page.match(/class="week-view" data-lanes="(\d)"/)?.[1];
+  const hidden = await home.page(week);
+  await home.switchOverlay("shown");
+
+  const page = await home.page(week);
+
+  assert.match(lanes(page) ?? "", />2 more</);
+  assert.equal(lanes(page), lanes(hidden));
+  assert.deepEqual([lanesDrawn(page), lanesDrawn(hidden)], ["3", "3"]);
+  assert.deepEqual(datesShown("week", page)["2027-06-10"].meals.map(({ slot }) => slot), ["Breakfast", "Lunch", "Dinner", "Snack"]);
 });
 
 test("the overlay's control posted with the address of a week, day or agenda view returns there, with or without its date", async (t) => {

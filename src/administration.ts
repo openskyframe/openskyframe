@@ -148,7 +148,7 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   wallMealsPath, wallMealSlotPath, wallChoresPath,
 ], [
   // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
-  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
+  // Complete and Undo, a calendar view's meal overlay switch and the calendar-only switch: pressed as the server is
   // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
   ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
 ]);

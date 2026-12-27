@@ -10,6 +10,8 @@ import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
 import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type Period } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
@@ -31,9 +33,12 @@ export function dayViewLink(date: string, shown: string) {
  * timed occurrence is a block from the clock time it starts on that date to the clock time it ends there. Today is
  * the household date the request read; with `linksBackTo` the full-detail blocks and entries link to their details.
  * It draws the occurrences the wall display's profile filter shows, each with the profiles it is for, and says what
- * the filter hides.
+ * the filter hides. With `meals`, the meal overlay is shown: the date's filled meal slots are the last of its all-day
+ * region, after its events, in a list of their own.
  */
-export function wallDay(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+export function wallDay(
+  period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
+) {
   const date = period.firstDate;
   const timezone = period.householdTimezone;
   const shownDate = dateWithWeekday(date);
@@ -68,7 +73,7 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const calendarHtml = `${filterStatus(calendar)}
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
-        <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
+        <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}${meals ? mealOverlayLines(meals, date, linksBackTo) : ""}</div>
         <div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}" tabindex="0">
           ${timedRegionEntries.length ? `<ol class="blocks">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
@@ -78,6 +83,7 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...filterRevision(calendar, filtered),
+    ...(meals ? { meals } : {}),
   });
   return { heading: dateWithWeekdayAndYear(date), calendarHtml, calendarRevision };
 }

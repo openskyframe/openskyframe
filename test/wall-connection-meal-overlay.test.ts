@@ -16,8 +16,8 @@ import { origin, password } from "./series-fixture.ts";
 // Thursday, June 10, 2027, at noon in America/Chicago.
 const thursdayNoon = Date.UTC(2027, 5, 10, 17);
 
-/** The snapshot reply the server gives a paired wall display for June 2027 with the meal overlay shown and two meals planned. */
-async function snapshotReplyWithMeals(t: TestContext) {
+/** The snapshot reply the server gives a paired wall display for a calendar view, which `query` names, with the meal overlay shown and two meals planned. */
+async function snapshotReplyWithMeals(t: TestContext, query: string) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   const app = openAdministration({ directory, origin, passwordCost: 1024, now: () => thursdayNoon });
   t.after(() => {
@@ -37,22 +37,25 @@ async function snapshotReplyWithMeals(t: TestContext) {
   for (const [slot, entry] of [["dinner", "Tacos"], ["breakfast", "Pancakes"]]) {
     assert.equal((await post(`/wall/meals/slot?meal-date=2027-06-10&slot=${slot}`, { revision: "initial", entry }, wall)).status, 303);
   }
-  assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
-  const page = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: `/wall/calendar?${query}` }, wall)).status, 303);
+  const page = await (await send(`/wall/calendar?${query}`, wall)).text();
   assert.match(page, /<button type="submit" aria-pressed="true" aria-label="Meals on the calendar">Meals<\/button>/);
-  return await (await send("/wall/snapshot?month=2027-06", wall)).json() as { calendarHtml: string; revision: string; refreshedAt: number };
+  return await (await send(`/wall/snapshot?${query}`, wall)).json() as { title: string; calendarHtml: string; revision: string; refreshedAt: number };
 }
 
-test("a wall display that loses the server after a refresh with the meal overlay shown reads the meals in the disconnected calendar, without links and with no control to show or hide them", async (t) => {
-  const reply = await snapshotReplyWithMeals(t);
+for (const shows of [
+  { kind: "month", date: "2027-06-01" }, { kind: "week", date: "2027-06-10" }, { kind: "day", date: "2027-06-10" }, { kind: "agenda", date: "2027-06-10" },
+] as const) test(`a wall display that loses the server after a refresh of its ${shows.kind} view with the meal overlay shown reads the meals in the disconnected calendar, without links and with no control to show or hide them`, async (t) => {
+  const query = shows.kind === "month" ? "month=2027-06" : `view=${shows.kind}&date=${shows.date}`;
+  const reply = await snapshotReplyWithMeals(t, query);
   const storage = inMemoryStorage();
   const clock = inMemoryClock(thursdayNoon);
   const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
-  // The month view as it was opened before the overlay was shown, so that the meals arrive with the refresh.
+  // The view as it was opened before the overlay was shown, so that the meals arrive with the refresh.
   const network = inMemoryNetwork(clock);
   const told: string[] = [];
   const page = inMemoryPage({
-    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: "<table><tr><td>June</td></tr></table>",
+    kind: "calendar", shows, title: reply.title, calendarHtml: "<p>The calendar</p>",
     refreshedAt: clock.now() - 20, revision: reply.revision, requestedAt: clock.now() - 30, perimeterHtml: "",
   }, (message) => told.push(message));
   connectWallDisplay({ storage, clock, network, page });
@@ -65,14 +68,14 @@ test("a wall display that loses the server after a refresh with the meal overlay
   await settled();
   network.requests[1].fail();
   await settled();
-  assert.deepEqual(told.slice(-1), ["go to /wall/calendar?disconnected=1&month=2027-06"]);
+  assert.deepEqual(told.slice(-1), [`go to /wall/calendar?disconnected=1&${query}`]);
   const disconnectedNetwork = inMemoryNetwork(clock);
-  const disconnected = inMemoryPage({ kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } });
+  const disconnected = inMemoryPage({ kind: "disconnected", shows });
   connectWallDisplay({ storage, clock, network: disconnectedNetwork, page: disconnected });
   await settled();
 
   const shown = disconnected.screen()?.calendar?.html ?? "";
   assert.match(shown, /<ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Breakfast<\/span> <span class="meal-entry">Pancakes<\/span><\/li><li><span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span><\/li><\/ul>/);
   assert.doesNotMatch(shown, /<a\b|<form|<button|aria-pressed|Show meals|Hide meals|\/wall\/meals/);
-  assert.equal(disconnected.screen()?.title, "June 2027");
+  assert.equal(disconnected.screen()?.title, reply.title);
 });

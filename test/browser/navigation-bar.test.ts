@@ -59,8 +59,8 @@ function viewsOfMonth(month: number) {
 
 /** How many headings of 2027 show each form at 1920 x 1080 with the default regions, by the font they are drawn in (DESIGN.md §4). */
 const fullHeadings: Record<string, Record<string, Record<string, number>>> = {
-  "Liberation Sans": { month: { "heading-full": 12 }, week: { "heading-full": 43, "heading-short": 8, "heading-shortest": 1 }, day: { "heading-full": 136, "heading-short": 229 } },
-  "DejaVu Sans": { month: { "heading-full": 12 }, week: { "heading-full": 35, "heading-short": 16, "heading-shortest": 1 }, day: { "heading-full": 63, "heading-short": 302 } },
+  "Liberation Sans": { month: { "heading-full": 12 }, week: { "heading-full": 21, "heading-short": 21, "heading-shortest": 10 }, day: { "heading-full": 3, "heading-short": 362 } },
+  "DejaVu Sans": { month: { "heading-full": 12 }, week: { "heading-full": 11, "heading-short": 30, "heading-shortest": 11 }, day: { "heading-short": 330, "heading-shortest": 35 } },
 };
 
 /**
@@ -124,7 +124,7 @@ function measureBars() {
   };
 }
 
-// The month view's Meals toggle, after its view selector (spec #87): the room it and the gap before it take, not
+// A calendar view's Meals toggle, after its view selector (spec #87, #179): the room it and the gap before it take, not
 // pressed as it is drawn and then pressed. Pressed, it is drawn bolder, so the second is measured with the toolbar as
 // it is then; it is set as a press would, as the stylesheet draws it by its aria-pressed alone.
 function mealsToggleRoom(pressed: boolean) {
@@ -160,7 +160,7 @@ async function wrongWithReceipt(wall: Page) {
 /** Opens every view of every month of 2027, editing permitted and then read-only, and checks each as `check` says. */
 async function everyViewOfEveryMonth(
   { admin, wall: paired, origin }: Awaited<ReturnType<typeof pairedEditingWall>>,
-  check: (name: string, wall: Page, kind: string) => Promise<string>,
+  check: (name: string, wall: Page) => Promise<string>,
 ) {
   let wall = paired;
   const rows: string[] = [];
@@ -180,14 +180,14 @@ async function everyViewOfEveryMonth(
         const name = `${editing}, ${kind} ${query}`;
         const barText = await wall.locator("nav.navigation-bar").innerText();
         assert.ok(barText.includes(editing), `${name}: the navigation bar says ${JSON.stringify(barText)}`);
-        rows.push(`${name}: ${await check(name, wall, kind)}`);
+        rows.push(`${name}: ${await check(name, wall)}`);
       }
     }
   }
   return rows;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of the one fixed height, the heading's full form whole on one line beside the controls on one, Previous and Next arrows at least 48 px each way that keep their full names, nothing overlapping, with a receipt beside the heading or none, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with the month view's Meals toggle after its selector, pressed and not", { timeout: 540_000 }, async (t) => {
+test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of the one fixed height, the heading's full form whole on one line beside the controls on one, Previous and Next arrows at least 48 px each way that keep their full names, nothing overlapping, with a receipt beside the heading or none, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with its Meals toggle after the view selector, pressed and not", { timeout: 540_000 }, async (t) => {
   const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   const expected = toolbarHeight();
   const failures: string[] = [];
@@ -204,14 +204,12 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is one row 
     failures.push(...[...measured.problems, ...measured.rows].map((problem) => `${name}: ${problem}`));
     return `toolbar ${measured.toolbar} px (heading ${measured.heading} of ${measured.inside}, controls ${measured.controls}, ${measured.form}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
   };
-  const rows = await everyViewOfEveryMonth(household, async (name, wall, kind) => {
+  const rows = await everyViewOfEveryMonth(household, async (name, wall) => {
     let row = measuredRow(name, await wall.evaluate(measureBars));
-    if (kind === "month") {
-      for (const pressed of [false, true]) {
-        const room = await wall.evaluate(mealsToggleRoom, pressed);
-        const state = pressed ? "pressed" : "not pressed";
-        row += `; Meals ${state} ${room} px with its gap, ${measuredRow(`${name}, Meals ${state}`, await wall.evaluate(measureBars))}`;
-      }
+    for (const pressed of [false, true]) {
+      const room = await wall.evaluate(mealsToggleRoom, pressed);
+      const state = pressed ? "pressed" : "not pressed";
+      row += `; Meals ${state} ${room} px with its gap, ${measuredRow(`${name}, Meals ${state}`, await wall.evaluate(measureBars))}`;
     }
     failures.push(...(await wrongWithReceipt(wall)).map((problem) => `${name}: ${problem}`));
     return row;

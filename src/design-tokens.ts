@@ -432,7 +432,7 @@ export const sizes = {
   // one control tall inside the capsules' padding, 72 px. The heading's line is 55 px at the default text size, 10/9 of
   // the display size, a whole number of px. Where the centre is narrower than `oneRow` the heading's capsule lies over
   // the controls', and where it is narrower than `oneLine` the controls take two lines, broken before Previous. Both are
-  // in rem of the 18 px root, so that larger text asks for more room, and are what the month view needs, which has the most controls and
+  // in rem of the 18 px root, so that larger text asks for more room, and are what the month view needs, which has as many controls as any and
   // the longest whole heading, "September 2027", measured with DejaVu Sans, the widest of the common fonts. The centre's
   // width and the text size alone decide them, so the toolbar has one height in every view.
   toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
