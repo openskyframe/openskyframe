@@ -1,5 +1,5 @@
-// The About page: the running version, the licence, the notices and a link to the source of exactly that version, as
-// AGPL-3.0's promise to network users asks. It is served only to a paired wall display and to a signed-in
+// The About page: the running version, the licence, the notices and the address of the source of exactly that version,
+// as AGPL-3.0's promise to network users asks. It is served only to a paired wall display and to a signed-in
 // administrator, and shows nothing about the household (as ruled on 2026-12-25).
 import { readFileSync } from "node:fs";
 import { adminPage, escapeHtml } from "./admin-view.ts";
@@ -51,8 +51,9 @@ function noticesShown(notices: NoticesFile) {
 
 /**
  * The About page. At a paired wall display (`wall`) it is a wall page that leads back to the calendar view its address
- * carries and leaves for the disconnected calendar when the server is lost; anywhere else it leads back to
- * administration and carries no script.
+ * carries and leaves for the disconnected calendar when the server is lost. It names the source's address without
+ * linking it, as a kiosk has no way back from another site (as ruled on 2026-12-27). Anywhere else the page links the
+ * source, leads back to administration and carries no script.
  */
 export function aboutPage(
   { version, buildIdentity, notices, wall }: {
@@ -71,7 +72,7 @@ export function aboutPage(
       <dt>Source</dt>
       <dd>${escapeHtml(source)}</dd>
     </dl>
-    <p><a href="${escapeHtml(source)}">Get the source of this version</a></p>
+    ${wall ? "" : `<p><a href="${escapeHtml(source)}">Get the source of this version</a></p>`}
     ${unnamed}
     <h2>Notices</h2>
     ${noticesShown(notices)}

@@ -146,6 +146,23 @@ test("the About page of a release links the source at the running version's tag,
   assert.ok(fields(developmentPage).includes(`Source: ${sourceRepository}/tree/${commit}`), fields(developmentPage).join(" | "));
 });
 
+test("the About page at a paired wall display names the source as plain text, a release's tag or a development build's commit, and links no other site, while administration links it", async (t) => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  for (const [version, named] of [["1.4.2", "v1.4.2"], ["1.5.0-dev", commit]]) {
+    const home = await household(t, { version, buildIdentity: commit });
+    const atWall = await (await home.send(aboutPath, await home.pairWall())).text();
+    const inAdministration = await (await home.send(aboutPath, home.admin)).text();
+    const source = `https://github.com/openskyframe/openskyframe/tree/${named}`;
+
+    assert.ok(fields(atWall).includes(`Source: ${source}`), `${version}: ${fields(atWall).join(" | ")}`);
+    // Every address the page's elements hold, resolved as the browser does.
+    const addresses = Array.from(atWall.matchAll(/\s(?:href|src|action|formaction)="([^"]*)"/g), ([, address]) => new URL(address, origin + aboutPath));
+    assert.ok(addresses.some(({ pathname }) => pathname === "/wall/calendar"), `${version}: expected the link back to the calendar`);
+    assert.deepEqual(addresses.filter((address) => address.origin !== origin).map(String), [], `${version}: links to another site`);
+    assert.equal(sourceLink(inAdministration), source, version);
+  }
+});
+
 test("the About page of a development build that was given no build identity says so, and links the repository", async (t) => {
   const home = await household(t, { version: "1.5.0-dev" });
 
