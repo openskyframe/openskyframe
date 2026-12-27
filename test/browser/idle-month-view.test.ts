@@ -173,7 +173,7 @@ test("an event added on another wall display while the picture runs is drawn in 
   const address = wall.url();
   const other = await pairAnotherWall();
   await other.getByRole("link", { name: "Add event" }).click();
-  await other.getByLabel("Title").fill("Swimming gala");
+  await other.getByLabel("Title").fill("Gala");
   await other.getByLabel("Event type").selectOption("all-day");
   // Another date of the month than today, whose three events leave room for few more.
   const today = await other.getByLabel("First day", { exact: true }).inputValue();
@@ -184,18 +184,18 @@ test("an event added on another wall display while the picture runs is drawn in 
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
-  assert.equal((await written()).includes("Swimming gala"), false);
+  assert.equal((await written()).includes("Gala"), false);
   await nextCheck();
   await afterOpening();
-  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Gala"));
   await assertSamePicture();
   await showsReadOnly(wall);
-  assert.match(await readable(wall), /Swimming gala/);
+  assert.match(await readable(wall), /Gala/);
   // Its card is painted once more on its own as it comes loose, long after the checks that follow.
   // Checks that bring nothing new leave it as it is.
-  const drawn = (await written()).filter((words) => words === "Swimming gala").length;
+  const drawn = (await written()).filter((words) => words === "Gala").length;
   for (let check = 0; check < 3; check++) await nextCheck();
-  assert.equal((await written()).filter((words) => words === "Swimming gala").length, drawn);
+  assert.equal((await written()).filter((words) => words === "Gala").length, drawn);
   await assertSamePicture();
 
   const fingers = fingersOn(wall);
@@ -203,16 +203,49 @@ test("an event added on another wall display while the picture runs is drawn in 
   // Held down for a while: the changed calendar is there at once, and its page is not replaced under the finger.
   await run(wall, 2000);
   assert.equal(await wall.locator("canvas").evaluate((layer) => getComputedStyle(layer).opacity), "0");
-  assert.match(await readable(wall), /Swimming gala/);
+  assert.match(await readable(wall), /Gala/);
   assert.deepEqual(await told(), []);
   await fingers.lift([960, 540]);
   assert.deepEqual(await told(), []);
   await run(wall, 1000);
-  await wall.getByRole("link", { name: "Swimming gala" }).first().waitFor();
+  await wall.getByRole("link", { name: "Gala" }).first().waitFor();
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   assert.deepEqual(await told(), []);
   assert.equal(await wall.locator("canvas").count(), 0);
   assert.equal(wall.url(), address);
+});
+
+test("the picture draws the events that the page draws, and the same count of the rest: as it starts, and after a change that brings a date more than its week holds", { timeout: 120_000 }, async (t) => {
+  const { wall, dataDirectory, nextCheck, afterOpening, written, assertSamePicture } = await runningPicture(t);
+  const titles = ["Dentist", "Choir practice", "Bin day", "Swimming gala", "Book club", "Eye test"];
+  /** Of each date that has any, the titles the page draws and the words of its "+N more". */
+  const onPage = () => wall.evaluate(() => Array.from(document.querySelectorAll("main:not([hidden]) td .events > li:not([hidden])"), (entry) =>
+    (entry.querySelector(".event-title") ?? entry).textContent?.trim() ?? ""));
+  const ofTheEvents = (words: string[]) => [...new Set(words.filter((each) => titles.includes(each) || /^\+\d+ more$/.test(each)))].sort();
+  const first = ofTheEvents(await onPage());
+  assert.ok(first.includes("Dentist"));
+  assert.deepEqual(ofTheEvents(await written()), first);
+
+  withDatabase(dataDirectory, (database) => {
+    const { starts_at: starts, ends_at: ends } = database.prepare("SELECT starts_at, ends_at FROM native_calendar_events WHERE title = 'Bin day'").get() as { starts_at: string; ends_at: string };
+    for (const title of titles.slice(3)) {
+      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')").run(title, starts, ends, title);
+    }
+  });
+  await wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
+  await nextCheck();
+  await afterOpening();
+  await showsReadOnly(wall);
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.some((words) => /^\+[45] more$/.test(words)));
+  const drawn = await written();
+  await assertSamePicture();
+  await wall.touchscreen.tap(960, 540);
+  await run(wall, 1000);
+  await replaced(wall);
+  const now = ofTheEvents(await onPage());
+  assert.notDeepEqual(now, first);
+  // The picture had the month before until the change was over.
+  assert.deepEqual(ofTheEvents(drawn).filter((words) => !first.includes(words)), now.filter((words) => !first.includes(words)));
 });
 
 test("titles the administrator hides, and a new appearance, reach a running picture at the next check without a new start; on wake no hidden title is on the page at any moment", { timeout: 120_000 }, async (t) => {
@@ -386,7 +419,11 @@ test("the still calendar: Reduced effects put it in place of a running picture a
   await nextCheck();
   await wall.waitForFunction(() => document.documentElement.dataset.effects === "reduced" && document.querySelectorAll("canvas").length === 1);
   const first = await written();
-  for (const words of ["Dentist", "Choir practice", "Bin day", await clockReads(wall)]) assert.ok(first.includes(words), `${words} is not among ${first.join(", ")}`);
+  for (const words of ["Dentist", await clockReads(wall)]) assert.ok(first.includes(words), `${words} is not among ${first.join(", ")}`);
+  // The others are counted, as many as the page has no room for.
+  const shown = await wall.evaluate(() => Array.from(document.querySelectorAll("td .events > li:not([hidden]) .event-title"), (title) => title.textContent));
+  for (const title of ["Choir practice", "Bin day"]) assert.equal(first.includes(title), shown.includes(title), title);
+  assert.ok(first.some((words) => words === `+${3 - shown.length} more`), first.join(", "));
 
   // To the beginning of the next minute, when only the heading is written anew: the month is there already.
   await forget();

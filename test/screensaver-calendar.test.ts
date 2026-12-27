@@ -2,7 +2,10 @@
 // replies, it is everything the view shows of its dates and entries, and nothing it is never given.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { layoutOnPage } from "../src/browser/month-layout.ts";
+import type { CalendarPlace } from "../src/browser/screensaver.ts";
 import { monthCalendar } from "../src/browser/screensaver-calendar.ts";
+import { emptyMessage } from "../src/filtered-calendar.ts";
 import { hookSelector, wallHooks } from "../src/browser/wall-markup.ts";
 import { markupTree, type MarkupElement } from "./markup-tree.ts";
 import { recorded, recordedFiles } from "./wall-recording.ts";
@@ -100,6 +103,28 @@ test("a date tells only what it draws once the page has fitted its week: not the
   const tenth = monthCalendar(calendar, "").days.find(({ date }) => date === "2027-08-10");
   assert.deepEqual(tenth?.events.map(({ title }) => title), ["Grandparents visit"]);
   assert.equal(tenth?.more, 5);
+});
+
+test("a reply, which is as the server wrote it, is told as a page of this display draws it once its script has fitted its weeks: with more entries of a date or fewer, and none that the page does not draw", () => {
+  const written = calendarOf(pages["month-view-with-profiles"]);
+  const tenthIn = (place: CalendarPlace) => monthCalendar(written, "", (dates) => layoutOnPage(dates, place)?.dates).days.find(({ date }) => date === "2027-08-10");
+  const wide: CalendarPlace = { rem: 18, calendar: { x: 24, y: 113, width: 1576, bottom: 970 }, title: { x: 57, y: 33 } };
+  const upright: CalendarPlace = { ...wide, calendar: { ...wide.calendar, width: 1032, bottom: 113 + 1553 } };
+
+  // August 2027 is in five weeks. The server writes two of the six entries.
+  assert.deepEqual([tenthIn(wide)?.events.length, tenthIn(wide)?.more], [1, 5]);
+  assert.deepEqual([tenthIn(upright)?.events.length, tenthIn(upright)?.more], [3, 3]);
+  assert.deepEqual(tenthIn(upright)?.events.slice(0, 2).map(({ title }) => title), ["Grandparents visit", "Bin day"]);
+  // A page too low to fit them draws them as the server does.
+  assert.deepEqual([tenthIn({ ...wide, calendar: { ...wide.calendar, leastWeek: 132 } })].map((day) => [day?.events.length, day?.more]), [[2, 4]]);
+});
+
+test("a month with nothing in it is told with what the page says of that, and any other with nothing said", () => {
+  const says = emptyMessage({ inPeriod: [], occurrences: [] }, "this month");
+  const page = pages["month-view-with-profiles"];
+  assert.ok(says);
+  assert.equal(read("month-view-with-profiles").empty, "");
+  assert.equal(monthCalendar(calendarOf(page.replace("</table>", `</table>${says}`)), "").empty, "No events this month.");
 });
 
 test("each recorded month page gives every date, today, weekend, entry and +N more count that it shows", () => {

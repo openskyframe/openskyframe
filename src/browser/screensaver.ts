@@ -53,13 +53,22 @@ export type CalendarData = {
   days: CalendarDay[];
   /** Whoever the entries are for. `colour` names a key of the theme's colours. */
   profiles: { id: string; name: string; colour: string }[];
+  /** What a month with nothing in it says of that: "No events this month."; empty in any other. */
+  empty: string;
   place: CalendarPlace;
 };
 
 /** Where the page has the calendar and its heading, in CSS px from the window's corner, and the size of its text. */
 export type CalendarPlace = {
   rem: number;
-  calendar: { x: number; y: number; width: number; bottom: number };
+  calendar: {
+    x: number; y: number; width: number; bottom: number;
+    /**
+     * The least height of a month's weeks where the page is too low for its dates, so that the month is drawn as the
+     * server wrote it, and scrolls. Left out where the weeks share the room there is (month-layout.ts).
+     */
+    leastWeek?: number;
+  };
   title: { x: number; y: number };
 };
 

@@ -42,7 +42,7 @@ export function inMemoryInputs() {
 const place: CalendarPlace = { rem: 18, calendar: { x: 24, y: 269, width: 1576, bottom: 960 }, title: { x: 57, y: 50 } };
 
 /** A page of the display. It shows a month with nothing on it, unless it is given another calendar, or none. */
-export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], place }, paired = true }: { calendar?: CalendarData | "none"; paired?: boolean } = {}) {
+export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], empty: "", place }, paired = true }: { calendar?: CalendarData | "none"; paired?: boolean } = {}) {
   let hidden = false;
   let lessMotion = false;
   let shown = calendar === "none" ? undefined : calendar;
@@ -58,7 +58,7 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     calendar: () => shown,
     // A snapshot whose calendar is written as the dates themselves, in JSON.
     calendarOf: ({ title, month, calendarHtml }) => month === undefined ? undefined
-      : { view: "month", title, weekdays: [], days: JSON.parse(calendarHtml), profiles: [] },
+      : { view: "month", title, weekdays: [], days: JSON.parse(calendarHtml), profiles: [], empty: "" },
     time: () => time(),
     theme: ({ profiles }) => ({ ...theme, colours: { ...theme.colours, ...Object.fromEntries(profiles.map(({ colour }) => [colour, `the display's ${colour}`])) } }),
     wantsLessMotion: () => lessMotion,

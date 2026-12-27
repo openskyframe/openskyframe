@@ -531,8 +531,8 @@ test("a display clock that is set back leaves the still calendar in no place for
 
 test("a calendar with someone new in it is drawn once, with their colour", () => {
   const page = inMemoryPage();
-  const wall = still({ page: { ...page, calendarOf: (snapshot) => {
-    const read = page.calendarOf(snapshot);
+  const wall = still({ page: { ...page, calendarOf: (snapshot, place) => {
+    const read = page.calendarOf(snapshot, place);
     return read && { ...read, profiles: [{ id: "Juno", name: "Juno", colour: "violet" }] };
   } } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
@@ -707,8 +707,8 @@ test("a calendar with someone new in it brings their colour before it is drawn",
     },
   };
   const page = inMemoryPage();
-  const wall = idle({ page: { ...page, calendarOf: (snapshot) => {
-    const read = page.calendarOf(snapshot);
+  const wall = idle({ page: { ...page, calendarOf: (snapshot, place) => {
+    const read = page.calendarOf(snapshot, place);
     return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
   } }, screensaver: { ...screensaver, told: [] } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));

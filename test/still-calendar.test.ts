@@ -35,8 +35,11 @@ for (const [name, size] of [
       const at = (text: string) => shown.find((each) => each.text === text) ?? assert.fail(`${text} is not on the screen`);
       for (const text of ["June 2027", "12:20 PM", "Thursday, June 10"]) at(text);
       for (let date = 1; date <= 30; date++) at(String(date));
-      // A narrow column cuts long titles short.
-      if (size.width > 800) for (const title of titles) if (title.length < 9) at(title);
+      // Beside its time, a narrow column has room for the first letters of a title.
+      for (const title of titles) {
+        if (size.width === 1920) at(title);
+        else assert.ok(shown.some(({ text }) => text === title || text.endsWith("…") && title.startsWith(text.slice(0, -1))), title);
+      }
       for (const { text, x, y } of shown) assert.ok(x > 0 && x < size.width && y > 0 && y < size.height, `${text} is at ${x}, ${y}`);
       assert.ok(at("12:20 PM").y < at("1").y && at("1").y < at("8").y && at("8").y < at("30").y);
       assert.equal(at("8").y, at("12").y);
@@ -113,15 +116,35 @@ test("with no time and no date to tell, the still calendar draws neither, and th
   assert.deepEqual(shown.filter((text) => /12:20|Thursday/.test(text)), []);
 });
 
-test("a month with more than the screen holds is made smaller until all of it is there", () => {
-  const busy: CalendarData = { ...june, days: june.days.map((day) => day.date === null ? day : {
-    ...day, events: Array.from({ length: 6 }, (_, index) => ({ id: `${day.date} ${index}`, title: `E${index}`, time: "9:00 AM", allDay: false, from: null, to: null, profiles: ["Maren"] })),
-  }) };
+/** June as a page draws it with six events on every date: the first, and a count of the rest. */
+const crowded = (rem: number): CalendarData => ({ ...june, place: { ...june.place, rem }, days: june.days.map((day) => day.date === null ? day : {
+  ...day, more: 5, events: [{ id: `${day.date}`, title: `E${day.day}`, time: "9:00 AM", allDay: false, from: null, to: null, profiles: [] }],
+}) });
+
+for (const [name, size, rem, least] of [
+  ["a wall display", wallScreen, 18, 1], ["one that stands upright", { width: 1080, height: 1920, pixelRatio: 1 }, 18, 1], ["a small one", { width: 1280, height: 720, pixelRatio: 1 }, 16, 0.9],
+] as const) {
+  test(`on ${name}, a month with events on every date has its words ${least === 1 ? "as large as the page's" : "nearly as large as the page's"}, an event and a count of the rest on each date, and all of it on the screen`, () => {
+    const { draw, words } = screen(size);
+    draw({ data: crowded(rem), place: { x: 8, y: 7 } });
+    const shown = words();
+    assert.equal(shown.filter(({ text }) => /^E\d+$/.test(text)).length, 30);
+    assert.equal(shown.filter(({ text }) => text === "+5 more").length, 30);
+    for (const { text, x, y } of shown) assert.ok(x > 0 && x < size.width && y > 0 && y < size.height, `${text} is at ${x}, ${y}`);
+    // The first line under a date's number is 52 px further down, and its letters stand a little higher in it.
+    const [number, line] = ["2", size.width > size.height ? "E2" : "+5 more"].map((text) => shown.find((each) => each.text === text && each.x > size.width * 3 / 7) ?? assert.fail(text));
+    const scale = (line.y - number.y) / (52 + 0.355 * 1.0625 * rem - 0.36 * 1.75 * rem);
+    assert.ok(scale > least - 0.01 && scale < 1.01, `${scale}`);
+  });
+}
+
+test("a still calendar with room for fewer events of a date than the page draws those that fit, and counts the others with the rest", () => {
   const { draw, words } = screen();
-  draw({ data: busy, place: { x: 8, y: 7 } });
-  const shown = words();
-  assert.equal(shown.filter(({ text }) => /^E\d$/.test(text)).length, 30 * 6);
-  for (const { text, x, y } of shown) assert.ok(x > 0 && x < 1920 && y > 0 && y < 1080, `${text} is at ${x}, ${y}`);
+  // As a page that stands upright draws them.
+  const three = { ...june, days: june.days.map((day) => day.day === 8 ? { ...day, more: 2, events: ["One", "Two", "Three"].map((title) => ({ ...june.days[2].events[0], id: title, title })) } : day) };
+  draw({ data: three });
+  const shown = words().map(({ text }) => text);
+  assert.deepEqual(["One", "Two", "Three", "+3 more", "+2 more"].map((text) => shown.filter((each) => each === text).length), [1, 1, 0, 2, 0]);
 });
 
 test("a minute has a place of its own on any clock, one before 1970 too", () => {

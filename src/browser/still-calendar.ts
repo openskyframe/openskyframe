@@ -3,6 +3,7 @@
 // module (idle-display.ts) has it drawn again as each minute begins, a few px from where it was, so that no line stays
 // in one place on the panel. No screensaver has a say in it.
 // Browser source (ADR-0013). It draws on the canvas it is given and knows no page, no clock and no timer.
+import { layoutOnPage } from "./month-layout.ts";
 import { brushOf, paintedMonth, writeLine } from "./month-painting.ts";
 import type { CalendarData, PaintedCanvas, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 
@@ -33,14 +34,30 @@ const roomRound = 24;
 export function stillCalendarOn(canvas: PaintedCanvas) {
   let painted: { of: string; month: PaintedCanvas; titleRow: number; width: number } | undefined;
 
-  /** The month as large as the room for it. One that is taller is laid out on a page that is larger by as much, and made smaller. */
+  /**
+   * The month as large as the room for it, with its words as large as on the page. Where that leaves a week no room for
+   * an entry, it is laid out on a page that is only as much larger as that takes, and made smaller.
+   */
   function paintMonth(data: CalendarData, theme: ScreensaverTheme, pixelRatio: number, room: { width: number; height: number }) {
-    const laidOut = (scale: number) => paintedMonth(
-      { ...data, place: { ...data.place, calendar: { x: 0, y: 0, width: room.width / scale, bottom: room.height / scale } } }, theme, new Set());
+    const roomFor = (scale: number) => ({ x: 0, y: 0, width: room.width / scale, bottom: room.height / scale });
+    const laidOut = (scale: number) => paintedMonth({ ...data, place: { ...data.place, calendar: roomFor(scale) } }, theme, new Set());
     const tall = ({ height, titleRow }: ReturnType<typeof paintedMonth>) => height - titleRow;
-    let month = laidOut(1);
-    // Its height is rounded up, by less than 2 px.
-    if (tall(month) > room.height + 2) month = laidOut(room.height / tall(month));
+    const dates = data.days.map(({ events, more }) => ({ entries: events.length, more }));
+    const holdsAnEntry = (scale: number) => {
+      const drawn = layoutOnPage(dates, { ...data.place, calendar: roomFor(scale) })?.dates;
+      return drawn !== undefined && drawn.every(({ entries }, at) => entries > 0 || dates[at].entries === 0);
+    };
+    let size = 1;
+    if (!holdsAnEntry(size)) {
+      let tooLarge = size;
+      for (size = 0; tooLarge - size > 0.001;) {
+        const between = (size + tooLarge) / 2;
+        if (holdsAnEntry(between)) size = between;
+        else tooLarge = between;
+      }
+      size = Math.max(size, 0.05);
+    }
+    const month = laidOut(size);
     const scale = Math.min(1, room.width / month.width, room.height / (tall(month) - 2));
     return { month: month.canvas(pixelRatio * scale, { grid: true, pieces: "plain" }), titleRow: month.titleRow * scale, width: month.width * scale };
   }

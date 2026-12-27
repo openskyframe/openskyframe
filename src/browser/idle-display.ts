@@ -45,8 +45,8 @@ export type IdlePage = {
   paired(): boolean;
   /** The calendar on screen. Undefined on a page that shows none a screensaver can draw, and until it is shown. */
   calendar(): CalendarData | undefined;
-  /** The calendar of a snapshot reply, without its place on the page. Undefined for one a screensaver cannot draw. */
-  calendarOf(snapshot: CalendarSnapshot): Omit<CalendarData, "place"> | undefined;
+  /** The calendar of a snapshot reply, with as many entries as a page draws that has it in this place. Undefined for one a screensaver cannot draw. */
+  calendarOf(snapshot: CalendarSnapshot, place: CalendarPlace): Omit<CalendarData, "place"> | undefined;
   /** The household's time by the server's clock, and how long until the next minute begins. */
   time(): { now: ScreensaverNow; untilNextMinute: number };
   /** The display's theme, with a colour for each profile of the calendar given. */
@@ -509,7 +509,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       setServerLost(false);
       const told = picture;
       told?.attempt(() => {
-        const calendar = page.calendarOf(snapshot);
+        const calendar = page.calendarOf(snapshot, told.data.place);
         if (!calendar) return;
         const data = { ...calendar, place: told.data.place };
         if (JSON.stringify(data) === JSON.stringify(told.data)) return;

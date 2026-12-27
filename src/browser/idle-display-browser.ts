@@ -2,11 +2,12 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
+import { layoutOnPage } from "./month-layout.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
-import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
+import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, monthWeekProperty, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
@@ -14,6 +15,7 @@ import type { WallHook } from "./wall-markup.ts";
 
 type IdleElement = ReadElement & {
   dataset: Record<string, string | undefined>;
+  style: { getPropertyValue(name: string): string };
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
@@ -104,9 +106,13 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
     const title = heading.getBoundingClientRect();
+    // The page's script keeps the height of a week on the calendar where the month fits it (text-size-fit.ts), and
+    // where it does not, the stylesheet has the least one.
+    const leastWeek = calendar.style.getPropertyValue(monthWeekProperty) ? undefined
+      : parseFloat(browser.getComputedStyle(calendar).getPropertyValue(monthWeekProperty)) || undefined;
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
-      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom) },
+      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom), ...leastWeek && { leastWeek } },
       title: { x: title.x, y: title.y },
     };
   }
@@ -124,12 +130,12 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       if (place.calendar.width === 0) return undefined;
       return { ...monthCalendar(calendar, heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? ""), place };
     },
-    calendarOf({ title, month, calendarHtml }) {
+    calendarOf({ title, month, calendarHtml }, place) {
       // The snapshot of a month alone names it so.
       if (month === undefined) return undefined;
       const calendar = document.createElement("div") as ReadElement & { innerHTML: string };
       calendar.innerHTML = calendarHtml;
-      return monthCalendar(calendar, title);
+      return monthCalendar(calendar, title, (dates) => layoutOnPage(dates, place)?.dates);
     },
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];

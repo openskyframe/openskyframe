@@ -1,7 +1,9 @@
 // Paints the month view from what a screensaver is told of it (screensaver.ts), so that the page seems to become the
-// picture. A painting is the title's row with the grid under it, laid out as the stylesheet lays out the page: a row
-// is as tall as its fullest date needs. The dates and the entries are its pieces, which a screensaver can move.
+// picture. A painting is the title's row with the grid under it, laid out as the stylesheet lays out the page: the weeks
+// share the room there is, each entry is one line, and a date draws as many as its week holds, then "+N more"
+// (month-layout.ts). The dates and the entries are its pieces, which a screensaver can move.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
+import { heightOfDate, headingsHeight, layoutOnPage, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, PaintedCanvas, ScreensaverNow, ScreensaverTheme } from "./screensaver.ts";
 
 declare const OffscreenCanvas: new (width: number, height: number) => PaintedCanvas;
@@ -72,15 +74,15 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   const { colours } = theme;
   const { rem, calendar } = data.place;
   // The page's sizes: its type in rem, its spacing in px (design-tokens.ts).
-  const type = { secondary: 0.9375 * rem, label: rem, event: 1.0625 * rem, numeral: 1.75 * rem, time: 1.5 * rem, title: 2.75 * rem };
-  const touch = 48;
+  const type = { secondary: 0.9375 * rem, label: rem, event: 1.0625 * rem, body: 1.125 * rem, numeral: 1.75 * rem, time: 1.5 * rem, title: 2.75 * rem };
+  const { touch, padding, gap } = monthSizes;
   const titleRow = 5.1 * rem;
   const width = Math.max(7, calendar.width);
   const column = (width - 2) / 7;
   const entryWidth = Math.max(1, column - 17);
-  const headings = touch + 1;
-  const timeLine = 1.25 * type.secondary;
-  const label = { height: 1.25 * type.secondary + 8, gap: 4 };
+  const lineHeight = monthLine(rem);
+  /** Where a line of words in the middle of so much height stands. */
+  const middleOf = (height: number, size: number) => height / 2 + 0.355 * size;
   const profiles = new Map(data.profiles.map((profile) => [profile.id, profile]));
   const colourOf = (id: string) => colours[profiles.get(id)?.colour ?? ""] ?? colours.secondary;
   const measuring = pictureCanvas(1, 1, 1).brush;
@@ -101,7 +103,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   function fitted(words: string, size: number, weight: number, room: number) {
     if (widthOf(words, size, weight) <= room) return words;
     const letters = [...words];
-    const shorter = (count: number) => letters.slice(0, count).join("").trimEnd() + "…";
+    const shorter = (count: number) => letters.slice(0, count).join("") + "…";
     // Halved again and again, as measuring takes a while and a month has many titles.
     let [fits, tooMany] = [-1, letters.length];
     while (tooMany - fits > 1) {
@@ -112,28 +114,12 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     return fits < 0 ? "" : shorter(fits);
   }
 
+  /** The time an entry starts, in at most half of its line, and its title in the rest. */
   function layOutEntry(entry: CalendarEntry) {
-    const room = entryWidth - 24;
-    // A time that names two dates takes a line for each.
-    const whole = widthOf(entry.time, type.secondary, 600) <= room;
-    const times = (whole ? [entry.time] : entry.time.split(/(?<=–) /)).map((line) => fitted(line, type.secondary, 600, room));
-    const titleTop = 7 + times.length * timeLine + 3.5;
-    const words = titleTop + 1.25 * type.event + 6;
-    let [x, y] = [16, 0];
-    const labels = entry.profiles.map((id) => {
-      const name = fitted(profiles.get(id)?.name ?? "", type.secondary, 600, room - 48);
-      const taken = 48 + widthOf(name, type.secondary, 600);
-      if (x > 16 && x + taken > entryWidth - 8) {
-        x = 16;
-        y += label.height + label.gap;
-      }
-      const laid = { x, y: words + y, width: taken, name, colour: colourOf(id) };
-      x += taken + label.gap;
-      return laid;
-    });
+    const room = Math.min(entryWidth / 2 - 16, widthOf(entry.time, type.secondary, 600));
     return {
-      times, title: fitted(entry.title, type.event, 600, room), titleTop, labels,
-      height: Math.max(touch, words) + (labels.length ? y + label.height + 8 : 0),
+      time: fitted(entry.time, type.secondary, 600, room),
+      title: { x: room + 24, words: fitted(entry.title, type.event, 600, entryWidth - room - 32) },
     };
   }
 
@@ -141,38 +127,29 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     const inColours = look === "coloured" && entry.profiles.length > 0;
     const filled = inColours || entry.allDay;
     if (inColours) {
-      const fill = brush.createLinearGradient(0, 0, entryWidth, laid.height * 0.6);
+      const fill = brush.createLinearGradient(0, 0, entryWidth, lineHeight * 0.6);
       const share = 1 / entry.profiles.length;
       entry.profiles.forEach((id, index) => {
         // Each colour holds its share and gives way to the next in a short blend.
         fill.addColorStop(Math.min(1, index * share + (index > 0 ? share * 0.25 : 0)), colourOf(id));
         fill.addColorStop(Math.min(1, (index + 1) * share - (index < entry.profiles.length - 1 ? share * 0.25 : 0)), colourOf(id));
       });
-      fillRounded(brush, 0, 0, entryWidth, laid.height, 8, fill);
+      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, fill);
     } else if (entry.allDay) {
-      fillRounded(brush, 0, 0, entryWidth, laid.height, 8, colours.accent);
+      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, colours.accent);
     } else {
-      fillRounded(brush, 0, 0, entryWidth, laid.height, 8, colours.fill);
+      fillRounded(brush, 0, 0, entryWidth, lineHeight, 8, colours.fill);
       brush.save();
       brush.beginPath();
-      brush.roundRect(0, 0, entryWidth, laid.height, 8);
+      brush.roundRect(0, 0, entryWidth, lineHeight, 8);
       brush.clip();
       brush.fillStyle = colours.accent;
-      brush.fillRect(0, 0, 4, laid.height);
+      brush.fillRect(0, 0, 4, lineHeight);
       brush.restore();
     }
     if (wordless.has(entry.id)) return;
-    laid.times.forEach((line, index) =>
-      writeLine(brush, line, 16, 7 + index * timeLine + 0.98 * type.secondary, { size: type.secondary, weight: 600, colour: filled ? colours.surface : colours.secondary }));
-    writeLine(brush, laid.title, 16, laid.titleTop + 0.98 * type.event, { size: type.event, weight: 600, colour: filled ? colours.surface : colours.text });
-    for (const { x, y, width: taken, name, colour } of laid.labels) {
-      fillRounded(brush, x, y, taken, label.height, 16, colours.surface);
-      brush.beginPath();
-      brush.arc(x + 20, y + label.height / 2, 8, 0, Math.PI * 2);
-      brush.fillStyle = colour;
-      brush.fill();
-      writeLine(brush, name, x + 36, y + 4 + 0.98 * type.secondary, { size: type.secondary, weight: 600, colour });
-    }
+    writeLine(brush, laid.time, 16, middleOf(lineHeight, type.secondary), { size: type.secondary, weight: 600, colour: filled ? colours.surface : colours.secondary });
+    writeLine(brush, laid.title.words, laid.title.x, middleOf(lineHeight, type.event), { size: type.event, weight: 600, colour: filled ? colours.surface : colours.text });
   }
 
   function drawDate(brush: Brush, { heading, today, weekend }: CalendarDay, taken: number, loose: boolean) {
@@ -184,56 +161,70 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     });
   }
 
-  function drawMore(brush: Brush, count: number) {
-    fillRounded(brush, 0, 0, entryWidth, touch, 8, colours.surface);
+  function drawMore(brush: Brush, words: string, taken: number) {
+    fillRounded(brush, 0, 0, taken, lineHeight, 8, colours.surface);
     brush.beginPath();
-    brush.roundRect(0.75, 0.75, entryWidth - 1.5, touch - 1.5, 8);
+    brush.roundRect(0.75, 0.75, taken - 1.5, lineHeight - 1.5, 8);
     brush.strokeStyle = colours.secondary;
     brush.lineWidth = 1.5;
     brush.stroke();
-    writeLine(brush, `+${count} more`, entryWidth / 2, touch / 2 + 0.36 * type.event, { size: type.event, weight: 600, colour: colours.text, align: "center" });
+    writeLine(brush, words, taken / 2, middleOf(lineHeight, type.event), { size: type.event, weight: 600, colour: colours.text, align: "center" });
   }
+
+  const weeks = Math.ceil(data.days.length / 7);
+  const counts = data.days.map(({ events, more }) => ({ entries: events.length, more }));
+  const fit = layoutOnPage(counts, data.place);
+  const drawn = fit?.dates ?? counts;
+  const beside = moreStandsBesideNumber({ width, rem });
+  // Drawn as the server wrote it, a week is as tall as its fullest date needs, and a month that leaves room on the page
+  // fills it: its headings and its weeks each take the same share more.
+  const heights = Array.from({ length: weeks }, (_, week) => fit?.week
+    ?? Math.max(calendar.leastWeek ?? monthSizes.leastWeek, ...drawn.slice(week * 7, week * 7 + 7).map((date) => heightOfDate(date, { width, rem }))));
+  const left = fit ? 0 : calendar.bottom - calendar.y - 2 - headingsHeight - heights.reduce((sum, height) => sum + height, 0);
+  const share = Math.max(0, left) / (weeks + 1);
+  const headings = headingsHeight + share;
 
   const pieces: Piece[] = [];
   const rows: { y: number; height: number; days: CalendarDay[] }[] = [];
   let top = titleRow + 1 + headings;
-  for (let first = 0; first < data.days.length; first += 7) {
-    const days = data.days.slice(first, first + 7);
-    let height = 132;
+  for (const [week, least] of heights.entries()) {
+    const days = data.days.slice(week * 7, week * 7 + 7);
+    const height = least + share;
     days.forEach((day, index) => {
       if (day.date === null) return;
-      const place = { dayIndex: first + index, x: 1 + index * column + 8.5 };
+      const dayIndex = week * 7 + index;
+      const { entries, more } = drawn[dayIndex];
+      const place = { dayIndex, x: 1 + index * column + 8.5 };
       const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
-      let y = top + 8;
+      const numberTop = top + padding;
       pieces.push({
-        ...place, id: day.date, kind: "date", y, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
+        ...place, id: day.date, kind: "date", y: numberTop, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
       });
-      y += touch + 8;
-      for (const entry of day.events) {
+      let y = numberTop + touch + gap;
+      const addMore = () => {
+        const room = beside ? entryWidth - touch - padding : entryWidth;
+        const words = fitted(`+${more} more`, type.event, 600, room - 32);
+        const wide = beside ? widthOf(words, type.event, 600) + 32 : room;
+        pieces.push({
+          ...place, id: `${day.date} +`, kind: "more", x: place.x + entryWidth - wide, y: beside ? numberTop : y, width: wide, height: lineHeight,
+          draw: (brush) => drawMore(brush, words, wide),
+        });
+        if (!beside) y += lineHeight + gap;
+      };
+      // It is read before the entries it stands over.
+      if (more > 0) addMore();
+      for (const entry of day.events.slice(0, entries)) {
         const laid = layOutEntry(entry);
         pieces.push({
-          ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: laid.height, profile: entry.profiles[0],
+          ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: lineHeight, profile: entry.profiles[0],
           draw: (brush, look) => drawEntry(brush, entry, laid, look),
         });
-        y += laid.height + 4;
+        y += lineHeight + gap;
       }
-      if (day.more > 0) {
-        pieces.push({ ...place, id: `${day.date} +`, kind: "more", y, width: entryWidth, height: touch, draw: (brush) => drawMore(brush, day.more) });
-        y += touch + 4;
-      }
-      if (day.events.length > 0 || day.more > 0) height = Math.max(height, y - 4 + 8 - top);
     });
     rows.push({ y: top, height, days });
     top += height;
   }
-  // A month that leaves room on the page fills it: its headings and its weeks each take the same share more.
-  const share = Math.max(0, calendar.bottom - calendar.y - (top + 1 - titleRow)) / (rows.length + 1);
-  for (const [index, row] of rows.entries()) {
-    row.y += (index + 1) * share;
-    row.height += share;
-  }
-  for (const piece of pieces) piece.y += (Math.floor(piece.dayIndex / 7) + 1) * share;
-  top += (rows.length + 1) * share;
   const height = Math.ceil(top + 1);
 
   function drawGrid(brush: Brush) {
@@ -248,7 +239,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     for (const index of [0, 6]) brush.fillRect(1 + index * column, titleRow, column, tall);
     data.weekdays.forEach((name, index) => {
       const weight = index === 0 || index === 6 ? 400 : 600;
-      writeLine(brush, name, 17 + index * column, titleRow + 1 + touch / 2 + 0.36 * type.label, { size: type.label, weight, colour: colours.secondary });
+      writeLine(brush, name, 17 + index * column, titleRow + 1 + middleOf(headings - 1, type.label), { size: type.label, weight, colour: colours.secondary });
     });
     brush.fillStyle = colours.background;
     for (const row of rows) row.days.forEach((day, index) => { if (day.date === null) brush.fillRect(1 + index * column, row.y, column, row.height); });
@@ -257,6 +248,14 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     for (let index = 1; index < 7; index++) brush.fillRect(Math.floor(1 + index * column), titleRow, 1, tall);
     brush.fillStyle = colours.accent;
     for (const row of rows) row.days.forEach((day, index) => { if (day.today) brush.fillRect(1 + index * column, row.y, column - 1, 4); });
+    if (data.empty) {
+      // At the foot of the last week, on the calendar's surface.
+      const words = fitted(data.empty, type.body, 400, width - 82);
+      const [wide, tallEnough] = [widthOf(words, type.body, 400) + 48, 1.45 * type.body + 16];
+      const [x, y] = [(width - wide) / 2, height - 1 - padding - tallEnough];
+      fillRounded(brush, x, y, wide, tallEnough, tallEnough / 2, colours.surface);
+      writeLine(brush, words, width / 2, y + middleOf(tallEnough, type.body), { size: type.body, weight: 400, colour: colours.secondary, align: "center" });
+    }
     brush.restore();
     brush.beginPath();
     brush.roundRect(0.5, titleRow + 0.5, width - 1, tall - 1, 27.5);
