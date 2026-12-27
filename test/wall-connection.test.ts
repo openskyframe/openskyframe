@@ -601,14 +601,19 @@ test("a month view the browser did not leave after all asks again 3 seconds afte
   await settled();
   assert.equal(network.requests.length, 3);
 
-  // The page is as live as before: a calendar that changed replaces it, and the interval is 15 seconds again.
+  // 30 seconds after the press the page is as live as before: a calendar that changed replaces it.
   network.requests[2].reply(200, snapshotReply(june, display.clock.now()));
   await settled();
   assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
   display.clock.advance(15_000);
   await settled();
   assert.equal(network.requests.length, 4);
-  network.requests[3].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  network.requests[3].reply(200, snapshotReply(june, display.clock.now()));
+  await settled();
+  display.clock.advance(12_000);
+  await settled();
+  assert.equal(network.requests.length, 5);
+  network.requests[4].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
   await settled();
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
 });
@@ -628,7 +633,7 @@ test("a snapshot reply with a changed calendar revision that arrives as the mont
   assert.equal(page.revealed(), true);
 });
 
-test("a snapshot reply that arrives as the month view is about to leave is kept, and the page asks again 3 seconds later and follows that reply", async () => {
+test("a snapshot reply that arrives as the month view is about to leave is kept, and the page asks again 3 seconds later, and follows such a reply from 30 seconds after the press", async () => {
   const { display, network, page, moments } = await refreshedMonthView();
   display.clock.advance(15_000);
   await settled();
@@ -639,14 +644,21 @@ test("a snapshot reply that arrives as the month view is about to leave is kept,
   assert.equal(display.snapshots.lastKept()?.calendarHtml, juneWithSwimming);
   assert.equal(display.snapshots.wasDisconnected(), false);
 
-  // The browser did not leave after all: the page catches up.
+  // The browser did not leave after all: the page asks, and catches up once the page pressed for is not waited for any more.
   display.clock.advance(2_999);
   await settled();
   assert.equal(network.requests.length, 2);
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 3);
-  network.requests[2].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  for (const [request, wait] of [[2, 15_000], [3, 12_000]] as const) {
+    network.requests[request].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+    await settled();
+    assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+    display.clock.advance(wait);
+    await settled();
+  }
+  network.requests[4].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
   await settled();
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
 });
@@ -666,7 +678,7 @@ test("a reply saying the pairing is revoked that arrives as the month view is ab
   assert.equal(display.storage.entries.has(snapshotKey), false);
 });
 
-test("a month view about to leave for a page the server never answers with drops to the disconnected calendar when its next request fails", async () => {
+test("a month view about to leave for a page the server never answers with drops to the disconnected calendar with the first request that fails 30 seconds after the press", async () => {
   for (const serverIs of ["unreachable", "silent"] as const) {
     const { display, network, page, moments } = await refreshedMonthView();
     display.clock.advance(15_000);
@@ -675,15 +687,80 @@ test("a month view about to leave for a page the server never answers with drops
     network.requests[1].cancel();
     await settled();
 
-    display.clock.advance(3_000);
-    await settled();
-    if (serverIs === "unreachable") network.requests[2].fail();
-    else display.clock.advance(4_000);
-    await settled();
+    let seconds = 0;
+    for (; moments.length === 1 && seconds < 60; seconds++) {
+      const asked = network.requests.length;
+      display.clock.advance(1000);
+      await settled();
+      if (serverIs === "unreachable" && network.requests.length > asked) network.requests[asked].fail();
+      await settled();
+    }
 
+    assert.equal(seconds, serverIs === "unreachable" ? 30 : 34, serverIs);
     assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune], serverIs);
     assert.equal(display.snapshots.wasDisconnected(), true, serverIs);
   }
+});
+
+/** A month view on which the household has pressed a link just after a check. The page it opens arrives slowly. */
+async function leavingMonthView() {
+  const left = await refreshedMonthView();
+  left.page.startLeaving();
+  /** Time passes, and the server is asked if it is time to. How many requests were sent by then. */
+  const pass = async (time: number) => {
+    left.display.clock.advance(time);
+    await settled();
+    return left.network.requests.length;
+  };
+  return { ...left, pass };
+}
+
+test("a check while the page the household pressed for is arriving replaces nothing with a changed calendar, and one 30 seconds after the press does", async () => {
+  const { display, network, moments, pass } = await leavingMonthView();
+  const changed = () => snapshotReply(juneWithSwimming, display.clock.now(), "revision-2");
+
+  assert.equal(await pass(15_000), 2);
+  network.requests[1].reply(200, changed());
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+
+  // The browser did not leave after all.
+  assert.equal(await pass(14_999), 2);
+  assert.equal(await pass(1), 3);
+  network.requests[2].reply(200, changed());
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+});
+
+test("a check that fails or is late while the page the household pressed for is arriving is not a lost connection, and one 30 seconds after the press is", async () => {
+  for (const check of ["fails", "is late"] as const) {
+    const { display, network, moments, pass } = await leavingMonthView();
+    const goesWrong = async (request: number) => {
+      if (check === "fails") network.requests[request].fail();
+      else display.clock.advance(4_000);
+      await settled();
+    };
+
+    assert.equal(await pass(15_000), 2, check);
+    await goesWrong(1);
+    assert.deepEqual(moments.map((each) => each.told), ["reveal"], check);
+    assert.equal(display.snapshots.wasDisconnected(), false, check);
+
+    assert.equal(await pass(15_000), 3, check);
+    await goesWrong(2);
+    assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune], check);
+  }
+});
+
+test("a check that finds the pairing revoked while the page the household pressed for is arriving takes the calendar away at once", async () => {
+  const { display, network, moments, pass } = await leavingMonthView();
+  assert.equal(await pass(15_000), 2);
+
+  network.requests[1].reply(403, "<h1>Display access required</h1>");
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "go to /wall"]);
+  assert.equal(display.storage.entries.has(snapshotKey), false);
 });
 
 test("a snapshot reply whose body is cancelled as the month view is about to leave is not a lost connection, whichever the page hears of first", async () => {
@@ -714,19 +791,6 @@ test("a snapshot reply whose body stops arriving with the month view not about t
 
   network.requests[1].startReply(200);
   await settled();
-  network.requests[1].fail();
-  await settled();
-
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
-});
-
-test("a request sent after the browser said the month view was about to leave, and did not leave, is a lost connection when it fails", async () => {
-  const { display, network, page, moments } = await refreshedMonthView();
-  // Nothing is in flight for the browser to cancel.
-  page.startLeaving();
-  display.clock.advance(15_000);
-  await settled();
-
   network.requests[1].fail();
   await settled();
 

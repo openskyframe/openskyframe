@@ -1100,14 +1100,22 @@ test("a snapshot request cancelled as the event details page is about to leave i
   assert.equal(page.revealed(), true);
   assert.equal(display.snapshots.wasDisconnected(), false);
 
-  // The browser did not leave after all: the page asks again, and a server that still does not answer is a lost connection.
+  // The browser did not leave after all: the page asks again, and a server that still does not answer 30 seconds after the
+  // press is a lost connection.
   display.clock.advance(2_999);
   await settled();
   assert.equal(network.requests.length, 1);
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 2);
-  network.requests[1].fail();
+  for (const [request, wait] of [[1, 15_000], [2, 12_000]] as const) {
+    network.requests[request].fail();
+    await settled();
+    assert.deepEqual(told(moments), ["reveal"]);
+    display.clock.advance(wait);
+    await settled();
+  }
+  network.requests[3].fail();
   await settled();
   assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
 });
@@ -1144,7 +1152,7 @@ test("a snapshot reply saying the event changed that arrives as the event detail
   assert.equal(page.revealed(), true);
 });
 
-test("a snapshot reply that arrives as the event details page is about to leave is kept, and the page asks again 3 seconds later and follows that reply", async () => {
+test("a snapshot reply that arrives as the event details page is about to leave is kept, and the page asks again 3 seconds later, and follows such a reply from 30 seconds after the press", async () => {
   const { display, network, page, asked, moments } = await askingEventDetails();
   page.startLeaving();
   asked.reply(200, eventChangedReply);
@@ -1159,7 +1167,14 @@ test("a snapshot reply that arrives as the event details page is about to leave 
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 2);
-  network.requests[1].reply(200, eventChangedReply);
+  for (const [request, wait] of [[1, 15_000], [2, 12_000]] as const) {
+    network.requests[request].reply(200, eventChangedReply);
+    await settled();
+    assert.deepEqual(told(moments), ["reveal"]);
+    display.clock.advance(wait);
+    await settled();
+  }
+  network.requests[3].reply(200, eventChangedReply);
   await settled();
   assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
 });

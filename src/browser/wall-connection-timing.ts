@@ -19,5 +19,8 @@ export const retryInterval = 3000;
 /** The longest between two looks at whether the kept snapshot may still be shown. Its 24 hours end at a look of their own. */
 export const longestWaitBetweenExpiryChecks = 60_000;
 
-/** How long the browser has to leave a page that is hidden already before the page asks the server again. */
+/**
+ * How long the browser has to leave a page that was held while the display was idle, before the page asks the server
+ * again; and how long the page the household pressed for may take to arrive before a check can replace the page instead.
+ */
 export const longestDeparture = 30_000;

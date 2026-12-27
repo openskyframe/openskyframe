@@ -45,8 +45,8 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
     try {
       heard();
       const reply = await fetch(request, { signal: silence.signal });
-      // A redirect the browser is to follow itself is handed over as it is, and has no body.
-      if (reply.body === null) return reply;
+      // Handed over as they are: a redirect the browser is to follow itself, which has no body, and what may have none.
+      if (reply.body === null || [204, 205, 304].includes(reply.status)) return reply;
       const reader = reply.body.getReader();
       const parts: Uint8Array<ArrayBuffer>[] = [];
       for (;;) {

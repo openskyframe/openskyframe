@@ -303,12 +303,19 @@ test("a page the household is leaving as the display is let go is not reloaded i
   clock.advance(3000);
   await settled();
   assert.equal(network.requests.length, asked + 1);
-  network.requests[asked].reply(200, reply({ revision: "revision-2" }));
+  for (const [request, wait] of [[asked, 15_000], [asked + 1, 12_000]]) {
+    network.requests[request].reply(200, reply({ revision: "revision-2" }));
+    await settled();
+    assert.ok(!page.instructions.includes("reload"));
+    clock.advance(wait);
+    await settled();
+  }
+  network.requests[asked + 2].reply(200, reply({ revision: "revision-2" }));
   await settled();
   assert.equal(page.instructions.at(-1), "reload");
 });
 
-test("a held page that the browser did not leave after all is replaced on the next answer, whatever that says", async () => {
+test("a held page that the browser did not leave after all is replaced on the first answer 30 seconds after the press, whatever that says", async () => {
   for (const [name, status, body] of [
     ["the calendar has changed back", 200, reply()], ["a server error", 500, "<h1>Error</h1>"], ["no snapshot", 200, "<h1>Sign in to the network</h1>"],
     ["a snapshot that cannot be kept", 200, { version: 1 }],
@@ -318,10 +325,13 @@ test("a held page that the browser did not leave after all is replaced on the ne
     page.startLeaving();
     idleness.wake();
     assert.deepEqual(page.instructions, ["reveal", "show read-only June 2027"], name);
-    clock.advance(3000);
-    await settled();
-    network.requests.at(-1)?.reply(status, body);
-    await settled();
+    for (const wait of [3000, 15_000, 12_000]) {
+      assert.ok(!page.instructions.includes("reload"), name);
+      clock.advance(wait);
+      await settled();
+      network.requests.at(-1)?.reply(status, body);
+      await settled();
+    }
     assert.deepEqual(page.instructions.slice(2).filter((told) => !told.startsWith("show read-only")), ["reload"], name);
     assert.ok(page.readOnly(), name);
   }

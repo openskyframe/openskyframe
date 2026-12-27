@@ -65,6 +65,14 @@ async function installedWorker(t: TestContext) {
     },
     setTimeout: (expire: () => void, after: number) => timeouts.push({ after, expire, stopped: false }),
     clearTimeout: (timer?: number) => { if (timer !== undefined) timeouts[timer - 1].stopped = true; },
+    AbortSignal: {
+      /** Stops by itself: nothing is left waiting for it to be cleared. */
+      timeout(after: number) {
+        const controller = new AbortController();
+        timeouts.push({ after, expire: () => controller.abort(new DOMException("The server did not answer", "TimeoutError")), stopped: true });
+        return controller.signal;
+      },
+    },
     AbortController, Blob, Response, URL,
   });
 
@@ -187,6 +195,17 @@ test("a navigation the server answers gets the server's own status, headers and 
   assert.ok(worker.timeouts.every(({ stopped }) => stopped));
   assert.deepEqual(worker.network.requests.map(({ request }) => request),
     [{ url: origin + "/wall/calendar?month=2027-06", mode: "navigate", method: "GET" }]);
+});
+
+test("a reply that may have no body, on which the browser stays where it is, is passed through unchanged", async (t) => {
+  for (const status of [204, 205, 304]) {
+    const worker = await installedWorker(t);
+    // Firefox gives such a reply a body, which is empty.
+    const fromServer = Object.defineProperty(new Response(null, { status }), "body", { value: new Blob([]).stream() });
+    worker.network.answer = () => Promise.resolve(fromServer);
+
+    assert.equal(await worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" }), fromServer, String(status));
+  }
 });
 
 /** A page whose parts arrive as the test sends them. */
