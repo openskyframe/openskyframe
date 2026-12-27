@@ -1,7 +1,10 @@
 // How long the wall display's connection behaviour waits, each value named once.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 
-/** How long the server has to answer a request in full before the wall display counts it as unreachable. */
+/**
+ * How long the server has to answer a request in full before the wall display counts it as unreachable. A page the wall
+ * display opens is waited for longer while it keeps arriving: there it is the longest the server may send nothing.
+ */
 export const serverAnswerTimeout = 4000;
 
 /** How long after a snapshot request has its outcome a live wall page asks again. */

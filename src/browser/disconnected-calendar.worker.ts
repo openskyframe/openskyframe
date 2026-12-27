@@ -17,7 +17,7 @@ export type DisconnectedCalendarDelivery = {
   /** The whole disconnected calendar page. It needs nothing from the server. */
   page: string;
   pageHeaders: Record<string, string>;
-  /** How long the server has to answer a navigation, in milliseconds. */
+  /** How long the server may send nothing, before it answers a navigation or within its answer, in milliseconds. */
   networkTimeout: number;
 };
 
@@ -27,6 +27,39 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
 
   function disconnectedResponse() {
     return new Response(delivery.page, { headers: delivery.pageHeaders });
+  }
+
+  /**
+   * The server's reply once all of it is there. The browser leaves the page before it on screen until then: given the
+   * reply as it arrives, it would draw the frame while the calendar, which the page's script at its end shows, is still
+   * hidden. Rejects when the server cannot be reached, or has sent nothing for `networkTimeout`, before its reply or
+   * within it: a page that keeps arriving over a slow network is waited for, however long all of it takes.
+   */
+  async function wholeReply(request: Request) {
+    const silence = new AbortController();
+    let limit: number | undefined;
+    const heard = () => {
+      clearTimeout(limit);
+      limit = setTimeout(() => silence.abort(), delivery.networkTimeout);
+    };
+    try {
+      heard();
+      const reply = await fetch(request, { signal: silence.signal });
+      // A redirect the browser is to follow itself is handed over as it is, and has no body.
+      if (reply.body === null) return reply;
+      const reader = reply.body.getReader();
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      for (;;) {
+        heard();
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+      }
+      const { status, statusText, headers } = reply;
+      return new Response(new Blob(parts), { status, statusText, headers });
+    } finally {
+      clearTimeout(limit);
+    }
   }
 
   // Take over at once, without waiting for open pages to close.
@@ -42,7 +75,7 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
     if (url.pathname === path && url.searchParams.get(parameter) === value) {
       event.respondWith(Promise.resolve(disconnectedResponse()));
     } else {
-      event.respondWith(fetch(request, { signal: AbortSignal.timeout(delivery.networkTimeout) }).catch(disconnectedResponse));
+      event.respondWith(wholeReply(request).catch(disconnectedResponse));
     }
   });
 }
