@@ -70,13 +70,7 @@ async function monthsOfANewlyPairedDisplay(household: ReturnType<typeof opened>)
   const code = (await (await household.send("/wall", display)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
   assert.ok(code, "Expected a pairing code");
   assert.equal((await household.post("/admin/displays", { code }, await household.signIn())).status, 303);
-  const months = [];
-  for (const month of ["2027-05", "2027-06"]) {
-    const reply = await household.send(`/wall/calendar?month=${month}`, display);
-    assert.equal(reply.status, 200);
-    months.push((await reply.text()).replace(/ data-refreshed-at="\d+"/, ""));
-  }
-  return months;
+  return wallMonths(household, display);
 }
 
 /** Runs the restore command on a data directory with the recovery key on standard input, and keeps its log lines. */

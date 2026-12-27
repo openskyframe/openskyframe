@@ -8,12 +8,19 @@
 //
 //   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
 //     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
+//     [--kiosk <command> [--restart-client-machine]] [--causes <kind>,<kind>...]
 //
 // The 72-hour run is the default: --hours 72 and the seed 91. It runs against an installation whose household is
 // claimed or not: an unclaimed one is claimed with the install check's administrator password, and a claimed one is
 // signed in to with the administrator password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. The compressed rehearsal
 // (--rehearsal) causes each kind of interruption its adapters can cause once, and allows 90 seconds for each recovery;
 // with --prevent-recovery it causes a short network loss whose network never comes back, and must fail naming it.
+//
+// With --kiosk, the wall display is the kiosk session (soak-kiosk.ts), reached through the command given, which runs a
+// script on the wall display's machine as root, such as "ssh root@<address>" or "docker exec -i <container>", and
+// attached to through the launcher --packaged-client gives. The run then also blanks and wakes the display, and with
+// --restart-client-machine restarts the wall display's machine; kept from recovering, the display is kept from waking
+// instead. --causes limits the run to the kinds of interruption it names, among those its adapters can cause.
 //
 // It exits 0 when the run passed, 1 when it failed or was stopped early, with the reason as the log's last line, and 2
 // when it was not asked properly.
@@ -22,15 +29,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
-import { approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
+import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
 import {
   containerAdapter, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
 import {
-  interruptionKinds, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
-  type Look, type Sampler, type SoakResult, type Watcher,
+  interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  type Look, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
+import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
 /** How long the run waits for any one thing a browser should show while it sets up and changes events. */
 const shownWithin = 90_000;
@@ -81,6 +89,13 @@ function memoryOfProcessesNaming(directory: string) {
   return found ? total : undefined;
 }
 
+/** Closes a browser of the run's, giving up after a minute: a Firefox that never answers is ended with its machine or session. */
+async function closeWithin(context: BrowserContext | undefined) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([context?.close(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]).catch(() => undefined);
+  clearTimeout(timer);
+}
+
 /**
  * The wall display the run watches: started by the browser adapter given, restarted by it, and its network to the
  * server interrupted through its browser, which then cannot reach the server while the household can.
@@ -102,39 +117,50 @@ function watchedWallDisplay(browser: WallDisplayBrowser, directory: string, cert
      * as a kiosk opens its saved address.
      */
     async restart(during: () => Promise<void>) {
-      await started?.context.close();
+      await closeWithin(started?.context);
       await during();
       started = await browser.start(directory, certificateAuthority);
       if (!browser.packagedClient) await started.page.goto(origin + "/wall", { timeout: shownWithin }).catch(() => undefined);
     },
     /**
      * Takes the wall display's network away for the time given, calling `during` meanwhile, and gives it back unless
-     * told not to. A loss that lasts longer than the wall display takes to show the disconnected calendar snapshot must
-     * show it before the network comes back, or the interruption fails.
+     * told not to. A loss that lasts longer than the wall display takes to notice it must be shown before the network
+     * comes back (networkLossShown), or the interruption fails.
      */
-    async loseNetwork(lasts: number, during: () => Promise<void>, { comesBack = true, showsSnapshot = false } = {}) {
+    async loseNetwork(lasts: number, during: () => Promise<void>, { comesBack = true, isShown = false } = {}) {
       await started!.context.setOffline(true);
       const until = Date.now() + lasts;
       await during();
-      let snapshotShown = !showsSnapshot;
+      let shown: string | undefined;
       while (Date.now() < until) {
-        if (!snapshotShown) snapshotShown = await started!.page.getByText(disconnectedSnapshot, { exact: true }).count().catch(() => 0) > 0;
+        if (isShown && !shown) shown = await readCover(started!.page).then(networkLossShown, () => undefined);
         await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, Math.max(0, until - Date.now()))));
       }
       if (comesBack) await started!.context.setOffline(false);
-      if (!snapshotShown) throw new Error(`the wall display did not show the disconnected calendar snapshot while its network was lost for ${lasts / 1000} s`);
-      return showsSnapshot ? "the wall display showed the disconnected calendar snapshot while it lasted" : undefined;
+      if (isShown && !shown) throw new Error(`the wall display showed neither the disconnected calendar snapshot nor "Connection lost" over its idle picture while its network was lost for ${lasts / 1000} s`);
+      return shown && `the wall display ${shown} while it lasted`;
     },
     sampler: {
       name: "wall display",
       async sample(): Promise<Usage> { return { memory: memoryOfProcessesNaming(profile), storage: directorySize(profile) }; },
     } satisfies Sampler,
-    async close() { await started?.context.close(); },
+    async close() { await closeWithin(started?.context); },
   };
 }
 
 /** What the disconnected calendar snapshot says of itself. */
 const disconnectedSnapshot = "Disconnected · Calendar read-only";
+
+/** Whether the wall display's page is the disconnected calendar snapshot, and what its idle module has over the page. */
+async function readCover(page: Page): Promise<Pick<WallReading, "snapshot" | "picture" | "connectionLost">> {
+  const layers = await page.locator(".idle-layer").evaluateAll((elements) => elements.map((element) => element.className));
+  return {
+    snapshot: await page.getByText(disconnectedSnapshot, { exact: true }).count() > 0,
+    picture: layers.length === 0 ? undefined : layers.some((name) => name.includes("idle-dark")) ? "dark"
+      : layers.some((name) => name.includes("idle-over")) ? "clear layer" : "picture",
+    connectionLost: await page.locator(".idle-label").count() > 0,
+  };
+}
 
 /** Today's date as the wall display's month view marks it: the household's date, in its timezone. */
 async function householdToday(page: Page) {
@@ -194,29 +220,31 @@ function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents 
 }
 
 /**
- * The watcher, which reads the wall display's page from outside and never touches it: the live calendar, not the
- * disconnected calendar snapshot, offering Add event, with the event expected on the date it is on and without the
- * one removed. A page that is being replaced as it is read is read again at the next look.
+ * The watcher, which reads the wall display's page from outside and never touches it, and judges what it read
+ * (judgeWallDisplay): the live calendar, not the disconnected calendar snapshot, offering Add event, with the event
+ * expected on the date it is on and without the one removed; under the idle picture or the dark, the calendar held
+ * under it, whose Add event is there but inert, or the disconnected calendar page held there once the server is back.
+ * A page that is being replaced as it is read is read again at the next look.
  */
 function wallWatcher(wall: () => Page, dateOf: (title: string) => string | undefined): Watcher {
   return {
-    async look({ shows, gone }): Promise<Look> {
+    async look(expected): Promise<Look> {
       const page = wall();
       try {
-        if (await page.getByText(disconnectedSnapshot, { exact: true }).count()) {
-          return { recovered: false, reason: "the wall display shows the disconnected calendar snapshot" };
-        }
-        if (await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible()) {
-          return { recovered: false, reason: "the wall display says it is disconnected" };
-        }
-        if (!await page.getByRole("link", { name: "Add event" }).first().isVisible()) {
-          return { recovered: false, reason: `the wall display shows no usable calendar, at ${new URL(page.url()).pathname}` };
-        }
-        const date = dateOf(shows);
-        const shown = date ? dayCell(page, date).getByText(shows, { exact: true }) : page.getByText(shows, { exact: true });
-        if (!await shown.count()) return { recovered: false, reason: `the wall display does not show "${shows}"` };
-        if (gone && await page.getByText(gone, { exact: true }).count()) return { recovered: false, reason: `the wall display still shows "${gone}", which was removed` };
-        return { recovered: true };
+        const addEvent = page.locator("a.add-event").first();
+        const usable = await addEvent.count() === 0 ? "none" as const
+          : await addEvent.evaluate((element) => element.closest("[inert]") !== null) ? "held" as const
+          : await addEvent.isVisible() ? "usable" as const : "none" as const;
+        const date = dateOf(expected.shows);
+        const shown = date ? dayCell(page, date).getByText(expected.shows, { exact: true }) : page.getByText(expected.shows, { exact: true });
+        return judgeWallDisplay({
+          ...await readCover(page),
+          saysDisconnected: await page.getByRole("status").filter({ hasText: "Disconnected" }).first().isVisible(),
+          addEvent: usable,
+          path: new URL(page.url()).pathname,
+          shows: await shown.count() > 0,
+          stillShowsGone: expected.gone !== undefined && await page.getByText(expected.gone, { exact: true }).count() > 0,
+        }, expected);
       } catch (error) {
         return { recovered: false, reason: `the wall display's page could not be read: ${error instanceof Error ? error.message.split("\n")[0] : error}` };
       }
@@ -235,10 +263,14 @@ export type SoakArguments = {
   preventRecovery: boolean;
   log?: string;
   recoverWithin: number;
+  /** The kiosk adapter, when the wall display is the kiosk session. */
+  kiosk?: KioskAdapter;
+  /** The kinds of interruption the run causes. */
+  kinds: InterruptionKind[];
 };
 
-const soakFlags = ["--seed", "--hours", "--log", "--recover-within"];
-const soakSwitches = ["--rehearsal", "--prevent-recovery"];
+const soakFlags = ["--seed", "--hours", "--log", "--recover-within", "--kiosk", "--causes"];
+const soakSwitches = ["--rehearsal", "--prevent-recovery", "--restart-client-machine"];
 
 /**
  * Reads the run's arguments: its own, and the install check's for the address, the certificate authority, the adapter
@@ -279,22 +311,42 @@ export function readSoakArguments(args: readonly string[]): SoakArguments | unde
       restartEngine: rest.includes("--restart") && at("--restart") === "engine" ? restartDockerEngine : undefined, restart: "service",
     });
   }
+  let kiosk: KioskAdapter | undefined;
+  const through = own.get("--kiosk");
+  if (typeof through === "string") {
+    const words = through.split(/\s+/).filter(Boolean);
+    if (words.length === 0 || !rest.includes("--packaged-client")) return undefined;
+    kiosk = kioskAdapter(words, at("--packaged-client"), { restartMachine: own.has("--restart-client-machine") });
+  } else if (own.has("--restart-client-machine")) return undefined;
+  const causable = causableKinds(adapter, kiosk);
+  let kinds = causable;
+  const causes = own.get("--causes");
+  if (typeof causes === "string") {
+    if (preventRecovery) return undefined;
+    const named = causes.split(",").map((kind) => kind.trim());
+    if (named.some((kind) => !causable.includes(kind as InterruptionKind)) || new Set(named).size !== named.length) return undefined;
+    kinds = named as InterruptionKind[];
+  }
+  if (preventRecovery) kinds = [kiosk ? "blank and wake" : "short network loss"];
   const log = own.get("--log");
   return {
-    address: asked.address, certificateAuthority: asked.certificateAuthority, adapter, wallDisplay: asked.wallDisplay,
-    seed, hours, rehearsal, preventRecovery, log: typeof log === "string" ? log : undefined, recoverWithin: recoverSeconds * 1000,
+    address: asked.address, certificateAuthority: asked.certificateAuthority, adapter, wallDisplay: kiosk?.wallDisplay ?? asked.wallDisplay,
+    seed, hours, rehearsal, preventRecovery, log: typeof log === "string" ? log : undefined, recoverWithin: recoverSeconds * 1000, kiosk, kinds,
   };
 }
 
-/** The kinds the run's adapters can cause: those of the wall display's browser, and those of the installation path. */
-export function causableKinds(adapter: InstallationAdapter): InterruptionKind[] {
+/**
+ * The kinds the run's adapters can cause: those of the wall display's browser, those of the kiosk session when the
+ * wall display is the kiosk, and those of the installation path.
+ */
+export function causableKinds(adapter: InstallationAdapter, kiosk?: KioskAdapter): InterruptionKind[] {
   const can: Record<InterruptionKind, boolean> = {
-    "blank and wake": false,
+    "blank and wake": kiosk !== undefined,
     "client restart": true,
     "server restart": true,
     "short network loss": true,
     "long network loss": true,
-    "client machine restart": false,
+    "client machine restart": kiosk?.machine !== undefined,
     "server machine restart": adapter.restartMachine !== undefined,
   };
   return interruptionKinds.filter((kind) => can[kind]);
@@ -349,34 +401,49 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await page.getByLabel("Server address").fill(origin);
         await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
         await page.getByRole("button", { name: "Test and save" }).click();
+        // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
+        return approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
       } else {
         await page.goto(origin + "/wall");
         await page.getByLabel("Server URL").fill(origin);
         await page.getByRole("button", { name: "Connect display" }).click();
       }
       await approveShownPairingCode(administrator, page, { timeout: shownWithin });
+      return "approved";
     };
-    await pair(await wall.start(), asked.wallDisplay.packagedClient);
+    const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
     editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority);
     const editorPage = await editor.newPage();
     await pair(editorPage, false);
-    header("paired the watched wall display and the household's wall display");
+    header(watched === "kept" ? "the watched wall display kept the display pairing it had; paired the household's wall display"
+      : "paired the watched wall display and the household's wall display");
     await admin.close();
     admin = undefined;
 
     const household = householdOnAWallDisplay(editorPage, origin);
 
-    const kinds = asked.preventRecovery ? ["short network loss" as const] : causableKinds(adapter);
-    if (asked.preventRecovery) header("the wall display is kept from recovering: its network does not come back after the short network loss");
+    const { kinds, kiosk } = asked;
+    if (asked.preventRecovery) {
+      header(kiosk ? "the wall display is kept from recovering: its idle watcher is held, so the waking touch does not wake its display"
+        : "the wall display is kept from recovering: its network does not come back after the short network loss");
+    }
     const schedule = soakSchedule({ seed: asked.seed, kinds, ...(asked.rehearsal ? { eachKindOnce: true } : { hours: asked.hours }) });
     const causes: Causes = {
       "client restart": ({ during }) => wall.restart(during),
       "server restart": () => adapter.restart(),
       "short network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { comesBack: !asked.preventRecovery }),
-      "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { showsSnapshot: true }),
+      "long network loss": ({ lasts, during }) => wall.loseNetwork(lasts!, during, { isShown: true }),
       ...(adapter.restartMachine ? { "server machine restart": () => adapter.restartMachine!() } : {}),
+      ...(kiosk ? { "blank and wake": kiosk.blankAndWake(() => wall.page, { keptFromWaking: asked.preventRecovery }) } : {}),
+      ...(kiosk?.machine ? {
+        "client machine restart": ({ during }) => wall.restart(async () => {
+          await kiosk.machine!.reboot();
+          await during();
+          await kiosk.machine!.sessionBack();
+        }),
+      } satisfies Causes : {}),
     };
-    const samplers: Sampler[] = [wall.sampler];
+    const samplers: Sampler[] = [kiosk?.sampler ?? wall.sampler];
     if (adapter.usage) samplers.unshift({ name: "server", sample: () => adapter.usage!() });
     return await runSoak({
       schedule, causes: Object.fromEntries(kinds.map((kind) => [kind, causes[kind]])), household,
@@ -394,8 +461,10 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
 
 const usage = "Usage: npm run soak -- <address> --certificate-authority <file> "
   + "(--adapter container --compose-project <name> [--service <name>] [--restart engine] | --adapter service [--through <command>]) "
-  + "[--packaged-client <launcher>] [--seed <number>] [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] "
-  + "[--recover-within <seconds>]. The 72-hour run from seed 91 unless asked otherwise. With --restart engine the server's "
+  + "[--packaged-client <launcher> [--kiosk <command> [--restart-client-machine]]] [--seed <number>] "
+  + "[--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>] [--causes <kind>,<kind>...]. "
+  + "The 72-hour run from seed 91 unless asked otherwise. With --kiosk the wall display is the kiosk session, reached through "
+  + "<command>, such as \"ssh root@<wall display address>\", which the run also blanks and wakes. With --restart engine the server's "
   + "machine restart restarts the container engine on the machine the run is on, which must then be the server. "
   + "A claimed household is signed in to with the password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD.";
 
