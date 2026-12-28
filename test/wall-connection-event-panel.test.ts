@@ -145,6 +145,25 @@ test("a revoked pairing takes the panel and the calendar behind it off the scree
   assert.equal(restricted.page.panel.discarded, "every draft of what is gone");
 });
 
+test("an event that may not be shown any more takes the panel and the calendar behind it off the screen while the page the household pressed for is arriving, and the display goes to the calendar 30 seconds after a press that came to nothing", async () => {
+  const { page, clock, network, told, nextRequest } = await openPanel();
+  page.startLeaving();
+  (await nextRequest()).reply(200, snapshotReply({ revision: "calendar-2", eventState: "restricted" }));
+  await settled();
+  assert.deepEqual(told(), ["hide everything"]);
+  assert.deepEqual([page.revealed(), page.panel.calendar, page.panel.discarded], [false, undefined, "every draft of what is gone"]);
+
+  clock.advance(14_999);
+  await settled();
+  assert.deepEqual(told(), ["hide everything"]);
+  clock.advance(1);
+  await settled();
+  network.requests[network.requests.length - 1].reply(200, snapshotReply({ revision: "calendar-2", eventState: "restricted" }));
+  await settled();
+  assert.deepEqual(told().slice(-1), ["go to " + june]);
+  assert.equal(page.panel.calendar, undefined);
+});
+
 test("while the server is lost the calendar stays behind the panel for no longer than it may be kept, and is there again with the server", async () => {
   const { page, clock, told, nextRequest, network } = await openPanel();
   (await nextRequest()).fail();

@@ -45,7 +45,7 @@ async function installedWorker(t: TestContext) {
     /** What the server does with the next request; by default it never answers. */
     answer: (_request: PageRequest): Promise<Response> => new Promise(() => {}),
   };
-  const timeouts: { after: number; expire(): void }[] = [];
+  const timeouts: { after: number; expire(): void; stopped: boolean }[] = [];
   const skippedWaiting = Promise.resolve("skipped waiting");
   const claimedPages = Promise.resolve("claimed open pages");
 
@@ -63,14 +63,17 @@ async function installedWorker(t: TestContext) {
         new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
       ]);
     },
+    setTimeout: (expire: () => void, after: number) => timeouts.push({ after, expire, stopped: false }),
+    clearTimeout: (timer?: number) => { if (timer !== undefined) timeouts[timer - 1].stopped = true; },
     AbortSignal: {
+      /** Stops by itself: nothing is left waiting for it to be cleared. */
       timeout(after: number) {
         const controller = new AbortController();
-        timeouts.push({ after, expire: () => controller.abort(new DOMException("The server did not answer", "TimeoutError")) });
+        timeouts.push({ after, expire: () => controller.abort(new DOMException("The server did not answer", "TimeoutError")), stopped: true });
         return controller.signal;
       },
     },
-    Response, URL,
+    AbortController, Blob, Response, URL,
   });
 
   function dispatch(type: "install" | "activate") {
@@ -179,16 +182,81 @@ test("a navigation the server has not answered after 4 seconds is answered with 
   await assertDisconnectedCalendarPage(await answer);
 });
 
-test("a navigation the server answers is passed through unchanged", async (t) => {
+test("a navigation the server answers gets the server's own status, headers and page, whatever the status", async (t) => {
   const worker = await installedWorker(t);
-  const fromServer = new Response("<h1>June 2027</h1>", { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } });
-  worker.network.answer = () => Promise.resolve(fromServer);
+  const headers = { "content-security-policy": "default-src 'none'", "content-type": "text/html; charset=utf-8" };
+  worker.network.answer = () => Promise.resolve(new Response("<h1>June 2027</h1>", { status: 403, statusText: "Forbidden", headers }));
 
-  const answer = worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" });
+  const answer = await worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" });
 
-  assert.equal(await answer, fromServer);
+  assert.ok(answer);
+  assert.deepEqual([answer.status, answer.statusText, Object.fromEntries(answer.headers)], [403, "Forbidden", headers]);
+  assert.equal(await answer.text(), "<h1>June 2027</h1>");
+  assert.ok(worker.timeouts.every(({ stopped }) => stopped));
   assert.deepEqual(worker.network.requests.map(({ request }) => request),
     [{ url: origin + "/wall/calendar?month=2027-06", mode: "navigate", method: "GET" }]);
+});
+
+test("a reply that may have no body, on which the browser stays where it is, is passed through unchanged", async (t) => {
+  for (const status of [204, 205, 304]) {
+    const worker = await installedWorker(t);
+    // Firefox gives such a reply a body, which is empty.
+    const fromServer = Object.defineProperty(new Response(null, { status }), "body", { value: new Blob([]).stream() });
+    worker.network.answer = () => Promise.resolve(fromServer);
+
+    assert.equal(await worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" }), fromServer, String(status));
+  }
+});
+
+/** A page whose parts arrive as the test sends them. */
+function arrivingPage() {
+  let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const reply = new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }));
+  return { reply, send: (part: string) => body?.enqueue(new TextEncoder().encode(part)), end: () => body?.close(), fail: (error: Error) => body?.error(error) };
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a page that arrives in parts is handed to the browser once all of it is there, however long that takes while it keeps arriving", async (t) => {
+  const worker = await installedWorker(t);
+  const page = arrivingPage();
+  worker.network.answer = () => Promise.resolve(page.reply);
+
+  const answer = worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" });
+  let answered = false;
+  void answer?.then(() => { answered = true; });
+  for (const part of ["<main hidden>", "June 2027", "</main>"]) {
+    page.send(part);
+    await settled();
+    assert.equal(answered, false, part);
+    // Each part gives the server its 4 seconds again.
+    assert.deepEqual(worker.timeouts.filter(({ stopped }) => !stopped).map(({ after }) => after), [4000], part);
+  }
+  assert.ok(worker.timeouts.length > 3);
+  page.end();
+
+  assert.equal(await (await answer)?.text(), "<main hidden>June 2027</main>");
+  assert.ok(worker.timeouts.every(({ stopped }) => stopped));
+});
+
+test("a page that stops arriving for 4 seconds, or whose connection fails part of the way, is answered with the disconnected calendar page", async (t) => {
+  for (const stops of ["silent", "failed"]) {
+    const worker = await installedWorker(t);
+    const page = arrivingPage();
+    worker.network.answer = () => Promise.resolve(page.reply);
+    const answer = worker.answerTo({ url: origin + "/wall/calendar?month=2027-06" });
+    page.send("<main hidden>");
+    await settled();
+
+    if (stops === "silent") {
+      worker.timeouts.at(-1)?.expire();
+      // The browser cuts the body of a request that is given up.
+      assert.equal(worker.network.requests[0].signal.aborted, true);
+      page.fail(new DOMException("The request was given up", "AbortError"));
+    } else page.fail(new TypeError("The connection failed"));
+
+    await assertDisconnectedCalendarPage(await answer);
+  }
 });
 
 test("a navigation to the disconnected calendar address is answered with the disconnected calendar page without calling the network", async (t) => {
@@ -233,7 +301,7 @@ test("a one-press control of a list's page, the chores page, the meal overlay or
     onePressPosts.map((path) => [origin + path, "POST"]));
 });
 
-test("a one-press post the server answers is passed through unchanged, and a post anywhere else on the lists is left to the browser (#173)", async (t) => {
+test("a one-press post the server answers with a redirect is passed through unchanged, and a post anywhere else on the lists is left to the browser (#173)", async (t) => {
   const worker = await installedWorker(t);
   const fromServer = new Response(null, { status: 303, headers: { Location: "/wall/lists/view?list=groceries" } });
   worker.network.answer = () => Promise.resolve(fromServer);
