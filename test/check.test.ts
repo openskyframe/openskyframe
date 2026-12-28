@@ -4,7 +4,7 @@
 // throwaway package whose groups are stand-ins.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -112,6 +112,37 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     assert.equal(output.match(/^not ok 1 - broken$/gm)?.length, 1, output);
     assert.equal(output.match(/^one is done$/gm)?.length, 1, output);
   });
+}
+
+// The moment a group's output is printed is too short to meet, so a stand-in for cat, which prints it, sends the signal there.
+for (const [when, sends] of [
+  ["just after a group's output is printed", '"$cat" "$@"; kill -s "$SIGNAL" "$PPID"'],
+  // Ctrl-C reaches every program of the terminal's process group, the one that prints included.
+  ["to every program while a group's output is printed", '"$cat" "$@" | head -n 5; kill -s "$SIGNAL" 0; "$cat" "$@" | tail -n +6'],
+] as const) {
+  for (const signal of ["TERM", "INT", "HUP"] as const) {
+    test(`SIG${signal} sent ${when} neither repeats that output nor cuts it short, and the other group's is printed too`, async () => {
+      const folder = packageOf(`${signal}-${sends.length}`, "seq -f 'one says %g' 9", "echo 'two says 1'; touch written; exec sleep 50");
+      const programs = join(folder, "programs");
+      mkdirSync(programs);
+      writeFileSync(join(programs, "cat"), `#!/bin/sh
+cat=${spawnSync("sh", ["-c", "command -v cat"], { encoding: "utf8" }).stdout.trim()}
+case "$1" in */one) ;; *) exec "$cat" "$@" ;; esac
+n=0; while [ ! -e written ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+${sends}
+`, { mode: 0o755 });
+      const run = spawn("sh", [script, "one", "two"], {
+        cwd: folder, detached: true, stdio: ["ignore", "pipe", "ignore"],
+        env: { ...env(folder), PATH: `${programs}:${process.env.PATH}`, SIGNAL: signal },
+      });
+      let output = "";
+      run.stdout.on("data", (chunk) => (output += chunk));
+      const status = await new Promise<number | null>((done) => run.on("close", done));
+      assert.equal(status, { TERM: 143, INT: 130, HUP: 129 }[signal], output);
+      assert.deepEqual(output.match(/^(one|two) says \d$/gm), [...Array.from({ length: 9 }, (_, at) => `one says ${at + 1}`), "two says 1"], output);
+      assert.deepEqual(readdirSync(join(folder, "tmp")), []);
+    });
+  }
 }
 
 test("a check stopped between the start of a group and the next command ends that group too", async () => {
