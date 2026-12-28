@@ -405,14 +405,23 @@ function holdScript(response: ServerResponse, until: () => Promise<unknown>) {
 }
 
 /**
+ * The most frames for which one half-drawn picture is excused: about half a second, as the player that counts them skips
+ * some. The longest that one was seen to stay was seven frames of the recording. A black part that stays longer than the
+ * limit counts as the page's own.
+ */
+const longestHalfDrawn = 12;
+
+/**
  * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, whose pixels are
- * those of none of `pictures`, or "black". The page of `reader` plays the recording. The recorder can take a picture of
- * the window half drawn, and hold it for two frames. As one page follows another, such a picture has parts of both, so
- * each pixel may be either's. What is black in the first two after the black is not counted, and `leftBlack` is the
- * most of it in one of them.
+ * those of none of `pictures`, or "black". The page of `reader` plays the recording. The recorder takes a picture of the
+ * window every 40 ms without waiting for Firefox to finish drawing it, so it can have one half drawn, and repeats that
+ * until it has the next: for two frames, and on a busy computer for more. As one page follows another, such a picture
+ * has parts of both, so each pixel may be either's. What is black in the first two frames after the black is not
+ * counted, nor in those that repeat the second, up to `longestHalfDrawn` in all. `leftBlack` is the most of it in one of
+ * them, and `halfDrawn` how many frames had any.
  */
 async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: { x: number; y: number; width: number; height: number }) {
-  return reader.evaluate(async ({ files: [recording, ...shown], part }) => {
+  return reader.evaluate(async ({ files: [recording, ...shown], part, longestHalfDrawn }) => {
     const { width, height } = part ?? { width: 640, height: 360 };
     const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("No canvas");
@@ -426,13 +435,23 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     const player = document.createElement("video");
     player.muted = true;
     const frames: ("black" | number)[] = [];
-    let leftBlack = 0;
+    let [leftBlack, halfDrawn] = [0, 0];
+    let torn: Uint8ClampedArray | undefined;
+    /** Whether a frame shows the picture of the one before it: the recording changes a pixel by a little at most. */
+    const repeats = (frame: Uint8ClampedArray, before?: Uint8ClampedArray) => {
+      let changed = 0;
+      for (let index = 0; before && index < frame.length; index += 4) {
+        if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - before[index + part]) > 48)) changed++;
+      }
+      return before !== undefined && changed / (width * height) < 0.0005;
+    };
     const look = () => {
       const frame = pixels(player);
       const black = (index: number) => [0, 1, 2].every((part) => frame[index + part] < 40);
       if (frame.every((_, index) => index % 4 !== 0 || black(index))) frames.push("black");
       else {
-        const mayBeTorn = frames.slice(-2).includes("black");
+        const since = frames.length - 1 - frames.lastIndexOf("black");
+        const mayBeTorn = frames.includes("black") && (since < 2 || since < longestHalfDrawn && repeats(frame, torn));
         const counts = [0, 0];
         for (let index = 0; index < frame.length; index += 4) {
           if (expected.every((picture) => [0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48))) counts[mayBeTorn && black(index) ? 1 : 0]++;
@@ -440,7 +459,10 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
         const [differs, stillBlack] = counts.map((pixels) => pixels / (width * height));
         frames.push(differs);
         // A black that comes later begins anew.
-        leftBlack = frames.at(-2) === "black" ? stillBlack : Math.max(leftBlack, stillBlack);
+        if (since === 0) [leftBlack, halfDrawn] = [0, 0];
+        leftBlack = Math.max(leftBlack, stillBlack);
+        if (stillBlack > 0) halfDrawn++;
+        torn = mayBeTorn && stillBlack > 0 ? frame : undefined;
       }
       player.requestVideoFrameCallback(look);
     };
@@ -449,15 +471,15 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     player.src = URL.createObjectURL(new Blob([bytes(recording)], { type: "video/webm" }));
     await player.play();
     await ended;
-    return { frames, leftBlack };
-  }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part });
+    return { frames, leftBlack, halfDrawn };
+  }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part, longestHalfDrawn });
 }
 
 for (const [what, then, server] of [
   ["the changed calendar", "the page that replaces it", "answers"], ["the changed calendar", "the disconnected calendar", "is gone"],
   ["the calendar of a new day", "the page that replaces it", "answers"],
 ] as const) {
-  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 180_000 }, async (t) => {
+  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 240_000 }, async (t) => {
     const recordings = mkdtempSync(join(tmpdir(), "openskyframe-recording-"));
     t.after(() => rmSync(recordings, { recursive: true, force: true }));
     const size = { width: 1920, height: 1080 };
@@ -485,7 +507,7 @@ for (const [what, then, server] of [
     });
     if (server === "answers") holdCalendarPages(t, () => wait(700), () => wait(300));
 
-    /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window was still black in the first two. */
+    /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window a half-drawn picture left black. */
     async function wake(wall: Page) {
       const fingers = fingersOn(wall);
       await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
@@ -528,9 +550,11 @@ for (const [what, then, server] of [
       await wall.close();
       slow = false;
 
-      const { frames, leftBlack } = await framesOf(video, [shown, last], reader);
+      const { frames, leftBlack, halfDrawn } = await framesOf(video, [shown, last], reader);
       const since = frames.slice(frames.lastIndexOf("black") + 1);
-      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in the first two`);
+      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in ${halfDrawn} frames after it`);
+      const tooFar = since.flatMap((share, at) => Number(share) > (newDay ? 0.03 : 0.01) ? [`${at + 1}: ${share}`] : []);
+      if (tooFar.length > 0) t.diagnostic(`the frames that differ by too much, counted from the black: ${tooFar.join(", ")}`);
       assert.ok(frames.includes("black"));
       assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
       // A month without its calendar differs in little more than a hundredth of the window. The agenda moves by more.
