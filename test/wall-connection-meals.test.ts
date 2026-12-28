@@ -278,6 +278,40 @@ test("a slot's form the server rendered with a refused draft stays when the serv
   assert.ok(!opened.told.some((instruction) => instruction.startsWith("go to")), opened.told.join());
 });
 
+test("a slot's form pressed after an outage before the entry is told as it is now saves nothing over an entry that is told meanwhile, shows that entry for review with the draft unchanged, and saves at the next press", async (t) => {
+  const home = await mealsHousehold(t);
+  const display = wallDisplay();
+  const opened = await slotForm(home, display, { entry: "Pizza with salad" });
+  await opened.answer();
+  await home.plan("2027-06-10", "dinner", "Curry");
+  opened.page.pressSubmit();
+  await opened.answer();
+  await opened.loseServer();
+  await home.plan("2027-06-10", "dinner", "Pancakes");
+  const changed = await home.revisionOf(dinner);
+
+  display.clock.advance(3_000);
+  await settled();
+  const { requests } = opened.network;
+  await home.serve(requests[requests.length - 1]);
+  await settled();
+  assert.equal(requests.at(-1)?.asksForJson, true);
+  opened.page.pressSubmit();
+  // The entry as it is now is answered first, and then whatever the press asked.
+  await opened.answer();
+  assert.equal(await home.revisionOf(dinner), changed);
+  assert.equal(requests.filter((request) => request.method === "POST").length, 1);
+  assert.equal(opened.form.shown?.error, "Another wall display changed this meal slot. Review the current meal entry before saving yours.");
+  assert.match(opened.page.seen().currentEvent ?? "", /<h2>Current meal entry<\/h2>\s*<p>Pancakes<\/p>/);
+  assert.deepEqual(opened.page.seen().fields, { entry: "Pizza with salad" });
+  assert.equal(opened.page.seen().canSubmit, true);
+
+  opened.page.pressSubmit();
+  await opened.answer();
+  assert.equal(opened.told.at(-1), "go to /wall/meals?week=2027-06-06");
+  assert.match(await home.page("/wall/meals"), /Pizza with salad/);
+});
+
 test("the plan page leaves for the disconnected calendar when the server is lost, and when the server answers again the wall display is on the calendar and not on the plan page", async (t) => {
   const home = await mealsHousehold(t);
   const display = wallDisplay();
