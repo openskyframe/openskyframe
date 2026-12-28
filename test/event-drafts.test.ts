@@ -70,6 +70,16 @@ test("an occurrence that is gone takes its own draft with it, and an event or a 
   }
 });
 
+test("an event that may not be shown any more takes every draft about it, whichever occurrence of it was open", () => {
+  for (const hiddenFrom of [occurrence("2027-06-01"), occurrence("2027-06-08"), { event: "7", scope: "series" }, { event: "7" }]) {
+    const { drafts } = display();
+    const about = [{ event: "7" }, { event: "7", scope: "series" }, occurrence("2027-06-01"), { event: "77" }, {}];
+    for (const subject of about) drafts.keep(subject, titled("Typed"));
+    drafts.forgetEvent(hiddenFrom);
+    assert.deepEqual(about.map((subject) => titleOf(drafts.kept(subject))), [undefined, undefined, undefined, "Typed", "Typed"]);
+  }
+});
+
 test("a draft is kept for 24 hours, and none is while the clock reads before it was kept", () => {
   for (const [passes, kept] of [[draftLifetime - 1, true], [draftLifetime, false], [-1, false]] as const) {
     const { session, clock, drafts } = display();

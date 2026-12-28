@@ -1,7 +1,7 @@
-import { adminPage, administratorPasswordField, errorMessage, escapeHtml, pageErrorId, type PageError } from "./admin-view.ts";
+import { administratorPasswordField, errorMessage, escapeHtml, pageErrorId, type PageError } from "./admin-view.ts";
 import {
   calendarViewUrl, changeScopes, returnViewParameters, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath,
-  wallEventUrl, wallScriptPath, type CalendarViewAddress,
+  wallEventUrl, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
@@ -252,14 +252,16 @@ export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
     : `<p class="event-actions"><a href="${viewUrl(wallEventEditPath, view)}">Edit</a>
         <a href="${viewUrl(wallEventEditPath, view, "series")}">Make this repeat</a>
         <a class="delete-event" href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
-  return adminPage(escapeHtml(shownDetails(view).title), `
-    <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
+  return eventPanelPage(escapeHtml(shownDetails(view).title), returnView, {
+    content: `<div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
       ${wallHooks.detailsMonth}="${month}"${kind ? ` ${wallHooks.detailsView}="${kind}" ${wallHooks.detailsViewDate}="${date}"` : ""} ${wallHooks.detailsCanEdit}="${canEdit}"${
         occurrence ? ` ${wallHooks.detailsOccurrence}="${escapeHtml(occurrence.date)}"` : ""}>
+      <div class="panel-fields" tabindex="0" role="group" aria-label="Event details">
       ${eventDetails(view)}
+      </div>
       ${actions}
-      <p class="event-actions"><a href="${escapeHtml(calendarViewUrl(returnView))}">Return to calendar</a></p>
-    </div>`, wallScriptPath);
+      <p class="event-actions"><a class="cancel" href="${escapeHtml(calendarViewUrl(returnView))}">Return to calendar</a></p>
+    </div>` });
 }
 
 function mutationStatus(returnView: CalendarViewAddress) {
@@ -345,7 +347,7 @@ export function wallEventDeletionPage(view: EventView, { stale = false, error }:
   const action = viewUrl(wallEventDeletePath, view, occurrence && "occurrence");
   return eventPanelPage(occurrence ? "Delete this occurrence" : "Delete event", returnView, {
     messages: panelMessages(returnView, stale ? staleDeletionMessage(view) : error),
-    form: `<form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
+    content: `<form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(returnView, event, occurrence, occurrence && "occurrence")}
       ${deletedFields}
       <div ${wallHooks.reviewedEvent}>
@@ -445,7 +447,7 @@ export function seriesDeletionPage(view: SeriesView, { error }: { error?: PageEr
   const { event, returnView, occurrence } = view;
   return eventPanelPage("Delete entire series", returnView, {
     messages: panelMessages(returnView, error?.message),
-    form: `<form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
+    content: `<form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(returnView, event, occurrence, "series")}
       <div class="panel-fields">
       <div ${wallHooks.reviewedEvent}>
@@ -521,7 +523,7 @@ export function seriesReviewPage(
   const draft = seriesDraft(fields).map(([name, value]) => carried(name, value));
   return eventPanelPage("Review occurrences this edit removes", returnView, {
     messages: panelMessages(returnView, error?.message),
-    form: `<form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" ${wallHooks.draftOpen} hidden>
+    content: `<form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" ${wallHooks.draftOpen} hidden>
       ${mutationFields(returnView, event, occurrence, "series")}
       <div class="panel-fields">
       <p>Native calendar</p>
@@ -594,7 +596,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
       </fieldset>`;
   return eventPanelPage("Edit this occurrence", returnView, {
     messages: panelMessages(returnView, error?.message),
-    form: `<form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error ? ` ${wallHooks.draftOpen}` : ""} hidden>
+    content: `<form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error ? ` ${wallHooks.draftOpen}` : ""} hidden>
       ${mutationFields(returnView, event, occurrence, "occurrence")}
       <div class="panel-fields">
       ${restoredDraftLine}
@@ -723,7 +725,7 @@ function eventEditorPage(
   return eventPanelPage(heading, returnView, {
     // The browser sends the add form: no script changes what its error line says.
     messages: editing ? panelMessages(returnView, error?.message) : errorMessage(error?.message) + mutationStatus(returnView),
-    form: `<form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error || draftOpen ? ` ${wallHooks.draftOpen}` : ""} hidden>
+    content: `<form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving"${error || draftOpen ? ` ${wallHooks.draftOpen}` : ""} hidden>
       ${mutationFields(returnView, editing?.event, entireSeries ? editing?.occurrence : undefined, entireSeries ? "series" : undefined)}
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <div class="panel-fields">

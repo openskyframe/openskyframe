@@ -50,7 +50,7 @@ The diagram is conceptual, not to scale. Regions can be independently enabled. T
 
 ### Layout rules (confirmed constrained grid; dimensions proposed)
 
-- Offer all three layout presets from the first prototype: a right widget rail, a top widget strip, and a left day agenda. Each preset uses the same calendar and editing behavior, and in each the panel that adds, edits or deletes an event opens centered on the screen (section 5). Switching presets keeps the current date and data, and rails remain configurable. The final labels and default preset are open for review.
+- Offer all three layout presets from the first prototype: a right widget rail, a top widget strip, and a left day agenda. Each preset uses the same calendar and editing behavior, and in each the panel that shows, adds, edits or deletes an event opens centered on the screen (section 5). Switching presets keeps the current date and data, and rails remain configurable. The final labels and default preset are open for review.
 - Open the prototype with a modest right rail of built-in widgets, with the other regions disabled. The prototype allows all four regions to be configured independently.
 - Initial 1920 x 1080 design targets: 24 px outer margin, 16 px inter-region gaps, 240-320 px side rails, 100-144 px top/bottom rails. Reserve a minimum central calendar width of 1,120 px and height of 620 px as initial test values. Resolve combined rail sizes against those constraints, rather than forcing every widget to fit simultaneously.
 - If a proposed arrangement exceeds capacity, prevent the change or offer removal/collapse/resizing with a clear explanation. Never shrink calendar labels below the tested legibility threshold. Smaller viewport behavior is a separate design task.
@@ -71,7 +71,7 @@ Proposed editing flow: tap a day or **Add event**, open an editor, choose time/d
 
 Use glass primarily for floating functional layers, consistent with Apple's guidance about separating navigation and content. Use rounded translucent surfaces, a soft wash of color behind them, and a lens edge to make those layers visibly distinct. The calendar grid uses a stable opaque surface. Widgets use a more strongly blurred frosted material with contrast-preserving fallbacks. With reduced effects, or when reduced transparency or motion is asked for, every surface is opaque, still and unblurred, over the plain background color.
 
-The first calendar prototype review approved this visual direction across all three layout presets. The review of #328 chose its "Floating glass" variant, and this section is the liquid glass standard. The application follows it (#352), with the navigation rule of section 3 and the toolbar of section 4; and in the panels that add, edit and delete an event (#353, [ADR-0028](../adr/0028-the-event-panel-is-a-page-served-with-its-calendar-behind-it.md)). Contrast, effects performance, and touch targets still require validation on the reference hardware (O-24, #236). On 2026-12-24 the owner viewed the prototype on the reference NUC in Firefox ESR, in a window smaller than the screen, and judged the look good; no frame rate was measured, and the event panel's blur is still to be confirmed there.
+The first calendar prototype review approved this visual direction across all three layout presets. The review of #328 chose its "Floating glass" variant, and this section is the liquid glass standard. The application follows it (#352), with the navigation rule of section 3 and the toolbar of section 4; and in the panels that add, edit and delete an event (#353) and show its details (#420, [ADR-0028](../adr/0028-the-event-panel-is-a-page-served-with-its-calendar-behind-it.md)). Contrast, effects performance, and touch targets still require validation on the reference hardware (O-24, #236). On 2026-12-24 the owner viewed the prototype on the reference NUC in Firefox ESR, in a window smaller than the screen, and judged the look good; no frame rate was measured, and the event panel's blur is still to be confirmed there.
 
 | Material | Usage | Behavior |
 | --- | --- | --- |
@@ -114,6 +114,7 @@ The first calendar prototype review approved this visual direction across all th
 | Status pills (receipts, connection messages) | Solid, in their status fill |
 | Widgets; popovers | Frosted |
 | Adding, editing and deleting an event | Glass panel centered on the screen, with solid fields and buttons, over the blurred, dimmed calendar; its heading and actions stay in view while its fields scroll |
+| An event's details | The same panel, opened by a tap on the event; what it says about the event scrolls, and Edit, Delete and Return to calendar stay in view. Edit and Delete lead to their own panels |
 | Calendar; lists; the meal plan's days; chores | Solid, under a glass header like the toolbar |
 | Sign-in, pairing and administration; the brand pill | Solid, on the plain background color |
 
@@ -216,7 +217,7 @@ Expand the review to view switching, family filters, privacy, read-only and sync
 | --- | --- | --- |
 | O-08b | Widget sizing, per-region behavior and defaults | Right rail by default; discrete configurable sizes; constrained layout editor; seven types confirmed |
 | O-19b | Presentation of top navigation | Top/bottom confirmed; floating bottom capsule is the default; prototype the top alternative |
-| O-20 | Event detail and editor presentation | The panels that add, edit and delete an event open centered over the calendar (section 5). Refine the shared fields, labels, and keyboard behavior, and decide the event detail's presentation. The native default destination and recurrence scope are confirmed. |
+| O-20 | Event detail and editor presentation | The panels that show, add, edit and delete an event open centered over the calendar (section 5). Refine the shared fields, labels, and keyboard behavior. The native default destination and recurrence scope are confirmed. |
 | O-21 | Text entry and idle behavior | Prototype OS keyboard vs in-app input; configurable idle return/sleep |
 | O-22 | Branding and visual identity | Original logo, restrained blue-neutral palette; font/icon licenses to review |
 | O-23 | Calendar density, locale and first-day convention | Locale-aware, configurable week start and time format; test 5/6-week layouts |

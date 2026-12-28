@@ -1033,7 +1033,7 @@ test("events stored before series existed are shown as single events with no rep
     "2027-05-14": [{ title: "Family picnic", repeats: false, link: "/wall/events/view?event=a84ad401-58aa-41b4-9834-df55a84ca64e&month=2027-05" }],
   });
   assert.doesNotMatch(may, /aria-label="Repeats"|occurrence=/);
-  const details = await (await send("/wall/events/view?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&month=2027-05", wall)).text();
+  const details = withoutCalendarBehind(await (await send("/wall/events/view?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&month=2027-05", wall)).text());
   assert.match(details, />Edit<\/a>/);
   assert.doesNotMatch(details, /Every |data-occurrence/);
 });
@@ -1113,14 +1113,14 @@ test("the details page of an occurrence contains the rule in words and that occu
   const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-21`, wall);
 
   assert.equal(details.status, 200);
-  const page = await details.text();
+  const page = withoutCalendarBehind(await details.text());
   assert.match(page, /<h1>Piano lesson<\/h1>/);
   assert.match(page, /<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/);
   assert.match(page, /<p>Jun 21, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
   assert.doesNotMatch(page, /Jun 10, 2027/);
   assert.match(page, /Bring the blue book/);
   assert.match(page, new RegExp(`${wallHooks.detailsOccurrence}="2027-06-21"`));
-  assert.match(page, /<a href="\/wall\/calendar\?month=2027-06">Return to calendar<\/a>/);
+  assert.match(page, /<a class="cancel" href="\/wall\/calendar\?month=2027-06">Return to calendar<\/a>/);
 });
 
 test("the details page of an occurrence whose event timezone is not the household timezone names that timezone after the rule in words", async (t) => {
@@ -1131,7 +1131,7 @@ test("the details page of an occurrence whose event timezone is not the househol
     ...lessonDraft, title: "Call", timezone: "America/New_York", requestId: call, repeats: "weekly", ends: "on-date", endDate: "2027-06-30",
   }, wall)).status, 303);
 
-  const page = await (await send(`/wall/events/view?event=${call}&month=2027-06&occurrence=2027-06-17`, wall)).text();
+  const page = withoutCalendarBehind(await (await send(`/wall/events/view?event=${call}&month=2027-06&occurrence=2027-06-17`, wall)).text());
 
   assert.match(page, /<p>Every week on Thursday, until June 30, 2027 \(in America\/New_York\)<\/p>/);
   assert.match(page, /<p>Jun 17, 2027, 3:00\s[–-]\s4:00\sPM \(America\/Chicago\)<\/p>/);
@@ -1164,11 +1164,11 @@ test("a request for a single event's details with occurrence added is answered a
   const withAnotherDate = await send(address + "&occurrence=2031-01-01", wall);
 
   assert.equal(without.status, 200);
-  const page = await without.text();
+  const page = withoutCalendarBehind(await without.text());
   assert.match(page, /Family picnic/);
   assert.equal(withOccurrence.status, 200);
-  assert.equal(await withOccurrence.text(), page);
-  assert.equal(await withAnotherDate.text(), page);
+  assert.equal(withoutCalendarBehind(await withOccurrence.text()), page);
+  assert.equal(withoutCalendarBehind(await withAnotherDate.text()), page);
 });
 
 test("a series is not changed or deleted through a single event's edit form or delete confirmation, and at the addresses of the entire-series actions a post that carries no administrator password is refused as a wrong password, to a page and to a script alike, and stores nothing", async (t) => {
@@ -1179,7 +1179,7 @@ test("a series is not changed or deleted through a single event's edit form or d
     recurrence_frequency: "weekly", recurrence_weekdays: "monday,thursday", recurrence_end_date: "2027-06-30", recurrence_count: null,
   });
   // The revision the series has now, so that no post is refused merely for being out of date.
-  const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const details = withoutCalendarBehind(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text());
   const revision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
   assert.ok(revision && revision !== "initial");
   const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
@@ -1233,14 +1233,14 @@ test("a series is not changed or deleted through a single event's edit form or d
   }
   // Each route, with the password empty and absent, under both addresses, as a page and as a script.
   assert.equal(judged, 16);
-  const after = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const after = withoutCalendarBehind(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text());
   assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
 });
 
 test("a request to change or delete an occurrence whose scope is absent, or is anything but exactly occurrence or series, is answered as missing, and a single event's is answered whatever scope it names, except that exactly series on its edit address opens the form that makes it repeat", async (t) => {
   const { send, wall, lesson, original, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
-  const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const details = withoutCalendarBehind(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text());
   const revision = seriesRevision(details);
   const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-14T18:00", endsAt: "2027-06-14T19:00", event: lesson, revision, occurrence: "2027-06-14" };
   const noScope = ["", "&scope=", "&scope=everything", "&scope=Occurrence", "&scope=SERIES", "&scope=occurrence%20", "&scope=occurrence&scope=series",
@@ -1278,7 +1278,7 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
       }
     }
   }
-  assert.equal(seriesRevision(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text()), revision);
+  assert.equal(seriesRevision(withoutCalendarBehind(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text())), revision);
 
   // A single event is its own occurrence: its form and its confirmation open whatever scope the address names.
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
@@ -1459,7 +1459,7 @@ test("a snapshot request with event, month and occurrence is answered with the k
   const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "eventState", "perimeterHtml"];
   const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-14`;
   const { revision } = await ask("month=2027-06");
-  const details = await (await send("/wall/events/view?" + occurrence, wall)).text();
+  const details = withoutCalendarBehind(await (await send("/wall/events/view?" + occurrence, wall)).text());
   const seriesRevision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
   assert.ok(seriesRevision);
 
@@ -1580,8 +1580,8 @@ test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit 
   const { send, wall, lesson, original, setAccess } = await seriesFixture(t);
   const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-21`;
 
-  const page = await (await send(`/wall/events/view?${occurrence}`, wall)).text();
-  const single = await (await send(`/wall/events/view?event=${original.requestId}&month=2027-05`, wall)).text();
+  const page = withoutCalendarBehind(await (await send(`/wall/events/view?${occurrence}`, wall)).text());
+  const single = withoutCalendarBehind(await (await send(`/wall/events/view?event=${original.requestId}&month=2027-05`, wall)).text());
 
   assert.deepEqual(linksOf(page), [
     { name: "Edit this occurrence", href: `/wall/events/edit?${occurrence}&scope=occurrence` },
@@ -1599,7 +1599,7 @@ test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit 
   assert.doesNotMatch(single, /occurrence|entire series/i);
   // A wall display that may not edit is offered none of the four.
   await setAccess("public", false);
-  assert.deepEqual(linksOf(await (await send(`/wall/events/view?${occurrence}`, wall)).text()).map(({ name }) => name), ["Return to calendar"]);
+  assert.deepEqual(linksOf(withoutCalendarBehind(await (await send(`/wall/events/view?${occurrence}`, wall)).text())).map(({ name }) => name), ["Return to calendar"]);
 });
 
 test("the occurrence form contains no recurrence control, no event type control, no event timezone control and no password field, and it posts scope with the value occurrence", async (t) => {
@@ -1650,7 +1650,7 @@ test("changing one occurrence's start, end, title, notes and location is stored,
   assert.match(june, /<time datetime="2027-06-18T23:30:00.000Z">6:30\sPM<\/time>/);
   const agenda = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
   assert.match(agenda, /<p>Town hall<\/p><p>Bring the black folder<\/p>/);
-  const details = await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text();
+  const details = withoutCalendarBehind(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text());
   assert.match(details, /<h1>Recital<\/h1>/);
   assert.match(details, /<p>Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\)<\/p>/);
   assert.match(details, /<p>Location: Town hall<\/p>/);
@@ -1717,7 +1717,7 @@ test("the details page of a changed occurrence says that it differs from the ser
   const { send, wall, lesson } = fixture;
   assert.equal((await changeOccurrence(fixture, "2027-06-17", recital)).status, 303);
 
-  const changed = await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text();
+  const changed = withoutCalendarBehind(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text());
   const unchanged = await (await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).text();
 
   assert.match(changed, /<p>This occurrence was changed and differs from the series\.<\/p>/);
@@ -2054,6 +2054,6 @@ test("a changed occurrence and a cancelled occurrence persist across a server re
   assert.deepEqual(Object.keys(june), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-24", "2027-06-28"]);
   assert.equal(june["2027-06-18"][0].title, "Recital");
   assert.deepEqual(storedExceptions(directory), before.stored);
-  assert.match(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text(), /differs from the series/);
+  assert.match(withoutCalendarBehind(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text()), /differs from the series/);
   assert.equal((await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).status, 404);
 });

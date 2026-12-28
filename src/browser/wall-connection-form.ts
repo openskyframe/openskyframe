@@ -14,6 +14,7 @@ import {
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { calendarBehind } from "./wall-connection-event-panel.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsState } from "./wall-connection-live-page.ts";
@@ -43,7 +44,7 @@ function serverWordsOf(view: FormView) {
 }
 
 export function connectFormView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: FormView) {
-  const { network, clock } = adapters;
+  const { network } = adapters;
   // Undefined on a form about anything else the server stores.
   const event = view.subject.about === "event" ? view.subject : undefined;
   // On a form about an event, the snapshot the form keeps, and the view it leaves for, are those of the view it leads
@@ -88,9 +89,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let refusedWhileUnavailable = false;
   // Whether the button asks for the current event, which another wall display changed, in place of sending the change.
   let asksForCurrentEvent = false;
-  // The panel a form about an event is in, and the revision of the calendar behind it. Undefined while none is there.
+  // The panel a form about an event is in, and the calendar behind it.
   const { panel } = view;
-  let calendarBehind = panel?.calendarRevision;
+  const behind = panel && returnView && calendarBehind(panel, returnView, adapters.clock, () => live.isHeld());
   // Whether the browser is sending the form: until its answer comes, or the server has said something else.
   let sentNatively = false;
   // Shows the form as it was last shown, with the error line as it is now.
@@ -202,15 +203,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       const names = eventNamesOf(event);
       const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
       if (reply.eventState === "restricted") {
-        panel?.discardDraft("gone");
+        panel?.discardDraft("not shown");
         return { goTo: calendarViewUrl(returnViewOf(event)) };
       }
-      // What the household may see of the calendar can have changed too.
-      if (panel && reply.revision !== calendarBehind) {
-        const { title, calendarHtml, perimeterHtml, refreshedAt } = reply;
-        panel.showCalendar({ shows: returnViewOf(event), title, calendarHtml, perimeterHtml, refreshedAt, displayTimeAtRefresh: clock.now() });
-        calendarBehind = reply.revision;
-      }
+      behind?.follow(reply);
       if (reply.eventState === "missing") {
         panel?.discardDraft("gone");
         show(names.missing + " no longer available.", { ...panels, offersReturn: true });
@@ -250,12 +246,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       sentNatively = false;
       showServerUnavailable();
     },
-    ...(panel ? {
-      calendarMayNotBeShown() {
-        calendarBehind = undefined;
-        panel.hideCalendar();
-      },
-    } : {}),
+    ...(behind ? { calendarMayNotBeShown: behind.mayNotBeShown } : {}),
     isSendingChange: () => saving,
     // A form that cannot be sent is waiting for the connection or the permission to come back.
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
