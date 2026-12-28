@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs what Firefox and the tests need from the operating system, on CI's Ubuntu runners:
-#   sh scripts/install-system-packages.sh <cache folder> <when to have ended, in seconds since 1970>
-# .github/actions/install-system-packages runs it, and keeps the cache folder from one run to the next (#471).
+#   sh scripts/install-system-packages.sh <cache folder> <restored|make|""> <the seconds it may take>
+# .github/actions/install-system-packages runs it (#471). The folder is used when it was restored whole, made anew for the
+# next run with "make", and otherwise neither.
 #
 # The cache folder is a small Ubuntu mirror: the signed package lists and the package files, at the paths they have on
 # the server. apt installs from it as from any mirror, so it checks the lists against Ubuntu's signing key and each package
@@ -13,7 +14,8 @@
 # what an attempt fetched, for the next one.
 set -u
 cache="$1"
-deadline="$2"
+cache_is="$2"
+deadline=$(($(date +%s) + $3))
 attempt_limit="${ATTEMPT_LIMIT:-75}"
 # Kept free for the installation, which takes about 10 s, when the downloads take all the time they may.
 install_limit="${INSTALL_LIMIT:-60}"
@@ -64,7 +66,7 @@ install_packages() {
 }
 
 # The sources are read in the order of their names, so a package that both have comes from the cache.
-if [ -d "$cache/dists" ]; then
+if [ "$cache_is" = restored ] && [ -d "$cache/dists" ]; then
   {
     echo "Types: deb"
     echo "URIs: file:$cache"
@@ -86,7 +88,7 @@ if [ -d "$cache/dists" ]; then
     say "the cache cannot be used: downloading everything"
   fi
 else
-  say "there is no cache: downloading everything"
+  say "there is no cache to use: downloading everything"
 fi
 
 # Only Ubuntu's own sources, and of them the two components with these packages.
@@ -94,9 +96,15 @@ sed 's/^Components:.*/Components: main universe/' "$ubuntu_sources" >"$work/ubun
 cp "$work/ubuntu-only/2-ubuntu.sources" "$work/sources"
 attempt=0
 updated=""
+last=""
 while :; do
   time_left=$(($(left) - install_limit))
-  [ "$time_left" -gt 0 ] || fail "the download of the operating system packages did not finish in $attempt attempts"
+  # No attempt is made in the last few seconds: it would be stopped at once, and hide that those before it failed. The
+  # rule in docs/agents/ticket-flow.md about running a job again goes by which of the two messages it is.
+  if [ "$time_left" -le $((attempt_limit / 4)) ]; then
+    [ "$last" != failed ] || fail "the download of the operating system packages failed: the last of $attempt attempts ended with the error above"
+    fail "the download of the operating system packages ran out of time after $attempt attempts"
+  fi
   [ "$time_left" -lt "$attempt_limit" ] || time_left="$attempt_limit"
   attempt=$((attempt + 1))
   attempt_end=$(($(date +%s) + time_left))
@@ -112,8 +120,12 @@ while :; do
     [ "$status" -ne 0 ] || break
   fi
   case "$status" in
-    124 | 137) say "attempt $attempt to download the packages was stopped at its limit" ;;
+    124 | 137)
+      last=stopped
+      say "attempt $attempt to download the packages was stopped at its limit"
+      ;;
     *)
+      last=failed
       say "attempt $attempt to download the packages failed"
       # The lists may name packages the server no longer has, and the cache may be what is at fault.
       updated=""
@@ -123,8 +135,9 @@ while :; do
   esac
 done
 
-# Makes the mirror of what was downloaded, for the next run. A cache that is there already is never replaced: GitHub
-# does not change a saved cache, and the next runner image or Playwright version starts a new one.
+# Makes the mirror of what was downloaded, for the next run, whole or not at all. What is in the folder by then is what
+# a failed restore left. A restored cache that lacked a package is not made again: GitHub does not change a saved
+# cache, and the next runner image or Playwright version starts a new one.
 make_cache() {
   new="$work/cache"
   mkdir -p "$new" || return
@@ -142,11 +155,17 @@ make_cache() {
   for file in "$archives"/*.deb; do
     name="$(basename "$file" | sed 's/_[0-9]*%3a/_/')"
     path="$(awk -F/ -v name="$name" '$NF == name { print; exit }' "$work/paths")"
-    [ -n "$path" ] || continue
+    [ -n "$path" ] || { say "$name is in none of the package lists"; return 1; }
     mkdir -p "$new/$(dirname "$path")" && cp "$file" "$new/$path" || return
   done
   chmod -R a+rX "$new" && mv "$new" "$cache"
 }
 archives="${APT_ARCHIVES:-/var/cache/apt/archives}"
-[ -d "$cache" ] || make_cache || say "the cache could not be made: the next run downloads the packages again"
+if [ "$cache_is" = make ]; then
+  rm -rf "$cache"
+  if ! make_cache; then
+    rm -rf "$cache"
+    say "the cache could not be made: the next run downloads the packages again"
+  fi
+fi
 install_packages

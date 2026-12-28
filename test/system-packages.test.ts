@@ -1,6 +1,6 @@
-// How CI installs what Firefox and the tests need from the operating system (#471): the action
-// .github/actions/install-system-packages keeps the package files in GitHub's cache, and its script,
-// scripts/install-system-packages.sh, installs from there or downloads, in attempts that each have a limit. The script
+// How CI installs what Firefox and the tests need from the operating system (#471): one step restores the package files
+// from GitHub's cache, the next runs scripts/install-system-packages.sh, which installs from there or downloads, in
+// attempts that each have a limit, and a third saves a new cache, each step within a limit of its own. The script
 // runs here with stand-ins for apt-get, dpkg and sudo, as the machine that runs the tests may not be an Ubuntu; that the
 // real apt refuses a changed cache is not shown here.
 import assert from "node:assert/strict";
@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = readFileSync(join(root, "scripts/install-system-packages.sh"), "utf8");
+const restore = readFileSync(join(root, ".github/actions/restore-system-packages/action.yml"), "utf8");
 const action = readFileSync(join(root, ".github/actions/install-system-packages/action.yml"), "utf8");
 const workflows = readdirSync(join(root, ".github/workflows")).map((name) => ({ name, text: readFileSync(join(root, ".github/workflows", name), "utf8") }));
 const scratch = mkdtempSync(join(tmpdir(), "system-packages-"));
@@ -32,16 +33,19 @@ case " $* " in
     for package in libfirefox libnss3-tools openssl; do
       case "$names" in *cache*) [ ! -f "$CACHE/pool/main/$package/\${package}_1_amd64.deb" ] || continue ;; esac
       case "$names" in *ubuntu*) ;; *) exit 100 ;; esac
+      if [ -e "$FAKE/forbidden" ]; then echo "E: 403  Forbidden" >&2; exit 100; fi
       hangs="$(cat "$FAKE/hangs")"
       if [ "$hangs" -gt 0 ]; then echo $((hangs - 1)) >"$FAKE/hangs"; exec sleep 100; fi
       echo "fetched $package" >>"$FAKE/calls"
       echo "$package" >"$APT_ARCHIVES/\${package}_2%3a1_amd64.deb"
-    done ;;
+    done
+    [ ! -e "$FAKE/unlisted" ] || echo other >"$APT_ARCHIVES/other_1_amd64.deb" ;;
   *) echo "install $names" >>"$FAKE/calls"; for word in "$@"; do case "$word" in lib*|openssl) echo "$word" >>"$FAKE/installed" ;; esac; done ;;
 esac
 `;
 
-function run(name: string, { hangs = 0, cached, seconds = 60, realPlaywright = false }: { hangs?: number; cached?: string[]; seconds?: number; realPlaywright?: boolean }) {
+function run(name: string, { hangs = 0, cached, cache: cacheIs = cached ? "restored" : "make", seconds = 60, realPlaywright = false, forbidden = false, unlisted = false }:
+  { hangs?: number; cached?: string[]; cache?: "restored" | "make" | ""; seconds?: number; realPlaywright?: boolean; forbidden?: boolean; unlisted?: boolean }) {
   const folder = join(scratch, name);
   const [bin, lists, archives, cache] = ["bin", "lists", "archives", "cache"].map((part) => join(folder, part));
   for (const made of [bin, lists, archives]) mkdirSync(made, { recursive: true });
@@ -53,6 +57,8 @@ function run(name: string, { hangs = 0, cached, seconds = 60, realPlaywright = f
   if (!realPlaywright) program("npx", "#!/bin/sh\napt-get install -s --no-install-recommends libfirefox\n");
   writeFileSync(join(folder, "hangs"), String(hangs));
   writeFileSync(join(folder, "calls"), "");
+  if (forbidden) writeFileSync(join(folder, "forbidden"), "");
+  if (unlisted) writeFileSync(join(folder, "unlisted"), "");
   writeFileSync(join(folder, "ubuntu.sources"), "Types: deb\nURIs: http://ubuntu.example/\nSuites: noble\nComponents: main universe restricted multiverse\n");
   const inRelease = join(lists, "ubuntu_dists_noble_InRelease");
   writeFileSync(inRelease, "signed\n");
@@ -66,7 +72,7 @@ function run(name: string, { hangs = 0, cached, seconds = 60, realPlaywright = f
     }
   }
   const deadline = Math.floor(Date.now() / 1000) + seconds;
-  const result = spawnSync("sh", ["scripts/install-system-packages.sh", cache, String(deadline)], {
+  const result = spawnSync("sh", ["scripts/install-system-packages.sh", cache, cacheIs, String(seconds)], {
     cwd: root, encoding: "utf8", timeout: 90_000,
     env: {
       ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: folder, CACHE: cache, APT_ARCHIVES: archives, APT_HELPER: join(bin, "apt-helper"),
@@ -110,9 +116,43 @@ test("a download that does not finish is stopped at the attempt's own limit, and
 test("a download that never finishes ends with an error that names it, before the time is over", () => {
   const { status, output, installed, inTime } = run("hangs-always", { hangs: 1000, seconds: 8 });
   assert.equal(status, 1, output);
-  assert.match(output, /the download of the operating system packages did not finish in \d+ attempts/);
+  assert.match(output, /the download of the operating system packages ran out of time after \d+ attempts/);
   assert.ok(inTime, "Expected the script to end before its time was over");
   assert.deepEqual(installed, []);
+});
+
+test("a server that answers with an error is told from one that is slow, and the rule about running a job again names only the slow one", () => {
+  const { status, output, installed } = run("forbidden", { forbidden: true, seconds: 6 });
+  assert.equal(status, 1, output);
+  assert.match(output, /the download of the operating system packages failed: the last of \d+ attempts ended with the error above/);
+  assert.doesNotMatch(output, /ran out of time/);
+  assert.deepEqual(installed, []);
+  const rule = readFileSync(join(root, "docs/agents/ticket-flow.md"), "utf8").match(/^- A Firefox download or OS package install that timed out.*$/m)?.[0] ?? "";
+  assert.ok(rule.includes("`the download of the operating system packages ran out of time`"));
+  assert.ok(script.includes("the download of the operating system packages ran out of time"));
+});
+
+test("what a failed restore left is not used, and the cache made in its place is whole", () => {
+  const { status, output, calls, cache } = run("half-restored", { cached: ["libfirefox"], cache: "make" });
+  assert.equal(status, 0, output);
+  assert.equal(calls.filter((call) => call.startsWith("fetched")).length, 3);
+  assert.deepEqual(readdirSync(join(cache, "pool/main")).sort(), ["libfirefox", "libnss3-tools", "openssl"]);
+});
+
+test("a package file that is in none of the lists leaves no cache to save, and the packages are installed all the same", () => {
+  const { status, output, installed, cache } = run("unlisted", { unlisted: true });
+  assert.equal(status, 0, output);
+  assert.match(output, /other_1_amd64\.deb is in none of the package lists/);
+  assert.match(output, /the cache could not be made/);
+  assert.ok(!existsSync(cache));
+  assert.equal(installed.length, 3);
+});
+
+test("without a word about the cache, as after a restore that was stopped and in the release, none is used and none is made", () => {
+  const { status, output, calls, cache } = run("stopped-restore", { cached: ["libfirefox"], cache: "" });
+  assert.equal(status, 0, output);
+  assert.equal(calls.filter((call) => call.startsWith("fetched")).length, 3);
+  assert.deepEqual(readdirSync(join(cache, "pool/main")), ["libfirefox"]);
 });
 
 test("a package that the cache lacks is downloaded, and only that one", () => {
@@ -126,7 +166,7 @@ test("a cache whose lists apt refuses is not used", () => {
   const folder = join(scratch, "refused");
   mkdirSync(join(folder, "cache/dists/noble"), { recursive: true });
   writeFileSync(join(folder, "cache/dists/noble/InRelease"), "changed\n");
-  const { status, output, calls } = run("refused", {});
+  const { status, output, calls } = run("refused", { cache: "restored" });
   assert.equal(status, 0, output);
   assert.match(output, /the cache cannot be used/);
   assert.ok(calls.filter((call) => !call.startsWith("update")).every((call) => !call.includes("cache")), calls.join("\n"));
@@ -139,38 +179,57 @@ test("the packages are those that the installed Playwright names for Firefox, an
 });
 
 test("apt keeps checking signatures: nothing here turns a check off", () => {
-  for (const text of [script, action]) assert.doesNotMatch(text, /trusted[:=]|allow-(?:unauthenticated|insecure|downgrade)|AllowInsecure|no-check|force-yes|Verify-/i);
+  for (const text of [script, action, restore]) assert.doesNotMatch(text, /trusted[:=]|allow-(?:unauthenticated|insecure|downgrade)|AllowInsecure|no-check|force-yes|Verify-/i);
   assert.match(script, /Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
 });
 
-test("two attempts and the installation fit in the script's time, and that ends before the step's 5 minutes", () => {
+test("two attempts and the installation fit in the script's time, which ends before the limit of the step", () => {
   const number = (text: string, pattern: RegExp) => Number(text.match(pattern)?.[1] ?? assert.fail(`Expected ${pattern}`));
-  const all = number(action, /date \+%s\) \+ (\d+)\)\)/);
-  const attempt = number(script, /ATTEMPT_LIMIT:-(\d+)/);
-  const install = number(script, /INSTALL_LIMIT:-(\d+)/);
-  assert.ok(all < 300);
-  assert.ok(2 * attempt + install <= all);
+  const all = number(action, /default: "(\d+)"/);
+  assert.ok(2 * number(script, /ATTEMPT_LIMIT:-(\d+)/) + number(script, /INSTALL_LIMIT:-(\d+)/) <= all);
 });
 
 test("the cache's key names the system release, the architecture, the runner image, the Playwright version and the script with the other packages", () => {
-  const key = action.match(/key=(.*)" >>/)?.[1];
+  const key = restore.match(/key=(.*)" >>/)?.[1];
   assert.equal(key, "system-packages-$system-image-${ImageVersion:-unknown}-playwright-$playwright-script-$script");
-  assert.match(action, /system=.*\$ID-\$VERSION_ID-\$\(dpkg --print-architecture\)/);
-  assert.doesNotMatch(action, /^\s*restore-keys:/m);
+  assert.match(restore, /system=.*\$ID-\$VERSION_ID-\$\(dpkg --print-architecture\)/);
+  assert.doesNotMatch(restore, /^\s*restore-keys:/m);
 });
 
-/** What is wrong with how a workflow's jobs install the packages: each job that has Playwright's Firefox uses the action once, within 5 minutes, and no step installs them otherwise. */
-function problems(workflow: string) {
+const minutes = (step: string) => Number(step.match(/^ {8}timeout-minutes: (\d+)$/m)?.[1] ?? Infinity);
+
+/**
+ * What is wrong with how a workflow's jobs install the packages. Each job that has Playwright's Firefox installs them in
+ * one step, before whose limit the script ends, and no step does in another way. In the CI workflow a restore comes
+ * before and a save after, each with a limit and unable to fail the job, and the restore and the installation have 5
+ * minutes together. The release uses no such cache.
+ */
+function problems(workflow: string, cached: boolean) {
   const found: string[] = [];
   const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^ {2}(?=[\w-]+:$)/m).slice(1);
   for (const job of jobs) {
     const name = job.slice(0, job.indexOf(":"));
     const steps = job.split(/^ {6}- /m).slice(1).map((step) => step.replace(/^ *#.*\n/gm, ""));
-    const uses = steps.filter((step) => /uses: \.\/\.github\/actions\/install-system-packages$/m.test(step));
-    if (steps.some((step) => /playwright-core install firefox/.test(step)) && uses.length !== 1) found.push(`${name}: ${uses.length} steps use the action`);
-    for (const step of uses) {
-      const limit = Number(step.match(/^ {8}timeout-minutes: (\d+)$/m)?.[1] ?? Infinity);
-      if (limit > 5) found.push(`${name}: a limit of ${limit} minutes`);
+    const at = (pattern: RegExp) => steps.flatMap((step, index) => pattern.test(step) ? [index] : []);
+    const installs = at(/uses: \.\/\.github\/actions\/install-system-packages$/m);
+    const restores = at(/uses: \.\/\.github\/actions\/restore-system-packages$/m);
+    const saves = at(/path: \/var\/tmp\/openskyframe-system-packages$/m);
+    if (at(/playwright-core install firefox/).length > 0 && installs.length !== 1) found.push(`${name}: ${installs.length} steps install the packages`);
+    for (const index of installs) {
+      const limit = minutes(steps[index]);
+      const together = limit + restores.reduce((sum, one) => sum + minutes(steps[one]), 0);
+      if (!(together <= 5)) found.push(`${name}: ${together} minutes for the restore and the installation`);
+      const seconds = Number(steps[index].match(/^ {10}seconds: "(\d+)"$/m)?.[1] ?? action.match(/default: "(\d+)"/)?.[1]);
+      if (!(seconds <= limit * 60 - 15)) found.push(`${name}: the script has ${seconds} s in a step of ${limit} minutes`);
+      const order = cached ? [index - 1, index, index + 1] : [index];
+      if (`${[...restores, index, ...saves]}` !== `${order}`) found.push(`${name}: the restore and the save are not as expected`);
+      if (cached && !/^ {10}cache: \$\{\{ steps\.system-packages\.outputs\.cache \}\}$/m.test(steps[index])) found.push(`${name}: the installation is not told of the cache`);
+    }
+    for (const index of [...restores, ...saves]) {
+      if (minutes(steps[index]) > 2 || !/^ {8}continue-on-error: true$/m.test(steps[index])) found.push(`${name}: a cache step can hold up or fail the job`);
+    }
+    for (const index of saves) {
+      if (!/^ {8}if: steps\.system-packages\.outputs\.cache == 'make'$/m.test(steps[index]) || !/uses: actions\/cache\/save@/.test(steps[index])) found.push(`${name}: the save is not only of a cache that was made`);
     }
     for (const step of steps) {
       // Not the step that installs age, nor what is installed inside a container.
@@ -181,19 +240,30 @@ function problems(workflow: string) {
   return found;
 }
 
-test("every job with Firefox installs the packages with the action, within 5 minutes, and none in another way", () => {
-  for (const { name, text } of workflows) assert.deepEqual(problems(text), [], name);
+test("every job with Firefox installs the packages with the action, with the restore within 5 minutes, and the release without a cache", () => {
+  for (const { name, text } of workflows) assert.deepEqual(problems(text, name !== "release.yml"), [], name);
   const using = workflows.flatMap(({ text }) => [...text.matchAll(/uses: \.\/\.github\/actions\/install-system-packages$/gm)]);
   assert.equal(using.length, 6, "Expected the five jobs of ci.yml and the image job of release.yml");
+  // A post step of an action has no limit, and actions/cache itself saves in one.
+  for (const text of [restore, action]) assert.doesNotMatch(text, /uses: actions\/cache@/);
 });
 
-test("a job that installs the packages otherwise, or has a longer limit, is found", () => {
+test("a job that installs the packages otherwise, or whose steps may take longer, is found", () => {
   const { text } = workflows.find(({ name }) => name === "ci.yml") ?? assert.fail("Expected ci.yml");
-  const step = "timeout-minutes: 5\n        uses: ./.github/actions/install-system-packages\n";
-  assert.ok(text.includes(step));
-  assert.deepEqual(problems(text.replace(step, step.replace("5", "6"))), ["firefox: a limit of 6 minutes"]);
-  assert.deepEqual(problems(text.replace(step, step.replace("timeout-minutes: 5\n        ", ""))), ["firefox: a limit of Infinity minutes"]);
-  assert.deepEqual(problems(text.replace(step, "timeout-minutes: 5\n        run: npx --no-install playwright-core install-deps firefox\n")),
-    ["firefox: 0 steps use the action", "firefox: a step installs packages by itself"]);
-  assert.deepEqual(problems(text.replace(step, `${step}      - run: sudo apt-get install -y libnss3-tools\n`)), ["firefox: a step installs packages by itself"]);
+  const changed = (from: string, to: string) => {
+    assert.ok(text.includes(from), `Expected ${from}`);
+    return problems(text.replace(from, to), true);
+  };
+  const install = "        timeout-minutes: 4\n        uses: ./.github/actions/install-system-packages\n";
+  const restoring = "        timeout-minutes: 1\n        continue-on-error: true\n        uses: ./.github/actions/restore-system-packages\n";
+  assert.deepEqual(changed(install, install.replace("4", "5")), ["firefox: 6 minutes for the restore and the installation"]);
+  assert.deepEqual(changed(install, install.replace("4", "3")), ["firefox: the script has 225 s in a step of 3 minutes"]);
+  assert.deepEqual(changed(restoring, restoring.replace("        timeout-minutes: 1\n", "")), ["firefox: Infinity minutes for the restore and the installation", "firefox: a cache step can hold up or fail the job"]);
+  assert.deepEqual(changed(restoring, restoring.replace("        continue-on-error: true\n", "")), ["firefox: a cache step can hold up or fail the job"]);
+  assert.deepEqual(changed("        if: steps.system-packages.outputs.cache == 'make'\n", ""), ["firefox: the save is not only of a cache that was made"]);
+  assert.deepEqual(changed(install, "        run: npx --no-install playwright-core install-deps firefox\n"), ["firefox: 0 steps install the packages", "firefox: a step installs packages by itself"]);
+const next = "      - name: Browser tests without WAN access\n";
+  assert.deepEqual(changed(next, `      - run: sudo apt-get install -y libnss3-tools\n${next}`), ["firefox: a step installs packages by itself"]);
+  const release = workflows.find(({ name }) => name === "release.yml") ?? assert.fail("Expected release.yml");
+  assert.deepEqual(problems(release.text.replace("      - name: Install what Firefox", `      - name: Restore\n${restoring}      - name: Install what Firefox`), false).at(-1), "image: the restore and the save are not as expected");
 });
