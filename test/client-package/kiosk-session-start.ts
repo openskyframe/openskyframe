@@ -12,7 +12,7 @@ import { execFile } from "node:child_process";
 import { constants } from "node:os";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import type { Clock } from "../soak-kiosk.ts";
+import type { Clock } from "../install-check.ts";
 import { commandFailure, kioskSessionUnit, pause, type KioskShell } from "./kiosk-display.ts";
 
 /** How long the session has to be started after the boot, and how long it is then watched running. */

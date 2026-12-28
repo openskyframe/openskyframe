@@ -23,7 +23,7 @@
     "record": "timeout --signal=TERM --kill-after=10s 60s node test/record.ts",
     "install-check": "timeout --signal=TERM --kill-after=10s 600s node test/install-check.ts",
     "soak": "node test/soak.ts",
-    "test:browser": "npm run test:browser:pages && npm run test:browser:connection-and-dark && npm run test:browser:month-view-and-install && npm run test:browser:appearance-and-view-sizes && npm run test:browser:events && npm run test:browser:event-panel && npm run test:browser:light-walk && npm run test:browser:light-walk-continued && npm run test:browser:light-walk-last && npm run test:browser:dark-walk && npm run test:browser:dark-walk-continued && npm run test:browser:dark-walk-last && npm run test:browser:navigation-bar && npm run test:browser:layout && npm run test:browser:idle-display && npm run test:browser:idle-dark && npm run test:browser:idle-picture && npm run test:browser:floating-bars && npm run test:browser:lists-disconnected",
+    "test:browser": "npm run test:browser:pages && npm run test:browser:connection-and-dark && npm run test:browser:month-view-and-install && npm run test:browser:appearance-and-view-sizes && npm run test:browser:events && npm run test:browser:event-panel && npm run test:browser:light-walk && npm run test:browser:light-walk-continued && npm run test:browser:light-walk-last && npm run test:browser:dark-walk && npm run test:browser:dark-walk-continued && npm run test:browser:dark-walk-last && npm run test:browser:navigation-bar && npm run test:browser:layout && npm run test:browser:idle-display && npm run test:browser:idle-dark && npm run test:browser:idle-picture && npm run test:browser:floating-bars && npm run test:browser:lists-disconnected && npm run test:browser:soak && npm run test:browser:soak-server-and-pairing",
     "test:browser:pages": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/pages",
     "test:browser:connection-and-dark": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/connection-and-dark",
     "test:browser:month-view-and-install": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/month-view-and-install",
@@ -43,6 +43,8 @@
     "test:browser:idle-picture": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/idle-picture",
     "test:browser:floating-bars": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/floating-bars",
     "test:browser:lists-disconnected": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/lists-disconnected",
+    "test:browser:soak": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/soak",
+    "test:browser:soak-server-and-pairing": "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/soak-server-and-pairing",
     "test:packaged-client": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/packaged-client/*.test.ts"
   },
   "devDependencies": {

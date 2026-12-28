@@ -13,7 +13,6 @@
 // through the stand-in launcher that attaches to it over WebDriver BiDi (test/client-package/kiosk-session.ts attach),
 // which needs the debugging-port drop-in that check-kiosk-in-systemd.sh installs in CI and that README.md has installed
 // for the run on the reference wall display, and removed after it. A household's machine opens no such port.
-import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { firefox, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
@@ -21,28 +20,17 @@ import {
   commandFailure, displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
   runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
-import type { WallDisplayBrowser } from "./install-check.ts";
+import { bootIdFile, bootIdOf, realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
+import { runProgram, type CommandOptions } from "./run-program.ts";
 import type { Cause, Sampler, Usage } from "./soak-run.ts";
 
 export type { KioskShell } from "./client-package/kiosk-display.ts";
 
 /** Runs a program with the arguments given, writing the input given to its standard input; resolves with what it printed. */
-export type InputRunner = (program: string, args: string[], input: string) => Promise<string>;
+export type InputRunner = (program: string, args: string[], input: string, options?: CommandOptions) => Promise<string>;
 
-const runWithInput: InputRunner = (program, args, input) => new Promise((resolve, reject) => {
-  const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("error", reject);
-  child.on("close", (code, signal) => {
-    if (code === 0) resolve(stdout);
-    else reject(Object.assign(new Error(`${[program, ...args].join(" ")} failed${stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""}`), { code, signal, stderr }));
-  });
-  child.stdin.on("error", () => undefined);
-  child.stdin.end(input);
-});
+/** As the soak test's other commands, outside the terminal's process group, which Ctrl-C ends. */
+const runWithInput: InputRunner = (program, args, input, options) => runProgram(program, args, { input, timeout: 120_000, ownGroup: true, ...options });
 
 /** A word for sh, quoted whole. */
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
@@ -54,9 +42,9 @@ const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 export function kioskShell(through: readonly string[], { run = runWithInput }: { run?: InputRunner } = {}): KioskShell {
   const [program, ...rest] = through;
   if (!program) throw new Error("no command reaches the wall display's machine");
-  const script = (lines: string[]) => run(program, [...rest, "sh", "-s"], lines.join("\n") + "\n");
+  const script = (lines: string[], options?: CommandOptions) => run(program, [...rest, "sh", "-s"], lines.join("\n") + "\n", options);
   return {
-    asRoot: (args) => script([`exec ${args.map(quoted).join(" ")}`]),
+    asRoot: (args, options) => script([`exec ${args.map(quoted).join(" ")}`], options),
     inSession: (args) => script([
       `uid=$(id -u ${quoted(kioskAccount)}) || exit 1`,
       `export XDG_RUNTIME_DIR="/run/user/$uid"`,
@@ -90,9 +78,6 @@ export interface KioskDisplay {
   /** Stops the session's idle watcher, so that no input wakes the display, or lets it go on. */
   holdIdleWatcher(held: boolean): Promise<void>;
 }
-
-export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
-const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
 
 /** The control the waking touch falls on: one that a touch reaching the page would activate. */
 const wakingControl = "Add event";
@@ -182,17 +167,17 @@ export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay 
       await until(`the wall display's page being live, with "${control}" usable and no idle picture over it`, 60, async () => {
         const wall = page();
         const covered = await wall.locator(".idle-layer").count() > 0;
-        const usable = await wall.getByRole("link", { name: control }).first().isVisible();
+        const usable = await wall.getByRole("link", { name: control, exact: true }).first().isVisible();
         if (!covered && usable) return true;
         await shell.inSession(["wlrctl", "pointer", "move", "1", "1"]);
         throw new Error(covered ? "the wall page's idle module has a layer over the page" : `the wall page offers no usable "${control}"`);
       });
-      await pointAt(shell, page(), page().getByRole("link", { name: control }).first());
+      await pointAt(shell, page(), page().getByRole("link", { name: control, exact: true }).first());
     },
     recordPresses: () => recordPressesAcrossPages(page()),
     async touch() { await shell.inSession(["wlrctl", "pointer", "click"]); },
     async holdIdleWatcher(held) {
-      await shell.asRoot(["pkill", held ? "--signal=STOP" : "--signal=CONT", "--uid", kioskAccount, "--exact", "swayidle"]);
+      await shell.asRoot(["pkill", held ? "--signal=STOP" : "--signal=CONT", "--uid", kioskAccount, "--exact", "swayidle"], { outlives: true });
     },
   };
 }
@@ -208,18 +193,14 @@ const sessionBackWithin = 10 * 60_000;
  * machine that never went down, whose session still runs, is not taken to be back.
  */
 export function rebootingMachine(shell: KioskShell, { clock = realClock }: { clock?: Clock } = {}) {
-  const boot = async () => {
-    const id = (await shell.asRoot(["cat", "/proc/sys/kernel/random/boot_id"])).trim();
-    if (!id) throw new Error("the wall display's machine gave no boot id");
-    return id;
-  };
+  const boot = async () => bootIdOf("the wall display's machine", await shell.asRoot(["cat", bootIdFile]));
   let bootBefore: string | undefined;
   let commandFailed = "";
   return {
     async reboot() {
       bootBefore = await boot();
       commandFailed = "";
-      await shell.asRoot(["systemctl", "reboot"]).catch((error) => { commandFailed = ` (${commandFailure("systemctl reboot", error)})`; });
+      await shell.asRoot(["systemctl", "reboot"], { outlives: true }).catch((error) => { commandFailed = ` (${commandFailure("systemctl reboot", error)})`; });
       await clock.pause(machineGoesDownWithin);
     },
     async sessionBack() {
@@ -258,11 +239,11 @@ export function kioskWallDisplay(launcher: string, shell: KioskShell): WallDispl
   let starts = 0;
   return {
     packagedClient: true,
-    async start(directory) {
+    async start(directory, _certificateAuthority, signals) {
       await kioskWindowLoaded(shell, windowLoadsWithin);
       starts += 1;
       const context = await firefox.launchPersistentContext(join(directory, `kiosk-${starts}`), {
-        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000, ...signals,
       });
       const page = await oneKioskWindow(shell, context, `OpenSkyframe soak ${process.pid}-${starts}`);
       await page.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`, { timeout: 90_000 }).catch(() => undefined);

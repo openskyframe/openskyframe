@@ -15,6 +15,7 @@ test/meals-widget.test.ts
 test/month-layout.test.ts
 test/pairing-approval.test.ts
 test/profile-filter.test.ts
+test/run-program.test.ts
 test/screensaver-calendar.test.ts
 test/screensaver-now.test.ts
 test/served-scripts.test.ts
