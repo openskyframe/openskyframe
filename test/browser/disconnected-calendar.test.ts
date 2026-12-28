@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +10,7 @@ import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { answered, idleWall, jump } from "./idle-wall.ts";
-import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const storageKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Planning session";
@@ -221,3 +223,75 @@ for (const [view, width] of [["month", 600], ["week", 1920]] as const) {
     assert.deepEqual(await places(), left);
   });
 }
+
+/** Sends a reply's body in four parts, and does what `between` says before each part but the first. */
+function sendInParts(response: ServerResponse, between: () => Promise<unknown>) {
+  const { write, end } = response;
+  let sent: Promise<unknown> = Promise.resolve();
+  Object.assign(response, {
+    write(body: Uint8Array, ...given: unknown[]) {
+      const bytes = Buffer.from(body);
+      const length = Math.ceil(bytes.length / 4);
+      for (let from = 0; from < bytes.length; from += length) {
+        if (from > 0) sent = sent.then(between);
+        sent = sent.then(() => { if (!response.destroyed) Reflect.apply(write, response, [bytes.subarray(from, from + length)]); });
+      }
+      for (const each of given) if (typeof each === "function") each();
+      return true;
+    },
+    end(...given: unknown[]) {
+      void sent.then(() => { if (!response.destroyed) Reflect.apply(end, response, given); });
+      return response;
+    },
+  });
+}
+
+test("a calendar page that takes longer than 4 seconds over a slow network replaces the one before it without the disconnected calendar, and one that stops arriving is followed by the disconnected calendar and then by the live one", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const monthUrl = origin + "/wall/calendar?month=2027-06";
+  const wall = await replaceWithNewPage(paired, monthUrl);
+  await storedSnapshot(wall, "June 2027");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  let between: (() => Promise<unknown>) | undefined;
+  // Only the disconnected calendar page asks whether the display is still paired.
+  const asked: string[] = [];
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event === "request") {
+      const path = (given[0] as IncomingMessage).url?.split("?")[0] ?? "";
+      if (path === wallCalendarPath || path === "/wall/pairing-status") asked.push(path);
+      if (path === wallCalendarPath && between) sendInParts(given[1] as ServerResponse, between);
+      if (path === wallCalendarPath) between = undefined;
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  /** Has the page load itself again, and waits for the page that comes. Whether the page before it had its calendar until then. */
+  async function reloads() {
+    await wall.evaluate(() => { Object.assign(globalThis, { before: true }); setTimeout(() => location.reload(), 0); });
+    let whole = true;
+    for (;;) {
+      const seen = await wall.evaluate(() => (globalThis as unknown as { before?: true }).before
+        ? document.querySelector(".calendar")?.checkVisibility() ?? false : undefined).catch(() => undefined);
+      if (seen === undefined) return whole;
+      whole &&= seen;
+      await wall.waitForTimeout(100);
+    }
+  }
+  const live = () => wall.locator("main:not([hidden]) .calendar a[href]").first().waitFor({ timeout: 20_000 });
+  await live();
+
+  // Three waits of 1.8 seconds: more than 4 in all, and none of them as long.
+  between = () => new Promise((resolve) => { setTimeout(resolve, 1800); });
+  const began = Date.now();
+  assert.equal(await reloads(), true);
+  assert.ok(Date.now() - began > 5000, `${Date.now() - began} ms`);
+  await live();
+  assert.deepEqual(asked, [wallCalendarPath]);
+
+  asked.length = 0;
+  between = () => new Promise(() => {});
+  assert.equal(await reloads(), true);
+  await live();
+  assert.deepEqual(asked, [wallCalendarPath, "/wall/pairing-status", wallCalendarPath]);
+  assert.equal(wall.url(), monthUrl);
+});

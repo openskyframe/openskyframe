@@ -6,7 +6,9 @@
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, administratorPasswordField, errorMessage, fieldErrorAttributes, pageErrorId, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
+import {
+  adminPage, administratorPasswordField, errorMessage, fieldErrorAttributes, pageErrorId, type PageError, wallPasswordRefusalPeriodMessage,
+} from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
@@ -437,9 +439,10 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
  * revision, so that a confirmation drawn before the list changed deletes nothing, and asks for the administrator
  * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list. It leaves for the
  * disconnected calendar page when the server is lost, with whatever password was typed: that is no draft to keep.
+ * The page's error may be about the password field.
  */
 export function deleteListPage(
-  list: SharedList, { error, passwordRefused, view }: { error?: string; passwordRefused?: boolean; view?: CarriedCalendarView } = {},
+  list: SharedList, { error, view }: { error?: PageError<typeof listFormFields.password>; view?: CarriedCalendarView } = {},
 ) {
   const count = list.unchecked.length + list.checked.length;
   const name = escapeHtml(list.name);
@@ -447,12 +450,12 @@ export function deleteListPage(
     ? `Delete ${name}? This removes the list and its ${count} ${count === 1 ? "item" : "items"}. None of them can be restored.`
     : `Delete ${name}? The list has no items. It cannot be restored.`;
   return adminPage("Delete list", `
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <p>${removes}</p>
     <form method="post" action="${escapeHtml(carryingCalendarView(wallListDeletePath, view))}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
-      ${administratorPasswordField(listFormFields.password, "this deletion", passwordRefused)}
+      ${administratorPasswordField(listFormFields.password, "this deletion", error?.field === listFormFields.password)}
       <button type="submit">Delete list</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(list.id, view))}">Cancel</a>
     </form>`, wallScriptPath);

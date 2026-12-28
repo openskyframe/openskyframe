@@ -274,6 +274,10 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     forgetGone(subject: DraftSubject) {
       write(new Map([...read()].filter(([key]) => !goesWith(subject, key))));
     },
+    /** Forgets every draft about the event, whichever occurrence of it the subject names. */
+    forgetEvent({ event }: DraftSubject) {
+      write(new Map([...read()].filter(([key]) => !goesWith({ event }, key))));
+    },
     /** The browser is sending a deletion: a calendar view that says something was changed says that this is gone. */
     markGoneAsSent(subject: DraftSubject) {
       write(new Map([...read()].map(([key, draft]) => [key, goesWith(subject, key) ? { ...draft, sent: true } : draft])));

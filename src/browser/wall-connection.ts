@@ -110,6 +110,8 @@ export type EventDetailsView = {
   canEdit: boolean;
   /** On the details of an occurrence of a series: the date that identifies the occurrence (YYYY-MM-DD). */
   occurrence?: string;
+  /** The panel the details are in. Undefined on a page without one. */
+  panel?: EventPanel;
 };
 
 /**
@@ -246,8 +248,11 @@ export type EventPanel = {
    * it is forgotten when a calendar view says it was saved.
    */
   keepDraft(sent?: "sent"): void;
-  /** Forgets what was typed, and when the event is gone, whatever was typed into any form about it. */
-  discardDraft(because?: "gone"): void;
+  /**
+   * Forgets what was typed. When what the panel is about is gone, so is whatever was typed into any form about it: an
+   * occurrence's, or the whole series'. When the event may not be shown any more, that is every form about the event.
+   */
+  discardDraft(because?: "gone" | "not shown"): void;
   /** Takes the panel off the screen, and leaves the calendar behind it there, for reading only, until the next page comes. */
   close(): void;
   /** Calls the listener when the household asks to close the panel. */

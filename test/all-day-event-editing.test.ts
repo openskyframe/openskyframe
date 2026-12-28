@@ -2,6 +2,7 @@
 // series form and "Make this repeat", each with a first day and a last day, and the occurrence form, which keeps one date.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { withoutCalendarBehind } from "./panel-markup.ts";
 import {
   datesShowing, linksOf, origin, password, postedBy, seriesHousehold, storedEvents, storedExceptions, withFields, wrongPassword, type Fields,
 } from "./series-fixture.ts";
@@ -40,7 +41,7 @@ const value = (fields: Fields, name: string) => fields.find(([field]) => field =
 test("the details page of an all-day event over several days offers Edit, \"Make this repeat\", Delete and \"Return to calendar\", and its edit form opens with status 200 and the stored first and last day in its fields", async (t) => {
   const { send, wall, addresses } = await household(t);
 
-  const details = await (await send(addresses(trip).details, wall)).text();
+  const details = withoutCalendarBehind(await (await send(addresses(trip).details, wall)).text());
   const links = linksOf(details);
   const edit = links.find(({ name }) => name === "Edit")?.href;
   assert.ok(edit);
