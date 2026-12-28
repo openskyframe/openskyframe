@@ -422,17 +422,21 @@ export type DockerRunner = (args: string[], timeout: number, options?: CommandOp
 /** Runs `docker`, in a process group of its own when told to (runProgram). */
 export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (args, timeout, options) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-docker-"));
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  // Also when this process ends first: docker has looked for its files by then, or fails before it does anything.
+  process.once("exit", remove);
   try {
     // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
     return await runProgram("docker", args, { cwd: directory, timeout, ownGroup, ...options });
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    process.off("exit", remove);
+    remove();
   }
 };
 
 /** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
-export async function restartDockerEngine({ ownGroup = false } = {}) {
-  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup, outlives: true });
+export async function restartDockerEngine({ ownGroup = false, run = runProgram }: { ownGroup?: boolean; run?: typeof runProgram } = {}) {
+  await run("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup, outlives: true });
 }
 
 /** How long the container adapter waits for a started server's container to report itself healthy. */

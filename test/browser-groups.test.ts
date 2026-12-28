@@ -48,10 +48,12 @@ test("the navigation bar is a group of its own, and the regions and the layout e
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
-test("the soak test, whose runs in Firefox pass, fail, are stopped in each way and lose their server, is a group of its own, so the layout group stays well under the limit (#440)", () => {
-  const soak = groups.find((group) => filesOf(group).includes("test/browser/soak.test.ts"));
-  assert.ok(soak);
-  assert.deepEqual(filesOf(soak), ["test/browser/soak.test.ts"]);
+test("the soak test's runs in Firefox that pass and are stopped, and those that lose their server or cannot tell which wall display is their own, are a group each, so each stays well under the limit (#440)", () => {
+  for (const file of ["test/browser/soak.test.ts", "test/browser/soak-server-and-pairing.test.ts"]) {
+    const group = groups.find((each) => filesOf(each).includes(file));
+    assert.ok(group, `Expected ${file} in a group`);
+    assert.deepEqual(filesOf(group), [file]);
+  }
 });
 
 test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals and chores pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {

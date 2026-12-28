@@ -1,7 +1,9 @@
 // The soak test (spec #91, #257, #440) as its wall displays and its household's changes are in Firefox, against a server
-// in this process whose household holds events already: what it changes there and what it leaves. The kinds of
-// interruption it causes on an installation path are tested by the compressed rehearsal in CI (test/compose-path.sh
-// soak-rehearsal), and its driver and watcher in test/soak.test.ts.
+// in this process whose household holds events already: what a run changes there and what it leaves, whether it passes,
+// cannot start or is stopped, and which events it takes for its own. A run whose server is down, and the pairing of its
+// wall displays, are in soak-server-and-pairing.test.ts. The kinds of interruption it causes on an installation path are
+// tested by the compressed rehearsal in CI (test/compose-path.sh soak-rehearsal), and its driver and watcher in
+// test/soak.test.ts.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -9,93 +11,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { test, type TestContext } from "node:test";
-import type { Page } from "playwright-core";
-import { firefoxWallDisplay, type InstallationAdapter } from "../install-check.ts";
-import { ChangedByHousehold, type InterruptionKind } from "../soak-run.ts";
+import { test } from "node:test";
+import { firefoxWallDisplay } from "../install-check.ts";
+import { ChangedByHousehold } from "../soak-run.ts";
 import { householdOnAWallDisplay, soak } from "../soak.ts";
-import { pairedEditingWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword } from "./support.ts";
-
-/** The titles of the events the month view of today holds on each date that has any, those it does not draw as well. */
-async function eventsHeld(wall: Page, origin: string) {
-  const page = await replaceWithNewPage(wall, origin + "/wall/calendar");
-  const cells = await page.getByRole("cell").evaluateAll((elements) => elements.map((cell) => ({
-    date: cell.querySelector("time.day-number")?.getAttribute("datetime") ?? "",
-    titles: [...cell.querySelectorAll(".event-title")].map((title) => title.textContent ?? "").sort(),
-  })));
-  return { page, held: Object.fromEntries(cells.filter(({ titles }) => titles.length).map(({ date, titles }) => [date, titles])) };
-}
-
-/** Adds an event of an hour on the date given, as a member of the household does, and returns the wall display's page. */
-async function addEvent(wall: Page, origin: string, title: string, date: string) {
-  const page = await replaceWithNewPage(wall, origin + "/wall/calendar");
-  await page.getByRole("link", { name: "Add event" }).click();
-  await page.getByLabel("Title").fill(title);
-  await page.getByLabel("Start", { exact: true }).fill(`${date}T09:00`);
-  await page.getByLabel("End", { exact: true }).fill(`${date}T10:00`);
-  await page.getByRole("button", { name: "Save event" }).click();
-  await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
-  return page;
-}
-
-async function todayOf(wall: Page) {
-  const today = await wall.locator('time.day-number[aria-current="date"]').getAttribute("datetime");
-  assert.ok(today);
-  return today;
-}
-
-/** What a run may turn on and add in Household administration: whether wall editing is allowed, and the paired wall displays. */
-async function administered(admin: Page, origin: string) {
-  await admin.goto(origin + "/admin");
-  const signIn = admin.getByRole("heading", { name: "Administrator sign-in" });
-  await signIn.or(admin.getByRole("heading", { name: "Household administration" })).first().waitFor();
-  if (await signIn.count()) await signInTestAdministrator(admin);
-  return {
-    wallEditing: await admin.getByRole("checkbox", { name: "Allow wall editing" }).isChecked(),
-    displays: await admin.getByRole("button", { name: /^Revoke wall display/ }).evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
-  };
-}
-
-/**
- * A household whose today holds more events than the month view draws, among them those an earlier run of the soak test
- * left there, and which holds another of them on another date of the month. Its wall displays may not edit events.
- */
-async function householdWithEvents(t: TestContext) {
-  const household = await pairedEditingWall(t);
-  const { admin, origin, dataDirectory } = household;
-  let page = household.wall;
-  const today = await todayOf(page);
-  const another = today.slice(0, 8) + (today.endsWith("10") ? "20" : "10");
-  for (const [title, date] of [["Soak event 1", today], ["Soak event 2", today], ["Soak event 2, moved", today], ["Dentist", today], ["Soak event 1", another]]) {
-    page = await addEvent(page, origin, title, date);
-  }
-  await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
-  await admin.getByRole("button", { name: "Save calendar settings" }).click();
-  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
-  const read = async () => {
-    const calendar = await eventsHeld(page, origin);
-    page = calendar.page;
-    return { held: calendar.held, ...await administered(admin, origin) };
-  };
-  const before = await read();
-  assert.deepEqual(before, {
-    held: { [another]: ["Soak event 1"], [today]: ["Dentist", "Soak event 1", "Soak event 2", "Soak event 2, moved"] },
-    wallEditing: false, displays: ["Revoke wall display 1"],
-  });
-  return { ...household, certificateAuthority: join(dataDirectory, "..", "ca.pem"), before, after: read };
-}
-
-/** An installation path that the runs of this file never use: they cause nothing on this machine. */
-const untouched: InstallationAdapter = {
-  setupCode: () => assert.fail("The soak test asked for the setup code of a claimed household"),
-  restart: () => assert.fail("The soak test restarted the server"),
-  stop: () => assert.fail("The soak test stopped the server"),
-  start: () => assert.fail("The soak test started the server"),
-};
-const rehearsal = {
-  adapter: untouched, wallDisplay: firefoxWallDisplay, seed: 91, hours: 72, rehearsal: true, preventRecovery: false,
-  recoverWithin: 60_000, kinds: ["client restart", "short network loss"] as InterruptionKind[],
-};
+import { addEvent, eventsHeld, householdWithEvents, rehearsal, todayOf } from "./soak-household.ts";
+import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword } from "./support.ts";
 
 test("a rehearsal against a household that holds an earlier run's events, more on today's date than the month view draws, recovers from every interruption, renames and removes its own events there, leaves every other event, and turns wall editing off and unpairs its wall displays again, as a run that cannot start does", { timeout: 240_000 }, async (t) => {
   const { origin, certificateAuthority, before, after } = await householdWithEvents(t);
@@ -162,47 +83,6 @@ test("the soak test's command, stopped with Ctrl-C, which npm passes on a second
   }
 });
 
-test("a run whose server is down as it ends, so that its wall display shows the disconnected calendar, takes no event as the household's for that, and once the server is back removes its events and puts back what else it changed", { timeout: 240_000 }, async (t) => {
-  const { origin, certificateAuthority, before, after, stopServer, restartServer } = await householdWithEvents(t);
-  const log: string[] = [];
-  let back: Promise<void> | undefined;
-  const result = await soak({ ...rehearsal, address: origin, certificateAuthority, kinds: ["short network loss"] }, {
-    write(line) {
-      log.push(line);
-      if (!/ interruption 1 .*: recovered /.test(line)) return;
-      back = stopServer().then(() => new Promise((resolve) => setTimeout(resolve, 20_000))).then(restartServer);
-    },
-  });
-  await back;
-  assert.match(result.reason, /^the installation's health report at the end said /);
-  assert.ok(!log.some((line) => / could not (remove|turn|unpair) | left "/.test(line)), log.join("\n"));
-  assert.match(log.at(-1)!, / result: fail: the installation's health report at the end said /);
-  assert.deepEqual(await after(), before, log.join("\n"));
-});
-
-test("a wall display the household pairs while the soak test's own is being paired, which then fails, is left paired, and the log names it", { timeout: 120_000 }, async (t) => {
-  const { origin, certificateAuthority, before, after, pairAnotherWall } = await householdWithEvents(t);
-  let householdPaired: Promise<unknown> | undefined;
-  const wallDisplay: typeof firefoxWallDisplay = {
-    ...firefoxWallDisplay,
-    async start(...asked) {
-      const started = await firefoxWallDisplay.start(...asked);
-      // The run's wall display is never given its pairing code, and goes away once the household has paired one of its
-      // own, by when the run has listed the wall displays that were paired before.
-      await started.context.route("**/wall/connect", async (route) => {
-        await route.fulfill({ contentType: "text/html", body: "<!DOCTYPE html><title>No pairing code</title>" });
-        setTimeout(() => { householdPaired = pairAnotherWall().finally(() => started.page.close()); }, 4_000);
-      });
-      return started;
-    },
-  };
-  const log: string[] = [];
-  await assert.rejects(soak({ ...rehearsal, address: origin, certificateAuthority, wallDisplay }, { write: (line) => log.push(line) }));
-  await householdPaired;
-  assert.deepEqual(await after(), { ...before, displays: [...before.displays, "Revoke wall display 2"] }, log.join("\n"));
-  assert.ok(log.some((line) => line.includes("wall display 2") && line.includes("leaves it paired")), log.join("\n"));
-});
-
 test("the soak test changes and removes an event only when the last page before it does shows the title it gave the event, and never one of two of that title, whatever the household changes meanwhile", { timeout: 180_000 }, async (t) => {
   // The wall display's service worker asks for its pages itself, where a test cannot hold the request back.
   const household = await pairedEditingWall(t, { serviceWorkers: "block" });
@@ -258,21 +138,6 @@ test("the soak test changes and removes an event only when the last page before 
     await assert.rejects(change(), (error) => error instanceof ChangedByHousehold && error.message === `the household shows 2 events titled "Soak event 9" on the date it was created on`);
   }
   assert.deepEqual(await titles(), [...left, "Soak event 9", "Soak event 9"]);
-});
-
-test("while the server is down the soak test cannot tell whether the household holds an event, and takes it for the household's own neither then nor when it is back", { timeout: 120_000 }, async (t) => {
-  const household = await pairedEditingWall(t);
-  const { origin, stopServer, restartServer } = household;
-  const run = householdOnAWallDisplay(household.wall, origin, { within: 5_000 });
-  await run.create("Soak event 1");
-  await stopServer();
-  for (const asked of [() => run.holds("Soak event 1"), () => run.rename("Soak event 1", "Soak event 1, moved"), () => run.remove("Soak event 1")]) {
-    await assert.rejects(asked(), (error) => error instanceof Error && !(error instanceof ChangedByHousehold));
-  }
-  await restartServer();
-  assert.equal(await run.holds("Soak event 1"), true);
-  await run.remove("Soak event 1");
-  assert.equal(await run.holds("Soak event 1"), false);
 });
 
 test("an event of the soak test's that the household made repeat is the household's: the soak test neither renames nor removes it, and does not wait for a control it no longer offers", { timeout: 120_000 }, async (t) => {

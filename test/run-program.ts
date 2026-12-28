@@ -1,7 +1,7 @@
 // The programs the install check and the soak test run beside themselves, such as ssh, docker and sudo: one at a time,
 // for what they print, and never for longer than the time given.
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +38,25 @@ function kill(child: ChildProcess, ownGroup: boolean) {
 const endsWithThisProcess = new Set<() => void>();
 process.on("exit", () => { for (const end of endsWithThisProcess) end(); });
 
+/** A file with no name, which is gone once nothing has it open: this process and the program that prints to it. */
+function namelessFile() {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-command-"));
+  try {
+    return openSync(join(directory, "printed"), "wx+");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** All that a file holds, from its start, wherever the program that shares it with this process has got to; then closes it. */
+function readAndClose(file: number) {
+  const held = Buffer.alloc(fstatSync(file).size);
+  let read = 0;
+  for (let more = -1; more !== 0 && read < held.length; read += more) more = readSync(file, held, read, held.length - read, read);
+  closeSync(file);
+  return held.toString("utf8", 0, read);
+}
+
 /**
  * Runs a program and resolves with what it printed. Rejects when it could not be started, failed or ran out of time,
  * with its command and its last line of standard error as the message, and its `code`, `signal` and `stderr`.
@@ -46,10 +65,8 @@ export function runProgram(program: string, args: readonly string[], options: Ru
   const { timeout, input = "", cwd, ownGroup = false, outlives = false } = options;
   return new Promise((resolve, reject) => {
     // One that outlives this process prints to files: a pipe nobody reads any more would end it as it prints.
-    const printed = outlives ? mkdtempSync(join(tmpdir(), "openskyframe-command-")) : undefined;
-    const files = printed ? [openSync(join(printed, "stdout"), "w"), openSync(join(printed, "stderr"), "w")] : undefined;
-    const child = spawn(program, args, { stdio: ["pipe", files?.[0] ?? "pipe", files?.[1] ?? "pipe"], cwd, detached: ownGroup });
-    for (const file of files ?? []) closeSync(file);
+    const printed = outlives ? { stdout: namelessFile(), stderr: namelessFile() } : undefined;
+    const child = spawn(program, args, { stdio: ["pipe", printed?.stdout ?? "pipe", printed?.stderr ?? "pipe"], cwd, detached: ownGroup });
     const end = () => kill(child, ownGroup);
     if (!outlives) endsWithThisProcess.add(end);
     let stdout = "";
@@ -69,9 +86,8 @@ export function runProgram(program: string, args: readonly string[], options: Ru
       clearTimeout(timer);
       endsWithThisProcess.delete(end);
       if (!printed) return;
-      stdout = readFileSync(join(printed, "stdout"), "utf8");
-      stderr = readFileSync(join(printed, "stderr"), "utf8");
-      rmSync(printed, { recursive: true, force: true });
+      stdout = readAndClose(printed.stdout);
+      stderr = readAndClose(printed.stderr);
     };
     let started = true;
     child.on("error", (error) => {

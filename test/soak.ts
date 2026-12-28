@@ -572,20 +572,26 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       const before = await pairedDisplays(administrator);
       const pairedSince = async () => (await pairedDisplays(administrator)).filter((display) => !before.includes(display));
       const named = (displays: number[]) => displays.length === 0 ? "no wall display was" : displays.length === 1 ? `wall display ${displays[0]} was` : `wall displays ${displays.join(" and ")} were`;
+      const mayBeLeftPaired = (error: unknown) => header("a wall display of the run's own may have been left paired: the list of wall displays could not be read after its pairing "
+        + `(${error instanceof Error ? error.message.split("\n")[0] : error}). Look for one the household does not know under "Wall displays" in Household administration, at ${origin}/admin, `
+        + `${before.length ? `where the run found ${before.join(", ")}` : "where the run found none"} before`);
       let approved: "approved" | "kept" = "approved";
       try {
         // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
         if (packagedClient) approved = await approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
         else await approveShownPairingCode(administrator, page, { timeout: shownWithin });
       } catch (error) {
-        const displays = await pairedSince().catch(() => []);
-        if (displays.length) header(`${named(displays)} paired while the run was pairing its own, which failed: the run cannot tell whose that is, and leaves it paired`);
+        const displays = await pairedSince().catch(mayBeLeftPaired);
+        if (displays?.length) header(`${named(displays)} paired while the run was pairing its own, which failed: the run cannot tell whose that is, and leaves it paired`);
         throw error;
       }
       if (approved === "kept") return approved;
       // The server gives each wall display a number of its own and never gives it again. The run's was not listed
       // before, and is listed now if it is still paired after the list was read; the only new one is then the run's.
-      const displays = await pairedSince();
+      const displays = await pairedSince().catch((error) => {
+        mayBeLeftPaired(error);
+        throw error;
+      });
       const stillPaired = await page.evaluate((path) => fetch(path).then(({ status }) => status === 200), wallPairingStatusPath).catch(() => false);
       if (displays.length === 1 && stillPaired) pairedByTheRun.push(displays[0]);
       else header(`${named(displays)} newly paired as the run paired its own: the run cannot tell which is its own, and leaves it paired`);

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { kioskShell, rebootingMachine } from "./soak-kiosk.ts";
 import { runProgram } from "./run-program.ts";
-import { containerAdapter, readInstallCheckArguments, serviceAdapter } from "./install-check.ts";
+import { containerAdapter, readInstallCheckArguments, restartDockerEngine, serviceAdapter } from "./install-check.ts";
 import { readSoakArguments } from "./soak.ts";
 
 /** The process group of this process, which is the terminal's when the test is run from one. */
@@ -61,16 +61,23 @@ test("the soak test's commands run outside the terminal's process group, so that
   assert.notEqual((await kioskShell([join(directory, "reaches")]).asRoot(["true"])).trim(), group);
 });
 
-test("a process that ends at once, as the soak test does at a second Ctrl-C, ends the commands it runs that only read, and leaves one that outlives it to finish what it does and print what it likes", { timeout: 30_000 }, async (t) => {
+test("a process that ends at once, as the soak test does at a second Ctrl-C, ends the commands it runs that only read, and leaves one that outlives it to finish what it does and print what it likes, with no file of theirs left in the temporary directory", { timeout: 30_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-run-program-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const temporary = join(directory, "temporary");
+  mkdirSync(temporary);
+  // Stands in for docker, in the empty directory it is run in: a restart that is under way as the process ends.
+  writeFileSync(join(directory, "docker"), `#!/bin/sh\necho stopping; sleep 2; echo starting; echo >${join(directory, "docker-started")}\n`);
+  chmodSync(join(directory, "docker"), 0o755);
   const { status, stderr } = spawnSync(process.execPath, ["--input-type=module", "--eval", `
     import { runProgram } from ${JSON.stringify(new URL("run-program.ts", import.meta.url).href)};
+    import { dockerRunner } from ${JSON.stringify(new URL("install-check.ts", import.meta.url).href)};
+    dockerRunner({ ownGroup: true })(["compose", "restart"], 20_000, { outlives: true });
     const run = (script, options) => runProgram("sh", ["-c", script], { timeout: 20_000, ownGroup: true, ...options }).catch(() => undefined);
     run("echo $$ >read; sleep 15; echo >read-on", { cwd: ${JSON.stringify(directory)} });
     run("echo stopping; echo >stopped; sleep 2; echo starting; echo starting >&2; echo >started", { cwd: ${JSON.stringify(directory)}, outlives: true });
     setTimeout(() => process.exit(1), 1000);
-  `], { encoding: "utf8", timeout: 10_000 });
+  `], { encoding: "utf8", timeout: 10_000, env: { ...process.env, TMPDIR: temporary, PATH: `${directory}:${process.env.PATH}` } });
   assert.equal(status, 1, stderr);
   const reads = readFileSync(join(directory, "read"), "utf8").trim();
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -78,6 +85,8 @@ test("a process that ends at once, as the soak test does at a second Ctrl-C, end
   assert.ok(existsSync(join(directory, "stopped")) && !existsSync(join(directory, "started")), "Expected the restart to be under way");
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   assert.ok(existsSync(join(directory, "started")), "Expected the restart to have finished");
+  assert.ok(existsSync(join(directory, "docker-started")), "Expected docker's restart to have finished");
+  assert.deepEqual(readdirSync(temporary).filter((name) => name.startsWith("openskyframe-")), []);
 });
 
 test("a program that outlives its caller answers with what it printed and fails as any other", async () => {
@@ -104,7 +113,19 @@ test("of the adapters' commands, those that restart, stop or start the server or
   const boots = ["1b4e28ba-2fa1-11d2-883f-0016d3cca427"];
   await rebootingMachine(kioskShell(["ssh", "root@wall-display"], { run: async (_program, _args, input, options) => { kept(input.trim(), options); return boots[0]; } }),
     { clock: { now: () => 0, pause: async () => undefined } }).reboot();
+  // Another boot at every reading, so that the machine is taken as restarted at once.
+  let boot = 0;
+  await serviceAdapter(["ssh", "root@server"], {
+    run: async (program, args, _timeout, options) => {
+      const command = [program, ...args].join(" ");
+      kept(command, options);
+      return command.endsWith("is-active openskyframe.service") ? "active" : `1b4e28ba-2fa1-11d2-883f-00000000000${boot += 1}`;
+    },
+    clock: { now: () => 0, pause: async () => undefined },
+  }).restartMachine!();
+  await restartDockerEngine({ run: async (program, args, options) => { kept([program, ...args].join(" "), options); return ""; } });
   assert.deepEqual(outliving, ["systemctl restart openskyframe.service", "systemctl stop openskyframe.service", "systemctl start openskyframe.service",
-    "docker compose restart openskyframe", "docker compose stop openskyframe", "docker compose start openskyframe", "exec 'systemctl' 'reboot'"]);
+    "docker compose restart openskyframe", "docker compose stop openskyframe", "docker compose start openskyframe", "exec 'systemctl' 'reboot'",
+    "ssh root@server systemctl reboot", "sudo --non-interactive systemctl restart docker.service"]);
   assert.ok(reading.length >= 6, reading.join("\n"));
 });
