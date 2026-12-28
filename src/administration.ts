@@ -19,7 +19,7 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
+  onePressPosts, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
@@ -139,22 +139,17 @@ function listSentByScript(request: Request, route: ListRoute | undefined) {
   return route === "edit" && request.headers.get("accept") === "application/json";
 }
 
-/** The addresses of the lists pages that are given the method's routes, in the table's order. */
-function listAddresses(method: keyof typeof listRoutes, routes: readonly ListRoute[]) {
-  return Array.from(listRoutes[method]).filter(([, route]) => routes.includes(route)).map(([path]) => path);
+/** The addresses of the lists pages that are opened by the routes given, in the table's order. */
+function listPagesOpenedBy(routes: readonly ListRoute[]) {
+  return Array.from(listRoutes.GET).filter(([, route]) => routes.includes(route)).map(([path]) => path);
 }
 
 const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
-  ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
+  ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
-], [
-  // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
-  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
-  // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
-  ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
-]);
+], Object.keys(onePressPosts));
 
 const headers = {
   "Cache-Control": "no-store",
