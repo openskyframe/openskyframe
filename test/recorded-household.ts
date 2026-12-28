@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { openAdministration } from "../src/administration.ts";
 import { recordedDatabase } from "./database-recording.ts";
+import { withoutCalendarBehind } from "./panel-markup.ts";
 import { cardsByDate, lesson, origin, password } from "./series-fixture.ts";
 
 /** The cost the recorded household's administrator password was hashed at. */
@@ -135,7 +136,9 @@ export async function servedFrom(app: Application) {
   };
   const about = async (path: string) => {
     const page = await send(path, recordedWall);
-    const text = await page.text();
+    const served = await page.text();
+    // A form's page has the calendar behind its panel, whose words are the month's.
+    const text = served.includes("data-calendar-behind=") ? withoutCalendarBehind(served) : served;
     return { status: page.status, words: recordedWords.filter((word) => text.includes(word)) };
   };
   return {

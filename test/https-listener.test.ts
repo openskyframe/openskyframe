@@ -65,10 +65,11 @@ const silentReply = (async () => {
     streamed.send(": opened\n\n");
     return streamed.reply();
   });
-  const opened = Date.now();
+  // Not Date, which a test of another file in the same process may have replaced meanwhile.
+  const opened = performance.now();
   const { reply } = await open("/silent");
   await ended(reply);
-  const closedAfter = Date.now() - opened;
+  const closedAfter = performance.now() - opened;
   const cancelled = await Promise.race([streamed.cancellation.then(() => true), wait(1_000).then(() => false)]);
   return { closedAfter, cancelled };
 })();

@@ -8,6 +8,7 @@ import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundL
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
 import { bin, cells, edgesByPatch, edgesOf, flashCount, flashesOf, momentIn, mostInOpening, paceWithin, secondIn } from "./falling-pace.ts";
 import type { Edges, GivesWay } from "./falling-pace.ts";
+import { paintWash } from "./glass-painting.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { Piece } from "./month-painting.ts";
 import type { Brush, CalendarData, CalendarEntry, CalendarPlace, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverStart, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
@@ -34,6 +35,10 @@ export const changeLasts = frontTakes + placeTakes;
 export const changePrepares = 2;
 /** The front is made of strips this high, in px, each with its own share of the two pictures. */
 const strip = 2;
+/** Room at both ends of the month's name and the time, in px of the page, for the shadow of their capsules. */
+const titleRoom = 16;
+/** How much of the light of a dark ground goes in the opening. */
+const deepens = 0.34;
 
 /** A part of the picture: the opening, which is the one before round 0, or a round. */
 type Part = {
@@ -67,6 +72,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
   let brush = brushOf(canvas);
   /** The entries that are gone from the calendar and wait, as empty cards, for the change that takes them away. */
   let wordless: ReadonlySet<string> = new Set();
+  let groundsPainted: { of: string; onPage: PaintedCanvas; deep: PaintedCanvas }[] = [];
   let scene = setScene();
   let bigClock = paintBigClock();
   /** The moment of the picture that is on screen, and the second since the start at which it was drawn. */
@@ -102,7 +108,8 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       month, scale, density,
       home: { x: (width - month.width * scale) / 2, y: height * 0.012 },
       // The two pictures of the page's own size, which the opening alone needs and paints.
-      onPage: {} as { plain?: PaintedCanvas; coloured?: PaintedCanvas },
+      onPage: {} as { plain?: PaintedCanvas; coloured?: PaintedCanvas; name?: PaintedCanvas; time?: PaintedCanvas },
+      ground: groundOf(theme),
       grid: month.canvas(density, { grid: true }),
       pieces: month.canvas(density, { grid: false, pieces: "coloured" }),
       title: paintTitle(month, density),
@@ -114,13 +121,37 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     };
   }
 
-  function paintTitle(month: ReturnType<typeof paintedMonth>, density: number) {
-    const title = pictureCanvas(month.width, month.titleRow, density);
-    month.drawTitle(title.brush, now, 1);
+  /**
+   * The ground of the whole screen, painted once for a theme and a size: as the page has it, and as it is once the opening
+   * is over, which in the dark theme is darker, so that the pieces stand out from it. Each frame only copies one of them.
+   */
+  function groundOf(theme: ScreensaverTheme) {
+    const of = JSON.stringify([theme, size]);
+    const known = groundsPainted.find((ground) => ground.of === of);
+    if (known) return known;
+    const onPage = pictureCanvas(size.width, size.height, size.pixelRatio);
+    paintWash(onPage.brush, size, theme);
+    const deep = theme.name === "dark" ? pictureCanvas(size.width, size.height, size.pixelRatio) : undefined;
+    if (deep) {
+      paintWash(deep.brush, size, theme);
+      deep.brush.globalAlpha = deepens;
+      deep.brush.fillStyle = "#000000";
+      deep.brush.fillRect(0, 0, size.width, size.height);
+    }
+    const painted = { of, onPage: onPage.canvas, deep: deep?.canvas ?? onPage.canvas };
+    // Two at most are ever in use: that of a theme, and that of the one that gives way to it.
+    groundsPainted = [painted, ...groundsPainted.slice(0, 1)];
+    return painted;
+  }
+
+  function paintTitle(month: ReturnType<typeof paintedMonth>, density: number, part?: "name" | "time") {
+    const title = pictureCanvas(month.width + 2 * titleRoom, month.titleRow, density);
+    title.brush.translate(titleRoom, 0);
+    month.drawTitle(title.brush, now, part);
     return title.canvas;
   }
 
-  /** The time and the date, large, as one picture that only a new minute paints again. */
+  /** The time and the date, large, as one picture that only a new minute paints again. Both stand on the wash itself, where the secondary text colour would be too faint. */
   function paintBigClock() {
     const { width, height, pixelRatio } = size;
     // On a narrow screen the time still fits the width.
@@ -129,7 +160,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     clock.brush.letterSpacing = `${-unit * 0.004}px`;
     writeLine(clock.brush, now.time, width / 2, unit * 0.165, { size: Math.round(unit * 0.17), weight: 700, colour: theme.colours.text, align: "center" });
     clock.brush.letterSpacing = "0px";
-    writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.secondary, align: "center" });
+    writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.text, align: "center" });
     return { canvas: clock.canvas, top: height * 0.36 - unit * 0.165, width, height: unit * 0.27 };
   }
 
@@ -211,7 +242,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       ...patches.map((edges, index) => ({ x: index % across * wide, y: Math.floor(index / across) * high, width: wide, height: high, edges, title: false })),
       ...Array.from({ length: 7 }, (_, column) => {
         const box = { x: column * month.width / 7, y: 0, width: month.width / 7, height: month.titleRow };
-        const drawn = month.pixels({ ...box, draw: (brush: Brush) => month.drawTitle(brush, now, 1) }, size.pixelRatio);
+        const drawn = month.pixels({ ...box, draw: (brush: Brush) => month.drawTitle(brush, now) }, size.pixelRatio);
         return { ...box, edges: edgesOf(drawn, grounds(), size.pixelRatio), title: true };
       }),
     ];
@@ -410,17 +441,18 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     brush.globalAlpha = 1;
   }
 
-  /** The ground, which sinks a little as the page's calendar becomes the picture. */
+  /** The ground, which in the dark theme sinks a little as the page's calendar becomes the picture. */
   function drawGround(seconds: number) {
     const { width, height, pixelRatio } = size;
+    const { onPage, deep } = scene.ground;
+    const sunk = eased(seconds / (openingLasts + 2));
     brush.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     brush.globalCompositeOperation = "source-over";
     brush.globalAlpha = 1;
-    brush.fillStyle = theme.colours.background;
-    brush.fillRect(0, 0, width, height);
-    const [deeper, share] = theme.name === "dark" ? ["#000000", 0.34] : [theme.colours.border, 0.8];
-    brush.globalAlpha = share * eased(seconds / (openingLasts + 2));
-    brush.fillStyle = deeper;
+    brush.drawImage(sunk < 1 ? onPage : deep, 0, 0, width, height);
+    if (sunk === 0 || sunk === 1 || deep === onPage) return;
+    brush.globalAlpha = deepens * sunk;
+    brush.fillStyle = "#000000";
     brush.fillRect(0, 0, width, height);
     brush.globalAlpha = 1;
   }
@@ -451,9 +483,12 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     brush.restore();
     brush.save();
     // The month's name starts where the page has its heading.
-    brush.translate(name.x, name.y);
-    brush.scale(zoom, zoom);
-    month.drawTitle(brush, now, eased((seconds - 3) / 4));
+    for (const [part, share] of [["name", 1], ["time", eased((seconds - 3) / 4)]] as const) {
+      if (share <= 0) continue;
+      const picture = onPage[part] ??= paintTitle(month, size.pixelRatio, part);
+      brush.globalAlpha = share;
+      brush.drawImage(picture, name.x - titleRoom * zoom, name.y, picture.width / size.pixelRatio * zoom, picture.height / size.pixelRatio * zoom);
+    }
     brush.restore();
   }
 
@@ -464,7 +499,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     const { x, y } = placeOf(round);
     brush.globalAlpha = share;
     brush.drawImage(grid, x, y, grid.width / size.pixelRatio, grid.height / size.pixelRatio);
-    brush.drawImage(title, x, y, title.width / size.pixelRatio, title.height / size.pixelRatio);
+    brush.drawImage(title, x - titleRoom * scene.scale, y, title.width / size.pixelRatio, title.height / size.pixelRatio);
     brush.globalAlpha = 1;
   }
 
@@ -480,12 +515,15 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     on.save();
     on.translate(x, y);
     on.rotate(angle);
+    // Its corners get rounder as it comes loose, so what it was goes once most of the capsule is there.
+    const { globalAlpha } = on;
+    on.globalAlpha = globalAlpha * (1 - eased((loose - 0.5) / 0.5));
     if (loose < 1) on.drawImage(pieces, piece.x * density, piece.y * density, piece.width * density, piece.height * density, -width / 2, -height / 2, width, height);
     if (loose > 0) {
       const sprite = scene.loose.get(piece) ?? month.loosePiece(piece, density);
       scene.loose.set(piece, sprite);
       const { canvas: { width: across, height: down }, room } = sprite;
-      on.globalAlpha = loose;
+      on.globalAlpha = globalAlpha * loose;
       on.drawImage(sprite.canvas, -width / 2 - room * scale, -height / 2 - room * scale, across / size.pixelRatio, down / size.pixelRatio);
     }
     on.restore();
@@ -583,6 +621,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       const paintTime = () => {
         bigClock = paintBigClock();
         scene.title = paintTitle(scene.month, scene.density);
+        scene.onPage.time = undefined;
       };
       inEachPicture(paintTime);
       if (coming) inPicture(coming, paintTime);

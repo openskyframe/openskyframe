@@ -99,12 +99,14 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, profileDeletionChecks = [] }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, profileDeletionChecks = [], databaseWait = 5_000 }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
     /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
     profileDeletionChecks?: readonly ProfileDeletionCheck[];
     /** The clock that pairing codes and recognized browsers expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
+    /** How long, in milliseconds, a statement waits while another connection holds the database before it fails. */
+    databaseWait?: number;
   } = {},
 ) {
   requireOnlineBackup();
@@ -129,7 +131,7 @@ export function openHouseholdStore(
   // the native calendar declares on them, which a database that does not enforce foreign keys would leave behind.
   const database = new sqlite.DatabaseSync(path, { enableForeignKeyConstraints: true });
   try {
-    database.exec("PRAGMA busy_timeout = 5000");
+    database.exec(`PRAGMA busy_timeout = ${databaseWait}`);
     migrateHouseholdDatabase(database, migrations, log);
     const read = database.prepare("SELECT administrator_hash, administrator_salt, timezone FROM household WHERE singleton = 1");
     const claim = database.prepare(`
@@ -375,6 +377,15 @@ export function openHouseholdStore(
       readWallChores(display: string, household: HouseholdToday) {
         return transaction("IMMEDIATE", () => displays.paired(display)
           ? { occurrences: chores.shown(household, updateHeld(directory)), profiles: profiles.list(), layout: wallLayout.read() } : undefined);
+      },
+      /**
+       * The household's chores as the chores widget reads them, beside the calendar a paired wall display was found to
+       * see: the household profiles, and the occurrences shown on the household's current date, after catching up to it
+       * unless writes are paused.
+       */
+      choresShown: {
+        profiles: () => profiles.list(),
+        shown: (household: HouseholdToday) => transaction("IMMEDIATE", () => chores.shown(household, updateHeld(directory))),
       },
       /**
        * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and

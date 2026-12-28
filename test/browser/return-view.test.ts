@@ -9,7 +9,7 @@ test("an event opened from the agenda, edited and saved, lands on the agenda at 
   const wall = await replaceWithNewPage(paired, origin + agenda);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill("Dentist");
-  await wall.getByLabel("Start").fill("2027-06-23T09:00");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-06-23T09:00");
   await wall.getByLabel("End", { exact: true }).fill("2027-06-23T10:00");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
@@ -20,7 +20,7 @@ test("an event opened from the agenda, edited and saved, lands on the agenda at 
   await wall.getByRole("heading", { name: "Edit event" }).waitFor();
   await wall.getByLabel("Title").fill("Dentist checkup");
   // Moved into another month, the event still leads back to the agenda it was opened from.
-  await wall.getByLabel("Start").fill("2027-08-02T09:00");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-08-02T09:00");
   await wall.getByLabel("End", { exact: true }).fill("2027-08-02T10:00");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();

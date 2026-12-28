@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
+import { withoutCalendarBehind } from "./panel-markup.ts";
 import {
   cardsByDate, datesShowing, fieldValues, lesson, lessonDates, linksOf, origin, password, passwordFieldOf, picnic, postedBy, recital,
   seriesHousehold, sortedFields, storedEvents, storedExceptions, withFields, wrongPassword, type Fields,
@@ -100,7 +101,7 @@ test("a series edit posted with a wrong password, or with none, stores nothing: 
     assert.deepEqual(draftOf(shown.fields), draftOf(draft), label);
     assert.deepEqual(fieldValues(shown.fields, "password"), [""], label);
     assertPasswordFieldIsEmpty(page);
-    if (typed) assert.ok(!page.includes(typed), label);
+    if (typed) assert.ok(!withoutCalendarBehind(page).includes(typed), label);
     assert.deepEqual(storedEvents(directory), before, label);
   }
 });
@@ -547,17 +548,17 @@ test("a series edit that removes a weekday on which an exception sits is answere
   assert.ok(!page.includes(password));
   // No way to keep an exception as its own event: the one thing to fill in is the password, one button saves the
   // series, the other goes back to the series form, and the links lead away without saving.
-  const controls = page.match(/<(?:input|select|textarea|button)[^>]*>/g) ?? [];
+  const controls = withoutCalendarBehind(page).match(/<(?:input|select|textarea|button)[^>]*>/g) ?? [];
   assert.deepEqual(controls.filter((control) => !control.startsWith('<input type="hidden"')).map((control) => control.replace(/ style="[^"]*"/, "")),
     [passwordFieldOf(page), '<button type="submit">', '<button class="cancel" type="submit" form="back-to-series-form">']);
   assert.match(page, /<button type="submit">Save series and remove these changes<\/button>/);
   assert.match(page, /<button class="cancel" type="submit" form="back-to-series-form"[^>]*>Cancel<\/button>/);
-  assert.deepEqual(linksOf(page), [
+  assert.deepEqual(linksOf(withoutCalendarBehind(page)), [
     { name: "Return to the calendar", href: "/wall/calendar?month=2027-06" },
     { name: "View calendar in another tab", href: "/wall/calendar?month=2027-06" },
   ]);
   // The second form is the one Cancel sends: the draft, to the series form's address, and no password.
-  assert.equal(page.match(/<form/g)?.length, 2);
+  assert.equal(withoutCalendarBehind(page).match(/<form/g)?.length, 2);
   const cancel = postedBy(page, { id: "back-to-series-form" });
   assert.equal(cancel.path, path);
   assert.deepEqual(draftOf(cancel.fields.filter(([name]) => name !== "back")), draftOf(review.fields));
@@ -603,7 +604,7 @@ test("Cancel on the series review returns to the series form with the draft kept
     assert.equal(again.status, 200, `typed ${JSON.stringify(typed)}`);
     const formAgain = await again.text();
     assertPasswordFieldIsEmpty(formAgain);
-    if (typed) assert.ok(!formAgain.includes(typed));
+    if (typed) assert.ok(!withoutCalendarBehind(formAgain).includes(typed));
   }
   // Saved from the form it returned to, the draft is reviewed again, and the review is saved with the password.
   const reviewedAgain = await post(shown.path, withFields(shown.fields, { password }), wall);
@@ -702,7 +703,7 @@ test("a series edit that needs a review and is first posted with a wrong passwor
     assert.match(page, /<h1>Review occurrences this edit removes<\/h1>/);
     assert.doesNotMatch(page, /password is incorrect|Too many wrong passwords/);
     assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error hidden><\/p>/);
-    if (typed) assert.ok(!page.includes(typed), `typed ${JSON.stringify(typed)}`);
+    if (typed) assert.ok(!withoutCalendarBehind(page).includes(typed), `typed ${JSON.stringify(typed)}`);
     assertPasswordFieldIsEmpty(page);
     review = postedBy(page);
   }
@@ -747,7 +748,7 @@ test("a series edit that changes the event type is answered with a review step t
   assert.deepEqual(listed(page), [["Monday, June 14, 2027", timesNoLongerFit], ["Thursday, June 24, 2027", timesNoLongerFit]]);
   assert.match(page, /<li><strong>Monday, June 14, 2027<\/strong>: this occurrence's times no longer fit the series\. It was changed to “Recital”, Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\), at Town hall\.<\/li>/);
   assert.match(page, /<li><strong>Thursday, June 24, 2027<\/strong>: this occurrence's times no longer fit the series\. It was changed to “Duet”, Jun 24, 2027, 3:00\s[–-]\s4:00\sPM \(America\/Chicago\)\.<\/li>/);
-  assert.doesNotMatch(page, /June 17|June 21|It was cancelled|this date is no longer part of the series/);
+  assert.doesNotMatch(withoutCalendarBehind(page), /June 17|June 21|It was cancelled|this date is no longer part of the series/);
   assert.equal(lessonRow(directory)?.kind, "timed");
   assert.equal(storedExceptions(directory).length, 4);
 

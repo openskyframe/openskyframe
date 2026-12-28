@@ -4,7 +4,7 @@
 // The kiosk session itself, booted in Debian 13 under systemd, is checked in CI by test/client-package/check-kiosk-in-systemd.sh.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -195,7 +195,8 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
 // no saved size for to at most 1280x1040, and leaves it maximized only on a screen smaller than that, so on a 1920x1080
 // screen it ends the maximized state labwc's window rule gives the window as it is first shown (#90). Run under a
 // stand-in compositor against a stand-in wlrctl that keeps whether a Firefox window is open and whether it is
-// maximized. The real session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
+// maximized, and against a stand-in sleep on a clock that the test moves on, a second at a time once the keeper sleeps.
+// The real session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
 const windowKeeper = join(dirname(command), "kiosk-window");
 
 function firefoxWindowIn(t: TestContext, { open = true } = {}) {
@@ -217,7 +218,18 @@ case "$*" in
     echo 1 >"$MACHINE/maximized" ;;
   *) exit 1 ;;
 esac`);
-  const compositor = spawn("sleep", ["1000"], { stdio: "ignore" });
+  // A sleep notes the time it ends at, beside its number, and lasts until the clock has reached it.
+  const clock = join(directory, "clock");
+  const asleep = join(directory, "asleep");
+  const setClock = (seconds: number) => {
+    writeFileSync(`${clock}.next`, String(seconds));
+    renameSync(`${clock}.next`, clock);
+  };
+  setClock(0);
+  standIn(bin, "sleep", `until=$(($(cat "$MACHINE/clock") + $1))
+echo "$$ $until" >"$MACHINE/asleep.next" && mv "$MACHINE/asleep.next" "$MACHINE/asleep"
+while [ "$(cat "$MACHINE/clock")" -lt "$until" ]; do ${realSleep} 0.01; done`);
+  const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
   const keeper = spawn("sh", [windowKeeper], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
   });
@@ -226,47 +238,83 @@ esac`);
     compositor.kill("SIGKILL");
     rmSync(directory, { recursive: true, force: true });
   });
-  const maximizeRequests = () => existsSync(join(directory, "asked"))
-    ? readFileSync(join(directory, "asked"), "utf8").split("\n").filter((line) => line === "wlrctl toplevel maximize app_id:firefox-esr").length
-    : 0;
-  return { state, maximizeRequests, compositor, keeper };
+  /** What the keeper has asked of the display so far. */
+  const asked = () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [];
+  const maximizeRequests = () => asked().filter((line) => line === "wlrctl toplevel maximize app_id:firefox-esr").length;
+  const keeperEnded = () => keeper.exitCode !== null || keeper.signalCode !== null;
+  /** What the keeper sleeps on, once it sleeps: the sleep's number and the time it ends at; undefined once it ended. */
+  const sleeping = async () => {
+    const [sleep, end] = await until("the keeper sleeping or ending", () =>
+      keeperEnded() ? [] : existsSync(asleep) ? readFileSync(asleep, "utf8").trim().split(" ").map(Number) : undefined);
+    return sleep === undefined ? undefined : { sleep, end };
+  };
+  let now = 0;
+  /** The clock moves on by the seconds given, the keeper doing after each what it then does, until it sleeps again. */
+  async function pass(seconds: number) {
+    for (const last = now + seconds; now < last;) {
+      const before = await sleeping();
+      setClock(now += 1);
+      if (!before) return;
+      if (before.end <= now) await until("the keeper sleeping again or ending", () =>
+        keeperEnded() || Number(readFileSync(asleep, "utf8").split(" ")[0]) !== before.sleep ? true : undefined);
+    }
+  }
+  const endCompositor = async () => {
+    const ended = new Promise((resolve) => compositor.once("exit", resolve));
+    compositor.kill("SIGKILL");
+    await ended;
+  };
+  return { state, asked, maximizeRequests, endCompositor, keeperEnded, pass };
 }
+
+const realSleep = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
 
 test("in the kiosk session, the wall display's window is maximized again after Firefox has given it a size of its own, as on a large screen, so that it covers the screen and is shrunk to the space the on-screen keyboard leaves", async (t) => {
   const window = firefoxWindowIn(t);
-  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  await window.pass(1);
+  assert.equal(window.state("maximized"), true, "Expected the window maximized a second after it was seen");
   // Firefox ends the maximized state as it shows the window, which may be after the first request.
   window.state("maximized", false);
-  await until("the window being maximized again", () => window.state("maximized") ? true : undefined);
+  await window.pass(2);
+  assert.equal(window.state("maximized"), true, "Expected the window maximized again two seconds later");
 });
 
 test("a window of the client's Firefox started again is maximized again, once for each window and not again while it stays open", async (t) => {
   const window = firefoxWindowIn(t, { open: false });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await window.pass(2);
   assert.equal(window.maximizeRequests(), 0, "a maximize was asked with no window open");
   window.state("open", true);
-  await until("the first window's three requests", () => window.maximizeRequests() === 3 ? true : undefined);
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  // Seen within a second, the window is maximized 1, 3 and 7 seconds later.
+  await window.pass(8);
+  assert.equal(window.maximizeRequests(), 3, "Expected three requests for the first window");
+  await window.pass(10);
   assert.equal(window.maximizeRequests(), 3, "the open window was asked to maximize again after its first seconds");
   window.state("open", false);
   window.state("maximized", false);
-  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  await window.pass(2);
   window.state("open", true);
-  await until("the next window being maximized", () => window.state("maximized") ? true : undefined);
+  await window.pass(8);
+  assert.equal(window.state("maximized"), true, "Expected the next window maximized");
+  assert.equal(window.maximizeRequests(), 6, "Expected three requests for the next window");
 });
 
 test("when the kiosk session's compositor has ended, the window keeper ends", async (t) => {
   const window = firefoxWindowIn(t, { open: false });
-  window.compositor.kill("SIGKILL");
-  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+  await window.endCompositor();
+  await window.pass(4);
+  await until("the window keeper ending", () => window.keeperEnded() ? true : undefined);
 });
 
 test("the window keeper ends with its compositor while a window is open, and asks nothing of the display that a next session's compositor would answer", async (t) => {
   const window = firefoxWindowIn(t);
-  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  await window.pass(1);
+  assert.equal(window.maximizeRequests(), 1, "Expected the open window maximized");
   // The next session's labwc opens its display where this one's was, so the stand-in goes on answering for a window.
-  window.compositor.kill("SIGKILL");
-  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+  const asked = window.asked();
+  await window.endCompositor();
+  await window.pass(4);
+  await until("the window keeper ending", () => window.keeperEnded() ? true : undefined);
+  assert.deepEqual(window.asked(), asked, "Expected nothing asked of the display after the compositor ended");
 });
 
 // Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,

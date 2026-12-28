@@ -1,0 +1,2 @@
+test/browser/layout-editor.test.ts
+test/browser/wall-regions.test.ts

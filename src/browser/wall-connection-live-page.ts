@@ -63,6 +63,11 @@ export type LivePage = {
   afterServerError?(): void;
   /** Whether the page is sending a change. Nothing else is asked meanwhile. Left out, it never is. */
   isSendingChange?(): boolean;
+  /**
+   * On a page that stays while the server is lost and shows a calendar beside its own content: takes that calendar off
+   * the page. It may not be shown any more: it is a day old, or another page of this display cleared what is kept.
+   */
+  calendarMayNotBeShown?(): void;
   /** How long after a snapshot request has its outcome the page asks again. Left out, the refresh interval. */
   nextRequestAfter?(): number;
 };
@@ -104,13 +109,13 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   let stopWaitingForExpiry = (): void => undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
-  function startLeaving() {
+  function startLeaving(takeOffScreen = () => page.hide()) {
     showHeld();
     leaving = true;
     stopWaiting();
     stopWaitingForExpiry();
     // The last reply's calendar stays until the next page is there.
-    if (readOnly === undefined || readOnly === hidden) page.hide();
+    if (readOnly === undefined || readOnly === hidden) takeOffScreen();
   }
 
   /**
@@ -137,9 +142,12 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     page.hideEverything();
   }
 
-  /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
-  function leave(url?: string, keepsPlace?: true) {
-    startLeaving();
+  /**
+   * Replaces the page with the one at `url`, or with the server's current answer for its own address. `takeOffScreen` is
+   * for a page of which something may stay on screen until then.
+   */
+  function leave(url?: string, keepsPlace?: true, takeOffScreen?: () => void) {
+    startLeaving(takeOffScreen);
     // Nothing of a page that was held while the display was idle can be used. Should the browser not leave it after
     // all, the page asks again, and the answer replaces it.
     if (held) {
@@ -192,6 +200,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   storage.onChange((key) => {
     if (key !== null && key !== invalidationKey && key !== snapshotKey) return;
     showHeld();
+    if (snapshots.read() === undefined) live.calendarMayNotBeShown?.();
     // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
     // server shows what was cleared: the server is asked now, and the picture ends if it does not answer.
     if (serverLost && snapshots.read() === undefined) void refresh();
@@ -215,6 +224,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     const outcome = live.afterConnectionLoss();
     if (!idleness?.holdsPage()) {
       follow(outcome);
+      if (!leaving && live.calendarMayNotBeShown) void watchKeptCalendar();
       return;
     }
     hold(outcome, typeof outcome === "object" ? calendarReturnedTo(outcome.goTo) : undefined);
@@ -233,6 +243,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     const kept = snapshots.read();
     if (!kept) {
       idleness?.endPicture();
+      live.calendarMayNotBeShown?.();
       return;
     }
     stopWaitingForExpiry();

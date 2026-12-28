@@ -89,11 +89,17 @@ export function* placedDays({ frequency, weekdays }: DatePattern, firstDay: numb
 const monthAndDay = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 
 const withWeekday = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const withShortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const withWeekdayAndYear = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 /** A calendar date (YYYY-MM-DD) with its weekday, as the calendar views head and name a date: "Tuesday, June 8". */
 export function dateWithWeekday(date: string) {
   return withWeekday.format(new Date(date));
+}
+
+/** A calendar date with its weekday in short, where there is little room for it: "Tue, Jun 8". */
+export function shortDateWithWeekday(date: string) {
+  return withShortWeekday.format(new Date(date));
 }
 
 /** A calendar date with its weekday and its year, as the day view is headed: "Tuesday, June 8, 2027". */

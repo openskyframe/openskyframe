@@ -12,8 +12,15 @@ export type ScreensaverNow = { instant: number; time: string; date: string };
 /** The theme the display is drawn in, and its colours, each as CSS writes one. */
 export type ScreensaverTheme = {
   name: "light" | "dark";
-  /** `background`, `surface`, `text`, `secondary`, `border`, `accent`, `weekend`, `fill`, and one for each `colour` of a profile. */
+  /**
+   * `background`, `surface`, `text`, `secondary`, `border`, `accent`, `weekend`, `fill`, and one for each `colour` of a profile.
+   * Those of the glass look (glass-painting.ts): of the wash `washStart`, `washMiddle`, `washEnd`, `washLowerLeft`, `washRight` and
+   * `washLowerRight`; of glass over the wash `glassStart`, `glassMiddle` and `glassEnd`; and of its lens edge `rimStart`, `rimUpper`,
+   * `rimLower`, `rimEnd`, `highlight`, `shading`, `hairline` and `shadow`, which let some of what is under them through.
+   */
   colours: Record<string, string>;
+  /** Whether the page is drawn without the glass look, on its plain background, as a browser that asks for less transparency has it. */
+  plain?: true;
 };
 
 export type CalendarEntry = {
@@ -53,14 +60,27 @@ export type CalendarData = {
   days: CalendarDay[];
   /** Whoever the entries are for. `colour` names a key of the theme's colours. */
   profiles: { id: string; name: string; colour: string }[];
+  /** What a month with nothing in it says of that: "No events this month."; empty in any other. */
+  empty: string;
   place: CalendarPlace;
 };
 
 /** Where the page has the calendar and its heading, in CSS px from the window's corner, and the size of its text. */
 export type CalendarPlace = {
   rem: number;
-  calendar: { x: number; y: number; width: number; bottom: number };
+  calendar: {
+    x: number; y: number; width: number; bottom: number;
+    /** Where the page has each week of the month, from the calendar's top. Left out where no page has laid it out. */
+    weeks?: { y: number; height: number }[];
+    /** How far below a date's top the page has its number, and the first of its lines. They grow with the text. */
+    number?: number;
+    entries?: number;
+    /** How tall each date's "+N more" is, whose words take two lines where the date is narrow for them; 0 for a date without. */
+    more?: number[];
+  };
   title: { x: number; y: number };
+  /** The capsule of glass that the page has its heading on, if it has one. */
+  heading?: { x: number; y: number; width: number; height: number };
 };
 
 export type ScreensaverStart = {
@@ -140,6 +160,7 @@ export type Brush = {
   fillText(text: string, x: number, y: number): void;
   measureText(text: string): { width: number };
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): Gradient;
+  createRadialGradient(x0: number, y0: number, radius0: number, x1: number, y1: number, radius1: number): Gradient;
   drawImage(image: PaintedCanvas, x: number, y: number, width: number, height: number): void;
   drawImage(
     image: PaintedCanvas, fromX: number, fromY: number, fromWidth: number, fromHeight: number,
