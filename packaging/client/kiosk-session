@@ -25,4 +25,8 @@ export XDG_CURRENT_DESKTOP=labwc:wlroots
 # The client's Firefox then keeps its --kiosk lockdown inside its window, which labwc maximizes, and does not ask labwc
 # for full screen, behind which labwc would keep the on-screen keyboard (#90).
 export OPENSKYFRAME_CLIENT_KIOSK_SESSION=1
+# Firefox ESR 153 starts in Troubleshoot Mode by itself, with a window that asks what to do, after more than 3 starts
+# within 6 hours that it did not finish, as those of a client killed for showing no window are (kiosk-client, #421). That
+# window would stand in the wall display's place until someone answers it, so the kiosk's Firefox never does so.
+export MOZ_DISABLE_AUTO_SAFE_MODE=1
 exec labwc --config-dir "$lib/kiosk" --startup "$lib/kiosk-client $*"
