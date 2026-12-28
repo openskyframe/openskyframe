@@ -3,15 +3,17 @@
 // display is most often drawn in.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import type { WidgetSize } from "../../src/wall-widgets.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
-// Two household profiles with names as long as a name can be: one word, which no line of the widget holds, and three.
+// Household profiles with names as long as a name can be: one word, which no line of the widget holds, three words, and
+// one word of the widest letter, which takes the heading past three lines in the wider font.
 const oneWord = { id: "7d0f4a51-9c1e-4c0b-8a55-2f1f0c9f4e44", name: "Abcdefghijklmnopqrstuvwx" };
 const threeWords = { id: "2b9c6e13-5d7f-4a28-9e06-c3a1d8f0b755", name: "Abcdefghi Klmnopqrs Uvwx" };
+const widest = { id: "5e8a1d70-3f46-4b92-a7c1-96d2b0e4f318", name: "W".repeat(24) };
 // All of them Wednesdays, whose short dates are the widest. The widget lists the oldest first.
 const chores = [
   { date: "2026-09-16", title: "Take the recycling out to the kerb", due: "Wednesday, September 16, 2026" },
@@ -78,8 +80,12 @@ function measure(wall: Page, font: string) {
     // it, which a range's boxes, as tall as the font, do not tell.
     const heading = document.createRange();
     heading.selectNodeContents(link);
-    const lines = linesOf(heading);
-    const lineHeight = parseFloat(getComputedStyle(link).lineHeight);
+    // A line past the last one the link has room for is laid out and not shown.
+    const linkStyle = getComputedStyle(link);
+    const room = link.getBoundingClientRect().bottom - parseFloat(linkStyle.borderBottomWidth);
+    const laidOut = linesOf(heading);
+    const lines = laidOut.filter(({ top, bottom }) => (top + bottom) / 2 < room);
+    const lineHeight = parseFloat(linkStyle.lineHeight);
     const textTop = (lines[0].top + lines[0].bottom - lineHeight) / 2 - frame.top;
     const textBottom = (lines.at(-1)!.top + lines.at(-1)!.bottom + lineHeight) / 2 - frame.top;
     if (textTop < 12) problems.push(`the heading's text starts ${round(textTop)} px below the panel's top edge`);
@@ -117,13 +123,44 @@ function measure(wall: Page, font: string) {
       if (detail.scrollWidth > detail.clientWidth) problems.push(`chore ${index + 1}'s line is cut off at its side`);
       return String(words);
     });
+    const details = rows.map((row) => row.querySelector<HTMLElement>(".widget-chore-detail")!);
     const last = rows.at(-1)!.getBoundingClientRect().bottom;
     const more = parts.at(-1)![1];
     return {
-      problems, due, lines: lines.length, height: round(frame.height), theme: getComputedStyle(document.documentElement).colorScheme,
+      problems, due, lines: lines.length, cut: laidOut.length > lines.length,
+      detailLines: details.map((detail) => round(detail.clientHeight / parseFloat(getComputedStyle(detail).lineHeight))),
+      detailsCut: details.map((detail) => detail.scrollHeight > detail.clientHeight), height: round(frame.height), theme: getComputedStyle(document.documentElement).colorScheme,
       more: more.textContent, textTop: round(textTop), end: round(more.getBoundingClientRect().bottom - frame.top), spare: round(more.getBoundingClientRect().top - last),
     };
   }, font);
+}
+
+/**
+ * Whether what is shown of a text cut off after its third line ends in an ellipsis: it looks, to the pixel, as the
+ * longest beginning of it does that has room there with an ellipsis written after it. The text is put back afterwards.
+ */
+async function endsInEllipsis(cut: Locator) {
+  const shown = await cut.screenshot();
+  const whole = await cut.evaluate((element) => {
+    const text = element.lastChild as Text;
+    const whole = text.data;
+    const { lineHeight, paddingTop } = getComputedStyle(element);
+    const room = element.clientHeight - parseFloat(paddingTop);
+    const words = document.createRange();
+    words.selectNodeContents(element);
+    // Three lines, however tall the font's own boxes are: from the first line's box to the last one's.
+    const fits = () => {
+      const boxes = [...words.getClientRects()];
+      const tallest = Math.max(...boxes.map(({ bottom }) => bottom)) - Math.min(...boxes.map(({ top }) => top));
+      return tallest < room + parseFloat(lineHeight) / 2;
+    };
+    let length = whole.length;
+    do text.data = whole.slice(0, --length) + "\u2026"; while (length > 0 && !fits());
+    return whole;
+  });
+  const written = await cut.screenshot();
+  await cut.evaluate((element, whole) => { (element.lastChild as Text).data = whole; }, whole);
+  return shown.equals(written);
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -131,17 +168,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { colorScheme, viewport: { width: 1920, height: 1080 } });
     withDatabase(dataDirectory, (database) => {
       const add = database.prepare("INSERT INTO household_profiles (id, name, colour, position) VALUES (?, ?, 'teal', ?)");
-      for (const [position, { id, name }] of [oneWord, threeWords].entries()) add.run(id, name, position);
+      for (const [position, { id, name }] of [oneWord, threeWords, widest].entries()) add.run(id, name, position);
     });
     let wall = paired;
     const problems: string[] = [];
     // Everyone's widget has only the first profile's chores to show: the others' are stored once it has been looked at.
     // A heading takes as many lines as its words need: "Chores:" stands alone above a word that no line holds.
-    for (const { shows, label, store, assignee, lines } of [
-      { shows: "everyone", label: "Everyone", store: oneWord.id, assignee: oneWord.name, lines: [1, 1] },
-      { shows: oneWord.id, label: oneWord.name, assignee: oneWord.name, lines: [3, 3] },
-      { shows: threeWords.id, label: threeWords.name, store: threeWords.id, assignee: threeWords.name, lines: [2, 2] },
-      { shows: "household", label: "Shared chores", store: null, assignee: "Household", lines: [1, 2] },
+    for (const { shows, label, store, assignee, lines, headingCut = [false, false], detailLines, nameCut } of [
+      { shows: "everyone", label: "Everyone", store: oneWord.id, assignee: oneWord.name, lines: [1, 1], detailLines: [3, 3], nameCut: true },
+      { shows: oneWord.id, label: oneWord.name, assignee: oneWord.name, lines: [3, 3], detailLines: [3, 3], nameCut: true },
+      { shows: threeWords.id, label: threeWords.name, store: threeWords.id, assignee: threeWords.name, lines: [2, 2], detailLines: [3, 3], nameCut: false },
+      { shows: widest.id, label: widest.name, store: widest.id, assignee: widest.name, lines: [3, 3], headingCut: [false, true], detailLines: [3, 3], nameCut: true },
+      { shows: "household", label: "Shared chores", store: null, assignee: "Household", lines: [1, 2], detailLines: [2, 3], nameCut: false },
     ]) {
       if (store !== undefined) storeChores(dataDirectory, store);
       for (const size of ["medium", "large"] as const) {
@@ -151,6 +189,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         wall = await replaceWithNewPage(wall, origin + "/wall/calendar?month=2027-06");
         const widget = wall.getByRole("region", { name: `Chores: ${label}` });
         await widget.waitFor();
+        const heading = widget.getByRole("link", { name: `Chores: ${label}, open the chores page`, exact: true });
+        assert.equal(await heading.count(), 1, `Expected the heading's link of ${label} to have the whole name`);
         const names = await widget.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
         const shown = chores.slice(0, listed[size]);
         assert.deepEqual(names, shown.map(({ title, due }) => `Complete ${title}, ${assignee}, due ${due}`));
@@ -159,10 +199,20 @@ for (const colorScheme of ["light", "dark"] as const) {
           const seen = await measure(wall, font);
           t.diagnostic(`${which}: heading on ${seen.lines} line(s), ${seen.textTop} px below the edge; ${seen.spare} px between the last chore and "${seen.more}", which ends ${seen.end} px down the ${seen.height} px`);
           problems.push(...seen.problems.map((problem) => `${which}: ${problem}`));
+          if (seen.cut !== headingCut[at]) problems.push(`${which}: the heading is ${seen.cut ? "" : "not "}cut off`);
           if (seen.lines !== lines[at]) problems.push(`${which}: the heading takes ${seen.lines} line(s), not ${lines[at]}`);
           assert.deepEqual({ theme: seen.theme, height: seen.height, more: seen.more }, {
             theme: colorScheme, height: heights[size], more: `${chores.length - shown.length} more`,
           }, which);
+          for (const [index, tall] of seen.detailLines.entries()) {
+            if (tall !== detailLines[at]) problems.push(`${which}: chore ${index + 1}'s line is ${tall} lines tall, not ${detailLines[at]}`);
+            if (seen.detailsCut[index] !== nameCut) problems.push(`${which}: chore ${index + 1}'s assignee is ${nameCut ? "not " : ""}cut off`);
+          }
+          if (seen.cut && !await endsInEllipsis(heading)) problems.push(`${which}: the heading is cut off without an ellipsis`);
+          // Every chore has the same assignee, so the first line under one stands for all.
+          if (seen.detailsCut[0] && !await endsInEllipsis(widget.locator(".widget-chore-detail").first())) {
+            problems.push(`${which}: the line under a chore is cut off without an ellipsis`);
+          }
           assert.deepEqual(seen.due, shown.map(({ date }) => `Overdue, due Wed, ${new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`), which);
         }
       }

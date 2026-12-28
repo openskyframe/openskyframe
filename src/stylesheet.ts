@@ -322,11 +322,12 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
    list sizes the open ones, each pressed where its title is to complete it, as a list item is checked off, and
    under the title its due date, for an overdue one, and its assignee, which wrap onto up to three lines; then
    how many more there are, leading to the chores page. Its heading, which names whose chores they are, starts at the same
-   height on one line and on more, and breaks a name too long for a line. The due date comes first and is whole; an
-   assignee's name that would take a fourth line ends in an ellipsis on the third, and is whole in the control's name.
-   The counts stand close together, which leaves the room a heading on three lines needs. */
-.widget[${wallHooks.widget}="chores"] > .widget-title > a { align-items: flex-start; overflow-wrap: anywhere;
-  padding: max(var(--space-12), (var(--touch) - 1.2em) / 2) 0 var(--space-4); }
+   height on one line and on more, and breaks a name too long for a line. It takes at most three lines, and the line under
+   a chore too: a longer name ends in an ellipsis there, and is whole in the link's and the control's names. The due date
+   comes before the assignee, and is whole. The counts stand close together, which leaves the room three lines of heading
+   need. Under the heading's text its link has a transparent border, not padding, in which a fourth line would show. */
+:where(.widget[${wallHooks.widget}="chores"]) > .widget-title > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  padding-top: max(var(--space-12), (var(--touch) - 1.2em) / 2); border-bottom: var(--space-4) solid transparent; overflow-wrap: anywhere; }
 .widget-chores-count { margin-bottom: calc(-1 * var(--space-4)); color: var(--color-text-secondary); font-size: var(--type-secondary); line-height: 1.2; }
 .widget-chore-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
