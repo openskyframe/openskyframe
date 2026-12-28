@@ -6,7 +6,8 @@
 // that conflicts with its base gets no CI from GitHub: that is said at once. Otherwise the latest run for the head
 // commit is polled with `gh run view --json` every 30 seconds, up to the timeout (3000 seconds by default), and then
 // each job's conclusion, each Firefox job's "Browser tests" step duration and each failed job's failing node:test
-// tests are printed. The exit status is 0 only when every job succeeded.
+// tests are printed. A lost connection to GitHub is retried at the same interval, up to the same timeout; any other
+// error of gh ends the wait with gh's own message. The exit status is 0 only when every job succeeded.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -15,7 +16,10 @@ export interface Job { name: string; status: string; conclusion: string; url: st
 export interface Run { databaseId: number; status: string; conclusion: string; headSha: string; url: string; jobs: Job[] }
 interface PullRequest { number: number; state: string; mergeable: string; baseRefName: string; headRefOid: string }
 
-/** Runs the gh CLI with the arguments given and gives back what it printed; throws when it fails. */
+/** A gh command that failed; the message is what gh printed about it. */
+export class GhError extends Error {}
+
+/** Runs the gh CLI with the arguments given and gives back what it printed; throws a GhError when it fails. */
 export type GhRunner = (args: string[]) => string;
 
 export interface WaitOptions {
@@ -65,8 +69,11 @@ export function browserStepSeconds(job: Job) {
   return Math.round((Date.parse(step.completedAt) - Date.parse(step.startedAt)) / 1000);
 }
 
-/** The lines that sum up a run, and whether every job of it succeeded. */
-export function runSummary(run: Run, failing: Map<string, string[]>) {
+/**
+ * The lines that sum up a run, and whether every job of it succeeded. Without the failing tests, as when the log could
+ * not be read, nothing is said of them.
+ */
+export function runSummary(run: Run, failing?: Map<string, string[]>) {
   const lines = [`CI run ${run.databaseId} for ${run.headSha.slice(0, 7)} ${run.status}: ${run.conclusion || "no conclusion"} (${run.url})`];
   for (const job of run.jobs) lines.push(`  ${(job.conclusion || job.status).padEnd(7)}  ${job.name}`);
 
@@ -80,7 +87,7 @@ export function runSummary(run: Run, failing: Map<string, string[]>) {
   }
 
   const failed = run.jobs.filter(({ conclusion }) => conclusion === "failure");
-  if (failed.length > 0) {
+  if (failing && failed.length > 0) {
     lines.push("Failing tests:");
     for (const job of failed) {
       lines.push(`  ${job.name}:`);
@@ -93,23 +100,52 @@ export function runSummary(run: Run, failing: Map<string, string[]>) {
   return { lines, succeeded };
 }
 
+/** What gh prints when a number is no pull request's, and when a branch has none. */
+const noPullRequest = /^(?:GraphQL: Could not resolve to a PullRequest with the number of |no pull requests found for branch ")/;
+
+/**
+ * What gh prints when it has no connection to GitHub: the network's reason, after the request that failed or, when the
+ * connection is lost while the answer is read, without it; or the host whose name could not be looked up. It exits 1 for
+ * these as for every other error, and an answer from GitHub, a certificate that is not trusted included, reads
+ * differently. A bare EOF counts only after its request, as gh could also mean the end of something else by it.
+ */
+const connectionLost = new RegExp(
+  "(?:^|: )(?:network is unreachable|no route to host|connection refused|connection reset by peer|connection timed out" +
+  "|i/o timeout|TLS handshake timeout|unexpected EOF|http2: client connection lost|broken pipe" +
+  '|context deadline exceeded(?: \\([^()]*\\))?)$|(?:Get|Post) "https://[^"]+": (?:.*: )?EOF$|^error connecting to ',
+);
+
 const json = <T>(text: string) => JSON.parse(text) as T;
 
-function pullRequest(gh: GhRunner, target: string): PullRequest | undefined {
+/** gh as a wait runs it: a lost connection is waited out. */
+type PatientGh = (args: string[]) => Promise<string>;
+
+async function pullRequest(gh: PatientGh, target: string): Promise<PullRequest | undefined> {
   try {
-    return json<PullRequest>(gh(["pr", "view", target, "--json", "number,state,mergeable,baseRefName,headRefOid"]));
-  } catch {
-    return undefined;
+    return json<PullRequest>(await gh(["pr", "view", target, "--json", "number,state,mergeable,baseRefName,headRefOid"]));
+  } catch (error) {
+    if (error instanceof GhError && noPullRequest.test(error.message)) return undefined;
+    throw error;
   }
 }
 
-function latestRun(gh: GhRunner, sha: string) {
-  const runs = json<{ databaseId: number; createdAt: string }[]>(gh(["run", "list", "--commit", sha, "--json", "databaseId,createdAt", "--limit", "20"]));
+async function latestRun(gh: PatientGh, sha: string) {
+  const runs = json<{ databaseId: number; createdAt: string }[]>(await gh(["run", "list", "--commit", sha, "--json", "databaseId,createdAt", "--limit", "20"]));
   return runs.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.databaseId;
 }
 
 /** Waits for the CI of a pull request, a branch or a run as the comment at the top says; true when every job succeeded. */
-export async function waitForCi(target: string, { gh, timeoutSeconds, print, sleep }: WaitOptions) {
+export async function waitForCi(target: string, options: WaitOptions) {
+  try {
+    return await followCi(target, options);
+  } catch (error) {
+    if (!(error instanceof GhError)) throw error;
+    options.print(error.message);
+    return false;
+  }
+}
+
+async function followCi(target: string, { gh: runGh, timeoutSeconds, print, sleep }: WaitOptions) {
   let waited = 0;
   const conflicts = (pr: PullRequest | undefined) => {
     if (pr?.mergeable !== "CONFLICTING") return false;
@@ -120,23 +156,43 @@ export async function waitForCi(target: string, { gh, timeoutSeconds, print, sle
     await sleep(pollSeconds);
     waited += pollSeconds;
   };
+  const gh: PatientGh = async (args) => {
+    for (let retrying = false; ; retrying = true) {
+      try {
+        return runGh(args);
+      } catch (error) {
+        if (!(error instanceof GhError && connectionLost.test(error.message))) throw error;
+        const [reason] = error.message.split("\n");
+        if (waited >= timeoutSeconds) throw new GhError(`Timed out after ${waited} s without a connection to GitHub: ${reason}`);
+        if (!retrying) print(`No connection to GitHub, retrying every ${pollSeconds} s: ${reason}`);
+        await wait();
+      }
+    }
+  };
 
   let runId = /^\d{8,}$/.test(target) ? Number(target) : undefined;
-  let pr = runId === undefined ? pullRequest(gh, target) : undefined;
+  let pr = runId === undefined ? await pullRequest(gh, target) : undefined;
   if (conflicts(pr)) return false;
   if (runId === undefined && !pr && /^\d+$/.test(target)) {
     print(`No pull request #${target}.`);
     return false;
   }
-  const sha = runId === undefined ? pr?.headRefOid ?? gh(["api", `repos/{owner}/{repo}/commits/${target}`, "--jq", ".sha"]).trim() : undefined;
+  const sha = runId === undefined ? pr?.headRefOid ?? (await gh(["api", `repos/{owner}/{repo}/commits/${target}`, "--jq", ".sha"])).trim() : undefined;
 
   for (;;) {
-    if (runId === undefined && sha !== undefined) runId = latestRun(gh, sha);
+    if (runId === undefined && sha !== undefined) runId = await latestRun(gh, sha);
     if (runId !== undefined) {
-      const run = json<Run>(gh(["run", "view", String(runId), "--json", "databaseId,status,conclusion,headSha,url,jobs"]));
+      const run = json<Run>(await gh(["run", "view", String(runId), "--json", "databaseId,status,conclusion,headSha,url,jobs"]));
       if (run.status === "completed") {
         const failedJob = run.jobs.some(({ conclusion }) => conclusion === "failure");
-        const failing = failedJob ? failingTests(gh(["run", "view", String(runId), "--log-failed"])) : new Map<string, string[]>();
+        let failing = new Map<string, string[]>();
+        try {
+          if (failedJob) failing = failingTests(await gh(["run", "view", String(runId), "--log-failed"]));
+        } catch (error) {
+          // The jobs' conclusions are known, whatever became of the log.
+          for (const line of runSummary(run).lines) print(line);
+          throw error;
+        }
         const { lines, succeeded } = runSummary(run, failing);
         for (const line of lines) print(line);
         return succeeded;
@@ -153,7 +209,7 @@ export async function waitForCi(target: string, { gh, timeoutSeconds, print, sle
     await wait();
     // GitHub works out whether a pull request conflicts after a push, and says UNKNOWN until it has.
     if (pr?.mergeable === "UNKNOWN") {
-      pr = pullRequest(gh, target);
+      pr = await pullRequest(gh, target);
       if (conflicts(pr)) return false;
     }
   }
@@ -166,7 +222,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const succeeded = await waitForCi(target, {
-    gh: (args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }),
+    gh: (args) => {
+      try {
+        return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (error) {
+        const { stderr, message } = error as Error & { stderr?: string };
+        throw new GhError(stderr?.trim() || message);
+      }
+    },
     timeoutSeconds: timeout === undefined ? 3000 : Number(timeout),
     print: (line) => process.stdout.write(line + "\n"),
     sleep: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),

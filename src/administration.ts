@@ -375,6 +375,11 @@ interface AdministrationOptions {
    * whose migration fails.
    */
   migrations?: readonly Migration[];
+  /**
+   * How long, in milliseconds, the household database waits for another connection that holds it, 5 seconds unless
+   * given. A test that holds the database past the wait brings a short one.
+   */
+  databaseWait?: number;
   /** The version this build reports. A test brings its own to stand in for another build. */
   version?: string;
   /** The commit this build was made from, when the deployment supplied it. */
@@ -423,7 +428,7 @@ export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
   log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes: givenWidgetTypes,
-  profileDeletionChecks,
+  profileDeletionChecks, databaseWait,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -436,7 +441,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now, profileDeletionChecks });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now, profileDeletionChecks, databaseWait });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
