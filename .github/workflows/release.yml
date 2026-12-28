@@ -71,9 +71,7 @@ jobs:
           exit 1
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
       - name: Build the image
         timeout-minutes: 15
         run: |

@@ -122,12 +122,12 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
-      # The operating system packages cannot be cached, as Playwright's CI guide says: they are installed on every run.
+      # Playwright's CI guide calls the operating system packages not cacheable, and installed they are not. What is
+      # downloaded for them can be kept, for one system release, architecture and runner image: the signed package lists
+      # and the package files, which apt checks and installs on every run (#471).
       - name: Install what Firefox and the tests need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools openssl
+        uses: ./.github/actions/install-system-packages
       - name: Browser tests without WAN access
         env:
           GROUP: ${{ matrix.group }}
@@ -347,9 +347,7 @@ jobs:
           exit 1
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
       - name: Name the installation directory
         run: echo "INSTALL=$RUNNER_TEMP/openskyframe" >> "$GITHUB_ENV"
       - name: Build the images of three versions and two test builds with an injected fault
@@ -438,9 +436,7 @@ jobs:
           exit 1
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
       - name: Build the server packages
         timeout-minutes: 10
         env:
@@ -511,9 +507,7 @@ jobs:
           exit 1
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
       # The packaged client's Firefox tests run here, as a file group of their own, so that the Firefox suite of the
       # checks job stays within its limit.
       - name: The packaged client's setup screen in Firefox
@@ -623,7 +617,7 @@ jobs:
           exit 1
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: npx --no-install playwright-core install-deps firefox
+        uses: ./.github/actions/install-system-packages
       # Ubuntu 24.04 forbids unprivileged user namespaces to programs without an AppArmor profile, and so the kiosk's
       # Firefox its sandbox; Debian 13, where the client runs, does not.
       - name: Allow unprivileged user namespaces as Debian 13 does

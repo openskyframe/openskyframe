@@ -1,0 +1,38 @@
+name: Install the operating system packages
+description: >-
+  Installs what Firefox and the tests need from the operating system, from a cache when there is one that fits, and
+  otherwise from Ubuntu's mirror. Needs the repository checked out and its Node dependencies installed. The step that
+  uses this action has timeout-minutes of 5, as an action cannot limit its own steps; the script ends before that.
+
+runs:
+  using: composite
+  steps:
+    # What decides which packages fit: the system's release and architecture, the runner image, which has some of the
+    # packages already, the Playwright version, which names Firefox's packages, and the script, which names the others.
+    # GitHub publishes a new runner image every week or two, and a new image starts a new cache, so none grows old.
+    - name: Name the cache of the operating system packages
+      id: cache
+      shell: bash
+      run: |
+        # 15 seconds before the step's 5 minutes are over, so that the script and not the limit says what failed.
+        echo "end=$(($(date +%s) + 285))" >> "$GITHUB_OUTPUT"
+        system=$(. /etc/os-release && echo "$ID-$VERSION_ID-$(dpkg --print-architecture)")
+        playwright=$(node -p 'require("playwright-core/package.json").version')
+        script=$(sha256sum scripts/install-system-packages.sh | cut -c1-16)
+        echo "key=system-packages-$system-image-${ImageVersion:-unknown}-playwright-$playwright-script-$script" >> "$GITHUB_OUTPUT"
+    # A cache is saved once the job has succeeded, for the branch or pull request of its run; the caches of main serve
+    # every run, those of forks included, and no pull request can change them. There are no restore-keys: a cache of
+    # another image or version is not used. The folder is outside the home folder, where apt's own user cannot read.
+    - name: Restore the operating system packages from the cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        # A cache download that stalls is given up after a minute, which leaves time to download the packages.
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: /var/tmp/openskyframe-system-packages
+        key: ${{ steps.cache.outputs.key }}
+    - name: Install the operating system packages
+      shell: bash
+      env:
+        END: ${{ steps.cache.outputs.end }}
+      run: sh scripts/install-system-packages.sh /var/tmp/openskyframe-system-packages "$END"
