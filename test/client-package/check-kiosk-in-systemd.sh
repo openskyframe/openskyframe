@@ -11,10 +11,12 @@
 #      half brings the on-screen keyboard up above it, with the window shrunk to the space the keyboard leaves and the
 #      field in sight above it once scrolled to; with its window saved as maximized, Firefox started again shows the
 #      window, covering the screen, with the keyboard coming up above it;
-#   4. the client killed, the kiosk shows the wall display again with no manual start;
+#   4. the client killed, the kiosk shows the wall display again with no manual start; and a client whose Firefox runs
+#      and loads its page with no window is ended by the session after 60 seconds and started again, with a line in the
+#      journal, and the wall display then has its window (#421);
 #   5. the kiosk session blanks the display after the idle time saved on its setup screen, 360 minutes when none is
 #      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
-#      never blanks it (#237, kiosk-blanking.ts). Until then the kiosk account's idle time is 0, so the display is
+#      never blanks it (#237, kiosk-blanking.ts); a client whose window the blank hides is not started again. Until then the kiosk account's idle time is 0, so the display is
 #      never blanked while parts 2 to 4 drive it;
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
@@ -61,6 +63,15 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 kiosk() { timeout --signal=TERM --kill-after=10s 300s node test/client-package/kiosk-session.ts "$@"; }
+# The kiosk shows the page, as "kiosk shows" takes it, in a window. That reads the page alone, which a
+# Firefox with no window may have loaded too (#421); the session then starts it again after 60 seconds, so the page is waited for again once labwc lists the window.
+kiosk_shows_in_a_window() {
+  kiosk shows "$@"
+  kiosk window "$bidi" 120 "$in_session"
+  kiosk shows "$@"
+}
+# How many clients the kiosk session has ended since the machine's boot because they showed no window.
+clients_without_a_window() { inside sh -c "journalctl _UID=\$(id -u $account) --boot --output cat --no-pager | grep -c '^kiosk-client: labwc listed no window'" || true; }
 
 cleanup() {
   status=$?
@@ -190,7 +201,7 @@ firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
 inside kill -KILL "$firefox"
 home=$(inside getent passwd "$account" | cut -d: -f6)
 inside rm -f "$home/.local/share/openskyframe-client/profile/xulstore.json"
-kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
+kiosk_shows_in_a_window "$bidi" "$origin/wall" 120 "Pair this wall display"
 kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"
@@ -203,7 +214,7 @@ inside su --shell /bin/sh --command "printf '%s\\n' '{\"chrome://browser/content
 inside cat "$home/.local/share/openskyframe-client/profile/xulstore.json"
 firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
 inside kill -KILL "$firefox"
-kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
+kiosk_shows_in_a_window "$bidi" "$origin/wall" 120 "Pair this wall display"
 kiosk keyboard "$bidi" "$in_session"
 
 log "4. the client killed: the kiosk shows the wall display again with no manual start"
@@ -219,6 +230,37 @@ kiosk shows "$bidi" "$origin/wall" 120
 if inside kill -0 "$firefox" 2>/dev/null; then fail "the Firefox of the killed launcher still runs"; fi
 inside systemctl show --property NRestarts "$session"
 
+log "4, continued. a client whose Firefox runs with no window: the session ends it and starts it again, and the wall display has its window"
+kiosk window "$bidi" 120 "$in_session"
+# What makes Firefox start without its window is not known, so the check has it start so by its own means, once: a
+# firefox-esr found before Debian's, which runs Debian's with --headless when a file asks for it. That Firefox
+# runs, answers WebDriver BiDi and loads its page, and labwc lists no window, which is how the failures are read.
+inside_reading sh -c 'cat >/usr/local/bin/firefox-esr && chmod 755 /usr/local/bin/firefox-esr' <<WINDOWLESS
+#!/bin/sh
+if rm "$home/start-without-window" 2>/dev/null; then exec /usr/bin/firefox-esr --headless "\$@"; fi
+exec /usr/bin/firefox-esr "\$@"
+WINDOWLESS
+before_windowless=$(clients_without_a_window)
+inside su --shell /bin/sh --command "touch $home/start-without-window" "$account"
+firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+inside kill -KILL "$firefox"
+started=$SECONDS
+kiosk shows "$bidi" "$origin/wall" 45
+if inside test -e "$home/start-without-window"; then fail "the client was not started without a window, so the check proves nothing"; fi
+windowless=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+listed=$($in_session wlrctl toplevel list) || fail "labwc's windows could not be listed"
+if [ -n "$listed" ]; then fail "the client started without a window has one: $listed"; fi
+echo "Firefox, process $windowless, shows its page and labwc lists no window."
+kiosk window "$bidi" 120 "$in_session"
+took=$((SECONDS - started))
+if inside kill -0 "$windowless" 2>/dev/null; then fail "the Firefox without a window still runs beside the next one"; fi
+if [ "$took" -lt 60 ]; then fail "the client without a window was given $took seconds, not 60"; fi
+if [ "$took" -gt 100 ]; then fail "the wall display had its window only $took seconds after the client without one was started"; fi
+kiosk shows "$bidi" "$origin/wall" 120
+if [ "$(clients_without_a_window)" -ne $((before_windowless + 1)) ]; then fail "the journal does not say once that a client showed no window"; fi
+inside rm /usr/local/bin/firefox-esr
+echo "Passed: the client without a window was ended and started again, and the wall display had its window $took seconds after the client without one was started."
+
 log "5. blank after idle and wake on touch"
 # The display is the headless output's, and labwc reports its power through the protocol a real display's goes through.
 # The touches are wlrctl's virtual pointer: the headless output has no touchscreen.
@@ -232,6 +274,13 @@ inside chvt 2
 test "$(inside cat /sys/class/tty/tty0/active)" = tty2 || fail "the machine did not switch to the second console"
 inside systemctl --quiet is-active "$session" || fail "the kiosk session ended when the machine switched to a console"
 inside chvt "${active#tty}"
+
+# The checks above wait for the session to start a client without a window again, so one that they did not cause passes
+# them. It is reported on the run, as its cause is not known (#421).
+unasked=$(($(clients_without_a_window) - 1))
+if [ "$unasked" -gt 0 ]; then
+  echo "::warning title=The kiosk's client showed no window::The kiosk session started its client again $unasked time(s) because Firefox ran with no window, which the check had not caused (#421)."
+fi
 
 log "turn kiosk autostart off"
 inside openskyframe-client-kiosk-autostart off
