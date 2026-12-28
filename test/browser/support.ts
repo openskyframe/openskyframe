@@ -18,9 +18,13 @@ export { testCertificates };
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & {
+    textSize?: number;
+    /** How many frames a second Firefox draws, for a test of what happens between one frame and the next. */
+    frameRate?: number;
+  };
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, frameRate, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   // A profile started before, as a wall display's restarted by the soak test, already has its trust store.
@@ -28,6 +32,7 @@ export function launchTrustedFirefox(profile: string, caPath: string, { textSize
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  if (frameRate !== undefined) firefoxUserPrefs["layout.frame_rate"] = frameRate;
   return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
 }
 

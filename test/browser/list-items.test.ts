@@ -120,6 +120,8 @@ for (const [form, { link, button, field, help, longest, refusal }] of Object.ent
     await wall.getByRole("heading", { name: "Groceries" }).waitFor();
     await wall.getByLabel("Item", { exact: true }).fill("Milk");
     await wall.getByRole("button", { name: "Add item" }).click();
+    // The list's page is replaced by the server's answer, and a link pressed meanwhile on the page before it is not followed.
+    await wall.getByRole("listitem").filter({ hasText: "Milk" }).waitFor();
     await wall.getByRole("link", { name: link }).click();
     await wall.getByRole("button", { name: button }).waitFor();
     assert.deepEqual(await fieldState(wall, field), { describedBy: help, invalid: null, focused: false });
