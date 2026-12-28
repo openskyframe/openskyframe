@@ -1,7 +1,8 @@
 // The trusted prelude: the first and only script of the worker that a screensaver plugin runs in. It takes everything
 // off the worker but the language and what draws, and only then loads the plugin, as a script of its own, and calls it.
-// Nothing else in the worker can send a message, and the prelude sends one for each call and a few more, so a plugin
-// can neither reach anything nor flood the page.
+// Nothing else in the worker can send a message, and the prelude sends one for each call and a few more. A browser also
+// tells the page's own thread of each thing that it refuses in a worker, and a loop of those would hold up the waking
+// touch, so what is refused by the frame's policy is taken away here as well. What is left of that is in ADR-0029.
 // Browser source (ADR-0013), checked against the worker's types (tsconfig.worker.json). After the plugin is loaded this
 // uses no method that the plugin could have replaced on a prototype: such a method would be handed what this holds.
 import type { PluginCall, PluginStatus } from "./screensaver-plugin.ts";
@@ -10,10 +11,10 @@ import type { PaintedCanvas, RunningScreensaver, Screensaver } from "./screensav
 type WorkerScope = typeof globalThis & {
   postMessage(status: PluginStatus): void;
   close(): void;
-  addEventListener(type: "message" | "error", listener: (event: MessageEvent) => void): void;
+  addEventListener(type: "message" | "error" | "unhandledrejection", listener: (event: MessageEvent) => void): void;
 };
-/** A call as the frame's script sends it on: the start with the canvas and the address of the plugin's own script. */
-type FrameCall = Exclude<PluginCall, { call: "start" }> | Extract<PluginCall, { call: "start" }> & { canvas: PaintedCanvas; plugin: string };
+/** A call as the frame's script sends it on: the start with the canvas, the address of the plugin's own script, and whether that has the word `import`. */
+type FrameCall = Exclude<PluginCall, { call: "start" }> | Extract<PluginCall, { call: "start" }> & { canvas: PaintedCanvas; plugin: string; imports: boolean };
 
 /**
  * Leaves on the worker's global object, and on every prototype of it but the language's own, only the names given.
@@ -29,8 +30,49 @@ function keepOnly(names: readonly string[], scope: object) {
   return others.every(({ holder, name }) => !Object.hasOwn(holder, name) && (name in Object.prototype || !has(scope, name)));
 }
 
-/** Runs the plugin whose start is the first message, with only the names given left to it. */
-export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[]) {
+/** Stands for what is not there for a plugin. */
+function refused(): never {
+  throw new TypeError("A screensaver plugin does not have this");
+}
+
+/**
+ * Takes away what compiles text, what loads from an address and what makes a Blob, where it is not a name of the global
+ * object but a use or a property of one that a plugin is left. Throws if any of it cannot be.
+ */
+function withholdTextAndAddresses(scope: WorkerScope) {
+  const { apply, getPrototypeOf, construct } = Reflect;
+  const { defineProperty, hasOwn } = Object;
+  // Each kind of function leads to what makes one from text.
+  for (const made of [function () {}, async function () {}, function* () {}, async function* () {}]) {
+    defineProperty(getPrototypeOf(made), "constructor", { value: refused, writable: false, configurable: false });
+  }
+  for (const name of ["setTimeout", "setInterval"] as const) {
+    const timer = scope[name];
+    const ofFunction = (action: unknown, ...more: unknown[]) => typeof action === "function" ? apply(timer, scope, [action, ...more]) : refused();
+    for (let holder: object | null = scope; holder; holder = getPrototypeOf(holder)) {
+      if (hasOwn(holder, name)) defineProperty(holder, name, { value: ofFunction });
+    }
+  }
+  const { FontFace, OffscreenCanvas } = scope as unknown as Record<"FontFace" | "OffscreenCanvas", { prototype: object } & (new (...given: unknown[]) => object)>;
+  const { isView } = ArrayBuffer;
+  const lengthOf = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get as () => number;
+  /** A face from the bytes of a font. Anything else would be taken for the text of an address, also an object that writes itself as one. */
+  const FaceOfBytes = function (family: unknown, bytes: unknown, descriptors?: object) {
+    // Throws for what is no buffer.
+    if (!isView(bytes)) apply(lengthOf, bytes, []);
+    return construct(FontFace, [family, bytes, descriptors]);
+  };
+  defineProperty(FaceOfBytes, "prototype", { value: FontFace.prototype, writable: false });
+  defineProperty(FontFace.prototype, "constructor", { value: FaceOfBytes, writable: false, configurable: false });
+  defineProperty(scope, "FontFace", { value: FaceOfBytes });
+  if (!Reflect.deleteProperty(OffscreenCanvas.prototype, "convertToBlob")) refused();
+}
+
+/**
+ * Runs the plugin whose start is the first message, with only the names given left to it. `withholds` is false only in a
+ * test that shows what the policy does by itself.
+ */
+export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[], withholds: boolean) {
   const send = scope.postMessage.bind(scope);
   const end = scope.close.bind(scope);
   const { apply } = Reflect;
@@ -47,7 +89,8 @@ export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[
     end();
   }
 
-  function start({ plugin, canvas, options }: Extract<FrameCall, { call: "start" }>) {
+  function start({ plugin, imports, canvas, options }: Extract<FrameCall, { call: "start" }>) {
+    if (imports && withholds) return fail();
     const loaded = import(plugin) as Promise<Partial<Screensaver>>;
     // Said before the plugin's first line runs.
     loaded.then((module) => {
@@ -95,11 +138,15 @@ export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[
     send({ status: "done" });
     if (over) end();
   });
-  // An error outside a call, as in a timer. The browser is not to tell the frame of each of them as well.
-  scope.addEventListener("error", (event) => {
-    apply(preventDefault, event, []);
-    fail();
-  });
+  // An error outside a call, as in a timer or in a promise that nothing waits for. The browser is not to tell the page
+  // of each of them as well.
+  for (const type of ["error", "unhandledrejection"] as const) {
+    scope.addEventListener(type, (event) => {
+      apply(preventDefault, event, []);
+      fail();
+    });
+  }
 
+  if (withholds) withholdTextAndAddresses(scope);
   if (!keepOnly(names, scope)) fail();
 }

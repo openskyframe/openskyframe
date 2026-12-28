@@ -55,7 +55,7 @@ A **Screensaver** someone else made, one file that a **Wall display** runs in pl
 _Avoid_: Add-on, extension (for a screensaver)
 
 **Still calendar**
-The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
+The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion, and in place of a **Screensaver plugin** that failed. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
 _Avoid_: Static screensaver, clock screen
 
 **Dark**

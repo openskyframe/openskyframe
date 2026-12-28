@@ -37,6 +37,7 @@ export function startScreensaverFrame(frame: FrameWindow, prelude: string) {
   const calls: PluginCall[] = [];
   let worker: PluginWorker | undefined;
   let plugin: string | undefined;
+  let imports = false;
   /** The worker has a call that it has not answered. It is given one at a time. */
   let busy = false;
 
@@ -62,7 +63,7 @@ export function startScreensaverFrame(frame: FrameWindow, prelude: string) {
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
     const drawnOn = canvas.transferControlToOffscreen();
-    worker.postMessage({ ...call, canvas: drawnOn, plugin }, [drawnOn]);
+    worker.postMessage({ ...call, canvas: drawnOn, plugin, imports }, [drawnOn]);
   }
 
   frame.addEventListener("message", ({ source, data }) => {
@@ -74,6 +75,9 @@ export function startScreensaverFrame(frame: FrameWindow, prelude: string) {
     }
     if (plugin !== undefined) return;
     plugin = addressOf(message.plugin);
+    // The browser asks the page's thread for each script that is imported, also for one that it then refuses. The word
+    // cannot be written in another way, and nothing in the worker makes code of text, so a plugin without it has none.
+    imports = /\bimport\b/.test(message.plugin);
     worker = new frame.Worker(addressOf(prelude));
     worker.onmessage = (event) => {
       const status = readPluginStatus(event.data);

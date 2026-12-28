@@ -7,6 +7,7 @@ import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemorySc
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
 import type { PluginTakes } from "../src/browser/screensaver-plugin.ts";
+import type { CalendarData } from "../src/browser/screensaver.ts";
 
 const second = 1000;
 const minute = 60 * second;
@@ -14,10 +15,10 @@ const frameTime = 34;
 const noon = Date.UTC(2027, 5, 10, 17);
 
 /** A page of a wall display whose screensaver is a plugin, or Falling pieces with `plugin: false`. */
-function open({ takes, plugin: hasPlugin = true, lessMotion = false }: { takes?: Partial<PluginTakes>; plugin?: boolean; lessMotion?: boolean } = {}) {
+function open({ takes, plugin: hasPlugin = true, lessMotion = false, calendar }: { takes?: Partial<PluginTakes>; plugin?: boolean; lessMotion?: boolean; calendar?: CalendarData } = {}) {
   const clock = inMemoryClock(noon);
   const plugin = inMemoryPlugin({ takes });
-  const [inputs, page, builtIn] = [inMemoryInputs(), inMemoryPage(), inMemoryScreensaver()];
+  const [inputs, page, builtIn] = [inMemoryInputs(), inMemoryPage({ calendar }), inMemoryScreensaver()];
   const layer = inMemoryLayer(hasPlugin ? { plugin } : {});
   page.follow(clock);
   if (lessMotion) page.setLessMotion(true);
@@ -64,11 +65,23 @@ test("a display with a plugin starts it after ten minutes in place of Falling pi
   }
 });
 
-test("a plugin is told what Falling pieces is told, at the same moments: the start, each frame, a changed calendar, a new minute, a new size, a new theme and the end", () => {
-  const told = [true, false].map((plugin) => {
-    const wall = open({ plugin });
-    const all = plugin ? wall.plugin.told : wall.builtIn.told;
-    const at: string[][] = [];
+/** A calendar with something in every part of it. */
+const calendar: CalendarData = {
+  view: "month", title: "June 2027", weekdays: ["Sunday", "Monday"], empty: "No events this month.",
+  days: [{
+    date: "2027-06-10", day: 10, heading: "Thursday, June 10", weekend: false, today: true, more: 2,
+    events: [{ id: "a", title: "Choir practice", time: "9:00 AM", allDay: false, from: null, to: null, profiles: ["Juno"] }],
+  }],
+  profiles: [{ id: "Juno", name: "Juno", colour: "violet" }],
+  place: { rem: 20, calendar: { x: 10, y: 20, width: 300, bottom: 400, weeks: [{ y: 5, height: 60 }] }, title: { x: 7, y: 8 } },
+};
+
+test("a plugin is given all that Falling pieces is given, at the same moments: the start, each frame, a changed calendar, a new minute, a new size and a new theme", () => {
+  const [ofPlugin, ofBuiltIn] = [true, false].map((plugin) => {
+    const wall = open({ plugin, calendar });
+    wall.page.setTheme({ name: "light", colours: { background: "white", text: "black" }, plain: true });
+    const all = plugin ? wall.plugin.given : wall.builtIn.given;
+    const at: unknown[][][] = [];
     const now = (act: () => void) => {
       const before = all.length;
       act();
@@ -81,18 +94,18 @@ test("a plugin is told what Falling pieces is told, at the same moments: the sta
     now(() => wall.reply({ calendarHtml: JSON.stringify([{ events: [{ title: "Dentist" }] }]) }));
     now(() => wall.clock.advance(minute));
     now(() => { wall.layer.resizeTo({ width: 1080, height: 1920, pixelRatio: 1 }); wall.page.resize(); });
-    now(() => wall.page.setTheme({ name: "dark", colours: {} }));
+    now(() => wall.page.setTheme({ name: "dark", colours: { background: "black", text: "white" } }));
     now(() => wall.draws(5 * second));
-    now(() => wall.inputs.press());
     return at;
   });
-  assert.deepEqual(told[0], told[1]);
-  assert.deepEqual(told[0].map((calls) => calls.map((call) => call.split(" ")[0])), [
-    ["start", "frame"], [], ["frame"], ["update"], ["clock"], ["update", "resize"], ["theme"], ["frame"], ["stop"],
+  assert.deepEqual(ofPlugin, ofBuiltIn);
+  assert.deepEqual(ofPlugin.map((calls) => calls.map(([call]) => call)), [
+    ["start", "frame"], [], ["frame"], ["update"], ["clock"], ["update", "resize"], ["theme"], ["frame"],
   ]);
+  assert.deepEqual((ofPlugin[0][0][1] as { data: CalendarData }).data, calendar);
 });
 
-test("a frame is asked for only after all that was asked before is done, and at most thirty times a second", () => {
+test("a frame is asked for only after all that was asked before is done, and about thirty times a second at most", () => {
   const wall = drawing();
   wall.draws();
   const frames = () => wall.plugin.told.filter((call) => call.startsWith("frame")).length;
@@ -110,19 +123,21 @@ test("a frame is asked for only after all that was asked before is done, and at 
   wall.draws();
   assert.equal(frames(), 3);
   wall.plugin.answers();
-  // A screen that is drawn 120 times a second, for ten seconds.
-  const before = frames();
-  for (let drawn = 0; drawn < 1200; drawn++) {
-    wall.draws(1000 / 120);
-    wall.plugin.answers();
+  // Ten seconds of a screen that is drawn so many times a second, and how many frames that are asked for in them.
+  for (const [rate, most] of [[60, 300], [120, 300], [100, 334]]) {
+    const before = frames();
+    for (let drawn = 0; drawn < rate * 10; drawn++) {
+      wall.draws(1000 / rate);
+      wall.plugin.answers();
+    }
+    assert.ok(frames() - before <= most && frames() - before >= most - 10, `${frames() - before} at ${rate} Hz`);
   }
-  assert.ok(frames() - before <= 300 && frames() - before >= 290, String(frames() - before));
 });
 
-/** The still calendar shows, the plugin's run was ended once and says no more, and a touch brings the calendar back. */
+/** The still calendar shows, the plugin's run was ended without being told, and says no more, and a touch brings the calendar back. */
 function assertFailed(wall: ReturnType<typeof open>) {
   assert.deepEqual([wall.layer.over(), wall.plugin.started(), wall.plugin.running()], ["still calendar", 1, 0]);
-  assert.equal(wall.plugin.told.filter((call) => call === "stop").length, 1);
+  assert.equal(wall.plugin.told.filter((call) => call === "stop").length, 0);
   assert.deepEqual(wall.builtIn.told, []);
   const drawn = wall.layer.stills.length;
   for (const status of ["failed", "done", "moved"] as const) wall.plugin.says({ status }, 0);
@@ -286,13 +301,15 @@ test("a plugin whose text the server does not send has not failed: Falling piece
   assert.equal(wall.plugin.started(), 2);
 });
 
-test("a plugin ends as the display goes dark, and as its page is hidden", () => {
+test("a plugin ends as the display goes dark, as its page is hidden, and at a touch or a key, and is not told: its frame is gone before it could hear", () => {
   for (const [end, over] of [
     [(wall: ReturnType<typeof open>) => { for (let passed = 0; passed < 350; passed++) { wall.clock.advance(minute); wall.plugin.answers(); } }, "black"],
     [(wall: ReturnType<typeof open>) => wall.page.hide(), "nothing"],
+    [(wall: ReturnType<typeof open>) => { wall.inputs.press(); }, "clear layer"],
+    [(wall: ReturnType<typeof open>) => { wall.inputs.key("a"); }, "nothing"],
   ] as const) {
     const wall = drawing();
     end(wall);
-    assert.deepEqual([wall.layer.over(), wall.plugin.running(), wall.plugin.told.at(-1)], [over, 0, "stop"]);
+    assert.deepEqual([wall.layer.over(), wall.plugin.running(), wall.plugin.told.includes("stop")], [over, 0, false]);
   }
 });

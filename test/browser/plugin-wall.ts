@@ -3,6 +3,7 @@
 // which the test reads from a picture of the screen.
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
+import { wallScreensaverFramePath } from "../../src/browser/wall-addresses.ts";
 import { idleWall, jump, minutes } from "./idle-wall.ts";
 import type { HouseholdOptions } from "./support.ts";
 
@@ -58,16 +59,25 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
   const frame = wall.locator("iframe.idle-plugin");
   const still = wall.locator("canvas.idle-layer");
   /** Lets the screen be drawn a few times, with real time for the worker to do its part. */
+  await wall.evaluate(() => {
+    const heard: unknown[] = [];
+    Object.assign(globalThis, { heard });
+    addEventListener("message", ({ data }) => { heard.push(data); });
+  });
   const passes = async (time = 100) => {
     await wall.clock.runFor(time);
     await wall.waitForTimeout(20);
   };
   return {
     ...household, frame, still, passes,
-    /** Nobody touches the wall display for ten minutes: the plugin is started. */
+    /** How many messages of exactly this status the page has heard, whether it minded them or not. */
+    heard: (status: string) => wall.evaluate((status) => (globalThis as unknown as { heard: unknown[] }).heard.filter((said) => JSON.stringify(said) === JSON.stringify({ status })
+      || status === "started" && (said as { status?: unknown }).status === status).length, status),
+    /** Nobody touches the wall display for ten minutes: the plugin is started. Its frame may be gone again by then, if it fails at once. */
     async leaveAlone() {
+      const asked = wall.waitForRequest((request) => request.url().endsWith(wallScreensaverFramePath));
       await jump(wall, 10 * minutes);
-      await frame.waitFor({ state: "attached" });
+      await asked;
     },
     /** The plugin's report once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a plugin passes. */
     async report<Report>(ready: (report: Report) => boolean = () => true): Promise<Report> {

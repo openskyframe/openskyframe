@@ -11,7 +11,7 @@ import { linkBrowserScript } from "./browser-script.ts";
 export const pluginNames = [
   "globalThis", "undefined", "NaN", "Infinity", "isFinite", "isNaN", "parseFloat", "parseInt",
   "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape",
-  "Object", "Function", "Boolean", "Symbol", "Number", "BigInt", "Math", "Date", "Temporal", "String", "RegExp", "JSON", "Intl",
+  "Object", "Boolean", "Symbol", "Number", "BigInt", "Math", "Date", "Temporal", "String", "RegExp", "JSON", "Intl",
   "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SuppressedError", "SyntaxError", "TypeError", "URIError",
   "Array", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "BigInt64Array",
   "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "ArrayBuffer", "DataView",
@@ -23,11 +23,12 @@ export const pluginNames = [
 ];
 
 /**
- * The prelude's script, which leaves a plugin the names given. It is one function: what a script declares outside any
+ * The prelude's script, which leaves a plugin the names given and, unless `withholds` is false, no use of them that
+ * compiles text or loads from an address. It is one function: what a script declares outside any
  * is on the global object for good, where a plugin would find it.
  */
-export function screensaverPrelude(names: readonly string[] = pluginNames) {
-  return `(() => {\n"use strict";\n${linkBrowserScript("screensaver-prelude.worker.ts")}\nrunScreensaverPlugin(self, ${JSON.stringify(names)});\n})();\n`;
+export function screensaverPrelude(names: readonly string[] = pluginNames, { withholds = true } = {}) {
+  return `(() => {\n"use strict";\n${linkBrowserScript("screensaver-prelude.worker.ts")}\nrunScreensaverPlugin(self, ${JSON.stringify(names)}, ${withholds});\n})();\n`;
 }
 
 /** The frame's page and its policy, with the prelude given. */

@@ -183,6 +183,8 @@ const notTheBrowsers: Record<string, string[]> = {
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  // Of the worker of a screensaver plugin, which it keeps to functions.
+  "browser/screensaver-prelude.worker.ts": ["setTimeout", "setInterval"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {

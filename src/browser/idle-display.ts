@@ -75,7 +75,10 @@ export type PluginRun = {
   tell(call: PluginCall): void;
   /** Its first frame is drawn: what it takes the place of goes. */
   covers(): void;
-  /** Ends it without waiting for it, whatever it is doing. */
+  /**
+   * Ends it without waiting for it, whatever it is doing. It hears a `stop` told just before only where another run takes
+   * its place, since its frame stays until that has drawn.
+   */
   end(): void;
 };
 
@@ -128,7 +131,10 @@ const touchSettles = 300;
  */
 const longestTouch = 30_000;
 
-/** At most 30 frames a second, with room for a screen whose frames come a little early. */
+/**
+ * About 30 frames a second, with room for a screen whose frames come a little early. The room lets a few more through on
+ * a screen whose frames do not divide so: 33 a second at 100 Hz or 165 Hz.
+ */
 const leastFrameTime = 1000 / 30 - 4;
 
 /** The most a screensaver's time moves on in one frame, so that a pause does not make it jump. */

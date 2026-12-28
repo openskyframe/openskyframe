@@ -758,7 +758,7 @@ test("a calendar with someone new in it brings their colour before it is drawn",
   const wall = idle({ page: { ...page, laidOut: (snapshot) => {
     const read = page.laidOut(snapshot);
     return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
-  } }, screensaver: { ...screensaver, told: [] } });
+  } }, screensaver: { ...screensaver, told: [], given: [] } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
   assert.deepEqual(colours.map((each) => each.violet), [undefined, "the display's violet"]);
   // Someone who is gone again, and a calendar that uses fewer colours, is no other theme.

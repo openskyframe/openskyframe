@@ -102,7 +102,7 @@ export type ScreensaverStart = {
 };
 
 export type RunningScreensaver = {
-  /** Draws the picture for `time`, in milliseconds since the start. Up to 30 times a second, never before the last one returned. */
+  /** Draws the picture for `time`, in milliseconds since the start. About 30 times a second at most, never before the last one returned. */
   frame(time: number): void;
   /** The calendar changed: takes the new data without starting again. */
   update?(data: CalendarData): void;
@@ -112,7 +112,10 @@ export type RunningScreensaver = {
   resize?(size: ScreenSize, place: CalendarPlace): void;
   /** The display's theme changed: takes the new colours without starting again. */
   theme?(theme: ScreensaverTheme): void;
-  /** The run is over: lets go of what it holds. */
+  /**
+   * The run is over: lets go of what it holds. A plugin is told only when it is started again in its own place, for a
+   * change it has no call for. A touch, a key, dark, the still calendar and a page that is hidden end it without a word.
+   */
   stop(): void;
 };
 

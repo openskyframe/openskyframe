@@ -29,13 +29,15 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
       const brief = ({ title, days }) => ({ title, days: days.map(({ events, more }) => ({ events: events.map(({ title }) => ({ title })), more })).filter(({ events }) => events.length) });
       const { moved, ...rest } = given;
       const calls = [];
-      const report = { keys: Object.keys(given).sort(), canvas: [canvas.width, canvas.height], size: given.size, now: given.now, theme: { name: given.theme.name }, data: brief(given.data), sum: sum(rest), calls, background: given.theme.colours.background };
+      const sums = {};
+      const heard = (call, ...given) => { calls.push(call); sums[call] = sum(given); };
+      const report = { keys: Object.keys(given).sort(), canvas: [canvas.width, canvas.height], size: given.size, now: given.now, theme: { name: given.theme.name }, data: brief(given.data), sum: sum([rest]), sums, calls, background: given.theme.colours.background };
       return {
         frame() { drawReport(canvas, report); },
-        update(data) { calls.push("update"); report.data = brief(data); report.sum = sum(data); },
-        clock(now) { calls.push("clock"); report.now = now; },
-        resize(size, place) { calls.push("resize"); report.size = size; canvas.width = size.width; canvas.height = size.height; },
-        theme(theme) { calls.push("theme"); report.theme = { name: theme.name }; report.background = theme.colours.background; },
+        update(data) { heard("update", data); report.data = brief(data); },
+        clock(now) { heard("clock", now); report.now = now; },
+        resize(size, place) { heard("resize", size, place); report.size = size; canvas.width = size.width; canvas.height = size.height; },
+        theme(theme) { heard("theme", theme); report.theme = { name: theme.name }; report.background = theme.colours.background; },
         stop() {},
       };
     }`;
@@ -49,7 +51,7 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
     addEventListener("message", ({ data }) => { sent.push(data); });
   });
   await leaveAlone();
-  type Report = Told & { keys: string[]; canvas: number[]; sum: number; calls: string[]; background: string };
+  type Report = Told & { keys: string[]; canvas: number[]; sum: number; sums: Record<string, number>; calls: string[]; background: string };
   const first = await report<Report>();
   assert.deepEqual(first.keys, ["data", "moved", "notice", "now", "replaces", "size", "theme"]);
   assert.deepEqual([first.canvas, first.size], [[1920, 1080], { width: 1920, height: 1080, pixelRatio: 1 }]);
@@ -64,9 +66,10 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   const inFrame = wall.frames().find((opened) => opened.url().endsWith("/wall/screensaver/frame"));
   assert.ok(inFrame);
   const sum = (call: string) => inFrame.evaluate((call) => {
-    const sent = (globalThis as unknown as { sent: { call?: string; options?: object; data?: object }[] }).sent.filter((message) => message.call === call).at(-1);
+    const sent = (globalThis as unknown as { sent: { call?: string }[] }).sent.filter((message) => message.call === call).at(-1);
     let sum = 0;
-    for (const letter of JSON.stringify(sent?.options ?? sent?.data)) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0;
+    const { call: _, ...given } = sent ?? {};
+    for (const letter of JSON.stringify(Object.values(given))) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0;
     return sum;
   }, call);
   assert.equal(first.sum, await sum("start"));
@@ -81,7 +84,7 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   }
   const changed = await report<Report>(({ data, theme }) => theme.name === "dark" && JSON.stringify(data).includes("Oculist"));
   assert.ok(!JSON.stringify(changed.data).includes("Dentist"));
-  assert.equal(changed.sum, await sum("update"));
+  assert.equal(changed.sums.update, await sum("update"));
   assert.equal(changed.background, await wall.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim()));
 
   await wall.setViewportSize({ width: 1600, height: 900 });
@@ -92,6 +95,7 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   const later = await report<Report>(({ now }) => now.time !== before);
   assert.equal(later.now.time.replace(/\s/g, " "), inChicago(later.now.instant));
   assert.deepEqual([...new Set(later.calls)].sort(), ["clock", "resize", "theme", "update"]);
+  for (const call of ["clock", "resize", "theme", "update"]) assert.equal(later.sums[call], await sum(call), call);
 
   await touch();
   // A clear layer takes what is left of the touch, then goes too.
@@ -101,31 +105,54 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   assert.equal(await frame.count(), 0);
 });
 
-for (const [does, body, frame] of [
-  ["loops for ever in a frame", "", "if (frames === 3) for (;;);"],
-  ["throws in every frame", "", "if (frames > 0) throw new Error('This plugin fails');"],
-  ["has taken 512 MB", "const taken = []; for (let part = 0; part < 8; part++) taken.push(new Uint8Array(64 * 1024 * 1024).fill(part + 1)); report.taken = taken.reduce((all, { length }) => all + length, 0);", ""],
-] as const) {
-  test(`a touch shows the calendar within half a second with a plugin that ${does}`, { timeout: 120_000 }, async (t) => {
-    const plugin = `${reporting}
-      export function start({ canvas }) {
-        let frames = 0;
-        const report = {};
-        ${body}
-        return { frame() { frames++; report.frames = frames; ${frame.startsWith("if (frames ===") ? `drawReport(canvas, report); ${frame}` : `${frame} drawReport(canvas, report);`} }, stop() {} };
-      }`;
-    const { wall, leaveAlone, report, touch, passes, frame: pluginFrame, still, event } = await pluginWall(t, plugin);
-    await leaveAlone();
-    if (does.startsWith("throws")) {
+for (const { does, start = "", frame = "", meanwhile } of [
+  {
+    does: "loops for ever in a frame",
+    frame: "if (frames === 10) for (;;);",
+    // Nine frames are drawn, and no answer comes to the tenth, however long the screen goes on being drawn. No picture of
+    // the screen shows it: Firefox asks the worker for that, which does not answer either.
+    async meanwhile({ passes, frame, heard }) {
+      for (let more = 0; more < 25; more++) await passes(40);
+      const before = await heard("done");
+      for (let more = 0; more < 10; more++) await passes(40);
+      assert.deepEqual([before, await heard("done"), await frame.count()], [9, 9, 1]);
+    },
+  },
+  {
+    does: "throws in every frame",
+    start: "throwing = true;",
+    async meanwhile({ still, frame }) {
       await still.waitFor();
-      assert.equal(await pluginFrame.count(), 0);
-    } else if (does.startsWith("loops")) {
-      await report<{ frames: number }>(({ frames }) => frames >= 2);
-      for (let more = 0; more < 5; more++) await passes(40);
-      assert.equal(await pluginFrame.count(), 1);
-    } else {
-      assert.equal((await report<{ taken: number }>()).taken, 512 * 1024 * 1024);
-    }
+      assert.equal(await frame.count(), 0);
+    },
+  },
+  {
+    does: "has taken 512 MB",
+    start: "for (let part = 0; part < 8; part++) taken.push(new Uint8Array(64 * 1024 * 1024).fill(part + 1)); report.taken = taken.reduce((all, { length }) => all + length, 0);",
+    async meanwhile({ report }) { assert.equal((await report<{ taken: number }>()).taken, 512 * 1024 * 1024); },
+  },
+] satisfies { does: string; start?: string; frame?: string; meanwhile(wall: Awaited<ReturnType<typeof pluginWall>>): Promise<void> }[]) {
+  test(`a touch shows the calendar within half a second with a plugin that ${does}`, { timeout: 120_000 }, async (t) => {
+    const household = await pluginWall(t, `${reporting}
+      export function start({ canvas }) {
+        const report = { frames: 0 };
+        const taken = [];
+        let frames = 0;
+        let throwing = false;
+        ${start}
+        return {
+          frame() {
+            if (throwing) throw new Error("This plugin fails");
+            report.frames = ++frames;
+            ${frame}
+            drawReport(canvas, report);
+          },
+          stop() {},
+        };
+      }`);
+    const { wall, leaveAlone, touch, event } = household;
+    await leaveAlone();
+    await meanwhile(household);
     const took = await touch();
     t.diagnostic(`${Math.round(took)} ms from the touch to the calendar`);
     assert.ok(took < 500, `${took} ms`);
@@ -135,6 +162,58 @@ for (const [does, body, frame] of [
     await wall.waitForURL(/\/wall\/events\/view/);
   });
 }
+
+for (const [refused, attempt] of [
+  ["a function made from text", "try { (() => {}).constructor('1'); } catch {}"],
+  ["a timer of text", "try { setTimeout('1', 1e6); } catch {}"],
+  ["a font from an address", "try { new FontFace('a', 'url(http://127.0.0.1:1/)').load().catch(() => {}); } catch {}"],
+]) {
+  test(`a touch shows the calendar within half a second, and the page answers after it, with a plugin that asks without end in each frame for ${refused}`, { timeout: 120_000 }, async (t) => {
+    const { wall, leaveAlone, touch, passes, heard, frame } = await pluginWall(t, `
+      export function start() {
+        let frames = 0;
+        return { frame() { const until = performance.now() + 1500; if (++frames > 2) while (performance.now() < until) { ${attempt} } }, stop() {} };
+      }`);
+    await leaveAlone();
+    for (let more = 0; more < 20 && await heard("done") < 2; more++) await passes(40);
+    await passes(40);
+    // In the middle of the third frame or a later one.
+    await wall.waitForTimeout(1000);
+    assert.equal(await frame.count(), 1);
+    const took = await touch();
+    let longest = 0;
+    for (const until = performance.now() + 5000; performance.now() < until;) {
+      const asked = performance.now();
+      await wall.evaluate(() => 1);
+      longest = Math.max(longest, performance.now() - asked);
+    }
+    t.diagnostic(`${Math.round(took)} ms from the touch to the calendar, ${Math.round(longest)} ms at most to an answer after it`);
+    assert.ok(took < 500 && longest < 500, `${took} ms, ${longest} ms`);
+  });
+}
+
+test("a promise that a plugin leaves rejected ends the run, as an error does", { timeout: 90_000 }, async (t) => {
+  const { leaveAlone, still, frame } = await pluginWall(t, "export function start() { return { frame() { Promise.reject(new Error('Left')); }, stop() {} }; }");
+  await leaveAlone();
+  await still.waitFor();
+  assert.equal(await frame.count(), 0);
+});
+
+test("a plugin that is started again in its own place is told to stop, and one that a touch ends is not", { timeout: 90_000 }, async (t) => {
+  // A run that is told says so by failing, which the wall page does not mind of a run that is over.
+  const { wall, leaveAlone, report, frame, still, passes, touch, heard } = await pluginWall(t, `${reporting}
+    export function start({ canvas, size }) { return { frame() { drawReport(canvas, size.width); }, stop() { throw new Error("Told to stop"); } }; }`);
+  const stopped = () => heard("failed");
+  await leaveAlone();
+  assert.equal(await report(), 1920);
+  assert.equal(await stopped(), 0);
+  await wall.setViewportSize({ width: 1600, height: 900 });
+  await report<number>((width) => width === 1600);
+  assert.deepEqual([await stopped(), await frame.count(), await still.count()], [1, 1, 0]);
+  await touch();
+  for (let more = 0; more < 5; more++) await passes();
+  assert.equal(await stopped(), 1);
+});
 
 test("a plugin that hangs is ended after 2 seconds, its frame leaves the page and the still calendar shows until a touch", { timeout: 90_000 }, async (t) => {
   const { wall, leaveAlone, report, frame, still, passes, touch } = await pluginWall(t, reports("", "clock() {},").replace("frames++;", "if (++frames === 3) for (;;);"));
@@ -151,19 +230,12 @@ test("a plugin that hangs is ended after 2 seconds, its frame leaves the page an
 });
 
 test("a plugin that says 100,000 times in one frame that it moved something sends the wall page one message of it", { timeout: 90_000 }, async (t) => {
-  const { wall, leaveAlone, report, passes } = await pluginWall(t, reports("report.said = 0;").replace("frames++;", "if (++frames === 2) for (; report.said < 100000; report.said++) given.moved();"));
-  await wall.evaluate(() => {
-    const heard: unknown[] = [];
-    Object.assign(globalThis, { heard });
-    addEventListener("message", ({ data }) => { heard.push(data); });
-  });
+  const { leaveAlone, report, passes, heard } = await pluginWall(t, reports("report.said = 0;").replace("frames++;", "if (++frames === 2) for (; report.said < 100000; report.said++) given.moved();"));
   await leaveAlone();
   await report<{ said: number }>(({ said }) => said === 100_000);
   for (let more = 0; more < 3; more++) await passes();
-  const heard = await wall.evaluate(() => (globalThis as unknown as { heard: { status: string }[] }).heard);
-  assert.deepEqual(heard.filter(({ status }) => status === "moved"), [{ status: "moved" }]);
-  assert.equal(heard[0].status, "started");
-  assert.ok(heard.length < 200, String(heard.length));
+  assert.deepEqual([await heard("moved"), await heard("started"), await heard("failed")], [1, 1, 0]);
+  assert.ok(await heard("done") < 200);
 });
 
 test("a message from another window, with an unknown status, with an extra key or with a value of another type does nothing; the same from the plugin's frame, as it should be, ends the run", { timeout: 90_000 }, async (t) => {
