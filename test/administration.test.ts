@@ -1092,7 +1092,8 @@ test("on a busy-only calendar an occurrence of a series is shown in the month vi
   await setAccess("busy-only", true);
 
   // What the month view shows of the calendar: the page up to its script.
-  const [june] = (await (await send("/wall/calendar?month=2027-06", wall)).text()).split("<script>");
+  const junePage = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  const june = junePage.slice(0, junePage.lastIndexOf("<script>"));
   const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall);
   const snapshot = await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=2027-06-14&revision=x`, wall)).text();
 
@@ -1661,7 +1662,8 @@ test("changing one occurrence's start, end, title, notes and location is stored,
   assert.deepEqual([fields.title, fields.startsAt, fields.endsAt, fields.location, fields.notes],
     ["Recital", "2027-06-18T18:30", "2027-06-18T20:00", "Town hall", "Bring the black folder"]);
   await setAccess("busy-only", true);
-  const [busy] = (await (await send("/wall/calendar?month=2027-06", wall)).text()).split("<script>");
+  const busyPage = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  const busy = busyPage.slice(0, busyPage.lastIndexOf("<script>"));
   assert.deepEqual(Object.keys(cardsByDate(busy)), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-21", "2027-06-24", "2027-06-28"]);
   assert.doesNotMatch(busy, /Recital|Town hall|black folder|occurrence=/);
 });
