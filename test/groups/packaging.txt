@@ -9,7 +9,9 @@ test/compose-update-script.test.ts
 test/development-tools.test.ts
 test/install-check.test.ts
 test/kiosk-autostart.test.ts
+test/kiosk-client.test.ts
 test/kiosk-setup.test.ts
+test/kiosk-state.test.ts
 test/maintainer-scripts.test.ts
 test/node-runtime.test.ts
 test/packaged-client.test.ts
