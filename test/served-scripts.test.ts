@@ -139,7 +139,7 @@ test("no script sent to a wall display's browser names the page parser, and the 
 function openDisconnectedPage(
   script: string, clock: { now: number }, stored: Map<string, string>, search = "",
   fetch: () => Promise<unknown> = () => Promise.reject(new TypeError("The server is unreachable")),
-  session = new Map<string, string>(),
+  session = new Map<string, string>(), pathname = "/wall/calendar",
 ) {
   type Element = Record<string, unknown> & {
     textContent: string; innerHTML: string; hidden: boolean;
@@ -181,7 +181,7 @@ function openDisconnectedPage(
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
     document,
-    location: { pathname: "/wall/calendar", search, origin },
+    location: { pathname, search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -730,4 +730,22 @@ test("on a page with the agenda, the wall script shows today's entries the serve
   assert.deepEqual({
     shown: [ended, inProgress, later, tomorrow].map(({ hidden }) => !hidden), now: inProgress.now.hidden, empty: empty.hidden, more,
   }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
+});
+
+test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that nothing was saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
+  const { disconnectedPage } = await servedToWallDisplay(t);
+  const [script] = inlineScripts(disconnectedPage);
+  const unreachable = "The local server is unreachable.";
+  for (const [pathname, search, message] of [
+    ["/wall/lists/items/check", "", unreachable + " Nothing was saved."],
+    ["/wall/chores/completion", "", unreachable + " Nothing was recorded."],
+    ["/wall/lists/remove-checked", "", unreachable + " Nothing was saved."],
+    ["/wall/lists/remove-checked", "?view=week", unreachable + " Nothing was saved."],
+    ["/wall/lists/remove-checked", "?list=groceries", unreachable],
+    ["/wall/calendar", "?disconnected=1", unreachable],
+  ]) {
+    const { element } = openDisconnectedPage(script, { now: noon }, new Map(), search, undefined, undefined, pathname);
+    await settled();
+    assert.equal(element("[data-connection-message]").textContent, message, pathname + search);
+  }
 });

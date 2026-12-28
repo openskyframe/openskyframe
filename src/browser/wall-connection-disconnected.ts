@@ -14,8 +14,6 @@ import type { CalendarSnapshot, KeptSnapshot, SnapshotStore } from "./calendar-s
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const checkingAccess = "Checking calendar access\u2026";
-// What the page adds to its message when it answers a chore's Complete or Undo that could not reach the server.
-const nothingRecorded = " Nothing was recorded.";
 
 /** A screen of the page before it is said whether "Try again" can be pressed: one predicate says that for all of them. */
 type Screen = Omit<DisconnectedScreen, "canRetry">;
@@ -43,7 +41,7 @@ export function connectDisconnectedView(
   // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
   let screenWhenIdle: Screen | undefined;
   // Said after each of the page's own messages for as long as it is on screen.
-  const afterMessage = view.answersChorePress ? nothingRecorded : "";
+  const afterMessage = view.nothingSaved === undefined ? "" : " " + view.nothingSaved;
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
@@ -244,9 +242,9 @@ export function connectDisconnectedView(
       if (screenWhenIdle) show(screenWhenIdle);
       lookForServer();
     } else if (happened === "restored") {
-      // The page that answers a chore's Complete or Undo is at the completion address, where loading it again sends
-      // the post: it opens the disconnected page of the view it carries in its place.
-      if (view.answersChorePress) page.goTo(disconnectedCalendarViewUrl(view.shows));
+      // The page that answers a one-press post is at the address posted to, where loading it again sends the post: it
+      // opens the disconnected page of the view it carries in its place.
+      if (view.nothingSaved !== undefined) page.goTo(disconnectedCalendarViewUrl(view.shows));
       else page.reload();
     } else if (happened === "put away") {
       page.hide();
