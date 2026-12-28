@@ -147,21 +147,21 @@ test("the disconnected calendar page left idle for 10 minutes starts Falling pie
   });
   assert.ok(words.some((word) => times.includes(word.replace(/\s/g, " "))), `${times}: ${words.join(", ")}`);
 
-  withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
+  withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Oculist' WHERE title = 'Dentist'"); });
   const address = wall.url();
   const page = await wall.evaluateHandle(() => document);
   await answered(wall);
   await restartServer();
   await run(wall, 4000);
   await wall.locator(label).waitFor({ state: "detached" });
-  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Orthodontist"));
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Oculist"));
   assert.equal(await page.evaluate((shown) => shown === document), true);
   assert.equal(wall.url(), address);
-  assert.match(await keptCalendar(wall) ?? "", /Orthodontist/);
+  assert.match(await keptCalendar(wall) ?? "", /Oculist/);
   assert.deepEqual((await told()).filter((type) => /click|pointerdown/.test(type)), []);
   await answered(wall);
   await tap(wall);
-  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  await wall.getByRole("link", { name: "Oculist" }).first().waitFor();
 });
 
 test("the disconnected calendar page of a display with Reduced effects left idle for 10 minutes shows the still calendar from the kept snapshot, the same for a whole minute", { timeout: 90_000 }, async (t) => {

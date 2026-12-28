@@ -45,8 +45,13 @@ export type IdlePage = {
   paired(): boolean;
   /** The calendar on screen. Undefined on a page that shows none a screensaver can draw, and until it is shown. */
   calendar(): CalendarData | undefined;
-  /** The calendar of a snapshot reply, without its place on the page. Undefined for one a screensaver cannot draw. */
-  calendarOf(snapshot: CalendarSnapshot): Omit<CalendarData, "place"> | undefined;
+  /**
+   * The calendar of a snapshot reply as the page would show it at its size of now, with the entries that it would draw
+   * and no other; without a reply, the page's own. Without a place where the page could not lay the reply out: every
+   * date then counts its entries and draws none. Undefined for one a screensaver cannot draw, and without a reply on a
+   * page that is hidden.
+   */
+  laidOut(snapshot?: CalendarSnapshot): Omit<CalendarData, "place"> & { place?: CalendarPlace } | undefined;
   /** The household's time by the server's clock, and how long until the next minute begins. */
   time(): { now: ScreensaverNow; untilNextMinute: number };
   /** The display's theme, with a colour for each profile of the calendar given. */
@@ -123,7 +128,16 @@ type News = Partial<Shown> & { place?: CalendarPlace };
 type Drawing = { tell(news: News): void; frame?(time: number): void; stop(): void };
 
 /** The picture while it runs, and what it was last told, so that a check that brings nothing new repaints nothing. */
-type Picture = Pick<Shown, "data" | "theme"> & { still: boolean; tell(news: News): void; attempt(action: () => void): void; end(): void };
+type Picture = Pick<Shown, "data" | "theme"> & {
+  /** The reply whose calendar it shows. Until one comes it shows the page's own. */
+  snapshot?: CalendarSnapshot;
+  /** Whether the page could lay it out. */
+  measured?: boolean;
+  still: boolean;
+  tell(news: News): void;
+  attempt(action: () => void): void;
+  end(): void;
+};
 
 /** Starts the idle module on a page. What it returns is the connection module's side of it. */
 export function startIdleDisplay({ clock, storage, session, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
@@ -348,10 +362,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     });
   }
 
+  /** A calendar that the page could not lay out stays where the picture has the one before it. */
+  function withPlace(data: NonNullable<ReturnType<IdlePage["laidOut"]>>, told: Picture): CalendarData {
+    return { ...data, place: data.place ?? told.data.place };
+  }
+
   /** The display's theme, unless a running picture has all of it that this calendar needs. */
   function newTheme(told: Picture, data: CalendarData): Pick<News, "theme"> {
     const theme = page.theme(data);
-    if (theme.name === told.theme.name && Object.entries(theme.colours).every(([name, colour]) => told.theme.colours[name] === colour)) return {};
+    if (theme.name === told.theme.name && theme.plain === told.theme.plain && Object.entries(theme.colours).every(([name, colour]) => told.theme.colours[name] === colour)) return {};
     told.theme = theme;
     return { theme };
   }
@@ -480,18 +499,22 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       if (happened !== "left") look();
     } else if (happened === "appearance changed" && picture.still !== page.wantsLessMotion()) {
       // The page under it may be hidden by now: the picture has the latest calendar.
-      start(picture.data);
+      const { data, snapshot, measured } = picture;
+      start(data);
+      if (picture) Object.assign(picture, { snapshot, measured });
     } else {
       const told = picture;
       told.attempt(() => {
         if (happened === "appearance changed") {
           const { theme } = newTheme(told, told.data);
           if (theme) told.tell({ theme });
-        } else if (happened === "resized") {
-          // A page that is hidden has no calendar on it to measure: it keeps the place it had.
-          const { place } = page.calendar() ?? told.data;
-          told.data = { ...told.data, place };
-          told.tell({ place });
+        } else if (happened === "resized" || happened === "calendar shown") {
+          // The page fits its month to the window after it says that it was resized, and may then have the calendar in another place.
+          // One that is hidden has none to measure: the picture keeps what it had.
+          const data = withPlace(page.laidOut(told.snapshot) ?? told.data, told);
+          if (happened === "calendar shown" && JSON.stringify(data) === JSON.stringify(told.data)) return;
+          told.data = data;
+          told.tell({ data, place: data.place });
         }
       });
     }
@@ -509,9 +532,13 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       setServerLost(false);
       const told = picture;
       told?.attempt(() => {
-        const calendar = page.calendarOf(snapshot);
-        if (!calendar) return;
-        const data = { ...calendar, place: told.data.place };
+        // Most checks bring what the last did. The page then has nothing to lay out, unless it could not do so before.
+        if (told.measured && told.snapshot && told.snapshot.title === snapshot.title && told.snapshot.month === snapshot.month && told.snapshot.calendarHtml === snapshot.calendarHtml) return;
+        const laidOut = page.laidOut(snapshot);
+        if (!laidOut) return;
+        told.snapshot = snapshot;
+        told.measured = laidOut.place !== undefined;
+        const data = withPlace(laidOut, told);
         if (JSON.stringify(data) === JSON.stringify(told.data)) return;
         told.data = data;
         told.tell({ data, ...newTheme(told, data) });

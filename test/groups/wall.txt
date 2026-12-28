@@ -6,11 +6,13 @@ test/design-tokens.test.ts
 test/disconnected-calendar-worker.test.ts
 test/falling-pace.test.ts
 test/falling-pieces.test.ts
+test/glass-painting.test.ts
 test/idle-display.test.ts
 test/idle-timing.test.ts
 test/layout-editor.test.ts
 test/lists-widget.test.ts
 test/meals-widget.test.ts
+test/month-layout.test.ts
 test/pairing-approval.test.ts
 test/profile-filter.test.ts
 test/screensaver-calendar.test.ts

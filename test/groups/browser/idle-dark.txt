@@ -1,1 +1,2 @@
 test/browser/idle-dark.test.ts
+test/browser/idle-picture-look.test.ts

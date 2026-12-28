@@ -86,7 +86,7 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, and the places of the picture's dates, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
@@ -101,7 +101,10 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
-  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts"]);
+  const places = groupOf("test/browser/idle-picture-places.test.ts");
+  assert.ok(places);
+  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {
