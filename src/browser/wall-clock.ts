@@ -4,12 +4,20 @@
 // The server writes the date and no time: without the script, the page shows the date and never a stopped clock.
 // Browser source (ADR-0013). Node tests import it; the server writes the date with `householdClockReading` too.
 
+/** What writes the time and the dates of the timezone that was asked for last. Making it takes hundreds of times as long as writing with it. */
+let formats: { householdTimezone: string; time: Intl.DateTimeFormat; date: Intl.DateTimeFormat; isoDate: Intl.DateTimeFormat } | undefined;
+
 /** What the clock shows at an instant: the household's time, as the month view writes times, and its date. */
 export function householdClockReading(instant: number, householdTimezone: string) {
-  const time = new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, hour: "numeric", minute: "2-digit" }).format(instant);
-  const date = new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, weekday: "long", month: "long", day: "numeric" }).format(instant);
-  const isoDate = new Intl.DateTimeFormat("sv-SE", { timeZone: householdTimezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
-  return { time, date, isoDate };
+  if (formats?.householdTimezone !== householdTimezone) {
+    formats = {
+      householdTimezone,
+      time: new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, hour: "numeric", minute: "2-digit" }),
+      date: new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, weekday: "long", month: "long", day: "numeric" }),
+      isoDate: new Intl.DateTimeFormat("sv-SE", { timeZone: householdTimezone, year: "numeric", month: "2-digit", day: "2-digit" }),
+    };
+  }
+  return { time: formats.time.format(instant), date: formats.date.format(instant), isoDate: formats.isoDate.format(instant) };
 }
 
 /**
