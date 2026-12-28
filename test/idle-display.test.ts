@@ -36,7 +36,7 @@ function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inM
   const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver });
   let released = 0;
   idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
-  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, sees: () => ({ picture: "screensaver", "still calendar": "still calendar", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()] };
+  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, sees: () => ({ picture: "screensaver", plugin: "screensaver", "still calendar": "still calendar", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()] };
 }
 
 /** A page of a display that has gone dark. */
@@ -758,7 +758,7 @@ test("a calendar with someone new in it brings their colour before it is drawn",
   const wall = idle({ page: { ...page, laidOut: (snapshot) => {
     const read = page.laidOut(snapshot);
     return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
-  } }, screensaver: { ...screensaver, told: [] } });
+  } }, screensaver: { ...screensaver, told: [], given: [] } });
   wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
   assert.deepEqual(colours.map((each) => each.violet), [undefined, "the display's violet"]);
   // Someone who is gone again, and a calendar that uses fewer colours, is no other theme.
@@ -1315,7 +1315,7 @@ test("nights of picture, dark, wake and changed calendars leave no timer behind"
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);
   const names = Object.keys(inMemoryAdapters);
-  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryScreensaver"]);
+  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryScreensaver"]);
   assert.deepEqual(names.filter((name) => wallScript.includes(name)), []);
   assert.doesNotThrow(() => linkBrowserScript("idle-display.ts"));
 });
