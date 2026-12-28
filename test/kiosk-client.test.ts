@@ -1,0 +1,169 @@
+// The kiosk session's client loop (packaging/client/kiosk-client) and a client that shows no window (#421): Firefox
+// was seen to run with no window listed by labwc, which left the wall display blank. The loop is run by `sh` as labwc
+// runs it, under a stand-in compositor, against a stand-in client, a stand-in wlrctl that lists the windows the test
+// says there are, and a stand-in sleep that notes the seconds asked for and returns at once, so that a test reads the
+// seconds that passed from its notes. That a killed client is started again, and that the loop ends with its
+// compositor, is in test/kiosk-autostart.test.ts. The real session is checked in CI by check-kiosk-in-systemd.sh.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const clientLoop = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "kiosk-client");
+const realSleep = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
+const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+const wallWindow = "firefox-esr: Family calendar · OpenSkyframe — Mozilla Firefox";
+
+interface Session {
+  /** What the client numbered as the shell variable $start does once it runs, before it waits to be ended. */
+  client?: string;
+  /** What a client does when it is asked to end. */
+  asked?: string;
+  /** What wlrctl does when it is asked for the list of windows. */
+  list?: string;
+}
+
+/** Starts the client loop in a stand-in kiosk session. */
+function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `cat "$MACHINE/windows"` }: Session) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  const standIn = (name: string, body: string) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  writeFileSync(join(directory, "windows"), "");
+  writeFileSync(join(directory, "notes"), "");
+  // A client's windows go with it, as labwc drops those of a program that ended.
+  standIn("openskyframe-client", `: >"$MACHINE/windows"
+start=$(($(grep -c '^client' "$MACHINE/notes") + 1))
+trap 'echo "asked to end" >>"$MACHINE/notes"; ${asked}' TERM
+echo "client $$" >>"$MACHINE/notes"
+${client}
+${realSleep} 1000 &
+while :; do wait; ${realSleep} 0.05; done`);
+  // The seconds here pass a thousand times faster than a client starts, so the list is given once the client last started
+  // runs: no second is counted before it.
+  standIn("wlrctl", `[ "$*" = "toplevel list" ] || { echo "The stand-in wlrctl was asked: $*" >&2; exit 1; }
+until grep -E '^(client|asked)' "$MACHINE/notes" | tail -n 1 | grep -q '^client'; do ${realSleep} 0.01; done
+echo listed >>"$MACHINE/notes"
+${list}`);
+  // The loop waits 1 second at a time only for a client it has asked to end, which needs some real time to do so.
+  standIn("sleep", `echo "sleep $1" >>"$MACHINE/notes"
+[ "$1" = 1 ] && exec ${realSleep} 0.1
+exec ${realSleep} 0.002`);
+  const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
+  const loop = spawn("sh", [clientLoop], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let journal = "";
+  for (const output of [loop.stdout, loop.stderr]) output.on("data", (written) => { journal += String(written); });
+  const notes = () => readFileSync(join(directory, "notes"), "utf8").trim().split("\n");
+  /** The process numbers of the clients started so far, and the seconds slept between one start and the next. */
+  const starts = () => {
+    const clients: number[] = [];
+    const between: number[] = [];
+    for (const note of notes()) {
+      const [what, number] = note.split(" ");
+      if (what === "client") {
+        clients.push(Number(number));
+        between.push(0);
+      } else if (what === "sleep" && between.length > 0) between[between.length - 1] = between.at(-1)! + Number(number);
+    }
+    return { clients, between };
+  };
+  t.after(() => {
+    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+    if (existsSync(directory)) for (const client of starts().clients) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return {
+    notes, starts,
+    journal: () => journal.trim().split("\n").filter(Boolean),
+    windows: (listed: string) => writeFileSync(join(directory, "windows"), listed),
+    async until(what: string, reached: () => boolean, seconds = 15) {
+      for (const deadline = Date.now() + seconds * 1_000; !reached(); await pause(20)) {
+        if (Date.now() > deadline) assert.fail(`${what} did not happen within ${seconds} seconds; the journal has: ${journal}`);
+      }
+    },
+  };
+}
+
+const opensWindow = `echo "${wallWindow}" >"$MACHINE/windows"`;
+
+test("a client of the kiosk session that shows no window within 60 seconds is asked to end and started again, the journal says so, and the next client's window ends the matter", async (t) => {
+  const session = kioskSession(t, { client: `[ "$start" = 1 ] || ${opensWindow}` });
+  await session.until("the window of the next client being noted", () => session.journal().length >= 2);
+  const { clients, between } = session.starts();
+  assert.equal(clients.length, 2);
+  // The client is given up to 10 seconds to end, and the loop waits 2 seconds before it starts one again.
+  assert.ok(between[0]! >= 60 && between[0]! <= 72, `Expected the next client 60 to 72 seconds after the first, not ${between[0]}`);
+  assert.ok(session.notes().includes("asked to end"), "the client was not asked to end, so its Firefox could not save its profile");
+  assert.deepEqual(session.journal(), [
+    "kiosk-client: labwc listed no window for 60 seconds after the client was started, so the client is ended and started again (starts without a window in a row: 1; the next one is given 120 seconds).",
+    "kiosk-client: the client shows a window again (starts without a window before it: 1).",
+  ]);
+  await pause(300);
+  assert.equal(session.starts().clients.length, 2, "the client was started again with its window shown");
+});
+
+test("a client that never shows a window is started again after 60 seconds, then 120, 240, and every 480 seconds from then on, each written to the journal", async (t) => {
+  const session = kioskSession(t, {});
+  await session.until("the sixth client starting", () => session.starts().clients.length >= 6, 60);
+  const { between } = session.starts();
+  for (const [index, seconds] of [60, 120, 240, 480, 480].entries()) {
+    assert.ok(between[index]! >= seconds && between[index]! <= seconds + 12, `Expected client ${index + 2} about ${seconds} seconds after the one before it, not ${between[index]}`);
+  }
+  assert.deepEqual(session.journal().slice(0, 5).map((line) => /for (\d+) seconds.*in a row: (\d+); the next one is given (\d+) seconds/.exec(line)?.slice(1).map(Number)),
+    [[60, 1, 120], [120, 2, 240], [240, 3, 480], [480, 4, 480], [480, 5, 480]]);
+});
+
+test("a client whose window appears late but within the 60 seconds is left running, and so is one whose window labwc no longer lists later", async (t) => {
+  const session = kioskSession(t, { list: `[ "$(grep -c '^sleep' "$MACHINE/notes")" -lt 25 ] || echo "${wallWindow}"` });
+  await session.until("the window being listed", () => session.starts().between[0]! >= 50);
+  await pause(300);
+  const asked = session.notes().length;
+  session.windows("");
+  await pause(300);
+  assert.equal(session.starts().clients.length, 1);
+  assert.equal(session.notes().length, asked, "labwc was asked for its windows after the client had shown one");
+  assert.deepEqual(session.journal(), []);
+});
+
+test("a window that is minimized, as blanking the display leaves it, is not taken for a missing one, even when it was never seen shown", async (t) => {
+  // wlrctl lists a minimized window as any other, and is not asked for the state of one: the stand-in refuses that.
+  const session = kioskSession(t, { client: opensWindow });
+  await session.until("the windows being listed", () => session.notes().includes("listed"));
+  await pause(500);
+  assert.equal(session.starts().clients.length, 1);
+  assert.ok(!session.notes().includes("asked to end"));
+  assert.deepEqual(session.journal(), []);
+});
+
+test("while labwc's windows cannot be listed, no client is ended for having none, and the journal says so once for each client", async (t) => {
+  const session = kioskSession(t, { list: "echo 'no display' >&2; exit 134" });
+  await session.until("more than 120 seconds passing", () => session.starts().between[0]! > 120);
+  assert.equal(session.starts().clients.length, 1);
+  assert.deepEqual(session.journal(), [
+    "kiosk-client: labwc's windows could not be listed, so whether the client shows one is not known; it is left running.",
+  ]);
+});
+
+test("a client without a window that does not end when asked is killed 10 seconds later, before the next one starts", async (t) => {
+  const session = kioskSession(t, { asked: ":" });
+  await session.until("the next client starting", () => session.starts().clients.length >= 2);
+  const { clients, between } = session.starts();
+  assert.ok(between[0]! >= 70 && between[0]! <= 76, `Expected the next client 70 to 76 seconds after the first, not ${between[0]}`);
+  assert.throws(() => process.kill(clients[0]!, 0), "the client that did not end still runs beside the next one");
+});
+
+test("a client that exits by itself before it shows a window is started again without that wait, and is not counted as one without a window", async (t) => {
+  const session = kioskSession(t, { client: `[ "$start" -gt 2 ] || exit 1` });
+  await session.until("the third client having no window for 60 seconds", () => session.journal().length >= 1);
+  assert.ok(session.starts().between.slice(0, 2).every((seconds) => seconds < 60), `Expected both started again at once: ${session.starts().between.join(", ")}`);
+  assert.match(session.journal()[0]!, /for 60 seconds.*in a row: 1;/);
+});
