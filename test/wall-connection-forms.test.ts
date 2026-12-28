@@ -440,14 +440,22 @@ test("a snapshot request cancelled as a form is about to leave shows no lost con
   assert.deepEqual(form.shown, connected);
   assert.equal(display.snapshots.wasDisconnected(), false);
 
-  // The browser did not leave after all: the form asks again, and a server that still does not answer is a lost connection.
+  // The browser did not leave after all: the form asks again, and a server that still does not answer 30 seconds after the
+  // press is a lost connection.
   display.clock.advance(2_999);
   await settled();
   assert.equal(network.requests.length, 2);
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 3);
-  network.requests[2].fail();
+  for (const [request, wait] of [[2, 15_000], [3, 12_000]] as const) {
+    network.requests[request].fail();
+    await settled();
+    assert.deepEqual(form.shown, connected);
+    display.clock.advance(wait);
+    await settled();
+  }
+  network.requests[4].fail();
   await settled();
   assert.deepEqual(form.shown, connectionLost);
 });
@@ -490,6 +498,19 @@ test("the request a press of the button makes, cancelled as the form is about to
   assert.equal(snapshotRequests().length, 3);
 });
 
+test("a press of the button after the browser said the form was about to leave, and did not leave, shows a lost connection at once", async () => {
+  const { page, form, snapshotRequests, changeRequests } = await connectedForm();
+  page.startLeaving();
+
+  page.pressSubmit();
+  await settled();
+  snapshotRequests()[1].fail();
+  await settled();
+
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(changeRequests().length, 0);
+});
+
 // #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
 test("a snapshot reply with a changed calendar revision that arrives as a form is about to leave is kept, reloads nothing and takes the form nowhere, and the form asks again 3 seconds later and follows that reply", async () => {
   const { display, network, page, form, moments } = await connectedForm();
@@ -520,7 +541,7 @@ test("a snapshot reply with a changed calendar revision that arrives as a form i
   assert.equal(form.shown?.message, "Another wall display changed this event.");
 });
 
-test("a reply saying the event is restricted that arrives as a form is about to leave sends the display to the calendar at once", async () => {
+test("a reply saying the event is restricted that arrives as a form is about to leave takes the form off the screen at once, and sends the display to the calendar 30 seconds after a press that came to nothing", async () => {
   const { display, network, page, moments } = await connectedForm();
   display.clock.advance(15_000);
   await settled();
@@ -529,7 +550,17 @@ test("a reply saying the event is restricted that arrives as a form is about to 
   network.requests[1].reply(200, snapshotReply({ eventState: "restricted" }, noon + 15_000));
   await settled();
 
-  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06"]);
+  assert.equal(told(moments).at(-1), "hide everything");
+  assert.equal(page.revealed(), false);
+
+  for (const wait of [3000, 15_000, 12_000]) {
+    assert.equal(told(moments).at(-1), "hide everything");
+    display.clock.advance(wait);
+    await settled();
+    network.requests.at(-1)?.reply(200, snapshotReply({ eventState: "restricted" }, display.clock.now()));
+    await settled();
+  }
+  assert.equal(told(moments).at(-1), "go to /wall/calendar?month=2027-06");
 });
 
 test("a reply saying the pairing is revoked that arrives as a form is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {
@@ -1345,7 +1376,7 @@ test("a change applied after the browser said the form was about to leave still 
   assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-07&saved=1"]);
 });
 
-test("a change refused after the browser said the form was about to leave, and did not leave, excuses nothing: the next request that fails is a lost connection", async () => {
+test("a change refused after the browser said the form was about to leave, and did not leave, excuses nothing for longer than the page pressed for is waited for: the first request that fails 30 seconds after the press is a lost connection", async () => {
   const { display, page, change, form, snapshotRequests } = await savingForm();
   page.startLeaving();
   change.reply(400, changeReply({ outcome: "invalid", message: "The event must end after it starts." }));
@@ -1356,6 +1387,11 @@ test("a change refused after the browser said the form was about to leave, and d
   assert.equal(snapshotRequests().length, asked + 1);
 
   snapshotRequests()[asked].fail();
+  await settled();
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(15_000);
+  await settled();
+  snapshotRequests()[asked + 1].fail();
   await settled();
 
   assert.deepEqual(form.shown, { ...connectionLost, error: "The event must end after it starts." });

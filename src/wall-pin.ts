@@ -4,7 +4,7 @@
 // written into a page, a log or an address. This module holds its record, its shape, and what administration and the
 // wall display say about it. Checking a PIN, and the limit on wrong ones, are administration's.
 import type { DatabaseSync } from "node:sqlite";
-import { adminPage, fieldErrorAttributes } from "./admin-view.ts";
+import { adminPage, fieldErrorAttributes, type FieldInError, type PageError } from "./admin-view.ts";
 import { wallCalendarPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 
@@ -86,9 +86,10 @@ const wallPinAccount = '<input type="text" autocomplete="username" value="Wall P
 
 /**
  * The wall PIN's section of the household administration page: whether one is set, the form that sets or changes it,
- * and the button that removes it. The PIN field is always empty as the server sends it.
+ * and the button that removes it. The PIN field is always empty as the server sends it, and is marked when the
+ * page's error is about it.
  */
-export function wallPinSection(isSet: boolean, { notice, refused = false }: { notice?: WallPinNotice; refused?: boolean } = {}) {
+export function wallPinSection(isSet: boolean, { notice, error }: { notice?: WallPinNotice; error?: PageError<FieldInError> } = {}) {
   const { min, max } = wallPinLength;
   return `
     <h2>Wall PIN</h2>
@@ -98,7 +99,7 @@ export function wallPinSection(isSet: boolean, { notice, refused = false }: { no
       : "No wall PIN is set: the layout can be changed only here, and no wall display offers Edit layout."}</p>
     <form method="post" action="${wallPinPaths.set}">
       ${wallPinAccount}
-      <label>${isSet ? "New wall PIN" : "Wall PIN"}<input type="password" name="${wallPinField}" required inputmode="numeric" pattern="[0-9]{${min},${max}}" minlength="${min}" maxlength="${max}" autocomplete="new-password"${fieldErrorAttributes(refused, "wall-pin-help")}></label>
+      <label>${isSet ? "New wall PIN" : "Wall PIN"}<input type="password" name="${wallPinField}" required inputmode="numeric" pattern="[0-9]{${min},${max}}" minlength="${min}" maxlength="${max}" autocomplete="new-password"${fieldErrorAttributes(error?.field === wallPinField, "wall-pin-help")}></label>
       <div id="wall-pin-help" class="help">Use ${min} to ${max} digits. The PIN lets anyone at a paired wall display save a change to the layout, and nothing else.</div>
       <button type="submit">${isSet ? "Change wall PIN" : "Set wall PIN"}</button>
     </form>
@@ -120,10 +121,11 @@ export function wallLayoutWithoutPinPage() {
 
 /**
  * The wall PIN field of the layout editor at the wall display, with what it is for. It is not required: the draft's
- * other buttons post the same form, and only Save reads it. It is always empty as the server sends it.
+ * other buttons post the same form, and only Save reads it. It is always empty as the server sends it, and is marked
+ * when the editor's error is about it.
  */
-export function wallPinEditorField(refused: boolean) {
-  return `<label>Wall PIN<input type="password" name="${wallPinField}" inputmode="numeric" maxlength="${wallPinLength.max}" autocomplete="new-password"${fieldErrorAttributes(refused, "wall-pin-help")}></label>
+export function wallPinEditorField(error?: PageError<typeof wallPinField>) {
+  return `<label>Wall PIN<input type="password" name="${wallPinField}" inputmode="numeric" maxlength="${wallPinLength.max}" autocomplete="new-password"${fieldErrorAttributes(error?.field === wallPinField, "wall-pin-help")}></label>
       <div id="wall-pin-help" class="help">Type the wall PIN to save. It authorizes this one save only, and does not sign this wall display in.</div>`;
 }
 

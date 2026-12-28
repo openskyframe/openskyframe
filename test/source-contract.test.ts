@@ -234,16 +234,24 @@ test("a range of dates or times is written only through rangeText, which writes 
 
 // A page answered with an error names the field the error is about in the one PageError it is given (admin-view.ts),
 // so that a call says which field it means. Before, the field reached each page in a spelling of its own: a flag,
-// a separate parameter or a separate option, which callers passed as a bare `true`.
+// a separate parameter or a separate option, which callers passed as a bare `true`. The wall PIN's fields, the list
+// deletion and the chores pages, with the administration that answers them, followed later (#402). Their spellings
+// are looked for in those files alone, since `inError` is still the flag fieldErrorAttributes itself is given.
 const ownFieldSpellings = /\b(?:passwordRefused|keyInError|addressRefused)\b/g;
 const pagesTakingPageError = ["admin-view.ts", "wall-view.ts", "backup-view.ts", "event-editor.ts"];
-const bareFieldFlag = /\b(?:setupPage|signInPage|connectDisplayPage|recoveryKeyNotConfirmedPage|checkForm|review)\([^;]*?,\s*(?:true|false)\s*\)/g;
+const laterFieldSpellings = /\b(?:wallPinRefused|pinRefused|passwordRefused|inError)\b/g;
+// The wall PIN's fields took a bare `refused`, which administration also names refusals of other kinds with.
+const wallPinFieldSpelling = /\brefused\b/g;
+const laterPagesTakingPageError = ["wall-pin.ts", "lists-view.ts", "chores-view.ts", "layout-editor.ts", "administration.ts"];
+const bareFieldFlag = /\b(?:setupPage|signInPage|connectDisplayPage|recoveryKeyNotConfirmedPage|checkForm|review)\([^;]*?,\s*(?:true|false)\s*\)|\bwallPinEditorField\(\s*(?:true|false)\s*\)/g;
 
 test("a page's error and the field it is about reach the page as one PageError, and no call names the field with a bare true or false", () => {
   assert.notDeepEqual(matches("admin-view.ts", ["comment", "string"], /\bPageError\b/g), [], "admin-view.ts was expected to declare PageError");
 
   const found = [
     ...pagesTakingPageError.flatMap((file) => matches(file, ["comment", "string"], ownFieldSpellings)),
+    ...laterPagesTakingPageError.flatMap((file) => matches(file, ["comment", "string"], laterFieldSpellings)),
+    ...matches("wall-pin.ts", ["comment", "string"], wallPinFieldSpelling),
     ...sourceFiles().flatMap((file) => matches(file, ["comment", "string"], bareFieldFlag)),
   ];
 

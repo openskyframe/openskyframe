@@ -12,7 +12,11 @@ export type ReplacementMark = { clock: Pick<WallClock, "now">; session: Pick<Wal
 
 const replacedKey = "openskyframe.wall.replacedAt";
 
-/** The longest a page takes to come in place of another: the 4 seconds the server has to answer, and time to start in. */
+/**
+ * How long after a page has left for another by itself the page that comes still counts as put in its place: more than the
+ * 4 seconds a server that sends nothing is waited for, and time to start in. A page that takes longer to arrive over a
+ * slow network counts as opened.
+ */
 const longestReplacement = 10_000;
 
 /**
