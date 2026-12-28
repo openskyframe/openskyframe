@@ -19,7 +19,7 @@ import { get, type RequestOptions } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
@@ -137,16 +137,21 @@ export class InstallCheckFailure extends Error {
   }
 }
 
+/** Why a step failed, in one line: which of its waits it was too, which Playwright says in the log under its message. */
+export function failureReason(error: unknown) {
+  // Playwright writes its log in the colours of a terminal.
+  const [reason, ...log] = stripVTControlCharacters(error instanceof Error ? error.message : String(error)).split("\n");
+  const wait = log.map((line) => /waiting for .*/.exec(line)?.[0]).find((line) => line !== undefined);
+  return wait ? `${reason} (${wait})` : reason;
+}
+
 /** Runs a step. `seen` says, for the failure's message, what there was to see as the step failed. */
 async function step<T>(name: string, action: () => Promise<T>, seen?: () => Promise<string>): Promise<T> {
   try {
     return await action();
   } catch (error) {
     if (error instanceof InstallCheckFailure) throw error;
-    const [reason, ...log] = error instanceof Error ? error.message.split("\n") : [String(error)];
-    // Which of the step's waits it was: Playwright says that in the log under its message.
-    const wait = log.map((line) => /waiting for .*/.exec(line)?.[0]).find((line) => line !== undefined);
-    throw new InstallCheckFailure(name, [wait ? `${reason} (${wait})` : reason, ...seen ? [await seen()] : []].join(" "));
+    throw new InstallCheckFailure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" "));
   }
 }
 
