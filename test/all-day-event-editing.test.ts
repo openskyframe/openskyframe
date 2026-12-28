@@ -301,7 +301,7 @@ test("the wall display's request for the current event to the edit form of an al
   assert.equal(answered.status, 409);
   assert.match(answered.headers.get("content-type") ?? "", /^application\/json\b/);
   const reply = JSON.parse(await answered.text());
-  assert.deepEqual(Object.keys(reply).sort(), ["currentEventHtml", "message", "outcome", "revision"]);
+  assert.deepEqual(Object.keys(reply).sort(), ["currentEventHtml", "message", "messageAfterLostAnswer", "outcome", "revision"]);
   assert.equal(reply.outcome, "stale");
   assert.equal(reply.message, "Another wall display changed this event. Review the current event before saving your changes.");
   assert.match(reply.currentEventHtml, /^<h2>Current event<\/h2>\s*<p><strong>Canoe trip<\/strong><\/p>/);

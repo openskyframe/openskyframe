@@ -132,7 +132,7 @@ test("a save sent after a second wall display changed the event shows the curren
   assert.match(reply.headers()["content-type"], /^application\/json\b/);
   const stale = await reply.json();
   const message = "Another wall display changed this event. Review the current event before saving your changes.";
-  assert.deepEqual(Object.keys(stale), ["outcome", "message", "currentEventHtml", "revision"]);
+  assert.deepEqual(Object.keys(stale), ["outcome", "message", "messageAfterLostAnswer", "currentEventHtml", "revision"]);
   assert.equal(stale.outcome, "stale");
   assert.equal(stale.message, message);
   assert.notEqual(stale.revision, heldRevision);

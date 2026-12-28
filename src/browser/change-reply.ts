@@ -11,7 +11,7 @@
  * stale page says, `currentEventHtml` the content of that page's current-event panel, and `revision` the revision
  * the form must carry next. `message` says that another wall display made the change. `messageAfterLostAnswer`, when
  * present, says the same without that, for a form that sent a save and never heard what became of it: the change may be
- * its own (#453). The rename, item and meal slot forms carry it.
+ * its own (#453). Every form that saves carries it, and no deletion does.
  * `missing`: there is no such event or occurrence, list or item. `message`, when present, says what is no longer
  * available where the form alone cannot tell: an item form whose list was deleted says the list is.
  * `not-permitted`: the calendar is read-only, event details are restricted, or the wall display is not paired.

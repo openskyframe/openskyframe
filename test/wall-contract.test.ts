@@ -69,8 +69,8 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     applied: ["outcome", "location"], invalid: ["outcome", "message"], stale: ["outcome", "message", "currentEventHtml", "revision"],
     missing: ["outcome"], "not-permitted": ["outcome"], paused: ["outcome", "message"],
   };
-  // The rename, item and meal slot forms' stale reply also carries what the form says after the answer to its own save
-  // was lost (#453).
+  // Every form that saves also carries in its stale reply what it says after the answer to its own save was lost (#453,
+  // #456). A deletion does not.
   const staleKeysWithLostAnswer = ["outcome", "message", "messageAfterLostAnswer", "currentEventHtml", "revision"];
   assert.deepEqual(Object.keys(keys).sort(), Object.keys(changeReplyStatus).sort());
   const outcomes = Object.keys(keys) as (keyof typeof keys)[];
@@ -93,7 +93,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     // A meal slot's form, as the lists forms, returns to the week of the slot it saved (#178).
     "meal-slot-form": { outcomes: listOutcomes, stalePage: "meal-slot-form-after-stale-save", location: /^\/wall\/meals\?week=2027-06-06$/ },
   };
-  const saysLostAnswer = new Set(["rename-list-form", "item-form", "meal-slot-form"]);
+  const saysLostAnswer = new Set(["edit-form", "occurrence-form", "rename-list-form", "item-form", "meal-slot-form"]);
   const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
   // One current-event reply (#105): the answer to a GET that asks for JSON to the edit form's own address.
   // And one for a list (#173): the answer to a GET that asks for JSON to the rename form's own address. And one for a

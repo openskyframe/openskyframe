@@ -104,6 +104,29 @@ test("a saved form's draft is forgotten and any other stays, one whose form is o
   assert.equal(session.getItem("openskyframe.wall.eventDrafts"), null);
 });
 
+test("a draft kept after a lost answer says so until the server answers its form at the revision it was made on (#456)", () => {
+  const { drafts } = display();
+  const about = { event: "7", scope: "series" };
+  const onRevision = (revision: string): Draft => ({ units: ["title"], entries: [["revision", revision], ["title", "Moved"]], typedStarts: [] });
+  drafts.keep({ event: "7" }, titled("Another form"), false, true);
+  drafts.keep(about, onRevision("r1"), true, true);
+  // Neither another form on screen nor a deletion says what became of it.
+  drafts.holdSent();
+  assert.equal(drafts.kept(about)?.answerLost, true);
+  // An answer at another revision tells what changed on that page alone: this draft is still on the earlier one.
+  drafts.answered(about, "r2");
+  assert.equal(drafts.kept(about)?.answerLost, true);
+  drafts.answered(about, "r1");
+  assert.equal(drafts.kept(about)?.answerLost, false);
+  assert.equal(titleOf(drafts.kept({ event: "7" })), "Another form");
+  assert.equal(drafts.kept({ event: "7" })?.answerLost, true);
+
+  drafts.keep(about, onRevision("r1"));
+  drafts.markGoneAsSent(about);
+  drafts.holdSent();
+  assert.equal(drafts.kept(about)?.answerLost, false);
+});
+
 test("what is not a draft is none, and a browser without session storage keeps none", () => {
   const { session, clock } = display();
   for (const broken of ["{", "null", '{"[\\"\\",\\"\\",\\"\\"]":{"units":["title"],"entries":[[1,2]],"keptAt":1}}']) {

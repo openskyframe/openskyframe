@@ -33,7 +33,7 @@ const headingId = "panel-heading";
 const restoredId = "panel-draft-restored";
 
 /** What the connection module's browser adapter needs of the panel. */
-export type OpenedPanel = Pick<EventPanel, "keepDraft" | "discardDraft" | "onDismiss"> & {
+export type OpenedPanel = Pick<EventPanel, "draftAfterLostAnswer" | "keepDraft" | "discardDraft" | "onDismiss"> & {
   /** Takes the panel, and what dims the calendar behind it, off the screen. */
   takeOff(): void;
   focusHeading(): void;
@@ -75,6 +75,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   // The server's answer to a form holds the draft that was posted as rendered, and the one that was kept as it was sent
   // says what of it was changed. A page the browser loaded again has its fields filled in by the browser, later than any.
   const answered = form?.hasAttribute(wallHooks.draftOpen) ?? false;
+  if (answered) drafts.answered(subject, stated(wallFormFields.revision));
   if (kept && !answered && !fields().some(isChanged)) {
     const restored = putDraft(fields(), kept);
     const line = page.querySelector(hookSelector(wallHooks.draftRestored));
@@ -95,14 +96,15 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
         browser.addEventListener(type, () => { usedKeys = type === "keydown"; }, { capture: true, passive: true });
       }
       return {
-        keepDraft(sent) {
+        draftAfterLostAnswer: !answered && kept?.answerLost === true,
+        keepDraft(answerLost, sent) {
           if (gone) return;
           if (!holdsDraft) {
             if (sent) drafts.markGoneAsSent(subject);
             return;
           }
           const draft = draftIn(fields(), kept, answered);
-          if (draft) drafts.keep(subject, draft, sent !== undefined);
+          if (draft) drafts.keep(subject, draft, sent !== undefined, answerLost);
           else drafts.forget(subject);
         },
         discardDraft(because) {

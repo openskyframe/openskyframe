@@ -1332,7 +1332,7 @@ test("a change answered 200 with a body that cannot be read as JSON pauses savin
   await settled();
 
   assert.deepEqual(form.shown, {
-    ...savingAllowed, message: "Another wall display changed this event.", buttonReads: "Review current event",
+    ...savingAllowed, message: "This event has changed since you opened this form.", buttonReads: "Review current event",
     checksRequiredFields: false, showsCurrentEvent: false,
   });
   assert.deepEqual(form.fields, typed);
@@ -1485,9 +1485,210 @@ test("when a change that reached the server was sent as the connection dropped, 
 
   assert.equal(form.shown?.buttonReads, "Review current event");
   assert.equal(form.shown.canSubmit, true);
-  assert.equal(form.shown.message, "Another wall display changed this event.");
+  assert.equal(form.shown.message, "This event has changed since you opened this form.");
   assert.deepEqual(form.fields, typed);
   assert.equal(changeRequests().length, 1);
+});
+
+// --- After a save whose answer was lost: the change the form is told of next may be its own (#456) ---
+
+/** The edit form of a single event and the form of one occurrence, with what each says of a change. */
+const editForms = [
+  {
+    name: "a single event's edit form", open: () => connectedForm(), review: "Review current event",
+    changed: "Another wall display changed this event.",
+    error: "Another wall display changed this event. Review the current event before saving your changes.",
+    changedAfterLostAnswer: "This event has changed since you opened this form.",
+    errorAfterLostAnswer: "This event has changed since you opened this form. Review the current event before saving your changes.",
+  },
+  {
+    name: "the form of one occurrence", open: () => connectedOccurrenceForm(), review: "Review current occurrence",
+    changed: "Another wall display changed this occurrence or its series.",
+    error: "Another wall display changed this series. Review the current occurrence before saving your changes.",
+    changedAfterLostAnswer: "This occurrence or its series has changed since you opened this form.",
+    errorAfterLostAnswer: "This series has changed since you opened this form. Review the current occurrence before saving your changes.",
+  },
+] as const;
+type EditForm = typeof editForms[number];
+type OpenedForm = Awaited<ReturnType<typeof connectedForm>>;
+
+/** Everything the form says: its status line and its error line. */
+const saidBy = ({ form }: OpenedForm) => `${form.shown?.message} ${form.shown?.error}`;
+const lastRequest = ({ network }: OpenedForm) => network.requests[network.requests.length - 1];
+
+/** Presses Save and lets the change be sent, which is then waiting for its answer. */
+async function pressSave(opened: OpenedForm) {
+  opened.page.pressSubmit();
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState: "current" }, opened.display.clock.now()));
+  await settled();
+  const change = lastRequest(opened);
+  assert.equal(change.method, "POST");
+  return change;
+}
+
+/** The server answers again and says this of the event. */
+async function findServer(opened: OpenedForm, eventState: SnapshotEventState) {
+  opened.display.clock.advance(1_000);
+  opened.network.comeOnline();
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState }, opened.display.clock.now()));
+  await settled();
+  assert.equal(opened.form.shown?.canSubmit, true);
+}
+
+/** The app's stale reply at this revision, to a change or to a request for the current event. */
+const staleReply = ({ error, errorAfterLostAnswer }: EditForm, revision: string) => changeReply({
+  outcome: "stale", message: error, messageAfterLostAnswer: errorAfterLostAnswer, currentEventHtml: `<h2>Current</h2><p>${revision}</p>`, revision,
+});
+
+/** Another 15 seconds pass and the server says this of the event. */
+async function nextReply(opened: OpenedForm, eventState: SnapshotEventState) {
+  opened.display.clock.advance(15_000);
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState }, opened.display.clock.now()));
+  await settled();
+}
+
+/** Presses the review button, and has the request for the current event answered at this revision. */
+async function review(opened: OpenedForm, form: EditForm, revision: string) {
+  assert.equal(opened.form.shown?.buttonReads, form.review);
+  opened.page.pressSubmit();
+  await settled();
+  assert.equal(lastRequest(opened).asksForJson, true);
+  lastRequest(opened).reply(409, staleReply(form, revision));
+  await settled();
+  // The current event beside the draft as typed, and the button saves again.
+  assert.deepEqual(opened.form.fields, typed);
+  assert.equal(opened.form.currentEvent, `<h2>Current</h2><p>${revision}</p>`);
+  assert.deepEqual([opened.form.shown?.showsCurrentEvent, opened.form.shown?.buttonReads, opened.form.shown?.message], [true, undefined, ""]);
+}
+
+for (const each of editForms) {
+  const { name, open, error, changed, changedAfterLostAnswer, errorAfterLostAnswer } = each;
+  test(`${name} that was refused as stale does not say that another wall display changed it when the server is lost and answers again and nothing has changed (#456)`, async () => {
+    const opened = await open();
+    (await pressSave(opened)).reply(409, staleReply(each, "revision-2"));
+    await settled();
+    assert.equal(opened.form.shown?.error, error);
+
+    opened.network.goOffline();
+    await settled();
+    await findServer(opened, "current");
+    assert.doesNotMatch(saidBy(opened), /Another wall display/);
+  });
+
+  test(`${name} whose save was stored and its answer lost says neither as the server answers again nor after the review that another wall display changed it (#456)`, async () => {
+    const opened = await open();
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "changed");
+    assert.doesNotMatch(saidBy(opened), /Another wall display/);
+
+    opened.page.pressSubmit();
+    await settled();
+    lastRequest(opened).reply(409, staleReply(each, "revision-2"));
+    await settled();
+    assert.doesNotMatch(saidBy(opened), /Another wall display/);
+  });
+
+  test(`${name} whose save was stored and its answer lost says that it has changed since the form was opened, and the press after the review saves the draft with the new revision; a change after that is another wall display's again (#456)`, async () => {
+    const opened = await open();
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "changed");
+    assert.equal(opened.form.shown?.message, changedAfterLostAnswer);
+    // It goes on saying so until the household has been shown the current event.
+    await nextReply(opened, "changed");
+    assert.equal(opened.form.shown?.message, changedAfterLostAnswer);
+    await review(opened, each, "revision-2");
+    assert.equal(opened.form.shown?.error, errorAfterLostAnswer);
+
+    await nextReply(opened, "changed");
+    assert.equal(opened.form.shown?.message, changed);
+    await review(opened, each, "revision-3");
+    assert.equal(opened.form.shown?.error, error);
+    const save = await pressSave(opened);
+    assert.equal(new URLSearchParams(save.form).get("revision"), "revision-3");
+  });
+
+  test(`${name} whose stale save was reviewed before the save whose answer was lost says that it has changed since the form was opened (#456)`, async () => {
+    const opened = await open();
+    (await pressSave(opened)).reply(409, staleReply(each, "revision-2"));
+    await settled();
+    assert.equal(opened.form.shown?.error, error);
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "changed");
+    assert.equal(opened.form.shown?.message, changedAfterLostAnswer);
+    await review(opened, each, "revision-3");
+    assert.equal(opened.form.shown?.error, errorAfterLostAnswer);
+  });
+
+  for (const [status, body] of [[200, "<p>Not a change reply</p>"], [502, "<h1>Bad gateway</h1>"]] as const) {
+    test(`${name} whose save was answered ${status} with something that is not a change reply says that it has changed since the form was opened, as the save may have been stored (#456)`, async () => {
+      const opened = await open();
+      (await pressSave(opened)).reply(status, body);
+      await settled();
+      await nextReply(opened, "changed");
+      assert.equal(opened.form.shown?.message, changedAfterLostAnswer);
+      await review(opened, each, "revision-2");
+      assert.equal(opened.form.shown?.error, errorAfterLostAnswer);
+    });
+  }
+
+  test(`${name} whose later save the server answers says of a change after it that another wall display made it, also when the answer to an earlier save was lost (#456)`, async () => {
+    for (const [status, answer] of [
+      [400, { outcome: "invalid", message: "Enter a title." }], [503, { outcome: "paused", message: "The household is being updated." }],
+    ] as const) {
+      const opened = await open();
+      (await pressSave(opened)).fail();
+      await settled();
+      await findServer(opened, "current");
+      (await pressSave(opened)).reply(status, changeReply(answer));
+      await settled();
+      assert.equal(opened.form.shown?.error, answer.message);
+      await nextReply(opened, "changed");
+      assert.equal(opened.form.shown?.message, changed, answer.outcome);
+    }
+  });
+
+  test(`${name} whose later save is refused as stale after the answer to an earlier one was lost does not say that another wall display changed it (#456)`, async () => {
+    const opened = await open();
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "current");
+    (await pressSave(opened)).reply(409, staleReply(each, "revision-2"));
+    await settled();
+    assert.equal(opened.form.shown?.error, errorAfterLostAnswer);
+  });
+}
+
+test("a form about an entire series says that the series has changed since it was opened while the answer to its save has not come, and tells the browser's next save so; the review alone does not count as a save (#456)", async () => {
+  const saved = await connectedSeriesForm();
+  saved.page.pressSubmit();
+  await settled();
+  saved.network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.deepEqual([saved.form.nativeSubmissions, saved.form.submittedAfterLostAnswer], [1, false]);
+  await nextReply(saved, "changed");
+  assert.equal(saved.form.shown?.message, "This series has changed since you opened this form.");
+  assert.equal(saved.form.shown.buttonReads, "Review current series");
+  saved.page.pressSubmit();
+  await settled();
+  lastRequest(saved).reply(200, snapshotReply({ eventState: "changed" }, saved.display.clock.now()));
+  await settled();
+  assert.deepEqual([saved.form.nativeSubmissions, saved.form.submittedAfterLostAnswer], [2, true]);
+
+  const reviewed = await connectedSeriesForm();
+  await nextReply(reviewed, "changed");
+  reviewed.page.pressSubmit();
+  await settled();
+  lastRequest(reviewed).reply(200, snapshotReply({ eventState: "changed" }, reviewed.display.clock.now()));
+  await settled();
+  assert.deepEqual([reviewed.form.nativeSubmissions, reviewed.form.submittedAfterLostAnswer], [1, false]);
+  await nextReply(reviewed, "changed");
+  assert.equal(reviewed.form.shown?.message, "Another wall display changed this series.");
 });
 
 // #46: the reply to a change is the server's answer about that change, and is acted on whenever it arrives.

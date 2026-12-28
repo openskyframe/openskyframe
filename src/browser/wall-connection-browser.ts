@@ -10,7 +10,7 @@ import {
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
-  monthWeekProperty, wallFormFields, wallHooks, weekHeadingProperty,
+  monthWeekProperty, seriesFormFields, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
@@ -374,7 +374,12 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         listener();
       });
     },
-    submitNatively() {
+    submitNatively(answerLost) {
+      if (answerLost && form.elements[seriesFormFields.answerLost] === undefined) {
+        const field = browser.document.createElement("input");
+        for (const [name, value] of [["type", "hidden"], ["name", seriesFormFields.answerLost], ["value", "yes"]]) field.setAttribute(name, value);
+        form.append(field);
+      }
       sendingNatively = true;
       try {
         form.requestSubmit(button);
@@ -971,8 +976,9 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         calendarBehind?.replaceChildren();
         for (const region of Array.from(behind.querySelectorAll(regionsOfFrame))) region.remove();
       },
-      keepDraft(sent) {
-        opened.keepDraft(sent);
+      draftAfterLostAnswer: opened.draftAfterLostAnswer,
+      keepDraft(answerLost, sent) {
+        opened.keepDraft(answerLost, sent);
         // The calendar that answers a form the browser sends is the next page.
         if (sent) leaveFocus();
       },
