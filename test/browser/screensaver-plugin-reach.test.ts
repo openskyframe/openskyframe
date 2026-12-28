@@ -173,6 +173,18 @@ test("a plugin with a static import from an address does not start, and the stil
   assert.deepEqual(permitted.arrived, ["/static-import"]);
 });
 
+test("a plugin that has the word import is not started, also where that is only in a comment; one with a word like important runs", { timeout: 120_000 }, async (t) => {
+  const plugin = (comment: string) => `${reporting}
+    // ${comment}
+    export function start({ canvas }) { return { frame() { drawReport(canvas, "ran"); }, stop() {} }; }`;
+  const refused = await runs(t, plugin("This has no import at all."));
+  await refused.still.waitFor();
+  assert.equal(await refused.frame.count(), 0);
+
+  const allowed = await runs(t, plugin("An important plugin, of imported pictures."));
+  assert.equal(await allowed.report(), "ran");
+});
+
 /** Tries each use of what a plugin is left that takes text to compile or an address, and the uses of the same that it needs. */
 const withheld = `${reporting}
 const report = {};

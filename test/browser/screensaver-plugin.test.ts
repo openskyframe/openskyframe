@@ -111,11 +111,10 @@ for (const { does, start = "", frame = "", meanwhile } of [
     frame: "if (frames === 10) for (;;);",
     // Nine frames are drawn, and no answer comes to the tenth, however long the screen goes on being drawn. No picture of
     // the screen shows it: Firefox asks the worker for that, which does not answer either.
-    async meanwhile({ passes, frame, heard }) {
-      for (let more = 0; more < 25; more++) await passes(40);
-      const before = await heard("done");
-      for (let more = 0; more < 10; more++) await passes(40);
-      assert.deepEqual([before, await heard("done"), await frame.count()], [9, 9, 1]);
+    async meanwhile({ answers, passes, frame, heard }) {
+      await answers(9);
+      for (let more = 0; more < 15; more++) await passes(40);
+      assert.deepEqual([await heard("done"), await frame.count()], [9, 1]);
     },
   },
   {
@@ -169,16 +168,18 @@ for (const [refused, attempt] of [
   ["a font from an address", "try { new FontFace('a', 'url(http://127.0.0.1:1/)').load().catch(() => {}); } catch {}"],
 ]) {
   test(`a touch shows the calendar within half a second, and the page answers after it, with a plugin that asks without end in each frame for ${refused}`, { timeout: 120_000 }, async (t) => {
-    const { wall, leaveAlone, touch, passes, heard, frame } = await pluginWall(t, `
+    const { wall, leaveAlone, touch, answers, passes, heard, frame } = await pluginWall(t, `
       export function start() {
         let frames = 0;
         return { frame() { const until = performance.now() + 1500; if (++frames > 2) while (performance.now() < until) { ${attempt} } }, stop() {} };
       }`);
     await leaveAlone();
-    for (let more = 0; more < 20 && await heard("done") < 2; more++) await passes(40);
-    await passes(40);
-    // In the middle of the third frame or a later one.
-    await wall.waitForTimeout(1000);
+    await answers(2);
+    for (let more = 0; more < 5; more++) await passes(40);
+    // In the middle of the third frame or the next. One that did not loop would have answered at least three more.
+    await wall.waitForTimeout(700);
+    const answered = await heard("done");
+    assert.ok(answered === 2 || answered === 3, String(answered));
     assert.equal(await frame.count(), 1);
     const took = await touch();
     let longest = 0;

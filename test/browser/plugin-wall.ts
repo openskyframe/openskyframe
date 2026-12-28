@@ -58,21 +58,39 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
   const { wall, admin } = household;
   const frame = wall.locator("iframe.idle-plugin");
   const still = wall.locator("canvas.idle-layer");
-  /** Lets the screen be drawn a few times, with real time for the worker to do its part. */
   await wall.evaluate(() => {
     const heard: unknown[] = [];
     Object.assign(globalThis, { heard });
     addEventListener("message", ({ data }) => { heard.push(data); });
   });
+  /** Lets the screen be drawn a few times, with real time for the worker to do its part. */
   const passes = async (time = 100) => {
     await wall.clock.runFor(time);
     await wall.waitForTimeout(20);
   };
+  /** How many messages of exactly this status the page has heard, whether it minded them or not. */
+  const heard = (status: string) => wall.evaluate((status) => (globalThis as unknown as { heard: unknown[] }).heard.filter((said) => JSON.stringify(said) === JSON.stringify({ status })
+      || status === "started" && (said as { status?: unknown }).status === status).length, status);
   return {
-    ...household, frame, still, passes,
-    /** How many messages of exactly this status the page has heard, whether it minded them or not. */
-    heard: (status: string) => wall.evaluate((status) => (globalThis as unknown as { heard: unknown[] }).heard.filter((said) => JSON.stringify(said) === JSON.stringify({ status })
-      || status === "started" && (said as { status?: unknown }).status === status).length, status),
+    ...household, frame, still, passes, heard,
+    /**
+     * Has the plugin draw until it has answered so many calls after its start, however late it comes. The display's clock
+     * moves on for the next frame once the last is answered, and otherwise only four times a second, so that no limit of
+     * a plugin passes on a slow machine.
+     */
+    async answers(count: number) {
+      const until = performance.now() + 20_000;
+      let [answered, moved] = [0, performance.now()];
+      while (answered < count) {
+        assert.ok(performance.now() < until, `The plugin answered ${answered} calls and not ${count}`);
+        const now = await heard("done");
+        if (now > answered || now > 0 && performance.now() - moved > 250) {
+          moved = performance.now();
+          if (now < count) await passes(40);
+        } else await wall.waitForTimeout(20);
+        answered = now;
+      }
+    },
     /** Nobody touches the wall display for ten minutes: the plugin is started. Its frame may be gone again by then, if it fails at once. */
     async leaveAlone() {
       const asked = wall.waitForRequest((request) => request.url().endsWith(wallScreensaverFramePath));

@@ -1,6 +1,12 @@
 // What a screensaver is given and what it answers to. A screensaver is a module that exports `start`; it sees a canvas
 // and data, never the page, so what it can show is what is written here. "Falling pieces" (falling-pieces.ts), the one
 // that comes with OpenSkyframe, is written to it, and the idle module (idle-display.ts) runs it.
+//
+// A screensaver plugin, which a display runs in a sandbox (ADR-0029), has the language and what draws, and besides:
+// - A plugin with the word `import` anywhere in its text, in a comment too, is not started.
+// - A promise that is left rejected ends the run, as an error does.
+// - The timers take only functions, never text, and `FontFace` only the bytes of a font, never an address.
+// - There is no `Function`, nor another way to make code of text, and no `convertToBlob`.
 // Browser source (ADR-0013). Types alone.
 
 /** The width and height in CSS px, and how many of the screen's own pixels one of them is. */
