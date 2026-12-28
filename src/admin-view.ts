@@ -2,6 +2,7 @@ import { applicationVersion } from "./application-version.ts";
 import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/appearance.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
+import { shownPairingCode, type WaitingDisplay } from "./display-pairing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
 import { choresPaths } from "./chores.ts";
@@ -117,6 +118,30 @@ export const appearanceSavedParameter = "appearance";
 const themeLabels: Record<AppearanceTheme, string> = { light: "Light", dark: "Dark" };
 const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced: "Reduced" };
 
+/**
+ * The fields that name the wall display to approve, by its pairing code: typed by the administrator, or carried by the
+ * button of the waiting display they chose. An approval names one display, in one of the two.
+ */
+export const approvalFields = { typed: "code", chosen: "chosenCode" } as const;
+
+/**
+ * The wall displays waiting to pair, each with its code as the wall shows it, the time it asked and a button of its
+ * own. Anyone who can reach the server can put a display here, so the page says to compare the code with the wall's.
+ */
+function waitingDisplays(waiting: readonly WaitingDisplay[], timezone: string) {
+  const checkAgain = '<p><a href="/admin">Check for waiting displays</a></p>';
+  if (!waiting.length) return `<p>No wall display is waiting to pair.</p>${checkAgain}`;
+  return `<p>Approve a wall display only when the wall shows the same code.</p>
+    <ul class="displays waiting">${waiting.map(({ code, askedAt }) => `
+      <li><code>${shownPairingCode(code)}</code>
+        <span>Asked ${time(askedAt, timezone)}</span>
+        <form method="post" action="/admin/displays">
+          <input type="hidden" name="${approvalFields.chosen}" value="${shownPairingCode(code)}">
+          <button type="submit" aria-label="Approve the wall display showing ${shownPairingCode(code)}">Approve</button>
+        </form>
+      </li>`).join("")}</ul>${checkAgain}`;
+}
+
 /** The field of Household administration that the page's error is about. */
 export type FieldInError = "visibility" | "code" | typeof wallPinField | { display: number; field: keyof typeof appearanceFields };
 
@@ -153,10 +178,10 @@ export function householdPage(
   displays: { id: number; appearance: Appearance }[],
   calendar: CalendarSettings,
   {
-    error, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
+    error, waiting = [], approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
     wallLayout = "", version = applicationVersion,
   }: {
-    error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
+    error?: PageError<FieldInError>; waiting?: readonly WaitingDisplay[]; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
     backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
@@ -180,11 +205,13 @@ export function householdPage(
       <button type="submit">Save calendar settings</button>
     </form>
     <h2>Wall displays</h2>
-    <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
+    <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser. When it shows its pairing code, approve it here.</p>
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     ${saved ? `<p role="status">Appearance of wall display ${saved.id} saved: ${themeLabels[saved.appearance.theme].toLowerCase()} theme, ${effectsLabels[saved.appearance.effects].toLowerCase()} effects.</p>` : ""}
+    <h3>Waiting to pair</h3>
+    ${waitingDisplays(waiting, timezone)}
     <form method="post" action="/admin/displays">
-      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
+      <label>Pairing code<input name="${approvalFields.typed}" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
     ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, fieldInError)).join("")}</ul>` : ""}

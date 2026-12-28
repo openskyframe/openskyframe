@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
+  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
   wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
@@ -561,6 +561,7 @@ export function openAdministration({
     const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
+      waiting: store.displays.waiting(),
       version,
       backups: backupsSection(backups, household.timezone, backupNotice),
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
@@ -2253,7 +2254,16 @@ export function openAdministration({
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
     if (path === "/admin/displays") {
-      if (!store.displays.approve(form.get("code") ?? "")) {
+      const chosen = form.get(approvalFields.chosen);
+      if (chosen !== null) {
+        if (form.getAll(approvalFields.chosen).length > 1 || form.has(approvalFields.typed) || !store.displays.approve(chosen)) {
+          return administrationPage(household, {
+            error: { message: "That wall display is no longer waiting to pair. Nothing was approved. Compare the codes and choose again." },
+          }, 400);
+        }
+        return redirect("/admin?display=approved");
+      }
+      if (!store.displays.approve(form.get(approvalFields.typed) ?? "")) {
         return administrationPage(household, { error: { message: "That pairing code is invalid, expired, or already used.", field: "code" } }, 400);
       }
       return redirect("/admin?display=approved");

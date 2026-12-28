@@ -6,6 +6,17 @@ import { holdsTable } from "./diagnostics-fields.ts";
 
 export const pairingDurationMinutes = 5;
 
+/** A wall display that shows its pairing code and waits for an administrator to approve it. */
+export interface WaitingDisplay {
+  code: string;
+  askedAt: number;
+}
+
+/** A pairing code as people read it, in groups of four, on the wall display and in Household administration alike. */
+export function shownPairingCode(code: string) {
+  return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+}
+
 /**
  * A wall display's credential and a pending pairing code grant access now: a backup archive holds neither, and every
  * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it, and
@@ -37,6 +48,9 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
   const pending = database.prepare(`
     SELECT pairing_code FROM wall_display WHERE credential_hash = ? AND pairing_expires_at > ?
   `);
+  const waiting = database.prepare(`
+    SELECT pairing_code, pairing_expires_at FROM wall_display WHERE pairing_expires_at > ? ORDER BY id
+  `);
   const approve = database.prepare(`
     UPDATE wall_display SET pairing_code = NULL, pairing_expires_at = NULL
     WHERE pairing_code = ? AND pairing_expires_at > ?
@@ -65,6 +79,12 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     pendingCode(credentialHash: string) {
       const code = pending.get(credentialHash, now())?.pairing_code;
       return typeof code === "string" ? code : undefined;
+    },
+    /** Every wall display whose pairing code can still be approved, in the order they asked. It grants them nothing. */
+    waiting(): WaitingDisplay[] {
+      return waiting.all(now()).map((row) => ({
+        code: String(row.pairing_code), askedAt: Number(row.pairing_expires_at) - pairingDurationMinutes * 60_000,
+      }));
     },
     paired(credentialHash: string) {
       return paired.get(credentialHash) !== undefined;

@@ -971,7 +971,7 @@ ${panel} ${eventDetails} .profile-label { padding: var(--space-4) var(--space-12
 }
 }
 
-/* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
+/* The pairing code is what its page is read for, from the wall, by someone approving it elsewhere. */
 output { display: block; margin-bottom: var(--space-24); padding: var(--space-32) var(--space-24); border-radius: var(--radius-card);
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -988,6 +988,10 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
 .displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+/* A wall display waiting to pair: its code, drawn as the wall draws it, to be compared with the wall. */
+.displays.waiting { margin: 0 0 var(--space-24); }
+.displays.waiting code { font: 700 var(--type-heading)/1.2 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
 .displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
 .displays form.appearance > label { flex: 1 1 8em; }
 .displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }

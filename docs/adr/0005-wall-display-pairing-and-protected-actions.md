@@ -1,6 +1,6 @@
 # Wall displays pair through protected administration
 
-A new wall display shows a short-lived, single-use pairing code. The administrator enters it in an already signed-in admin session. Pairing grants access specific to that display, which the administrator can revoke from another device.
+A new wall display shows a short-lived, single-use pairing code. In an already signed-in admin session, the administrator chooses the display that shows that code from the list of displays waiting to pair, or types the code. Either way the approval names one display, whose code has not expired or been used. Anyone who can reach the server can put a display in that list, so the list shows each code in full for the administrator to compare with the wall, and being listed gives a display no access. Pairing grants access specific to that display, which the administrator can revoke from another device.
 
 The optional wall PIN unlocks local layout changes. Resolving a sync conflict and changing calendar permissions require an administrator session authenticated with the administrator password.
 
