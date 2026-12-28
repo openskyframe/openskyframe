@@ -39,7 +39,7 @@ import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { assertWindow, describedSession, windowListed } from "./kiosk-state.ts";
+import { assertWindow, describedSession, sessionProcessesScript, windowListed } from "./kiosk-state.ts";
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
@@ -381,8 +381,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log("The on-screen keyboard comes up above the wall display when a text field is focused, and goes away after.");
     } else if (action === "window" && Number.isInteger(port) && rest.length === 2) {
       const [program, ...args] = (rest[1] as string).split(/\s+/).filter(Boolean);
-      const windows = await windowListed(async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
-        { timeout: 30_000, encoding: "buffer" })).stdout, Number(rest[0]), () => pause(1_000));
+      const inSession: KioskProgram = async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
+        { timeout: 30_000, encoding: "buffer" })).stdout;
+      // The healthy starts that CI's logs time had their window within about 2 seconds, and the session ends a client after 60.
+      const windows = await windowListed(inSession, Number(rest[0]), () => pause(1_000), { after: 20, tell: async () => {
+        const processes = await inSession(["sh", "-c", sessionProcessesScript("openskyframe-kiosk")]).then(String, (error) => `could not be read (${error})`);
+        console.log(`The wall display still has no window (#421): ${await describedSession(inSession)}. The kiosk session's processes:\n${processes.trim()}`);
+      } });
       console.log(`labwc lists ${windows.join("; ")}.`);
     } else {
       console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <session command> | keyboard <port> <session command> | window <port> <seconds> <session command> | attach <port>");
