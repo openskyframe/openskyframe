@@ -3,6 +3,8 @@
 // household would see. Nothing here is served to a browser.
 import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage } from "./idle-display.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import type { PluginRun, PluginSays } from "./idle-display.ts";
+import type { PluginCall, PluginTakes } from "./screensaver-plugin.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar } from "./still-calendar.ts";
 import type { WallClock } from "./wall-connection.ts";
@@ -104,9 +106,9 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   };
 }
 
-/** The layer over the page. With `fails`, no still calendar can be drawn on it. */
-export function inMemoryLayer({ fails = false } = {}) {
-  let over: "nothing" | "picture" | "still calendar" | "black" | "clear layer" = "nothing";
+/** The layer over the page. With `fails`, no still calendar can be drawn on it. With `plugin`, that is the display's screensaver. */
+export function inMemoryLayer({ fails = false, plugin }: { fails?: boolean; plugin?: ReturnType<typeof inMemoryPlugin> } = {}) {
+  let over: "nothing" | "picture" | "plugin" | "still calendar" | "black" | "clear layer" = "nothing";
   let size: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 };
   let label: IdleLabel | undefined;
   const stills: (StillCalendar & { size: ScreenSize })[] = [];
@@ -116,6 +118,7 @@ export function inMemoryLayer({ fails = false } = {}) {
       over = "picture";
       return { canvas: { width: size.width, height: size.height, getContext: () => null }, size };
     },
+    ...plugin && { coverWithPlugin: (says) => plugin.run(says, () => { over = "plugin"; }) },
     drawStillCalendar(still) {
       if (fails) throw new Error("This still calendar fails");
       over = "still calendar";
@@ -169,4 +172,54 @@ export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "up
     },
   };
   return { ...screensaver, told };
+}
+
+/**
+ * A screensaver plugin that notes what it is told, as the screensaver above does. It answers nothing by itself: a test
+ * says when it has done what it was asked, or what else it says.
+ */
+export function inMemoryPlugin({ takes = {} }: { takes?: Partial<PluginTakes> } = {}) {
+  const plugin = inMemoryScreensaver();
+  const runs: { says: (said: PluginSays) => void; asked: PluginCall[]; running: boolean }[] = [];
+  const latest = () => runs[runs.length - 1];
+  return {
+    told: plugin.told,
+    /** How many times it was started, and how many of these runs have not been ended. */
+    started: () => runs.length,
+    running: () => runs.filter(({ running }) => running).length,
+    /** The calls that it has not answered yet. */
+    asked: () => latest().asked.map(({ call }) => call),
+    /** It has done what it was asked first, or all that it was asked. */
+    answers(which: "first" | "all" = "all") {
+      const { asked, says } = latest();
+      do {
+        const call = asked.shift();
+        if (!call) return;
+        says(call.call === "start" ? { status: "started", takes: { update: true, clock: true, resize: true, theme: true, ...takes } } : { status: "done" });
+      } while (which === "all");
+    },
+    /** What a run says of itself, the latest unless another is named. */
+    says(said: PluginSays, run = runs.length - 1) { runs[run].says(said); },
+    run(says: (said: PluginSays) => void, covers: () => void): PluginRun {
+      const run = { says, asked: [] as PluginCall[], running: true };
+      runs.push(run);
+      let drawing: ReturnType<Screensaver["start"]> | undefined;
+      return {
+        tell(asked) {
+          run.asked.push(asked);
+          switch (asked.call) {
+            case "start": drawing = plugin.start({ ...asked.options, canvas: { width: 0, height: 0, getContext: () => null }, moved() {} }); break;
+            case "frame": drawing?.frame(asked.time); break;
+            case "update": drawing?.update?.(asked.data); break;
+            case "clock": drawing?.clock?.(asked.now); break;
+            case "resize": drawing?.resize?.(asked.size, asked.place); break;
+            case "theme": drawing?.theme?.(asked.theme); break;
+            case "stop": drawing?.stop();
+          }
+        },
+        covers,
+        end() { run.running = false; },
+      };
+    },
+  };
 }

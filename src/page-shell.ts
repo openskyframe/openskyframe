@@ -32,12 +32,12 @@ const rootElement = '<html lang="en">';
 
 /**
  * A page as it is sent to a paired wall display: its root element states the display's appearance, the default
- * among them, and the stylesheet draws the page by it. A page sent to any other browser states none, and follows that
+ * among them, and the stylesheet draws the page by it. It says too when the display's screensaver is a plugin. A page sent to any other browser states none, and follows that
  * browser's preferences.
  */
-export function statingAppearance(page: string, { theme, effects }: Appearance) {
+export function statingAppearance(page: string, { theme, effects }: Appearance, screensaverPlugin = false) {
   if (!page.includes(rootElement)) throw new Error("A page states an appearance only on the root element the page shell writes.");
-  return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}">`);
+  return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}"${screensaverPlugin ? ` ${wallHooks.screensaverPlugin}` : ""}>`);
 }
 
 /**

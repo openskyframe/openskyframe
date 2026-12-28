@@ -1,0 +1,96 @@
+// A wall display whose screensaver is a small plugin of the test's own, for the Firefox tests of the sandbox (#368). A
+// plugin can say nothing but by what it draws, so it draws its report: each letter as eight squares, black or white,
+// which the test reads from a picture of the screen.
+import assert from "node:assert/strict";
+import type { Page } from "playwright-core";
+import { idleWall, jump, minutes } from "./idle-wall.ts";
+import type { HouseholdOptions } from "./support.ts";
+
+const square = 6;
+const mark = "report:";
+
+/** What a plugin of a test begins with: `drawReport(canvas, value)`. */
+export const reporting = `
+const drawReport = (canvas, value) => {
+  const text = ${JSON.stringify(mark)} + JSON.stringify(value).replace(/[^ -~]/g, (letter) => "\\\\u" + letter.charCodeAt(0).toString(16).padStart(4, "0")) + "\\n";
+  const brush = canvas.getContext("2d");
+  brush.setTransform(1, 0, 0, 1, 0, 0);
+  brush.fillStyle = "#000";
+  brush.fillRect(0, 0, canvas.width, canvas.height);
+  brush.fillStyle = "#fff";
+  const across = Math.floor(canvas.width / ${square});
+  for (let bit = 0; bit < text.length * 8; bit++) {
+    if (text.charCodeAt(bit >> 3) >> (bit & 7) & 1) brush.fillRect(bit % across * ${square}, Math.floor(bit / across) * ${square}, ${square}, ${square});
+  }
+};
+`;
+
+/** What the plugin has drawn, or undefined while no whole report is on screen. The page of `reader` reads the picture of it. */
+export async function reportOn(wall: Page, reader: Page) {
+  const picture = (await wall.screenshot()).toString("base64");
+  const text = await reader.evaluate(async ([base64, square, mark]) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+    const brush = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    if (!brush) return undefined;
+    brush.drawImage(image, 0, 0);
+    const { data } = brush.getImageData(0, 0, image.width, image.height);
+    const across = Math.floor(image.width / square);
+    let text = "";
+    for (let letter = 0; !text.endsWith("\n") && letter < 7000; letter++) {
+      let code = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const at = letter * 8 + bit;
+        const [x, y] = [at % across * square + square / 2, Math.floor(at / across) * square + square / 2];
+        if (data[(y * image.width + x) * 4] > 127) code |= 1 << bit;
+      }
+      text += String.fromCharCode(code);
+      if (text.length === mark.length && text !== mark) return undefined;
+    }
+    return text.slice(mark.length);
+  }, [picture, square, mark] as const);
+  return text === undefined ? undefined : JSON.parse(text);
+}
+
+/** A month view with three events today on a wall display that runs the plugin given, whose clock the test alone moves. */
+export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: string, options: HouseholdOptions = {}) {
+  const household = await idleWall(t, { hasTouch: true, ...options, screensaverPlugin: plugin });
+  const { wall, admin } = household;
+  const frame = wall.locator("iframe.idle-plugin");
+  const still = wall.locator("canvas.idle-layer");
+  /** Lets the screen be drawn a few times, with real time for the worker to do its part. */
+  const passes = async (time = 100) => {
+    await wall.clock.runFor(time);
+    await wall.waitForTimeout(20);
+  };
+  return {
+    ...household, frame, still, passes,
+    /** Nobody touches the wall display for ten minutes: the plugin is started. */
+    async leaveAlone() {
+      await jump(wall, 10 * minutes);
+      await frame.waitFor({ state: "attached" });
+    },
+    /** The plugin's report once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a plugin passes. */
+    async report<Report>(ready: (report: Report) => boolean = () => true): Promise<Report> {
+      const until = performance.now() + 20_000;
+      let last: unknown;
+      while (performance.now() < until) {
+        await passes(40);
+        last = await reportOn(wall, admin) ?? last;
+        if (last !== undefined && ready(last as Report)) return last as Report;
+      }
+      assert.fail(`The plugin did not draw what was waited for, but ${JSON.stringify(last)}`);
+    },
+    /** A touch, and how long until the picture and the plugin's frame are off the calendar, in real milliseconds. */
+    async touch() {
+      const began = performance.now();
+      await wall.touchscreen.tap(960, 540);
+      const left = await wall.evaluate(() => ({
+        frames: document.querySelectorAll("iframe").length,
+        covered: [...document.querySelectorAll(".idle-layer")].some((layer) => getComputedStyle(layer).opacity !== "0"),
+      }));
+      const took = performance.now() - began;
+      assert.deepEqual(left, { frames: 0, covered: false });
+      return took;
+    },
+  };
+}

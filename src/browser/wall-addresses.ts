@@ -26,6 +26,9 @@ export const wallCalendarPath = wallRootPath + "/calendar";
 export const wallSnapshotPath = wallRootPath + "/snapshot";
 export const wallSnapshotWorkerPath = wallRootPath + "/snapshot-worker.js";
 export const wallScriptPath = wallRootPath + "/client.js";
+/** The page of the frame that a screensaver plugin runs in, and the plugin's text, which the wall page posts into it. */
+export const wallScreensaverFramePath = wallRootPath + "/screensaver/frame";
+export const wallScreensaverPluginPath = wallRootPath + "/screensaver/plugin";
 export const wallEventsPath = wallRootPath + "/events";
 export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";

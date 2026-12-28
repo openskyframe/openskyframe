@@ -1,15 +1,18 @@
 // The idle module: what a wall display does when nobody touches it. After ten minutes (idle-timing.ts) it draws a
 // picture over the page: a screensaver, or with reduced effects a still calendar (still-calendar.ts), in which no
-// screensaver has a say. Six hours after the last touch it goes dark: the picture ends and the page is covered in plain
-// black. One touch ends either and does nothing else. A page that is opened counts as a touch, and one that comes in
-// place of another by itself does not (last-touch.ts). It is told what happens through adapters
-// (clock, storage, input, page, and the layer it draws on) and touches nothing else, so that Node tests can say what
-// happens with the in-memory ones (idle-display-memory.ts) and read what the household would see.
-// Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
+// screensaver has a say. The screensaver is the built-in one, or a plugin that runs in a frame of its own and answers
+// each call when it is done with it: one that fails or hangs is ended, and the still calendar takes its place. Six
+// hours after the last touch it goes dark: the picture ends and the page is covered in plain black. One touch ends
+// either and does nothing else. A page that is opened counts as a touch, and one that comes in place of another by
+// itself does not (last-touch.ts). It is told what happens through adapters (clock, storage, input, page, and the
+// layer it draws on) and touches nothing else, so that Node tests can say what happens with the in-memory ones
+// (idle-display-memory.ts) and read what the household would see. Browser source (ADR-0013). The browser adapters are
+// in idle-display-browser.ts.
 import { idleShows } from "./idle-timing.ts";
 import { cameByItself, keptLastTouch } from "./last-touch.ts";
 import { stillPlace } from "./still-calendar.ts";
 import type { IdleShows } from "./idle-timing.ts";
+import type { PluginCall, PluginStatus, PluginTakes } from "./screensaver-plugin.ts";
 import type { CalendarData, CalendarPlace, PaintedCanvas, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar, StillPlace } from "./still-calendar.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
@@ -64,10 +67,27 @@ export type IdlePage = {
   listen(listener: (happened: "hidden" | "shown" | "left" | "resized" | "appearance changed" | "calendar shown") => void): void;
 };
 
-/** Layer adapter: what lies over the whole page, a canvas or plain black. */
+/** What the layer tells of a plugin's run. `unavailable`: the server did not send the plugin, which has not failed by that. */
+export type PluginSays = PluginStatus | { status: "unavailable" };
+
+/** One run of a screensaver plugin. It is told each call, and says so when it is done with each, one after another. */
+export type PluginRun = {
+  tell(call: PluginCall): void;
+  /** Its first frame is drawn: what it takes the place of goes. */
+  covers(): void;
+  /** Ends it without waiting for it, whatever it is doing. */
+  end(): void;
+};
+
+/** Layer adapter: what lies over the whole page, a canvas, a plugin's frame or plain black. */
 export type IdleLayer = {
   /** Puts the canvas over the page. */
   cover(): { canvas: PaintedCanvas; size: ScreenSize };
+  /**
+   * Puts a frame over the page in which the display's screensaver plugin runs. Whatever was on screen stays there until
+   * the run covers it. Nothing is said before this has returned. Absent where the display has no plugin.
+   */
+  coverWithPlugin?(says: (said: PluginSays) => void): PluginRun;
   /** Draws a still calendar over the page, in place of the canvas if that is there. One that is there already is drawn again, at once and whole. */
   drawStillCalendar(still: StillCalendar): void;
   /** Puts plain black over the page, in place of the canvas if that is there. Nothing of the page shows meanwhile. */
@@ -120,12 +140,19 @@ const mostFrameTime = 100;
  */
 const leastBetweenLabels = 2000;
 
+/** How long a plugin has from its start until its first frame is drawn, and how long for any call after that. */
+const longestToFirstFrame = 5000;
+const longestCall = 2000;
+
 /** What a picture shows. */
 type Shown = { data: CalendarData; now: ScreensaverNow; theme: ScreensaverTheme };
 /** What is new for a picture. `place`: the window has another size, and the calendar this place on the page. */
 type News = Partial<Shown> & { place?: CalendarPlace };
-/** What draws a picture. A still calendar has no frames. */
-type Drawing = { tell(news: News): void; frame?(time: number): void; stop(): void };
+/**
+ * What draws a picture. A still calendar has no frames. `busy`: it is not done with what it was told last, and is asked
+ * for no frame. `covers`: it has drawn, so that the page does not show; one that says nothing of either has, and is done.
+ */
+type Drawing = { tell(news: News): void; frame?(time: number): void; busy?(): boolean; covers?(): boolean; stop(): void };
 
 /** The picture while it runs, and what it was last told, so that a check that brings nothing new repaints nothing. */
 type Picture = Pick<Shown, "data" | "theme"> & {
@@ -134,6 +161,7 @@ type Picture = Pick<Shown, "data" | "theme"> & {
   /** Whether the page could lay it out. */
   measured?: boolean;
   still: boolean;
+  covers(): boolean;
   tell(news: News): void;
   attempt(action: () => void): void;
   end(): void;
@@ -153,6 +181,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let giveFocusBack = () => {};
   /** No picture starts before the next touch: the last one failed, or what it showed may not be shown any more. */
   let awaitsTouch = false;
+  /** What shows in place of the display's plugin until the next touch: it failed, or the server did not send it. */
+  let inPlaceOfPlugin: "still calendar" | "built-in screensaver" | undefined;
   let serverLost = false;
   /** Whether the picture says so, since when it does or does not, and the wait until it may change that. */
   const label: { shown: boolean; changedAt: number; stopWaiting?: () => void } = { shown: false, changedAt: -Infinity };
@@ -195,6 +225,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   function touched() {
     awaitsTouch = false;
+    inPlaceOfPlugin = undefined;
     lastTouch.touched();
     // A look that waits for the ten minutes finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
@@ -284,6 +315,82 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     };
   }
 
+  /** Runs the display's plugin over the page. A picture that takes its place has the calendar that it had. */
+  function startPlugin(cover: NonNullable<IdleLayer["coverWithPlugin"]>, { data, now, theme }: Shown, replaces: boolean): Drawing {
+    let takes: PluginTakes | undefined;
+    let drawn = false;
+    let unanswered = 0;
+    let over = false;
+    /** What was new before the first frame, which is told after it. */
+    let early: News = {};
+    let shown = data;
+    const run = cover((said) => {
+      if (!over) hear(said);
+    });
+    const giveWay = (to: typeof inPlaceOfPlugin) => {
+      inPlaceOfPlugin = to;
+      changePicture();
+    };
+    const waitFor = (time: number) => clock.wait(time, () => giveWay("still calendar"));
+    let stopWaiting = waitFor(longestToFirstFrame);
+
+    function hear(said: PluginSays) {
+      if (said.status === "failed") return giveWay("still calendar");
+      if (said.status === "unavailable") return giveWay("built-in screensaver");
+      if (said.status === "moved" || unanswered === 0) return;
+      unanswered--;
+      if (said.status === "started") {
+        takes = said.takes;
+        return;
+      }
+      stopWaiting();
+      if (unanswered > 0) stopWaiting = waitFor(longestCall + 1);
+      if (drawn) return;
+      // Nothing but the start and one frame is asked for before this.
+      drawn = true;
+      run.covers();
+      tell(early);
+    }
+
+    function call(asked: PluginCall) {
+      if (drawn && unanswered === 0) stopWaiting = waitFor(longestCall + 1);
+      unanswered++;
+      run.tell(asked);
+    }
+
+    function tell(news: News) {
+      if (!drawn || !takes) {
+        early = { ...early, ...news };
+        return;
+      }
+      const { data, now, theme, place } = news;
+      const { place: _, ...before } = shown;
+      if (data) shown = data;
+      const { place: __, ...after } = shown;
+      // One that takes a new size, and no new calendar, is told of its place on the page with that.
+      const changed = data !== undefined && !(place && takes.resize && JSON.stringify(before) === JSON.stringify(after));
+      if (theme && !takes.theme || changed && !takes.update || place && !takes.resize) return changePicture();
+      if (theme) call({ call: "theme", theme });
+      if (data && takes.update) call({ call: "update", data });
+      if (now && takes.clock) call({ call: "clock", now });
+      if (place) call({ call: "resize", size: layer.size(), place });
+    }
+
+    call({ call: "start", options: { size: layer.size(), data, now, theme, notice: { shown: false }, replaces } });
+    return {
+      tell,
+      frame: (time) => call({ call: "frame", time }),
+      busy: () => unanswered > 0,
+      covers: () => drawn || replaces,
+      stop() {
+        over = true;
+        stopWaiting();
+        run.tell({ call: "stop" });
+        run.end();
+      },
+    };
+  }
+
   /** Draws the still calendar over the page: once, and again for whatever it is told, in another place for each new minute. */
   function startStillCalendar(shown: Shown): Drawing {
     let minute = minuteOf(shown.now.instant);
@@ -300,14 +407,28 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     };
   }
 
-  /** Starts a picture of the calendar, a still one if less motion is asked for, in place of the one that is there. */
+  /** Whether a picture that starts now is a still one: less motion is asked for, or the plugin has failed since the last touch. */
+  const showsStill = () => page.wantsLessMotion() || inPlaceOfPlugin === "still calendar";
+
+  /** Puts another picture in the place of the one that is there, with what that one had. The page under it may be hidden by now. */
+  function changePicture() {
+    if (!picture) return;
+    const { data, snapshot, measured } = picture;
+    start(data);
+    if (picture) Object.assign(picture, { snapshot, measured });
+  }
+
+  /**
+   * Starts a picture of the calendar in place of the one that is there: a still one, the display's plugin, or the built-in
+   * screensaver, which a display without a plugin has, and which needs nothing of a server that is lost.
+   */
   function start(data: CalendarData) {
     letGoOfTouch();
-    const replaces = picture !== undefined;
+    const replaces = picture?.covers() ?? false;
     // A picture has taken the focus already.
     if (picture) picture.end();
     else giveFocusBack = page.releaseField();
-    const still = page.wantsLessMotion();
+    const still = showsStill();
     let drawing: Drawing | undefined;
     let stopFrames = () => {};
     let stopClock = () => {};
@@ -329,9 +450,12 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     attempt(() => {
       const { now } = page.time();
       const theme = page.theme(data);
-      const started = still ? startStillCalendar({ data, now, theme }) : startScreensaver({ data, now, theme }, replaces);
+      const { coverWithPlugin } = layer;
+      const started = still ? startStillCalendar({ data, now, theme })
+        : coverWithPlugin && !serverLost && !inPlaceOfPlugin ? startPlugin(coverWithPlugin, { data, now, theme }, replaces)
+        : startScreensaver({ data, now, theme }, replaces);
       drawing = started;
-      picture = { still, data, theme, tell: started.tell, attempt, end };
+      picture = { still, data, theme, covers: started.covers ?? (() => true), tell: started.tell, attempt, end };
       labelPicture();
       if (started.frame) {
         started.frame(0);
@@ -339,6 +463,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         let last: number | undefined;
         stopFrames = layer.eachFrame((time) => {
           last ??= time;
+          if (started.busy?.()) return;
           if (time - last < leastFrameTime) return;
           shownFor += Math.min(mostFrameTime, time - last);
           last = time;
@@ -497,11 +622,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     else if (!picture) {
       // Every reply states the appearance again, also while a waking touch is down: a look leaves that touch alone.
       if (happened !== "left") look();
-    } else if (happened === "appearance changed" && picture.still !== page.wantsLessMotion()) {
-      // The page under it may be hidden by now: the picture has the latest calendar.
-      const { data, snapshot, measured } = picture;
-      start(data);
-      if (picture) Object.assign(picture, { snapshot, measured });
+    } else if (happened === "appearance changed" && picture.still !== showsStill()) {
+      changePicture();
     } else {
       const told = picture;
       told.attempt(() => {
