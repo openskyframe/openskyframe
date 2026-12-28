@@ -289,7 +289,8 @@ test("a server that is still down when the run ends, as after a stop during its 
   assert.deepEqual(model.held, householdsOwn);
   assert.ok(asked > 5);
   assert.ok(!log.some((line) => line.includes("could not remove")), log.join("\n"));
-  assert.equal(log.filter((line) => / changed: removed ".*" at the end of the run$/.test(line)).length, 3, log.join("\n"));
+  assert.equal(log.filter((line) => / changed: removed ".*" at the end of the run$/.test(line)).length, 2, log.join("\n"));
+  assert.equal(log.filter((line) => line.includes(" is no longer on its date, after the run asked for it to be removed: ")).length, 1, log.join("\n"));
 });
 
 test("a run stopped while it creates, renames or removes an event causes no further interruption, which could be a restart of a machine", async () => {
@@ -359,6 +360,37 @@ test("what the run changed besides its events is put back before the result is l
     if (last) assert.match(log.at(-1)!, last);
     assert.equal(log.length, from + 3 + (last ? 1 : 0));
   }
+});
+
+test("the verdict is logged as it is reached, before the run removes its events and puts back what else it changed, which may take minutes, and the result is still the last line", async () => {
+  const broken = household();
+  broken.options.household.create = async () => { throw new Error("the page did not say Event saved.\nCall log:"); };
+  const runs = [
+    { model: household(), verdict: "pass: every interruption was recovered from" }, { model: household({ stuckAfter: 1 }), verdict: "fail: interruption 1 " },
+    { model: broken, verdict: "fail: the soak test could not run: the page did not say Event saved." },
+  ];
+  for (const { model, verdict } of runs) {
+    const log: string[] = [];
+    await runSoak({ ...model.options, schedule: fastSchedule(), log: (line) => log.push(line.replace(/^\S+ \S+ /, "")),
+      puttingBack: [{ what: "turn wall editing off again", async does() { return "turned wall editing off again"; } }] }).catch(() => undefined);
+    const at = log.findIndex((line) => line.startsWith(`verdict: ${verdict}`));
+    assert.ok(at >= 0, log.join("\n"));
+    const after = log.slice(at + 1);
+    assert.ok(after.includes("put back: turned wall editing off again") && log.slice(0, at).every((line) => !/at the end of the run|put back:/.test(line)), log.join("\n"));
+    if (model !== broken) assert.ok(log.at(-1)!.startsWith(`result: ${verdict}`), log.at(-1));
+  }
+});
+
+test("an event whose removal failed and that is then gone from its date is not said to be removed, as the household may have moved it meanwhile", async () => {
+  const model = household();
+  const { remove } = model.options.household;
+  model.options.health = async () => {
+    model.options.household.remove = async (title) => { await remove(title); throw new Error("the page did not say Event deleted."); };
+    return { status: "working" };
+  };
+  const { log } = await soak(model);
+  assert.ok(!log.some((line) => / changed: removed ".*" at the end of the run$/.test(line)), log.join("\n"));
+  assert.equal(log.filter((line) => / changed: "Soak event \d+(, moved)?" is no longer on its date, after the run asked for it to be removed: /.test(line)).length, 3, log.join("\n"));
 });
 
 test("an event of the run that the household itself gave another title is left as it is, and the log names it as not removed", async () => {

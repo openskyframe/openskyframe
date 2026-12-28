@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
@@ -80,22 +82,25 @@ async function householdWithEvents(t: TestContext) {
     held: { [another]: ["Soak event 1"], [today]: ["Dentist", "Soak event 1", "Soak event 2", "Soak event 2, moved"] },
     wallEditing: false, displays: ["Revoke wall display 1"],
   });
-  return { origin, certificateAuthority: join(dataDirectory, "..", "ca.pem"), before, after: read };
+  return { ...household, certificateAuthority: join(dataDirectory, "..", "ca.pem"), before, after: read };
 }
+
+/** An installation path that the runs of this file never use: they cause nothing on this machine. */
+const untouched: InstallationAdapter = {
+  setupCode: () => assert.fail("The soak test asked for the setup code of a claimed household"),
+  restart: () => assert.fail("The soak test restarted the server"),
+  stop: () => assert.fail("The soak test stopped the server"),
+  start: () => assert.fail("The soak test started the server"),
+};
+const rehearsal = {
+  adapter: untouched, wallDisplay: firefoxWallDisplay, seed: 91, hours: 72, rehearsal: true, preventRecovery: false,
+  recoverWithin: 60_000, kinds: ["client restart", "short network loss"] as InterruptionKind[],
+};
 
 test("a rehearsal against a household that holds an earlier run's events, more on today's date than the month view draws, recovers from every interruption, renames and removes its own events there, leaves every other event, and turns wall editing off and unpairs its wall displays again, as a run that cannot start does", { timeout: 240_000 }, async (t) => {
   const { origin, certificateAuthority, before, after } = await householdWithEvents(t);
-  const untouched: InstallationAdapter = {
-    setupCode: () => assert.fail("The soak test asked for the setup code of a claimed household"),
-    restart: () => assert.fail("The soak test restarted the server"),
-    stop: () => assert.fail("The soak test stopped the server"),
-    start: () => assert.fail("The soak test started the server"),
-  };
   const log: string[] = [];
-  const asked = {
-    address: origin, certificateAuthority, adapter: untouched, wallDisplay: firefoxWallDisplay, seed: 91, hours: 72, rehearsal: true, preventRecovery: false,
-    recoverWithin: 60_000, kinds: ["client restart", "short network loss"] as InterruptionKind[],
-  };
+  const asked = { ...rehearsal, address: origin, certificateAuthority };
   const result = await soak(asked, { write: (line) => log.push(line) });
   assert.equal(result.passed, true, log.join("\n"));
   for (const change of [/ changed: renamed "/, / changed: removed "[^"]*"$/, / changed: removed "[^"]*, moved" at the end of the run$/]) {
@@ -110,28 +115,92 @@ test("a rehearsal against a household that holds an earlier run's events, more o
   assert.deepEqual(await after(), before);
 });
 
-test("the soak test's command, stopped with Ctrl-C, which npm passes on a second time, or by its terminal closing, removes its events and puts back what else it changed, ends its log with a line that says it was stopped early, and exits with status 1", { timeout: 300_000 }, async (t) => {
-  const { origin, certificateAuthority, before, after } = await householdWithEvents(t);
-  for (const signal of ["SIGINT", "SIGHUP"] as const) {
-    // The adapter's commands go through `true`, which does nothing: the run causes nothing on this machine.
-    const command = spawn(process.execPath, ["test/soak.ts", origin, "--certificate-authority", certificateAuthority, "--adapter", "service", "--through", "true",
-      "--rehearsal", "--causes", "short network loss"], {
-      env: { ...process.env, OPENSKYFRAME_ADMINISTRATOR_PASSWORD: testAdministratorPassword }, stdio: ["ignore", "pipe", "inherit"], timeout: 200_000,
-    });
-    const ended = once(command, "close");
-    const log: string[] = [];
-    for await (const line of createInterface(command.stdout)) {
-      log.push(line);
-      if (/ changed: created ".*" during the interruption$/.test(line)) {
-        command.kill(signal);
-        setTimeout(() => command.kill(signal), 20);
-      }
-    }
-    assert.deepEqual(await ended, [1, null], `${signal}: ${log.join("\n")}`);
-    assert.equal(log.filter((line) => / changed: removed ".*" at the end of the run$/.test(line)).length, 2, log.join("\n"));
-    assert.match(log.at(-1)!, / result: stopped early, before any interruption was recovered from$/);
-    assert.deepEqual(await after(), before, signal);
+/** Resolves once what is read holds, asking again until the time given, in milliseconds, is over. */
+async function until(what: string, time: number, holds: () => boolean) {
+  for (const deadline = Date.now() + time; !holds();) {
+    assert.ok(Date.now() < deadline, `Expected ${what} within ${time / 1000} s`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
+}
+
+test("the soak test's command, stopped with Ctrl-C, which npm passes on a second time, by its terminal closing, or with Ctrl-C that ends the program its output goes to as well, removes its events and puts back what else it changed, and ends its log with a line that says it was stopped early", { timeout: 400_000 }, async (t) => {
+  const { origin, certificateAuthority, before, after } = await householdWithEvents(t);
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-soak-log-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const ending of ["Ctrl-C", "terminal closes", "Ctrl-C with | tee"] as const) {
+    const file = join(directory, ending.replace(/\W+/g, "-"));
+    // The adapter's commands go through `true`, which does nothing: the run causes nothing on this machine.
+    const args = [process.execPath, "test/soak.ts", origin, "--certificate-authority", certificateAuthority, "--adapter", "service", "--through", "true",
+      "--rehearsal", "--causes", "short network loss", "--log", file];
+    // script(1) gives the command a pseudo-terminal of its own, which closes as script ends.
+    const [program, ...rest] = ending === "terminal closes" ? ["script", "--quiet", "--flush", "--command", `exec ${args.map((arg) => `'${arg}'`).join(" ")}`, "/dev/null"] : args;
+    const command = spawn(program, rest, {
+      env: { ...process.env, OPENSKYFRAME_ADMINISTRATOR_PASSWORD: testAdministratorPassword }, stdio: ["ignore", "pipe", "pipe"], timeout: 200_000,
+    });
+    const ended = once(command, "exit");
+    command.stderr.resume();
+    for await (const line of createInterface(command.stdout)) {
+      if (!/ changed: created ".*" during the interruption\s*$/.test(line)) continue;
+      if (ending === "terminal closes") command.kill("SIGKILL");
+      else {
+        if (ending === "Ctrl-C with | tee") {
+          command.stdout.destroy();
+          command.stderr.destroy();
+        }
+        command.kill("SIGINT");
+        setTimeout(() => command.kill("SIGINT"), 20);
+      }
+      if (ending !== "Ctrl-C") break;
+    }
+    const log = () => existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n") : [];
+    const [status] = await ended;
+    if (ending !== "terminal closes") assert.equal(status, 1, `${ending}: ${log().join("\n")}`);
+    await until(`a result in the log (${ending}); it holds:\n${log().join("\n")}\n`, 60_000, () => / result: /.test(log().at(-1) ?? ""));
+    assert.match(log().at(-1)!, / result: stopped early, before any interruption was recovered from$/);
+    assert.equal(log().filter((line) => / changed: removed ".*" at the end of the run$/.test(line)).length, 2, log().join("\n"));
+    assert.deepEqual(await after(), before, ending);
+  }
+});
+
+test("a run whose server is down as it ends, so that its wall display shows the disconnected calendar, takes no event as the household's for that, and once the server is back removes its events and puts back what else it changed", { timeout: 240_000 }, async (t) => {
+  const { origin, certificateAuthority, before, after, stopServer, restartServer } = await householdWithEvents(t);
+  const log: string[] = [];
+  let back: Promise<void> | undefined;
+  const result = await soak({ ...rehearsal, address: origin, certificateAuthority, kinds: ["short network loss"] }, {
+    write(line) {
+      log.push(line);
+      if (!/ interruption 1 .*: recovered /.test(line)) return;
+      back = stopServer().then(() => new Promise((resolve) => setTimeout(resolve, 20_000))).then(restartServer);
+    },
+  });
+  await back;
+  assert.match(result.reason, /^the installation's health report at the end said /);
+  assert.ok(!log.some((line) => / could not (remove|turn|unpair) | left "/.test(line)), log.join("\n"));
+  assert.match(log.at(-1)!, / result: fail: the installation's health report at the end said /);
+  assert.deepEqual(await after(), before, log.join("\n"));
+});
+
+test("a wall display the household pairs while the soak test's own is being paired, which then fails, is left paired, and the log names it", { timeout: 120_000 }, async (t) => {
+  const { origin, certificateAuthority, before, after, pairAnotherWall } = await householdWithEvents(t);
+  let householdPaired: Promise<unknown> | undefined;
+  const wallDisplay: typeof firefoxWallDisplay = {
+    ...firefoxWallDisplay,
+    async start(...asked) {
+      const started = await firefoxWallDisplay.start(...asked);
+      // The run's wall display is never given its pairing code, and goes away once the household has paired one of its
+      // own, by when the run has listed the wall displays that were paired before.
+      await started.context.route("**/wall/connect", async (route) => {
+        await route.fulfill({ contentType: "text/html", body: "<!DOCTYPE html><title>No pairing code</title>" });
+        setTimeout(() => { householdPaired = pairAnotherWall().finally(() => started.page.close()); }, 4_000);
+      });
+      return started;
+    },
+  };
+  const log: string[] = [];
+  await assert.rejects(soak({ ...rehearsal, address: origin, certificateAuthority, wallDisplay }, { write: (line) => log.push(line) }));
+  await householdPaired;
+  assert.deepEqual(await after(), { ...before, displays: [...before.displays, "Revoke wall display 2"] }, log.join("\n"));
+  assert.ok(log.some((line) => line.includes("wall display 2") && line.includes("leaves it paired")), log.join("\n"));
 });
 
 test("the soak test changes and removes an event only when the last page before it does shows the title it gave the event, and never one of two of that title, whatever the household changes meanwhile", { timeout: 180_000 }, async (t) => {
@@ -189,4 +258,40 @@ test("the soak test changes and removes an event only when the last page before 
     await assert.rejects(change(), (error) => error instanceof ChangedByHousehold && error.message === `the household shows 2 events titled "Soak event 9" on the date it was created on`);
   }
   assert.deepEqual(await titles(), [...left, "Soak event 9", "Soak event 9"]);
+});
+
+test("while the server is down the soak test cannot tell whether the household holds an event, and takes it for the household's own neither then nor when it is back", { timeout: 120_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const { origin, stopServer, restartServer } = household;
+  const run = householdOnAWallDisplay(household.wall, origin, { within: 5_000 });
+  await run.create("Soak event 1");
+  await stopServer();
+  for (const asked of [() => run.holds("Soak event 1"), () => run.rename("Soak event 1", "Soak event 1, moved"), () => run.remove("Soak event 1")]) {
+    await assert.rejects(asked(), (error) => error instanceof Error && !(error instanceof ChangedByHousehold));
+  }
+  await restartServer();
+  assert.equal(await run.holds("Soak event 1"), true);
+  await run.remove("Soak event 1");
+  assert.equal(await run.holds("Soak event 1"), false);
+});
+
+test("an event of the soak test's that the household made repeat is the household's: the soak test neither renames nor removes it, and does not wait for a control it no longer offers", { timeout: 120_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const { origin } = household;
+  const today = await todayOf(household.wall);
+  let member = await household.pairAnotherWall();
+  const run = householdOnAWallDisplay(household.wall, origin, { within: 5_000 });
+  await run.create("Soak event 1");
+  member = await replaceWithNewPage(member, origin + "/wall/calendar");
+  await member.getByRole("cell").getByRole("link", { name: /Soak event 1/ }).click();
+  await member.getByRole("link", { name: "Make this repeat" }).click();
+  await member.getByRole("combobox", { name: "Repeats", exact: true }).selectOption({ label: "Daily" });
+  await member.getByLabel("Administrator password").fill(testAdministratorPassword);
+  await member.getByRole("button", { name: "Save series" }).click();
+  await member.getByRole("status").filter({ hasText: "saved" }).waitFor();
+  for (const change of [() => run.rename("Soak event 1", "Soak event 1, moved"), () => run.remove("Soak event 1")]) {
+    await assert.rejects(change(), (error) => error instanceof ChangedByHousehold && error.message === 'the event titled "Soak event 1" repeats now');
+  }
+  const { held } = await eventsHeld(member, origin);
+  assert.deepEqual(held[today], ["Soak event 1"]);
 });

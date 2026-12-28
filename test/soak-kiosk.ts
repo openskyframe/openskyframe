@@ -21,16 +21,16 @@ import {
   runningIdleTimeout, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
 import { bootIdFile, bootIdOf, realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
-import { runProgram } from "./run-program.ts";
+import { runProgram, type CommandOptions } from "./run-program.ts";
 import type { Cause, Sampler, Usage } from "./soak-run.ts";
 
 export type { KioskShell } from "./client-package/kiosk-display.ts";
 
 /** Runs a program with the arguments given, writing the input given to its standard input; resolves with what it printed. */
-export type InputRunner = (program: string, args: string[], input: string) => Promise<string>;
+export type InputRunner = (program: string, args: string[], input: string, options?: CommandOptions) => Promise<string>;
 
 /** As the soak test's other commands, outside the terminal's process group, which Ctrl-C ends. */
-const runWithInput: InputRunner = (program, args, input) => runProgram(program, args, { input, timeout: 120_000, ownGroup: true });
+const runWithInput: InputRunner = (program, args, input, options) => runProgram(program, args, { input, timeout: 120_000, ownGroup: true, ...options });
 
 /** A word for sh, quoted whole. */
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
@@ -42,9 +42,9 @@ const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 export function kioskShell(through: readonly string[], { run = runWithInput }: { run?: InputRunner } = {}): KioskShell {
   const [program, ...rest] = through;
   if (!program) throw new Error("no command reaches the wall display's machine");
-  const script = (lines: string[]) => run(program, [...rest, "sh", "-s"], lines.join("\n") + "\n");
+  const script = (lines: string[], options?: CommandOptions) => run(program, [...rest, "sh", "-s"], lines.join("\n") + "\n", options);
   return {
-    asRoot: (args) => script([`exec ${args.map(quoted).join(" ")}`]),
+    asRoot: (args, options) => script([`exec ${args.map(quoted).join(" ")}`], options),
     inSession: (args) => script([
       `uid=$(id -u ${quoted(kioskAccount)}) || exit 1`,
       `export XDG_RUNTIME_DIR="/run/user/$uid"`,
@@ -177,7 +177,7 @@ export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay 
     recordPresses: () => recordPressesAcrossPages(page()),
     async touch() { await shell.inSession(["wlrctl", "pointer", "click"]); },
     async holdIdleWatcher(held) {
-      await shell.asRoot(["pkill", held ? "--signal=STOP" : "--signal=CONT", "--uid", kioskAccount, "--exact", "swayidle"]);
+      await shell.asRoot(["pkill", held ? "--signal=STOP" : "--signal=CONT", "--uid", kioskAccount, "--exact", "swayidle"], { outlives: true });
     },
   };
 }
@@ -200,7 +200,7 @@ export function rebootingMachine(shell: KioskShell, { clock = realClock }: { clo
     async reboot() {
       bootBefore = await boot();
       commandFailed = "";
-      await shell.asRoot(["systemctl", "reboot"]).catch((error) => { commandFailed = ` (${commandFailure("systemctl reboot", error)})`; });
+      await shell.asRoot(["systemctl", "reboot"], { outlives: true }).catch((error) => { commandFailed = ` (${commandFailure("systemctl reboot", error)})`; });
       await clock.pause(machineGoesDownWithin);
     },
     async sessionBack() {

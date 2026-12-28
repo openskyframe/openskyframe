@@ -140,11 +140,17 @@ export type HouseholdEvents = {
   create(title: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(title: string): Promise<void>;
-  /** Whether the household holds the event created here with that title, or renamed to it, on the date it was created on. */
+  /**
+   * Whether the household holds the event created here with that title, or renamed to it, on the date it was created on.
+   * Rejects when that cannot be told, as while the server is down.
+   */
   holds(title: string): Promise<boolean>;
 };
 
-/** The household changed or removed an event the run created, which is then the household's: the run leaves it alone. */
+/**
+ * The household changed or removed an event the run created, which is then the household's: the run leaves it alone.
+ * Only a page the server answered can show that. A page that shows no event because the server is down rejects otherwise.
+ */
 export class ChangedByHousehold extends Error {}
 
 /**
@@ -284,6 +290,9 @@ type OwnEvent = { title: string; renamedTo?: string; unsure: boolean };
 
 const stoppedEarly = Symbol("stopped early");
 const firstLine = (error: unknown) => error instanceof Error ? error.message.split("\n")[0] : String(error);
+
+/** The verdict on a run that ended with an error, which says nothing of the installation. */
+export const couldNotRun = (error: unknown) => `fail: the soak test could not run: ${firstLine(error)}`;
 
 /** What an action resolves with, unless it takes longer than the time given, in milliseconds, which fails as said. */
 async function within<T>(time: number, late: string, action: () => Promise<T>): Promise<T> {
@@ -465,9 +474,9 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
             await inTime(() => household.remove(title));
             removed = title;
           }
-          // One whose removal was asked for before and is there no more was removed, though the answer was lost.
-          removed ??= each.asked;
           if (removed !== undefined) log(`changed: removed "${removed}" at the end of the run`);
+          // The removal may have been made and its answer lost, or the household may have moved the event since.
+          else if (each.asked !== undefined) log(`changed: "${each.asked}" is no longer on its date, after the run asked for it to be removed: ${each.reason}`);
           else if (!event.unsure) notRemoved(event, "the household shows no event of that title on its date");
         } catch (error) {
           if (error instanceof ChangedByHousehold) notRemoved(event, firstLine(error));
@@ -554,14 +563,19 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
       + `; not checked for growth, which takes ${enough} samples: ${unjudged.join(", ")}` };
   }
 
+  const verdictOf = ({ stopped, passed, reason }: Awaited<ReturnType<typeof drive>>) => stopped ? `stopped early, ${stopped}` : `${passed ? "pass" : "fail"}: ${reason}`;
   let ended: Awaited<ReturnType<typeof drive>>;
   try {
     ended = await drive();
+    // Said before what follows, which may take minutes when the server does not answer.
+    log(`verdict: ${verdictOf(ended)}; removing the run's events and putting back what else it changed`);
+  } catch (error) {
+    log(`verdict: ${couldNotRun(error)}; removing the run's events and putting back what else it changed`);
+    throw error;
   } finally {
     await removeOwnEvents();
     await putBack(options.puttingBack ?? [], log, options.putBackWithin);
   }
-  const { stopped, passed, reason } = ended;
-  log(stopped ? `result: stopped early, ${stopped}` : `result: ${passed ? "pass" : "fail"}: ${reason}`);
-  return { passed, reason };
+  log(`result: ${verdictOf(ended)}`);
+  return { passed: ended.passed, reason: ended.reason };
 }

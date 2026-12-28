@@ -24,7 +24,7 @@ import {
   type SignalHandling,
 } from "./browser/support.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
-import { runProgram } from "./run-program.ts";
+import { runProgram, type CommandOptions } from "./run-program.ts";
 
 /** Memory and storage in use, in bytes, as an installation path's own tools report them. */
 export type Usage = { memory?: number; storage?: number };
@@ -417,14 +417,14 @@ export async function runInstallCheck({
 }
 
 /** Runs `docker` with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
-export type DockerRunner = (args: string[], timeout: number) => Promise<string>;
+export type DockerRunner = (args: string[], timeout: number, options?: CommandOptions) => Promise<string>;
 
 /** Runs `docker`, in a process group of its own when told to (runProgram). */
-export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (args, timeout) => {
+export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (args, timeout, options) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-docker-"));
   try {
     // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
-    return await runProgram("docker", args, { cwd: directory, timeout, ownGroup });
+    return await runProgram("docker", args, { cwd: directory, timeout, ownGroup, ...options });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -432,7 +432,7 @@ export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (
 
 /** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
 export async function restartDockerEngine({ ownGroup = false } = {}) {
-  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup });
+  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup, outlives: true });
 }
 
 /** How long the container adapter waits for a started server's container to report itself healthy. */
@@ -479,7 +479,7 @@ export function containerAdapter(project: string, service = "openskyframe", {
    */
   restart?: "service" | "engine";
 } = {}): InstallationAdapter {
-  const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
+  const compose = (args: string[], timeout: number, options?: CommandOptions) => docker(["compose", "--project-name", project, ...args], timeout, options);
   async function healthOfService() {
     const containers = await containersOfService();
     // A container without a health check is as ready as Compose's own --wait takes it to be once it is running.
@@ -517,14 +517,14 @@ export function containerAdapter(project: string, service = "openskyframe", {
     },
     async restart() {
       if (!restartEngine || restarts === "service") {
-        await compose(["restart", service], 120_000);
+        await compose(["restart", service], 120_000, { outlives: true });
         return;
       }
       await restartTheEngine();
     },
-    async stop() { await compose(["stop", service], 120_000); },
+    async stop() { await compose(["stop", service], 120_000, { outlives: true }); },
     async start() {
-      await compose(["start", service], 120_000);
+      await compose(["start", service], 120_000, { outlives: true });
       await healthyAgain("after starting");
     },
     // The container engine restarted, as a reboot stops and starts it: the server comes back by its restart policy alone.
@@ -539,7 +539,7 @@ export function containerAdapter(project: string, service = "openskyframe", {
 }
 
 /** Runs a program with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
-export type ProgramRunner = (program: string, args: string[], timeout: number) => Promise<string>;
+export type ProgramRunner = (program: string, args: string[], timeout: number, options?: CommandOptions) => Promise<string>;
 
 /** The time, and waiting for some of it to pass: replaced in a test, which then reaches a limit without waiting for it. */
 export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
@@ -568,11 +568,11 @@ const machineUpWithin = 10 * 60_000;
  * resolves only once its own health check after start passes, so the adapter waits for nothing more.
  */
 export function serviceAdapter(through: readonly string[], {
-  run = (program, args, timeout) => runProgram(program, args, { timeout }), clock = realClock,
+  run = (program, args, timeout, options) => runProgram(program, args, { timeout, ...options }), clock = realClock,
 }: { run?: ProgramRunner; clock?: Clock } = {}): InstallationAdapter {
-  const onServer = (args: string[], timeout: number) => {
+  const onServer = (args: string[], timeout: number, options?: CommandOptions) => {
     const [program, ...rest] = [...through, ...args];
-    return run(program, rest, timeout);
+    return run(program, rest, timeout, options);
   };
   /** The boot the server's machine runs: the kernel's boot id, new at every boot. */
   const bootOfMachine = async () => bootIdOf("the server's machine", await onServer(["cat", bootIdFile], 30_000));
@@ -586,7 +586,7 @@ export function serviceAdapter(through: readonly string[], {
     const saidBy = (error: unknown) => error instanceof Error ? error.message : String(error);
     const bootBefore = await bootOfMachine();
     let commandFailed = "";
-    await onServer(["systemctl", "reboot"], 60_000).catch((error) => { commandFailed = ` (${saidBy(error)})`; });
+    await onServer(["systemctl", "reboot"], 60_000, { outlives: true }).catch((error) => { commandFailed = ` (${saidBy(error)})`; });
     await clock.pause(machineGoesDownWithin);
     const deadline = clock.now() + machineUpWithin;
     const notActive = `${serviceUnit} was not active ${minutes} minutes after the server's machine was asked to restart`;
@@ -620,9 +620,9 @@ export function serviceAdapter(through: readonly string[], {
     async setupCode() {
       return (await onServer(["openskyframe", "setup-code"], 60_000)).trim();
     },
-    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
-    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
-    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
+    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000, { outlives: true }); },
+    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000, { outlives: true }); },
+    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000, { outlives: true }); },
     // Only a machine reached through a command can be restarted: never the one the check runs on.
     ...(through.length ? { restartMachine } : {}),
     async usage() {
@@ -683,7 +683,7 @@ export function readInstallCheckArguments(args: readonly string[], { ownGroup = 
   } else {
     const through = flags.get("--through")?.split(/\s+/).filter(Boolean) ?? [];
     if (flags.has("--through") && through.length === 0) return undefined;
-    adapter = serviceAdapter(through, { run: (program, programArgs, timeout) => runProgram(program, programArgs, { timeout, ownGroup }) });
+    adapter = serviceAdapter(through, { run: (program, programArgs, timeout, options) => runProgram(program, programArgs, { timeout, ownGroup, ...options }) });
   }
   const launcher = flags.get("--packaged-client");
   return {

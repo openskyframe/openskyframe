@@ -10,7 +10,7 @@
 // leaves alone one the household has changed. When it ends it removes the last of them, turns "Allow wall editing" off
 // again if it turned it on, and unpairs the wall displays it paired, naming in the log what it could not do. A run
 // stopped early, with Ctrl-C, SIGTERM or its terminal closing, first lets the interruption under way end; a second
-// Ctrl-C ends it at once and leaves all of that as it is.
+// Ctrl-C ends it at once and leaves all of that as it is, but for a restart under way, whose command finishes by itself.
 //
 //   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
 //     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
@@ -40,9 +40,10 @@ import {
   containerAdapter, dockerRunner, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
+import { wallPairingStatusPath } from "../src/browser/wall-addresses.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import {
-  ChangedByHousehold, interruptionKinds, judgeWallDisplay, networkLossShown, putBack, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  ChangedByHousehold, couldNotRun, interruptionKinds, judgeWallDisplay, networkLossShown, putBack, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
   type Look, type PuttingBack, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
 import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
@@ -177,7 +178,7 @@ async function readCover(page: Page): Promise<Pick<WallReading, "snapshot" | "pi
 
 /** Today's date as the wall display's month view marks it: the household's date, in its timezone. */
 async function householdToday(page: Page) {
-  const today = await page.locator('time.day-number[aria-current="date"]').getAttribute("datetime", { timeout: shownWithin });
+  const today = await page.locator('time.day-number[aria-current="date"]').getAttribute("datetime", { timeout: 10_000 });
   if (!today) throw new Error("the month view marks no date as today");
   return today;
 }
@@ -190,7 +191,7 @@ const dayCell = (page: Page, date: string) => page.getByRole("cell").filter({ ha
  * date's cell. Only an event created here is changed or removed, and only when the last page before that shows the title
  * it was given here: the household may be a real one, and one that changed the event has made it its own.
  */
-export function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents & { dateOf(title: string): string | undefined } {
+export function householdOnAWallDisplay(paired: Page, origin: string, { within = shownWithin } = {}): HouseholdEvents & { dateOf(title: string): string | undefined } {
   /** The date of each event created here, by its title, from before the household is given the event or the title. */
   const dates = new Map<string, string>();
   let current = paired;
@@ -199,13 +200,37 @@ export function householdOnAWallDisplay(paired: Page, origin: string): Household
     current = await replaceWithNewPage(current, new URL(address, origin).href);
     return current;
   };
-  /** The links of the events of that title on the date it was created on, those the month view does not draw as well. */
-  const entriesOf = async (title: string) => {
+  let closed = false;
+  paired.context().on("close", () => { closed = true; });
+  /**
+   * Reads the live calendar at an address, asking for it anew until the server answers. While the server is down the
+   * wall display's service worker answers with the disconnected calendar, which offers no event to change and says
+   * nothing of what the household holds. What is read is read at once, as a live page may be replaced by that one.
+   */
+  async function onLiveCalendar<T>(address: string, read: (page: Page, calendar: Locator) => Promise<T>): Promise<T> {
+    const deadline = Date.now() + within;
+    for (;;) {
+      try {
+        const page = await open(address);
+        const calendar = page.locator(`[${wallHooks.pairedCalendar}]`);
+        await calendar.waitFor({ timeout: Math.min(10_000, within) });
+        return await read(page, calendar);
+      } catch (error) {
+        if (closed || Date.now() >= deadline) throw new Error(`the household's wall display does not show the live calendar: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+  }
+  /** The addresses of the events of that title on the date it was created on, those the month view does not draw as well. */
+  const entriesOf = async (title: string): Promise<string[]> => {
     const date = dates.get(title);
-    if (!date) return undefined;
-    const page = await open(`/wall/calendar?month=${date.slice(0, 7)}`);
-    await dayCell(page, date).waitFor({ timeout: shownWithin });
-    return dayCell(page, date).locator("a").filter({ has: page.getByText(title, { exact: true }) });
+    if (!date) return [];
+    return onLiveCalendar(`/wall/calendar?month=${date.slice(0, 7)}`, (_page, calendar) => calendar.evaluate((element, asked) => {
+      const cell = element.querySelector(`time.day-number[datetime="${asked.date}"]`)?.closest("td, [role=cell]");
+      if (!cell) throw new Error(`the calendar has no cell for ${asked.date}`);
+      return [...cell.querySelectorAll("a")].filter((link) => [...link.querySelectorAll(".event-title")].some((shown) => shown.textContent?.trim() === asked.title))
+        .map((link) => link.getAttribute("href") ?? "");
+    }, { date, title }, { timeout: 5_000 }));
   };
   /**
    * The details of the event of that title, at the address its entry links to: a date with more events than the month
@@ -213,20 +238,28 @@ export function householdOnAWallDisplay(paired: Page, origin: string): Household
    */
   const detailsOf = async (title: string) => {
     const entries = await entriesOf(title);
-    const found = await entries?.count() ?? 0;
-    if (found !== 1) throw new ChangedByHousehold(`the household shows ${found} events titled "${title}" on the date it was created on`);
-    return open((await entries!.getAttribute("href"))!);
+    if (entries.length !== 1) throw new ChangedByHousehold(`the household shows ${entries.length} events titled "${title}" on the date it was created on`);
+    return open(entries[0]);
   };
   /** Waits for what a page of an event's shows next, which is not to be when the household has changed the event. */
   const next = async (page: Page, awaited: Locator) => {
     const changed = page.getByText(/^(Another wall display changed this event|Event no longer available)/).filter({ visible: true });
-    await awaited.or(changed).first().waitFor({ timeout: shownWithin });
+    const disconnected = page.getByText(disconnectedSnapshot, { exact: true });
+    await awaited.or(changed).or(disconnected).first().waitFor({ timeout: within });
+    if (await disconnected.count()) throw new Error("the household's wall display lost the server");
     if (await changed.count()) throw new ChangedByHousehold(`the household's calendar says: ${(await changed.first().innerText()).trim()}`);
     return awaited;
   };
-  /** Follows the link of that name on the event's details, and waits for the page about to change the event to show it. */
-  const follow = async (page: Page, link: string, shows: Locator) => {
-    await (await next(page, page.getByRole("link", { name: link, exact: true }))).click();
+  /**
+   * Follows the link of that name on the event's details, and waits for the page about to change the event to show it.
+   * An event the household made repeat offers changes of one occurrence and of the series instead.
+   */
+  const follow = async (page: Page, title: string, name: string, shows: Locator) => {
+    const link = page.getByRole("link", { name, exact: true });
+    const ofSeries = page.getByRole("link", { name: `${name} entire series`, exact: true });
+    await next(page, link.or(ofSeries));
+    if (await ofSeries.count()) throw new ChangedByHousehold(`the event titled "${title}" repeats now`);
+    await link.click();
     return next(page, shows);
   };
   /**
@@ -239,19 +272,19 @@ export function householdOnAWallDisplay(paired: Page, origin: string): Household
   return {
     dateOf: (title) => dates.get(title),
     async create(title: string) {
-      const page = await open("/wall/calendar");
-      const date = await householdToday(page);
+      const date = await onLiveCalendar("/wall/calendar", householdToday);
+      const page = current;
       await page.getByRole("link", { name: "Add event" }).click();
       await page.getByLabel("Title").fill(title);
       await page.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
       await page.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
       dates.set(title, date);
       await page.getByRole("button", { name: "Save event" }).click();
-      await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
+      await next(page, page.getByRole("status").filter({ hasText: "Event saved." }));
     },
     async rename(from: string, to: string) {
       const page = await detailsOf(from);
-      const field = await follow(page, "Edit", page.getByLabel("Title"));
+      const field = await follow(page, from, "Edit", page.getByLabel("Title"));
       assertOwn(from, await field.inputValue());
       await field.fill(to);
       dates.set(to, dates.get(from)!);
@@ -261,13 +294,13 @@ export function householdOnAWallDisplay(paired: Page, origin: string): Household
     },
     async remove(title: string) {
       const page = await detailsOf(title);
-      const reviewed = await follow(page, "Delete", page.locator(`[${wallHooks.reviewedEvent}]`).getByRole("heading"));
+      const reviewed = await follow(page, title, "Delete", page.locator(`[${wallHooks.reviewedEvent}]`).getByRole("heading"));
       assertOwn(title, (await reviewed.innerText()).trim());
       await page.getByRole("button", { name: "Delete event" }).click();
       await next(page, page.getByRole("status").filter({ hasText: "Event deleted." }));
       dates.delete(title);
     },
-    async holds(title: string) { return (await (await entriesOf(title))?.count() ?? 0) > 0; },
+    async holds(title: string) { return (await entriesOf(title)).length > 0; },
   };
 }
 
@@ -466,6 +499,8 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   /** The numbers of the paired wall displays, on a page asked for now and wholly loaded. */
   const pairedDisplays = async (page: Page) => {
     await page.goto(origin + "/admin");
+    // Signed out, as after the server restarted, the page lists none, which says nothing of what is paired.
+    if (!await page.getByRole("heading", { name: "Household administration" }).count()) throw new Error("Household administration did not open");
     return (await page.getByRole("button", { name: revokeButton }).evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? "")))
       .map((name) => Number(name.match(revokeButton)?.[1]));
   };
@@ -488,11 +523,11 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   const puttingBack: PuttingBack[] = [
     { what: "close the run's browsers", async does() { await Promise.all([closeWithin(editor), closeWithin(admin), wall.close()]); admin = undefined; } },
     {
-      what: 'turn "Allow wall editing" off again, as it was before the run',
+      what: 'turn "Allow wall editing" off again, which the run turned on',
       async does() {
         if (!turnedEditingOn) return;
         await administerAtTheEnd((page) => saveWallEditing(page, false));
-        return 'turned "Allow wall editing" off again, as it was before the run';
+        return 'turned "Allow wall editing" off again: the run had turned it on, and cannot tell whether the household has wanted it on since';
       },
     },
     {
@@ -534,19 +569,27 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await page.getByLabel("Server URL").fill(origin);
         await page.getByRole("button", { name: "Connect display" }).click();
       }
-      // The wall display the run pairs is the one that is paired after and was not before: the server gives each a
-      // number of its own and never gives it again. When the household pairs one at that moment, neither is told apart.
       const before = await pairedDisplays(administrator);
+      const pairedSince = async () => (await pairedDisplays(administrator)).filter((display) => !before.includes(display));
+      const named = (displays: number[]) => displays.length === 0 ? "no wall display was" : displays.length === 1 ? `wall display ${displays[0]} was` : `wall displays ${displays.join(" and ")} were`;
+      let approved: "approved" | "kept" = "approved";
       try {
         // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
-        if (packagedClient) return await approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
-        await approveShownPairingCode(administrator, page, { timeout: shownWithin });
-        return "approved";
-      } finally {
-        const added = (await pairedDisplays(administrator)).filter((display) => !before.includes(display));
-        if (added.length === 1) pairedByTheRun.push(added[0]);
-        else if (added.length) header(`wall displays ${added.join(" and ")} were paired at the same moment: the run does not know which is its own, and leaves both paired`);
+        if (packagedClient) approved = await approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
+        else await approveShownPairingCode(administrator, page, { timeout: shownWithin });
+      } catch (error) {
+        const displays = await pairedSince().catch(() => []);
+        if (displays.length) header(`${named(displays)} paired while the run was pairing its own, which failed: the run cannot tell whose that is, and leaves it paired`);
+        throw error;
       }
+      if (approved === "kept") return approved;
+      // The server gives each wall display a number of its own and never gives it again. The run's was not listed
+      // before, and is listed now if it is still paired after the list was read; the only new one is then the run's.
+      const displays = await pairedSince();
+      const stillPaired = await page.evaluate((path) => fetch(path).then(({ status }) => status === 200), wallPairingStatusPath).catch(() => false);
+      if (displays.length === 1 && stillPaired) pairedByTheRun.push(displays[0]);
+      else header(`${named(displays)} newly paired as the run paired its own: the run cannot tell which is its own, and leaves it paired`);
+      return approved;
     };
     const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
     editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority, outlivesStop);
@@ -589,9 +632,13 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       health: () => readHealth(origin, certificateAuthority).then(() => ({ status: "working" }), (error: Error) => ({ status: error.message })),
       recoverWithin: asked.recoverWithin, lookEvery: 1_000, sampleEvery: asked.rehearsal ? 60_000 : 5 * 60_000, puttingBack, log, signal,
     });
-  } finally {
-    // Once it starts, the run puts everything back before it logs its result.
-    if (!putsBack) await putBack(puttingBack, header);
+  } catch (error) {
+    // Once it starts, the run puts everything back itself, before it logs its result.
+    if (!putsBack) {
+      header(`verdict: ${couldNotRun(error)}; putting back what the run changed`);
+      await putBack(puttingBack, header);
+    }
+    throw error;
   }
 }
 
@@ -628,6 +675,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 2;
   } else {
     const controller = new AbortController();
+    // A terminal that has closed, or a program the output goes to that has ended, takes no more lines. The run goes on
+    // to its end without them: the log file still gets each.
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
     const receive = stopOnSignals({
       stop() {
         controller.abort();
@@ -646,7 +696,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const result = await soak(asked, { signal: controller.signal });
       process.exitCode = result.passed ? 0 : 1;
     } catch (error) {
-      const said = `${new Date().toISOString()} result: fail: the soak test could not run: ${error instanceof Error ? error.message.split("\n")[0] : error}`;
+      const said = `${new Date().toISOString()} result: ${couldNotRun(error)}`;
       if (asked.log) appendFileSync(asked.log, said + "\n");
       console.error(said);
       process.exitCode = 1;
