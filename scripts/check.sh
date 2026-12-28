@@ -21,20 +21,27 @@ stop() {
   done
   exit "$1"
 }
-# While the groups are being started a signal is only noted, as the group just started may not be in the list yet.
+# From hold to release a signal is only noted, and stops the check at the release.
 stopped=""
-trap 'stopped=129' HUP
-trap 'stopped=130' INT
-trap 'stopped=143' TERM
+hold() {
+  trap 'stopped=129' HUP
+  trap 'stopped=130' INT
+  trap 'stopped=143' TERM
+}
+release() {
+  trap 'stop 129' HUP
+  trap 'stop 130' INT
+  trap 'stop 143' TERM
+  [ -z "$stopped" ] || stop "$stopped"
+}
+# Held while the groups are being started, as the group just started may not be in the list yet.
+hold
 echo "check: running side by side: $*"
 for group in "$@"; do
   npm run "check:$group" >"$folder/$group" 2>&1 &
   running="$running $!"
 done
-trap 'stop 129' HUP
-trap 'stop 130' INT
-trap 'stop 143' TERM
-[ -z "$stopped" ] || stop "$stopped"
+release
 result=0
 for group in "$@"; do
   set -- $running
@@ -42,9 +49,14 @@ for group in "$@"; do
   status=$?
   shift
   running="$*"
-  cat "$folder/$group"
-  unprinted="${unprinted#"$group"}"
-  unprinted="${unprinted# }"
+  # Held until the group is noted as printed, so that stop does not print it again. A Ctrl-C reaches cat too, which
+  # ignores it, so as not to end halfway; ended before that, it has printed nothing and leaves the group to stop.
+  hold
+  if (trap '' HUP INT TERM; exec cat "$folder/$group"); then
+    unprinted="${unprinted#"$group"}"
+    unprinted="${unprinted# }"
+  fi
+  release
   [ "$status" -ne 0 ] || continue
   [ "$result" -ne 0 ] || result=$status
   if [ "$status" -eq 124 ]; then
