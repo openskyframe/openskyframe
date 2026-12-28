@@ -1113,6 +1113,9 @@ ${schematicRules()}
 .idle-dark { background: var(--idle-dark); forced-color-adjust: none; }
 html:has(> body > .idle-dark) { scrollbar-color: var(--idle-dark) var(--idle-dark); forced-color-adjust: none; }
 .idle-over { opacity: 0; }
+/* The frame of a screensaver plugin fills its layer, which takes the touches. The page shows through it until it has drawn:
+   a frame whose colour scheme is another than its page's would be opaque. */
+.idle-plugin { display: block; width: 100%; height: 100%; border: 0; color-scheme: light; pointer-events: none; }
 /* What the page says over a picture, at the bottom right and a few px from there in each minute. A touch on it is one on
    the layer under it. */
 .idle-label { position: fixed; right: var(--space-24); bottom: var(--space-24); z-index: 11; margin: 0; padding: var(--space-8) var(--space-16);
