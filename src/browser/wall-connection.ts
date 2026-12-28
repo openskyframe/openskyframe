@@ -473,13 +473,28 @@ export type WallIdleness = {
 export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage; idleness?: WallIdleness };
 
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
-export function connectWallDisplay(adapters: WallDisplayAdapters) {
-  const { storage, clock, page } = adapters;
-  const view = page.view;
+export function connectWallDisplay(display: WallDisplayAdapters) {
+  const { storage, clock } = display;
+  const { view } = display.page;
   if (view === undefined) return;
+  // Firefox freezes a page that it keeps in its back-forward cache, right after telling it that it was put away and then
+  // that its visibility changed. A lock that the page asks for in between is given to it and stays taken, and the next
+  // live page waits for that lock before it is shown. What was asked for before is no danger: Firefox does not keep a
+  // page that waits for a lock.
+  let putAway = false;
+  const page: WallPage = {
+    ...display.page,
+    listen: (listener) => display.page.listen((happened) => {
+      if (happened === "put away") putAway = true;
+      else if (happened === "restored") putAway = false;
+      listener(happened);
+    }),
+  };
+  const adapters = { ...display, page };
   const snapshots = snapshotStore({
     storage,
-    lock: (name, action) => storage.lock(name, action),
+    // A page that is put away asks for nothing: what it waits for comes with the page the browser restores.
+    lock: (name, action) => putAway ? new Promise(() => {}) : storage.lock(name, action),
     now: () => clock.now(),
   });
 

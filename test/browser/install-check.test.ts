@@ -7,9 +7,10 @@ import { applicationVersion } from "../../src/application-version.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import {
   certificateVerificationInForce, InstallCheckFailure, installationAnswersHealthCheck, installCheckFlows, runInstallCheck,
+  wallPageDescribed,
   type InstallationAdapter,
 } from "../install-check.ts";
-import { testCertificates } from "./support.ts";
+import { launchTrustedFirefox, testCertificates } from "./support.ts";
 
 /**
  * An installation the check did not start: a server in this process, which the check reaches only by its address,
@@ -71,4 +72,46 @@ test("the install check fails naming the flow that failed: claiming the first ad
   );
   assert.equal(reported.length, 2);
   assert.match(reported[0], new RegExp(`^${installationAnswersHealthCheck.replace(/^t/, "T")}`));
+});
+
+test("a flow that fails on the wall display says what its page shows, without repeating the page's words", { timeout: 120_000 }, async (t) => {
+  const { origin, caPath, adapter } = await processInstallation(t);
+  const restart = installCheckFlows[4];
+  await assert.rejects(
+    runInstallCheck({
+      address: origin, certificateAuthority: caPath, report: () => undefined,
+      adapter: { ...adapter, async restart() { throw new Error("it does not restart"); } },
+    }),
+    (error) => {
+      assert.ok(error instanceof InstallCheckFailure);
+      assert.equal(error.step, restart);
+      assert.match(error.message, /: it does not restart The wall display's page is \/wall\/calendar\?month\S*: a live calendar view, its content shown \(complete, visible\)\. Locks taken: none\. Locks waited for: none\.$/);
+      assert.doesNotMatch(error.message, /Install check appointment/);
+      return true;
+    },
+  );
+});
+
+test("a wall page's description names the lock it waits for and says that another page has it, and a page that does not answer is given up", { timeout: 60_000 }, async (t) => {
+  const { origin, caPath } = await processInstallation(t);
+  const profile = mkdtempSync(join(tmpdir(), "openskyframe-described-"));
+  const display = await launchTrustedFirefox(profile, caPath);
+  t.after(async () => {
+    await display.close();
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const [holder, waiting] = [await display.newPage(), await display.newPage()];
+  await holder.goto(origin + "/wall");
+  await waiting.goto(origin + "/wall");
+  await holder.evaluate(() => new Promise<void>((taken) => {
+    void navigator.locks.request("a test's lock", () => { taken(); return new Promise(() => {}); });
+  }));
+  await waiting.evaluate(() => { void navigator.locks.request("a test's lock", () => {}); });
+
+  assert.match(await wallPageDescribed(waiting),
+    /^The wall display's page is \/wall: a page without a calendar, its content shown \(complete, visible\)\. Locks taken: a test's lock by another page \(\w{8}\)\. Locks waited for: a test's lock by this page\.$/);
+  assert.match(await wallPageDescribed(holder), /Locks taken: a test's lock by this page\. Locks waited for: a test's lock by another page \(\w{8}\)\.$/);
+
+  await waiting.evaluate(() => { setTimeout(() => { const until = Date.now() + 8_000; while (Date.now() < until); }, 0); });
+  assert.equal(await wallPageDescribed(waiting), "What the wall display's page shows could not be read: it did not answer within 5 seconds.");
 });
