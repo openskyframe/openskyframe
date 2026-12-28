@@ -255,7 +255,7 @@ export type RenderedView =
   | MealPlanView
   | ListsConfirmationView
   | ChoresView
-  | Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">
+  | Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">
   | WithoutAccessView;
 
 /**
@@ -273,6 +273,7 @@ export function inMemoryPage(
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
+  let revealUndertaken = false;
   let appearance = stated;
   let screen: DisconnectedScreen | undefined;
   let readOnly: ReadOnlyCalendar | undefined;
@@ -405,7 +406,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -424,6 +425,7 @@ export function inMemoryPage(
     view,
     appearance: () => appearance,
     applyAppearance(applied) { appearance = applied; },
+    undertakeReveal() { revealUndertaken = true; },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
@@ -470,6 +472,8 @@ export function inMemoryPage(
     readOnly: () => readOnly,
     /** Whether the household can see the view. */
     revealed: () => revealed,
+    /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself. */
+    revealUndertaken: () => revealUndertaken,
     /**
      * The browser starts to leave the page: a link was pressed, a form sent, or the page told to load again. A test
      * then cancels the requests in flight, as the browser does. Whether the page is in fact left is up to the test.

@@ -2,7 +2,6 @@
 // one rule that says whether an occurrence is shown under a filter, which every calendar view applies to occurrences
 // after recurrence expansion and before rendering, and the store of each paired wall display's filter.
 import type { DatabaseSync } from "node:sqlite";
-import { wallRootPath } from "./browser/wall-addresses.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import type { Occurrence } from "./event-timing.ts";
 import { shownVersion, type WallCalendarEvent } from "./native-calendar.ts";
@@ -41,12 +40,6 @@ export function shownUnderFilter(
   if (event.visibility === "busy-only") return true;
   return profilesShown(shownVersion(event, replacement).profiles, filter);
 }
-
-/**
- * Where a button of the filter bar posts one change to the wall display's profile filter. Only the server reads it:
- * the filter bar is an ordinary form, which no wall script handles, so the address is not in browser source.
- */
-export const wallProfileFilterPath = wallRootPath + "/profile-filter";
 
 /**
  * The fields a button of the filter bar posts besides the month, one of them, and the values that name no profile:

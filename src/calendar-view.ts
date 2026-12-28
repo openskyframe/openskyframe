@@ -8,7 +8,7 @@ import { agendaView } from "./agenda-view.ts";
 import { shorterHeadings } from "./browser/calendar-heading.ts";
 import {
   calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewTodayUrl, calendarViewUrl,
-  newWallEventUrl, returnViewParameters, wallCalendarPath, type CalendarViewAddress,
+  newWallEventUrl, returnViewParameters, wallCalendarPath, wallProfileFilterPath, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { dayView } from "./day-view.ts";
@@ -20,7 +20,7 @@ import { monthView } from "./month-view.ts";
 import { toolbarHeading } from "./toolbar-heading.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import {
-  hidesAnything, profileFilterFields, profileFilterValues, showsEveryone, wallProfileFilterPath, type ProfileFilter,
+  hidesAnything, profileFilterFields, profileFilterValues, showsEveryone, type ProfileFilter,
 } from "./profile-filter.ts";
 import { profileLabel } from "./profiles-view.ts";
 import { wallFrameContents, wallFramePage, type WallFrame } from "./wall-frame.ts";

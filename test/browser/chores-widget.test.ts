@@ -3,11 +3,11 @@
 // display is most often drawn in.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Locator, Page } from "playwright-core";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import type { WidgetSize } from "../../src/wall-widgets.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { endsInEllipsis, measureWidget, widgetFonts } from "./widget-layout.ts";
 
 // Household profiles with names as long as a name can be: one word, which no line of the widget holds, three words, and
 // one word of the widest letter, which takes the heading past three lines in the wider font.
@@ -21,7 +21,6 @@ const chores = [
   { date: "2026-09-30", title: "Clean the fridge", due: "Wednesday, September 30, 2026" },
   { date: "2026-10-07", title: "Return the library books", due: "Wednesday, October 7, 2026" },
 ];
-const fonts = ["Liberation Sans", "DejaVu Sans"] as const;
 const heights: Partial<Record<WidgetSize, number>> = { medium: 320, large: 544 };
 const listed: Partial<Record<WidgetSize, number>> = { medium: 1, large: 3 };
 
@@ -35,132 +34,6 @@ function storeChores(dataDirectory: string, assignee: string | null) {
       database.prepare("INSERT INTO chore_occurrences (definition_id, due_date, profile_id) VALUES (?, ?, ?)").run(id, date, assignee);
     }
   });
-}
-
-/** Draws the page in the font given, and says what is wrong with the chores widget as Firefox laid it out. */
-function measure(wall: Page, font: string) {
-  return wall.evaluate(async (font) => {
-    document.documentElement.style.fontFamily = `"${font}"`;
-    await new Promise(requestAnimationFrame);
-    const widget = document.querySelector<HTMLElement>('[data-widget="chores"]')!;
-    const link = widget.querySelector<HTMLElement>(".widget-title > a")!;
-    const problems: string[] = [];
-    const round = (length: number) => Math.round(length * 10) / 10;
-
-    // The font is there when its text is as wide whichever font stands behind it, and drawn when the heading is that wide.
-    const context = document.createElement("canvas").getContext("2d")!;
-    const width = (family: string, text: string) => {
-      context.font = `600 18px ${family}`;
-      return context.measureText(text).width;
-    };
-    const probe = widget.querySelector(".widget-title")!.appendChild(document.createElement("span"));
-    probe.style.cssText = "position: absolute; white-space: nowrap";
-    probe.textContent = "Wednesday, September 30";
-    const drawn = probe.getBoundingClientRect().width;
-    probe.remove();
-    const [overMonospace, overSerif] = ["monospace", "serif"].map((behind) => width(`"${font}", ${behind}`, "Wednesday, September 30"));
-    if (overMonospace !== overSerif || Math.abs(drawn - overMonospace) > 0.5) problems.push(`${font} is not the font drawn`);
-
-    const frame = widget.getBoundingClientRect();
-    const linesOf = (range: Range) => {
-      const lines: { top: number; bottom: number; left: number; right: number }[] = [];
-      for (const { top, bottom, left, right } of range.getClientRects()) {
-        const line = lines.find((other) => Math.abs(other.top - top) < 2);
-        if (line) Object.assign(line, { left: Math.min(line.left, left), right: Math.max(line.right, right) });
-        else lines.push({ top, bottom, left, right });
-      }
-      return lines;
-    };
-    const within = (what: string, inner: { top: number; bottom: number; left: number; right: number }, outer: DOMRect) => {
-      const past = Math.max(outer.top - inner.top, inner.bottom - outer.bottom, outer.left - inner.left, inner.right - outer.right);
-      if (past > 0.5) problems.push(`${what} runs ${round(past)} px out of its room`);
-    };
-
-    // The heading: whole in its link, from the panel's own padding down. The line's height is what the stylesheet gives
-    // it, which a range's boxes, as tall as the font, do not tell.
-    const heading = document.createRange();
-    heading.selectNodeContents(link);
-    // A line past the last one the link has room for is laid out and not shown.
-    const linkStyle = getComputedStyle(link);
-    const room = link.getBoundingClientRect().bottom - parseFloat(linkStyle.borderBottomWidth);
-    const laidOut = linesOf(heading);
-    const lines = laidOut.filter(({ top, bottom }) => (top + bottom) / 2 < room);
-    const lineHeight = parseFloat(linkStyle.lineHeight);
-    const textTop = (lines[0].top + lines[0].bottom - lineHeight) / 2 - frame.top;
-    const textBottom = (lines.at(-1)!.top + lines.at(-1)!.bottom + lineHeight) / 2 - frame.top;
-    if (textTop < 12) problems.push(`the heading's text starts ${round(textTop)} px below the panel's top edge`);
-    const linkBox = link.getBoundingClientRect();
-    if (textBottom > linkBox.bottom - frame.top + 0.5) problems.push("the heading's text runs out of its link");
-    for (const line of lines) within("the heading's text", { ...line, top: linkBox.top, bottom: linkBox.bottom }, linkBox);
-    if (linkBox.height < 48) problems.push(`the heading's link is ${round(linkBox.height)} px tall`);
-
-    // Everything in the widget, from the top down: each begins where the one before it has ended, inside the panel.
-    const rows = [...widget.querySelectorAll<HTMLElement>(".widget-list-items > li")];
-    const parts: [string, Element][] = [
-      ["the heading's link", link],
-      ...[...widget.querySelectorAll(".widget-chores-count")].map((count) => [`"${count.textContent}"`, count] as [string, Element]),
-      ...rows.flatMap((row, index) => [
-        [`chore ${index + 1}'s control`, row.querySelector("button")!], [`chore ${index + 1}'s line`, row.querySelector(".widget-chore-detail")!],
-      ] as [string, Element][]),
-      ["the link to the rest", widget.querySelector(".entries-more")!],
-    ];
-    for (const [index, [name, part]] of parts.entries()) {
-      const box = part.getBoundingClientRect();
-      within(name, box, frame);
-      const next = parts[index + 1];
-      const over = next ? box.bottom - next[1].getBoundingClientRect().top : 0;
-      if (over > 0.5) problems.push(`${name} lies ${round(over)} px over ${next[0]}`);
-    }
-
-    // "Overdue" and the due date are whole; only the assignee's name after them may end in an ellipsis.
-    const due = rows.map((row, index) => {
-      const detail = row.querySelector<HTMLElement>(".widget-chore-detail")!;
-      const words = document.createRange();
-      words.setStart(detail, 0);
-      words.setEndAfter(detail.querySelector("time")!);
-      const box = detail.getBoundingClientRect();
-      for (const line of linesOf(words)) within(`"${words}" of chore ${index + 1}`, line, box);
-      if (detail.scrollWidth > detail.clientWidth) problems.push(`chore ${index + 1}'s line is cut off at its side`);
-      return String(words);
-    });
-    const details = rows.map((row) => row.querySelector<HTMLElement>(".widget-chore-detail")!);
-    const last = rows.at(-1)!.getBoundingClientRect().bottom;
-    const more = parts.at(-1)![1];
-    return {
-      problems, due, lines: lines.length, cut: laidOut.length > lines.length,
-      detailLines: details.map((detail) => round(detail.clientHeight / parseFloat(getComputedStyle(detail).lineHeight))),
-      detailsCut: details.map((detail) => detail.scrollHeight > detail.clientHeight), height: round(frame.height), theme: getComputedStyle(document.documentElement).colorScheme,
-      more: more.textContent, textTop: round(textTop), end: round(more.getBoundingClientRect().bottom - frame.top), spare: round(more.getBoundingClientRect().top - last),
-    };
-  }, font);
-}
-
-/**
- * Whether what is shown of a text cut off after its third line ends in an ellipsis: it looks, to the pixel, as the
- * longest beginning of it does that has room there with an ellipsis written after it. The text is put back afterwards.
- */
-async function endsInEllipsis(cut: Locator) {
-  const shown = await cut.screenshot();
-  const whole = await cut.evaluate((element) => {
-    const text = element.lastChild as Text;
-    const whole = text.data;
-    const { lineHeight, paddingTop } = getComputedStyle(element);
-    const room = element.clientHeight - parseFloat(paddingTop);
-    const words = document.createRange();
-    words.selectNodeContents(element);
-    // Three lines, however tall the font's own boxes are: from the first line's box to the last one's.
-    const fits = () => {
-      const boxes = [...words.getClientRects()];
-      const tallest = Math.max(...boxes.map(({ bottom }) => bottom)) - Math.min(...boxes.map(({ top }) => top));
-      return tallest < room + parseFloat(lineHeight) / 2;
-    };
-    let length = whole.length;
-    do text.data = whole.slice(0, --length) + "\u2026"; while (length > 0 && !fits());
-    return whole;
-  });
-  const written = await cut.screenshot();
-  await cut.evaluate((element, whole) => { (element.lastChild as Text).data = whole; }, whole);
-  return shown.equals(written);
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -194,9 +67,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         const names = await widget.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
         const shown = chores.slice(0, listed[size]);
         assert.deepEqual(names, shown.map(({ title, due }) => `Complete ${title}, ${assignee}, due ${due}`));
-        for (const [at, font] of fonts.entries()) {
+        for (const [at, font] of widgetFonts.entries()) {
           const which = `${label}, ${size}, ${font}`;
-          const seen = await measure(wall, font);
+          const seen = await measureWidget(widget, font);
           t.diagnostic(`${which}: heading on ${seen.lines} line(s), ${seen.textTop} px below the edge; ${seen.spare} px between the last chore and "${seen.more}", which ends ${seen.end} px down the ${seen.height} px`);
           problems.push(...seen.problems.map((problem) => `${which}: ${problem}`));
           if (seen.cut !== headingCut[at]) problems.push(`${which}: the heading is ${seen.cut ? "" : "not "}cut off`);

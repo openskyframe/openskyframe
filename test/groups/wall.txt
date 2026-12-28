@@ -6,6 +6,7 @@ test/design-tokens.test.ts
 test/disconnected-calendar-worker.test.ts
 test/falling-pace.test.ts
 test/falling-pieces.test.ts
+test/form-fallback.test.ts
 test/glass-painting.test.ts
 test/idle-display.test.ts
 test/idle-timing.test.ts
@@ -34,6 +35,7 @@ test/wall-connection-layout-editor.test.ts
 test/wall-connection-lists.test.ts
 test/wall-connection-meal-overlay.test.ts
 test/wall-connection-meals.test.ts
+test/wall-connection-one-press.test.ts
 test/wall-connection.test.ts
 test/wall-contract.test.ts
 test/wall-display-appearance.test.ts
