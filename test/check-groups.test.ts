@@ -64,6 +64,18 @@ test("CI runs each group as a job of its own, on every Node of the checks job an
   }
 });
 
+test("what installs and updates the server, and the development tools, run in a group of their own, apart from the server that runs, so that each stays well under the limit (#457)", () => {
+  for (const file of ["administration", "sign-in-password-limit", "schema-version", "backups", "restore", "https-listener"]) assert.ok(listedFiles("server").includes(`test/${file}.test.ts`), `Expected ${file} in the group server`);
+  for (const file of ["certificate-setup", "install-check", "update-command", "kiosk-autostart", "release-tree", "pre-commit-hook", "check"]) assert.ok(listedFiles("packaging").includes(`test/${file}.test.ts`), `Expected ${file} in the group packaging`);
+});
+
+// Without age the test of the documented stock-tool procedure is skipped, and nothing would say so.
+test("the CI job of the group that opens a backup archive with age installs it", () => {
+  const group = groups.find((name) => listedFiles(name).includes("test/recovery-documentation.test.ts"));
+  const installed = [...workflow.matchAll(/^ {6}- name: Install a stock age tool\n {8}if: matrix\.group == '([\w-]+)'$/gm)].map((step) => step[1]);
+  assert.deepEqual(installed, [group, group]);
+});
+
 test("what a wall display shows and does runs in a group of its own, apart from the household's events, lists, meals, chores and profiles and their views, so that each stays well under the limit", () => {
   const inGroup = (group: string, file: string) => assert.ok(listedFiles(group).includes(file), `Expected ${file} in the group ${group}`);
   for (const file of suiteFiles.filter((name) => /^test\/(wall|idle|falling|screensaver)-/.test(name))) inGroup("wall", file);
