@@ -5,7 +5,7 @@ import { paintWash } from "../src/browser/glass-painting.ts";
 import type { CalendarData, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace, type StillCalendar } from "../src/browser/still-calendar.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
-import { StandInCanvas } from "./stand-in-canvas.ts";
+import { StandInCanvas, withWordsAlone } from "./stand-in-canvas.ts";
 
 Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
 
@@ -14,12 +14,14 @@ const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 };
 const middle = { x: 0, y: 0 };
 const titles = Object.values(entries).flat().map(([title]) => title);
 
-function screen(size = wallScreen) {
-  const canvas = new StandInCanvas(size.width * size.pixelRatio, size.height * size.pixelRatio);
+/** With `wordsAlone` it has no pixels, which take nearly all of the time, for where the words are. */
+function screen(size = wallScreen, { wordsAlone = false } = {}) {
+  const kept = <Result>(work: () => Result) => wordsAlone ? withWordsAlone(work) : work();
+  const canvas = kept(() => new StandInCanvas(size.width * size.pixelRatio, size.height * size.pixelRatio));
   const draw = stillCalendarOn(canvas);
   return {
     canvas,
-    draw(still: Partial<StillCalendar> = {}, on = size) { draw(on, { data: june, theme: themeOf("light"), now: noon, place: middle, ...still }); },
+    draw(still: Partial<StillCalendar> = {}, on = size) { kept(() => draw(on, { data: june, theme: themeOf("light"), now: noon, place: middle, ...still })); },
     words: () => canvas.shown(size.pixelRatio),
   };
 }
@@ -29,7 +31,7 @@ for (const [name, size] of [
   ["a wall display", wallScreen], ["one that stands upright", { width: 1080, height: 1920, pixelRatio: 1 }], ["a small one", { width: 800, height: 480, pixelRatio: 1.5 }],
 ] as const) {
   test(`on ${name}, the still calendar has the month's name, its dates and events, the time and the date, each on its own week and all on the screen, wherever it is moved to`, () => {
-    const { canvas, draw, words } = screen(size);
+    const { draw, words } = screen(size, { wordsAlone: true });
     for (const x of [-8, 0, 8]) for (const y of [-8, 0, 8]) {
       draw({ place: { x, y } });
       const shown = words();
@@ -46,6 +48,8 @@ for (const [name, size] of [
       assert.equal(at("8").y, at("12").y);
     }
     // Nothing of the page shows through it.
+    const { canvas, draw: drawWhole } = screen(size);
+    drawWhole({ place: { x: 8, y: 8 } });
     let clear = 0;
     for (let index = 3; index < canvas.pixels.length; index += 4) if (canvas.pixels[index] < 255) clear++;
     assert.equal(clear, 0);
@@ -60,7 +64,7 @@ test("the still calendar has the glass look also where the page is drawn without
 });
 
 test("the weeks of the still calendar share its own room, wherever the page has its weeks", () => {
-  const [one, other] = [screen(), screen()];
+  const [one, other] = [screen(wallScreen, { wordsAlone: true }), screen(wallScreen, { wordsAlone: true })];
   one.draw();
   const weeks = Array.from({ length: Math.ceil(june.days.length / 7) }, (_, week) => ({ y: 50 + week * 300, height: 300 }));
   other.draw({ data: { ...june, place: { ...june.place, calendar: { ...june.place.calendar, weeks } } } });
@@ -86,7 +90,7 @@ test("no part of the still calendar reaches the edge of the window, at any of it
 });
 
 test("the still calendar moves as a whole and by as much as it is told", () => {
-  const { draw, words } = screen();
+  const { draw, words } = screen(wallScreen, { wordsAlone: true });
   draw();
   const before = words();
   draw({ place: { x: -5, y: 7 } });
@@ -128,7 +132,7 @@ for (const [name, first, last] of [
 }
 
 test("with no time and no date to tell, the still calendar draws neither, and the month as ever", () => {
-  const { draw, words } = screen();
+  const { draw, words } = screen(wallScreen, { wordsAlone: true });
   draw({ now: { ...noon, time: "", date: "" } });
   const shown = words().map(({ text }) => text);
   assert.ok(shown.includes("June 2027") && shown.includes("Dentist"));
@@ -144,7 +148,7 @@ for (const [name, size, rem, least] of [
   ["a wall display", wallScreen, 18, 1], ["one that stands upright", { width: 1080, height: 1920, pixelRatio: 1 }, 18, 1], ["a small one", { width: 1280, height: 720, pixelRatio: 1 }, 16, 0.9],
 ] as const) {
   test(`on ${name}, a month with events on every date has its words ${least === 1 ? "as large as the page's" : "nearly as large as the page's"}, an event and a count of the rest on each date, and all of it on the screen`, () => {
-    const { draw, words } = screen(size);
+    const { draw, words } = screen(size, { wordsAlone: true });
     draw({ data: crowded(rem), place: { x: 8, y: 7 } });
     const shown = words();
     assert.equal(shown.filter(({ text }) => /^E\d+$/.test(text)).length, 30);
@@ -158,7 +162,7 @@ for (const [name, size, rem, least] of [
 }
 
 test("a still calendar with room for fewer events of a date than the page draws those that fit, and counts the others with the rest", () => {
-  const { draw, words } = screen();
+  const { draw, words } = screen(wallScreen, { wordsAlone: true });
   // As a page that stands upright draws them.
   const three = { ...june, days: june.days.map((day) => day.day === 8 ? { ...day, more: 2, events: ["One", "Two", "Three"].map((title) => ({ ...june.days[2].events[0], id: title, title })) } : day) };
   draw({ data: three });

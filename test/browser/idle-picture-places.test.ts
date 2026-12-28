@@ -44,7 +44,8 @@ function datesWritten(lines: Line[]) {
       if (Number(each) <= Number(last?.day)) break;
       dates.push({ day: each, entries: 0, more: "", number: y, lines: [] });
     } else if (last && /^\+\d/.test(each)) last.more = each;
-    else if (last && each === "more") last.more += " more";
+    // "+6 more" can take two lines, or three, with "more" broken in two.
+    else if (last?.more && !last.more.endsWith(" more")) last.more += (last.more.includes(" ") ? "" : " ") + each;
     // The month's name comes after the last date.
     else if (/ \d{4}$/.test(each)) break;
     else if (last && !(Math.abs((last.lines.at(-1) ?? NaN) - y) < 10)) {
@@ -99,9 +100,11 @@ for (const textSize of [100, 150, 200]) {
       await wall.setViewportSize({ width, height });
       await wall.clock.install({ time: Date.now() });
       await wall.goto(origin + "/wall/calendar");
-      await wall.locator(".event-title").first().waitFor();
+      // An entry or a "+N more": how many entries a week has room for depends on the font, and at large text it can be none.
+      await wall.locator("td .events > li:not([hidden])").first().waitFor();
       await holdClock(wall);
       const page = await datesOnPage(wall);
+      t.diagnostic(`${screen}: ${drawnOf(page.dates).join(", ")}`);
       await jump(wall, 10 * minutes);
       await wall.locator("canvas").waitFor();
       await run(wall, 1000);

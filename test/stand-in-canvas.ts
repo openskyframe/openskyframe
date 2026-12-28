@@ -20,34 +20,64 @@ function inverse([a, b, c, d, e, f]: Matrix): Matrix {
   return [d / size, -b / size, -c / size, a / size, (c * f - d * e) / size, (b * e - a * f) / size];
 }
 
+/** The colours that have been read. There are few, and each is asked for thousands of times. */
+const colours = new Map<string, Colour>();
 function colourOf(value: string): Colour {
+  const known = colours.get(value);
+  if (known) return known;
   const [, hex, opacity = "ff"] = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(value) ?? [];
+  if (!hex) throw new Error(`The stand-in canvas does not know the colour ${value}`);
   const share = parseInt(opacity, 16) / 255;
   // Already multiplied by its opacity.
-  if (hex) return [0, 2, 4].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255 * share).concat(share) as Colour;
-  throw new Error(`The stand-in canvas does not know the colour ${value}`);
+  const colour = [0, 2, 4].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255 * share).concat(share) as Colour;
+  colours.set(value, colour);
+  return colour;
 }
 
 class Gradient {
-  stops: [number, Colour][] = [];
+  #stops: number[] = [];
+  /** Of each stop its offset and the four numbers of its colour, in one row: a list for each takes most of a test's time. */
+  stops = new Float64Array(0);
   line: number[];
-  #colour: Colour = [0, 0, 0, 0];
   /** A radial one, from a middle out to so far from it, has three numbers. */
   constructor(...line: number[]) { this.line = line; }
-  addColorStop(offset: number, colour: string) { this.stops.push([offset, colourOf(colour)]); }
-  /** The colour at a point, good until the next is asked for: a new one for each pixel takes most of a test's time. */
-  colourAt(x: number, y: number): Colour {
-    const { stops, line } = this;
-    const [x0, y0, x1, y1] = line;
-    const share = line.length === 3 ? Math.hypot(x - x0, y - y0) / x1 : ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2);
-    let after = 0;
-    while (after < stops.length && !(stops[after][0] >= share)) after++;
-    if (after === 0 || after === stops.length) return stops[after === 0 ? 0 : after - 1][1];
-    const [before, next] = [stops[after - 1], stops[after]];
-    const way = next[0] === before[0] ? 1 : (share - before[0]) / (next[0] - before[0]);
-    for (let channel = 0; channel < 4; channel++) this.#colour[channel] = before[1][channel] + (next[1][channel] - before[1][channel]) * way;
-    return this.#colour;
+  addColorStop(offset: number, colour: string) { this.#stops.push(offset, ...colourOf(colour)); }
+  /** It has all of its stops. */
+  complete() {
+    this.stops = Float64Array.from(this.#stops);
+    return this;
   }
+  /** The middle of a radial one, and how far from it the last stop is, where that has no colour: there is nothing to lay further out. */
+  roundIt() {
+    const { stops, line } = this;
+    return line.length === 3 && stops.at(-1) === 0 ? { x: line[0], y: line[1], radius: (stops.at(-5) ?? 0) * line[2] } : undefined;
+  }
+  /** Puts the four numbers of its colour at a point where they are wanted. */
+  colourAt(x: number, y: number, colour: Float64Array) {
+    const { stops, line } = this;
+    const [x0, y0, x1] = [line[0], line[1], line[2]];
+    let share = 0;
+    if (line.length === 3) share = Math.sqrt((x - x0) * (x - x0) + (y - y0) * (y - y0)) / x1;
+    else {
+      const [alongX, alongY] = [x1 - x0, line[3] - y0];
+      share = ((x - x0) * alongX + (y - y0) * alongY) / (alongX * alongX + alongY * alongY);
+    }
+    let next = 0;
+    while (next < stops.length && !(stops[next] >= share)) next += 5;
+    // Before the first stop and after the last one it is as at that stop.
+    const to = next === stops.length ? next - 5 : next;
+    const from = next === 0 ? 0 : next - 5;
+    const way = stops[to] === stops[from] ? 1 : (share - stops[from]) / (stops[to] - stops[from]);
+    for (let channel = 0; channel < 4; channel++) colour[channel] = stops[from + 1 + channel] + (stops[to + 1 + channel] - stops[from + 1 + channel]) * way;
+  }
+}
+/** Lays a colour, already multiplied by its opacity, over a pixel. */
+function lay(pixels: Uint8ClampedArray, index: number, r: number, g: number, b: number, a: number, share: number) {
+  const under = 1 - a / 255 * share;
+  pixels[index] = r * share + pixels[index] * under;
+  pixels[index + 1] = g * share + pixels[index + 1] * under;
+  pixels[index + 2] = b * share + pixels[index + 2] * under;
+  pixels[index + 3] = a * share + pixels[index + 3] * under;
 }
 
 const freshState = {
@@ -56,8 +86,29 @@ const freshState = {
   font: "10px sans-serif", letterSpacing: "0px", textAlign: "left", textBaseline: "alphabetic", shadowColor: "", shadowBlur: 0, shadowOffsetY: 0,
 };
 
+/**
+ * The part of a row of pixels, from one to before another, in which a number that starts at `first` and grows by `step`
+ * a pixel can be from `least` to `most`. A pixel too many is left on both sides, for the pixel's own look to decide.
+ */
+function within(from: number, to: number, first: number, step: number, least: number, most: number): readonly [from: number, to: number] {
+  if (Math.abs(step) < 1e-9) return [from, to];
+  const [one, other] = [(least - first) / step, (most - first) / step];
+  return [Math.max(from, Math.ceil(Math.min(one, other)) - 1), Math.min(to, Math.floor(Math.max(one, other)) + 2)];
+}
+
 /** The screen in use, the last one that was started: canvases of its size are only ever laid on it whole, so that all can leave out the same pixels. */
 let screen = { width: 0, height: 0, every: 1 };
+
+/** Does work whose canvases have words and no pixels, for a test that starts no screensaver. */
+export function withWordsAlone<Result>(work: () => Result): Result {
+  const before = screen;
+  screen = { ...screen, every: Infinity };
+  try {
+    return work();
+  } finally {
+    screen = before;
+  }
+}
 
 export class StandInCanvas implements PaintedCanvas {
   /** Four numbers for each pixel that is kept, from 0 to 255, the colour already multiplied by its opacity. */
@@ -122,83 +173,108 @@ export class StandInCanvas implements PaintedCanvas {
         range.toY = Math.min(range.toY, Math.ceil(Math.max(...ys) - 0.5));
         exact &&= of[1] === 0 && of[2] === 0;
       }
-      return { ...range, exact };
+      // Those that stand straight have limited the pixels already.
+      return { ...range, exact, turnedClips: state.clips.filter(({ matrix: of }) => of[1] !== 0 || of[2] !== 0) };
     }
 
     /** Lays a colour, or nothing, over every pixel whose middle is in a box of the brush's own space. In a `hollow` one there is nothing to lay. */
-    function paint(matrix: Matrix, box: readonly number[], inside: Inside | undefined, colourAt: Colour | ((x: number, y: number) => Colour), hollow?: readonly number[]) {
+    function paint(matrix: Matrix, box: readonly number[], inside: Inside | undefined, style: Colour | Gradient, hollow?: readonly number[]) {
       const { pixels, every, across } = canvas;
       if (pixels.length === 0) return;
-      const { fromX, toX, fromY, toY, exact } = reach(matrix, box);
+      const { fromX, toX, fromY, toY, exact, turnedClips } = reach(matrix, box);
       const [left, top, right, bottom] = box;
       const [a, b, c, d, e, f] = inverse(matrix);
-      const { globalAlpha, globalCompositeOperation: mode, clips } = state;
-      if (exact && !inside && typeof colourAt !== "function" && colourAt[3] * globalAlpha === 1 && mode === "source-over") {
-        const [r, g, b] = new Uint8ClampedArray(colourAt.map((channel) => channel * 255));
+      const { globalAlpha, globalCompositeOperation: mode } = state;
+      if (exact && !inside && !(style instanceof Gradient) && style[3] * globalAlpha === 1 && mode === "source-over") {
+        const [r, g, b] = new Uint8ClampedArray(style.map((channel) => channel * 255));
         for (let y = fromY; y < toY && fromX < toX; y++) canvas.whole.fill((255 << 24 | b << 16 | g << 8 | r) >>> 0, y * across + fromX, y * across + toX);
         return;
       }
+      const fades = mode === "destination-in";
       // Of an outline that stands straight, the pixels well within it are passed over in one step.
-      const within = hollow && exact && hollow[0] < hollow[2] && hollow[1] < hollow[3] ? reach(matrix, hollow) : { fromX: 0, toX: 0, fromY: 0, toY: 0 };
+      const middle = hollow && exact && hollow[0] < hollow[2] && hollow[1] < hollow[3] ? reach(matrix, hollow) : { fromX: 0, toX: 0, fromY: 0, toY: 0 };
+      const gradient = style instanceof Gradient ? style : undefined;
+      const colour = Float64Array.from(style instanceof Gradient ? [0, 0, 0, 0] : style);
+      const round = gradient?.roundIt();
+      // One that goes straight down has one colour in a row.
+      const inRows = exact && gradient?.line.length === 4 && gradient.line[0] === gradient.line[2];
       for (let y = fromY; y < toY; y++) {
-        const passed = y > within.fromY && y < within.toY - 1 && within.toX - within.fromX > 2;
-        for (let x = fromX; x < toX; x++) {
-          if (passed && x === within.fromX + 1) x = within.toX - 1;
+        const passed = y > middle.fromY && y < middle.toY - 1 && middle.toX - middle.fromX > 2;
+        const py = (y + 0.5) * every;
+        if (inRows) gradient?.colourAt(gradient.line[0], d * py + f, colour);
+        let [startX, endX] = exact ? [fromX, toX] : inRow(fromX, toX, a * 0.5 * every + c * py + e, a * every, left, right, b * 0.5 * every + d * py + f, b * every, top, bottom);
+        if (round && exact && !fades) {
+          const half = Math.sqrt(Math.max(0, round.radius ** 2 - (d * py + f - round.y) ** 2));
+          [startX, endX] = within(startX, endX, a * 0.5 * every + e, a * every, round.x - half, round.x + half);
+        }
+        for (let x = startX; x < endX; x++) {
+          if (passed && x === middle.fromX + 1) x = middle.toX - 1;
           const px = (x + 0.5) * every;
-          const py = (y + 0.5) * every;
           const ownX = a * px + c * py + e;
           const ownY = b * px + d * py + f;
           if (!exact && (ownX < left || ownX >= right || ownY < top || ownY >= bottom)) continue;
           if (inside && !inside(ownX, ownY)) continue;
-          if (!exact && !clips.every(({ inside }) => inside(px, py))) continue;
-          const colour = typeof colourAt === "function" ? colourAt(ownX, ownY) : colourAt;
-          if (colour[3] === 0 && mode === "source-over") continue;
+          if (turnedClips.length > 0 && !turnedClips.every(({ inside }) => inside(px, py))) continue;
+          if (!inRows) gradient?.colourAt(ownX, ownY, colour);
+          if (colour[3] === 0 && !fades) continue;
           const index = (y * across + x) * 4;
-          if (mode === "destination-in") for (let channel = 0; channel < 4; channel++) pixels[index + channel] *= colour[3] * globalAlpha;
+          if (fades) for (let channel = 0; channel < 4; channel++) pixels[index + channel] *= colour[3] * globalAlpha;
           else lay(pixels, index, colour[0] * 255, colour[1] * 255, colour[2] * 255, colour[3] * 255, globalAlpha);
         }
       }
     }
-    /** Lays a colour, already multiplied by its opacity, over a pixel. */
-    function lay(pixels: Uint8ClampedArray, index: number, r: number, g: number, b: number, a: number, share: number) {
-      const under = 1 - a / 255 * share;
-      pixels[index] = r * share + pixels[index] * under;
-      pixels[index + 1] = g * share + pixels[index + 1] * under;
-      pixels[index + 2] = b * share + pixels[index + 2] * under;
-      pixels[index + 3] = a * share + pixels[index + 3] * under;
+    /** The part of a row of pixels that can be in a turned box, by where the row starts in the box's own space and how far it goes with each pixel. */
+    function inRow(from: number, to: number, x: number, stepX: number, left: number, right: number, y: number, stepY: number, top: number, bottom: number) {
+      const [start, end] = within(from, to, x, stepX, left, right);
+      return within(start, end, y, stepY, top, bottom);
     }
     /** Lays a part of a picture over a box. Most of the time that a test takes goes by in here. */
     function paintPicture(image: StandInCanvas, [fromX, fromY, fromWidth, fromHeight]: number[], [left, top, width, height]: number[]) {
       const { pixels, every, across } = canvas;
       if (pixels.length === 0) return;
-      const { matrix, globalAlpha, clips } = state;
+      const { matrix, globalAlpha } = state;
       const range = reach(matrix, [left, top, left + width, top + height]);
       const [a, b, c, d, e, f] = inverse(matrix);
       const [zoomX, zoomY] = [fromWidth / width / image.every, fromHeight / height / image.every];
       const [startX, startY] = [fromX / image.every, fromY / image.every];
-      const source = image.pixels;
+      const [source, sourceWhole, whole] = [image.pixels, image.whole, canvas.whole];
+      const { exact, turnedClips } = range;
+      const [lastColumn, lastRow] = [image.across - 1, image.down - 1];
+      const columnAt = (ownX: number) => Math.min(lastColumn, Math.max(0, Math.floor(startX + ownX * zoomX)));
+      const rowAt = (ownY: number) => Math.min(lastRow, Math.max(0, Math.floor(startY + ownY * zoomY))) * image.across;
+      /** Lays pixel `at` of the picture over one of the canvas. */
+      function put(at: number, onto: number) {
+        const opacity = source[at * 4 + 3];
+        if (globalAlpha === 1 && opacity === 255) whole[onto] = sourceWhole[at];
+        else if (opacity > 0) lay(pixels, onto * 4, source[at * 4], source[at * 4 + 1], source[at * 4 + 2], opacity, globalAlpha);
+      }
+      if (exact) {
+        // Every row takes the same columns.
+        const columns = Int32Array.from({ length: Math.max(0, range.toX - range.fromX) }, (_, index) => columnAt(a * ((range.fromX + index + 0.5) * every) + e - left));
+        for (let y = range.fromY; y < range.toY; y++) {
+          const row = rowAt(d * ((y + 0.5) * every) + f - top);
+          for (let index = 0; index < columns.length; index++) {
+            const at = row + columns[index];
+            // Most of a layer has nothing on it.
+            if (sourceWhole[at] !== 0) put(at, y * across + range.fromX + index);
+          }
+        }
+        return;
+      }
       for (let y = range.fromY; y < range.toY; y++) {
         const py = (y + 0.5) * every;
-        for (let x = range.fromX; x < range.toX; x++) {
+        const [start, end] = inRow(range.fromX, range.toX, a * 0.5 * every + c * py + e - left, a * every, 0, width, b * 0.5 * every + d * py + f - top, b * every, 0, height);
+        for (let x = start; x < end; x++) {
           const px = (x + 0.5) * every;
           const ownX = a * px + c * py + e - left;
           const ownY = b * px + d * py + f - top;
-          if (!range.exact && (ownX < 0 || ownX >= width || ownY < 0 || ownY >= height)) continue;
-          const column = Math.min(image.across - 1, Math.max(0, Math.floor(startX + ownX * zoomX)));
-          const row = Math.min(image.down - 1, Math.max(0, Math.floor(startY + ownY * zoomY)));
-          const from = (row * image.across + column) * 4;
-          if (source[from + 3] === 0 || (!range.exact && !clips.every(({ inside }) => inside(px, py)))) continue;
-          if (globalAlpha === 1 && source[from + 3] === 255) canvas.whole[y * across + x] = image.whole[from / 4];
-          else lay(pixels, (y * across + x) * 4, source[from], source[from + 1], source[from + 2], source[from + 3], globalAlpha);
+          if (ownX < 0 || ownX >= width || ownY < 0 || ownY >= height) continue;
+          if (turnedClips.length > 0 && !turnedClips.every(({ inside }) => inside(px, py))) continue;
+          put(rowAt(ownY) + columnAt(ownX), y * across + x);
         }
       }
     }
-    function colourer(style: unknown): Colour | ((x: number, y: number) => Colour) {
-      if (style instanceof Gradient) {
-        return (x: number, y: number) => style.colourAt(x, y);
-      }
-      return colourOf(String(style));
-    }
+    const colourer = (style: unknown) => style instanceof Gradient ? style.complete() : colourOf(String(style));
     const coverOf = (matrix: Matrix, [left, top, right, bottom]: number[]) => {
       const [[x0, y0], [x1, y1]] = [at(matrix, left, top), at(matrix, right, bottom)];
       if (matrix[1] === 0 && matrix[2] === 0) return ({ x, y }: Spot) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -271,7 +347,7 @@ export class StandInCanvas implements PaintedCanvas {
         const { width } = drawing.measureText(text);
         const left = state.textAlign === "center" ? x - width / 2 : state.textAlign === "right" ? x - width : x;
         const colour = colourer(state.fillStyle);
-        if (typeof colour === "function") throw new Error("The stand-in canvas writes in one colour");
+        if (colour instanceof Gradient) throw new Error("The stand-in canvas writes in one colour");
         const size = fontSize();
         const [r, g, b] = colour;
         const box = [left, y - 0.72 * size, left + width, y];
@@ -294,7 +370,10 @@ export class StandInCanvas implements PaintedCanvas {
         const { pixels } = canvas;
         const data = new Uint8ClampedArray(Math.min(height, canvas.down - Math.min(y, canvas.down)) * canvas.across * 4);
         // A browser gives the colours as they are, not multiplied by their opacity.
-        for (let index = 0; index < data.length; index++) data[index] = index % 4 === 3 ? pixels[from + index] : pixels[from + index] * 255 / (pixels[from + (index | 3)] || 1);
+        for (let index = 0; index < data.length; index += 4) {
+          const opacity = data[index + 3] = pixels[from + index + 3];
+          for (let channel = index; channel < index + 3; channel++) data[channel] = opacity === 255 ? pixels[from + channel] : pixels[from + channel] * 255 / (opacity || 1);
+        }
         return { width: canvas.across, height: data.length / 4 / Math.max(1, canvas.across), data };
       },
       createLinearGradient: (...line: [number, number, number, number]) => new Gradient(...line),
@@ -312,16 +391,19 @@ export class StandInCanvas implements PaintedCanvas {
           if (state.globalAlpha === 1 && covered({ x: 0, y: 0 }) && covered({ x: canvas.width, y: canvas.height })) canvas.words = [];
           canvas.words = canvas.words.map((words) => covered(words) ? { ...words, alpha: words.alpha * (1 - state.globalAlpha) } : words).filter(({ alpha }) => alpha > 0);
         }
+        const [a, b, c, d, e, f] = state.matrix;
         for (const words of image.words) {
           if (words.x < fromX || words.x > fromX + fromWidth || words.y < fromY || words.y > fromY + fromHeight) continue;
-          const [px, py] = at(state.matrix, x + (words.x - fromX) / zoomX, y + (words.y - fromY) / zoomY);
+          const [ownX, ownY] = [x + (words.x - fromX) / zoomX, y + (words.y - fromY) / zoomY];
+          const [px, py] = [a * ownX + c * ownY + e, b * ownX + d * ownY + f];
           if (state.clips.every(({ inside }) => inside(px, py))) canvas.words.push({ text: words.text, x: px, y: py, alpha: words.alpha * state.globalAlpha, colour: words.colour });
         }
       },
     };
     const settings = Object.fromEntries(Object.keys(freshState).map((name) => [name, {
       get: () => state[name as keyof typeof state],
-      set(value: unknown) { state = { ...state, [name]: value }; },
+      // What is saved is a copy, so this one can be changed.
+      set(value: unknown) { (state as Record<string, unknown>)[name] = value; },
     }]));
     return Object.defineProperties(drawing, settings) as unknown as Brush;
   }

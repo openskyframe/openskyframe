@@ -88,7 +88,9 @@ for (const theme of ["light", "dark"] as const) {
         return { x, y, width, height };
       };
       const [calendar, heading] = [boxOf(".calendar"), boxOf("header > :has(h1)")];
-      return { calendar, heading, "wash at the left": { x: 0, y: 130, width: 18, height: 800 }, "wash at the foot": { x: 4, y: 1000, width: 280, height: 76 }, "wash at the right": { x: 1660, y: 870, width: 250, height: 200 } };
+      // How wide the navigation bar is depends on the font. The wash is bare to the left of it, up to the shadow that it casts.
+      const clearOfBar = boxOf(".navigation-bar").x - 40;
+      return { calendar, heading, "wash at the left": { x: 0, y: 130, width: 18, height: 800 }, "wash at the foot": { x: 4, y: 1000, width: clearOfBar - 4, height: 76 }, "wash at the right": { x: 1660, y: 870, width: 250, height: 200 } };
     });
     await jump(wall, 10 * minutes);
     await canvas.waitFor();

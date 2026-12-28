@@ -621,6 +621,8 @@ async function mostFlashes<Running extends RunningScreensaver>({ canvas, running
   // Of each pixel: the last extreme of its light, and whether it was going up or down.
   const extreme = new Float32Array(across * down);
   const going = new Int8Array(across * down);
+  /** Each pixel as it was at the sample before: one that is as it was then tells nothing new. */
+  const before = new Uint32Array(across * down);
   // A part of the screen is four twelfths of it across and four down, wherever it begins.
   const cellOf = Uint8Array.from({ length: across * down }, (_, index) => Math.floor(Math.floor(index / across) * 12 / down) * 12 + Math.floor(index % across * 12 / across));
   const pixelsIn = new Float64Array(144);
@@ -648,9 +650,11 @@ async function mostFlashes<Running extends RunningScreensaver>({ canvas, running
     const time = from + sample / samplesPerSecond;
     for (; told < happens.length && happens[told][0] <= time; told++) happens[told][1](running);
     running.frame(time * 1000);
-    const { pixels } = canvas;
+    const { pixels, whole } = canvas;
     const [lighter, darker] = [new Float64Array(144), new Float64Array(144)];
     for (let index = 0; index < extreme.length; index++) {
+      if (sample > 0 && whole[index] === before[index]) continue;
+      before[index] = whole[index];
       // Its relative luminance, as `luminance` in design-tokens.ts has that of a colour.
       const light = 0.2126 * linear[pixels[index * 4]] + 0.7152 * linear[pixels[index * 4 + 1]] + 0.0722 * linear[pixels[index * 4 + 2]];
       if (sample === 0) extreme[index] = light;

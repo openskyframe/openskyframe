@@ -100,19 +100,40 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     return width;
   }
 
-  /** The words, or as many of them as fit the room with an ellipsis after. */
+  /** The words, or as many of them as fit the room with an ellipsis after. Where that has no room for a letter, the ellipsis is left off, as on the page. */
   function fitted(words: string, size: number, weight: number, room: number) {
     if (widthOf(words, size, weight) <= room) return words;
     const letters = [...words];
-    const shorter = (count: number) => letters.slice(0, count).join("") + "…";
-    // Halved again and again, as measuring takes a while and a month has many titles.
-    let [fits, tooMany] = [-1, letters.length];
-    while (tooMany - fits > 1) {
-      const count = (fits + tooMany) >> 1;
-      if (widthOf(shorter(count), size, weight) <= room) fits = count;
-      else tooMany = count;
+    const cut = (after: string) => {
+      // Halved again and again, as measuring takes a while and a month has many titles.
+      let [fits, tooMany] = [0, letters.length];
+      while (tooMany - fits > 1) {
+        const count = (fits + tooMany) >> 1;
+        if (widthOf(letters.slice(0, count).join("") + after, size, weight) <= room) fits = count;
+        else tooMany = count;
+      }
+      return fits > 0 ? letters.slice(0, fits).join("") + after : "";
+    };
+    return cut("…") || cut("");
+  }
+
+  /** The words on as many lines as they take. A word that is wider than the room goes on to the next line, as on the page. */
+  function onLines(words: string, size: number, weight: number, room: number) {
+    const lines: string[] = [];
+    for (const word of words.split(" ")) {
+      const longer = `${lines.at(-1)} ${word}`;
+      if (lines.length > 0 && widthOf(longer, size, weight) <= room) {
+        lines[lines.length - 1] = longer;
+        continue;
+      }
+      for (let rest = [...word]; rest.length > 0;) {
+        let count = rest.length;
+        while (count > 1 && widthOf(rest.slice(0, count).join(""), size, weight) > room) count--;
+        lines.push(rest.slice(0, count).join(""));
+        rest = rest.slice(count);
+      }
     }
-    return fits < 0 ? "" : shorter(fits);
+    return lines;
   }
 
   /** The time an entry starts, in at most half of its line, and its title in the rest. */
@@ -219,9 +240,9 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       const addMore = () => {
         const most = beside ? entryWidth - touch - padding : entryWidth;
         const tall = Math.max(lineHeight, onPage ? calendar.more?.[dayIndex] ?? 0 : tallestMore);
-        // Its words go on to a second line where the page's do.
-        const twoLines = tall > lineHeight + 1 && widthOf(`+${more} more`, type.event, 600) > most - 32;
-        const lines = (twoLines ? [`+${more}`, "more"] : [`+${more} more`]).map((words) => fitted(words, type.event, 600, most - 32));
+        // Its words take more than one line where the page's do.
+        const words = `+${more} more`;
+        const lines = tall > lineHeight + 1 ? onLines(words, type.event, 600, most - 32) : [fitted(words, type.event, 600, most - 32)];
         const wide = beside ? Math.max(...lines.map((words) => widthOf(words, type.event, 600))) + 32 : most;
         pieces.push({
           ...place, id: `${day.date} +`, kind: "more", x: place.x + entryWidth - wide, y: beside ? top + padding : y, width: wide, height: tall,
