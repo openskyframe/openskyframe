@@ -1,15 +1,16 @@
 name: Install the operating system packages
 description: >-
   Installs what Firefox and the tests need from the operating system, from a restored cache or from Ubuntu's mirror.
-  Needs the repository checked out and its Node dependencies installed. An action cannot limit its own steps, so the
-  step that uses this one has a limit, and the script ends 15 seconds before it, to say itself what failed.
+  Needs the repository checked out and its Node dependencies installed. The script ends
+  285 seconds after the restore began, or after its own start in a job without a cache, and says itself what failed: the
+  5 minutes of the step that uses this action are reached only when the script hangs.
 inputs:
   cache:
-    description: What restore-system-packages says of the cache, or nothing to install from Ubuntu's mirror alone.
+    description: What restore-system-packages says of the cache, or "none" in a job that uses no cache.
+    required: true
+  began:
+    description: When restore-system-packages began, as it says itself.
     default: ""
-  seconds:
-    description: The time the script may take, 15 seconds less than the step's limit.
-    default: "225"
 
 runs:
   using: composite
@@ -18,5 +19,5 @@ runs:
       shell: bash
       env:
         CACHE: ${{ inputs.cache }}
-        SECONDS_ALLOWED: ${{ inputs.seconds }}
-      run: sh scripts/install-system-packages.sh /var/tmp/openskyframe-system-packages "$CACHE" "$SECONDS_ALLOWED"
+        BEGAN: ${{ inputs.began }}
+      run: sh scripts/install-system-packages.sh /var/tmp/openskyframe-system-packages "$CACHE" "$BEGAN"

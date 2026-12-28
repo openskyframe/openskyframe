@@ -125,18 +125,20 @@ jobs:
       # Playwright's CI guide calls the operating system packages not cacheable, and installed they are not. What is
       # downloaded for them can be kept, for one system release, architecture and runner image: the signed package lists
       # and the package files, which apt checks and installs on every run (#471).
-      # The restore and the installation share 5 minutes, and a cache that hangs takes 1 of them at most. The save has a
-      # step of its own too, since a post step has no limit.
+      # The restore and the installation share 5 minutes, and a cache that hangs takes 1 of them at most: the script of the
+      # installation ends 285 s after the restore began, and the step's own limit is for a script that hangs. The save has
+      # a step of its own too, since a post step has no limit.
       - name: Restore the operating system packages from the cache
         id: system-packages
         timeout-minutes: 1
         continue-on-error: true
         uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the tests need from the operating system
-        timeout-minutes: 4
+        timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
           cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
       - name: Save the operating system packages to the cache
         if: steps.system-packages.outputs.cache == 'make'
         timeout-minutes: 2
@@ -368,10 +370,11 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
-        timeout-minutes: 4
+        timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
           cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
       - name: Save the operating system packages to the cache
         if: steps.system-packages.outputs.cache == 'make'
         timeout-minutes: 2
@@ -472,10 +475,11 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
-        timeout-minutes: 4
+        timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
           cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
       - name: Save the operating system packages to the cache
         if: steps.system-packages.outputs.cache == 'make'
         timeout-minutes: 2
@@ -558,10 +562,11 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
-        timeout-minutes: 4
+        timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
           cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
       - name: Save the operating system packages to the cache
         if: steps.system-packages.outputs.cache == 'make'
         timeout-minutes: 2
@@ -683,10 +688,11 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
-        timeout-minutes: 4
+        timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
           cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
       - name: Save the operating system packages to the cache
         if: steps.system-packages.outputs.cache == 'make'
         timeout-minutes: 2

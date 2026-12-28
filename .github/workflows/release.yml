@@ -74,7 +74,7 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/install-system-packages
         with:
-          seconds: "285"
+          cache: none
       - name: Build the image
         timeout-minutes: 15
         run: |

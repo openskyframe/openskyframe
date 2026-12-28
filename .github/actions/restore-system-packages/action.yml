@@ -4,6 +4,9 @@ description: >-
   timeout-minutes of 1 and continue-on-error: a cache server that never answers holds actions/cache/restore for many
   minutes, which no setting of it limits. Needs the repository checked out and its Node dependencies installed.
 outputs:
+  began:
+    description: When the restore began, in seconds since 1970, also when it was stopped.
+    value: ${{ steps.name.outputs.began }}
   key:
     description: The key of the cache that fits.
     value: ${{ steps.name.outputs.key }}
@@ -23,6 +26,7 @@ runs:
       id: name
       shell: bash
       run: |
+        echo "began=$(date +%s)" >> "$GITHUB_OUTPUT"
         system=$(. /etc/os-release && echo "$ID-$VERSION_ID-$(dpkg --print-architecture)")
         playwright=$(node -p 'require("playwright-core/package.json").version')
         script=$(sha256sum scripts/install-system-packages.sh | cut -c1-16)

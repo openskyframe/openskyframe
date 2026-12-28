@@ -1,8 +1,9 @@
 #!/bin/sh
 # Installs what Firefox and the tests need from the operating system, on CI's Ubuntu runners:
-#   sh scripts/install-system-packages.sh <cache folder> <restored|make|""> <the seconds it may take>
-# .github/actions/install-system-packages runs it (#471). The folder is used when it was restored whole, made anew for the
-# next run with "make", and otherwise neither.
+#   sh scripts/install-system-packages.sh <cache folder> <restored|make|none|""> <when the restore began>
+# .github/actions/install-system-packages runs it (#471). The folder is used when it was restored whole, and made anew for
+# the next run with "make". With "none" the job has no cache, and with "" its restore was stopped or failed: then neither.
+# The time is in seconds since 1970, or "" where it is not known.
 #
 # The cache folder is a small Ubuntu mirror: the signed package lists and the package files, at the paths they have on
 # the server. apt installs from it as from any mirror, so it checks the lists against Ubuntu's signing key and each package
@@ -15,13 +16,24 @@
 set -u
 cache="$1"
 cache_is="$2"
-deadline=$(($(date +%s) + $3))
+# The restore and the installation have 285 s together, 15 s less than 5 minutes, so what a quick restore leaves goes to
+# the download. Where it is not known when the restore began, it is taken to have used the minute it may take.
+now="$(date +%s)"
+case "$cache_is:$3" in
+  none:*) began="$now" ;;
+  *: | *:*[!0-9]*) began=$((now - 60)) ;;
+  *) began="$3" ;;
+esac
+[ "$began" -le "$now" ] || began="$now"
+deadline=$((began + 285))
 attempt_limit="${ATTEMPT_LIMIT:-75}"
-# Kept free for the installation, which takes about 10 s, when the downloads take all the time they may.
-install_limit="${INSTALL_LIMIT:-60}"
+# Kept free for the installation, which took about 7 s on slow runners, when the downloads take all the time they may.
+install_limit="${INSTALL_LIMIT:-30}"
 ubuntu_sources="${UBUNTU_SOURCES:-/etc/apt/sources.list.d/ubuntu.sources}"
 
 say() { echo "install-system-packages: $1"; }
+# Shown on the page of the run too, as a cache that keeps failing would otherwise only make every job slower.
+warn() { echo "::warning title=Operating system packages::$1"; }
 fail() {
   say "$1" >&2
   exit 1
@@ -83,29 +95,36 @@ if [ "$cache_is" = restored ] && [ -d "$cache/dists" ]; then
       install_packages
       exit 0
     fi
-    say "the cache lacks a package, or has one that apt refuses: downloading what is missing"
+    warn "the restored cache lacks a package, or has one that apt refuses: downloading what is missing"
   else
-    say "the cache cannot be used: downloading everything"
+    warn "the restored cache cannot be used: downloading everything"
   fi
 else
-  say "there is no cache to use: downloading everything"
+  case "$cache_is" in
+    restored) warn "the restored cache has no package lists: downloading everything" ;;
+    make) say "there is no cache for this runner image and these packages yet: downloading everything, and making one" ;;
+    none) say "this job uses no cache: downloading everything" ;;
+    *) warn "the restore of the cache was stopped at its limit or failed: downloading everything" ;;
+  esac
 fi
 
 # Only Ubuntu's own sources, and of them the two components with these packages.
 sed 's/^Components:.*/Components: main universe/' "$ubuntu_sources" >"$work/ubuntu-only/2-ubuntu.sources" || fail "$ubuntu_sources cannot be read"
 cp "$work/ubuntu-only/2-ubuntu.sources" "$work/sources"
+say "the downloads have $(($(left) - install_limit)) seconds"
 attempt=0
 updated=""
 last=""
 while :; do
   time_left=$(($(left) - install_limit))
-  # No attempt is made in the last few seconds: it would be stopped at once, and hide that those before it failed. The
-  # rule in docs/agents/ticket-flow.md about running a job again goes by which of the two messages it is.
+  # No attempt is made in the last few seconds: it would be stopped at once, and hide an error before it. The rule in
+  # docs/agents/ticket-flow.md about running a job again goes by which of the two messages it is.
   if [ "$time_left" -le $((attempt_limit / 4)) ]; then
-    [ "$last" != failed ] || fail "the download of the operating system packages failed: the last of $attempt attempts ended with the error above"
+    [ "$last" != failed ] || fail "the download of the operating system packages failed: in the last of $attempt attempts apt reported an error, shown above"
     fail "the download of the operating system packages ran out of time after $attempt attempts"
   fi
-  [ "$time_left" -lt "$attempt_limit" ] || time_left="$attempt_limit"
+  # The last attempt has all the time left, also where that is a little more than the others have.
+  [ "$time_left" -le $((attempt_limit + attempt_limit / 4)) ] || time_left="$attempt_limit"
   attempt=$((attempt + 1))
   attempt_end=$(($(date +%s) + time_left))
   status=0
@@ -161,11 +180,14 @@ make_cache() {
   chmod -R a+rX "$new" && mv "$new" "$cache"
 }
 archives="${APT_ARCHIVES:-/var/cache/apt/archives}"
+# First what the job needs: the script ends in time without a cache made.
+install_packages
 if [ "$cache_is" = make ]; then
   rm -rf "$cache"
-  if ! make_cache; then
+  if [ "$(left)" -lt 10 ]; then
+    warn "no time was left to make the cache: the next run downloads the packages again"
+  elif ! make_cache; then
     rm -rf "$cache"
-    say "the cache could not be made: the next run downloads the packages again"
+    warn "the cache could not be made: the next run downloads the packages again"
   fi
 fi
-install_packages
