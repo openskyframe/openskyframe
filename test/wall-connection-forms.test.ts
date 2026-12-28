@@ -1664,6 +1664,73 @@ for (const each of editForms) {
   });
 }
 
+for (const each of editForms) {
+  test(`${each.name} that shows the current event goes on showing it when a snapshot reply that was asked for before the review says that the event was changed, and the next press saves (#456)`, async () => {
+    const opened = await each.open();
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "changed");
+    opened.display.clock.advance(15_000);
+    await settled();
+    const late = lastRequest(opened);
+    assert.match(late.url, /revision=revision-1/);
+    await review(opened, each, "revision-2");
+    const reviewed = opened.form.shown;
+    assert.equal(reviewed?.error, each.errorAfterLostAnswer);
+
+    late.reply(200, snapshotReply({ eventState: "changed" }, opened.display.clock.now()));
+    await settled();
+    assert.deepEqual(opened.form.shown, reviewed);
+    assert.equal(new URLSearchParams((await pressSave(opened)).form).get("revision"), "revision-2");
+  });
+
+  test(`${each.name} that ignored a late snapshot reply says at the next one that another wall display changed the event since the review (#456)`, async () => {
+    const opened = await each.open();
+    await nextReply(opened, "changed");
+    opened.display.clock.advance(15_000);
+    await settled();
+    const late = lastRequest(opened);
+    await review(opened, each, "revision-2");
+    late.reply(200, snapshotReply({ eventState: "changed" }, opened.display.clock.now()));
+    await settled();
+    assert.equal(opened.form.shown?.message, "");
+
+    await nextReply(opened, "changed");
+    assert.match(lastRequest(opened).url, /revision=revision-2/);
+    assert.equal(opened.form.shown?.message, each.changed);
+    await review(opened, each, "revision-3");
+  });
+
+  test(`${each.name} whose later save was refused as the calendar was read-only does not say who changed it after the lost answer to an earlier one, since that refusal says nothing of a change (#456)`, async () => {
+    const opened = await each.open();
+    (await pressSave(opened)).fail();
+    await settled();
+    await findServer(opened, "current");
+    (await pressSave(opened)).reply(403, changeReply({ outcome: "not-permitted" }));
+    await settled();
+    lastRequest(opened).reply(200, snapshotReply({ eventState: "current", canEdit: false }, opened.display.clock.now()));
+    await settled();
+    assert.match(opened.form.shown?.message ?? "", /read-only/);
+    await nextReply(opened, "changed");
+    assert.equal(opened.form.shown?.message, each.changedAfterLostAnswer);
+  });
+
+  test(`${each.name} still follows what a late snapshot reply says of an event that is gone and of a calendar that is read-only (#456)`, async () => {
+    for (const [about, message] of [[{ eventState: "missing" }, /no longer available\.$/], [{ eventState: "changed", canEdit: false }, /^Calendar is read-only\./]] as const) {
+      const opened = await each.open();
+      await nextReply(opened, "changed");
+      opened.display.clock.advance(15_000);
+      await settled();
+      const late = lastRequest(opened);
+      await review(opened, each, "revision-2");
+      late.reply(200, snapshotReply(about, opened.display.clock.now()));
+      await settled();
+      assert.match(opened.form.shown?.message ?? "", message);
+      assert.equal(opened.form.shown?.canSubmit, false);
+    }
+  });
+}
+
 test("a form about an entire series says that the series has changed since it was opened while the answer to its save has not come, and tells the browser's next save so; the review alone does not count as a save (#456)", async () => {
   const saved = await connectedSeriesForm();
   saved.page.pressSubmit();

@@ -112,10 +112,16 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // A deletion that was stored leaves nothing that could have changed: what it is told of is another wall display's change.
   const deletes = view.action === "Deleting";
   // Whether the answer to a save was lost and the form has shown no change since. The change it shows next may be that
-  // save's own, so it does not say who made it. On a form about an event a later save that is answered ends it too: the
-  // server looks at the revision before anything else, so any answer but a stale one says that nothing had changed. The
+  // save's own, so it does not say who made it. On a form about an event a later save that is
+  // refused as invalid or during a pause ends it too: the server looks at the revision before either, so nothing had
+  // changed. Whether the event is there and the calendar may be changed it looks at first: those answers end nothing. The
   // draft the form was opened with may have been kept after such a save.
   let answerLost = panel?.draftAfterLostAnswer ?? false;
+  // On a form about a saved event: the revision the last snapshot request asked about, and the one the form holds since. A
+  // review can put a newer one into the form while that request is on its way: what its reply then says of a change is
+  // about what the household has just been shown.
+  let askedRevision: string | undefined;
+  let heldRevision: string | undefined;
   // Whether a save is on its way whose answer may still come.
   let awaitsAnswer = false;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
@@ -236,8 +242,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
       // A form about an entire series says that it is: its series is there whatever became of that occurrence.
+      const revision = String(view.revision());
+      askedRevision = heldRevision = revision;
       return {
-        ...calendarViewParameters(returnView), event: event.event, revision: String(view.revision()),
+        ...calendarViewParameters(returnView), event: event.event, revision,
         ...(event.occurrence === undefined ? {} : { [occurrenceParameter]: event.occurrence }),
         ...(event.scope === changeScopes.series ? { [scopeParameter]: event.scope } : {}),
       };
@@ -264,18 +272,20 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
       sentNatively = false;
       const names = eventNamesOf(event);
-      const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
-      if (reply.eventState === "restricted") {
+      // A change since the review is told by the next reply, which is asked for at the revision the form holds now.
+      const eventState = reply.eventState === "changed" && askedRevision !== heldRevision ? "current" : reply.eventState;
+      const panels = { showsDraft: eventState !== "missing", showsCurrentEvent: eventState === "current" };
+      if (eventState === "restricted") {
         panel?.discardDraft("not shown");
         return { goTo: calendarViewUrl(returnViewOf(event)) };
       }
       behind?.follow(reply);
-      if (reply.eventState === "missing") {
+      if (eventState === "missing") {
         panel?.discardDraft("gone");
         show(names.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {
         show("Calendar is read-only. " + view.action + " is unavailable.", panels);
-      } else if (reply.eventState === "changed") {
+      } else if (eventState === "changed") {
         show(answerLost ? names.sinceOpened : "Another wall display changed " + names.changed + ".", {
           ...panels, canSubmit: true, buttonReads: "Review current " + names.name, checksRequiredFields: false,
         });
@@ -397,6 +407,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // revision the form holds nothing changed, and there is nothing to say (#453).
         const unchanged = !sendsChange && view.subject.about === "stored" && change.revision === view.revision();
         view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
+        heldRevision = change.revision;
         holdsCurrent = true;
         const showCurrent = () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
         if (unchanged) {
@@ -411,7 +422,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else {
         showRefusal(change.message);
       }
-      if (saves && change !== undefined && event !== undefined) answerLost = false;
+      if (saves && event !== undefined && (change?.outcome === "invalid" || change?.outcome === "paused")) answerLost = false;
     } catch {
       // The change may or may not have reached the server, or the current event was not told. The next snapshot
       // reply tells the household.
