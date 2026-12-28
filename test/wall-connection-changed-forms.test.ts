@@ -136,6 +136,12 @@ async function household(t: TestContext) {
     return {
       look, moments, form, instructions: wallPage.instructions, answer, questions,
       requests: () => network.requests.length,
+      goOffline: () => network.goOffline(),
+      async comeOnline() {
+        clock.advance(1_000);
+        network.comeOnline();
+        await answer();
+      },
       /** From now on what the form changes is asked for in vain, until `answerQuestion`. */
       holdQuestions() { holdsQuestions = true; },
       /** The app answers the last question that was held, and no other is held. */
@@ -352,6 +358,26 @@ for (const name of formNames) {
     await opened.answerQuestion();
     assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [true, "", ""]);
     assert.match(opened.look().current ?? "", showing(name, elsewhere));
+    await opened.press();
+    assert.equal(await home.stored(name), draft);
+  });
+
+  test(`the ${name} form told of another wall display's change after the browser went offline goes on saying so once the server answers again, until the next press (#453)`, async (t) => {
+    const home = await household(t);
+    const opened = await home.open(name);
+    await home.changeElsewhere(name);
+    await opened.press();
+    await opened.loseServer();
+    await home.changeElsewhere(name, "Something else");
+    opened.holdQuestions();
+    await opened.findServer();
+    opened.goOffline();
+    await opened.answerQuestion();
+    assert.deepEqual([opened.look().error, opened.look().fieldInError], [changed, field]);
+
+    await opened.loseServer();
+    await opened.comeOnline();
+    assert.deepEqual([opened.look().canSubmit, opened.look().error, opened.look().fieldInError], [true, changed, field]);
     await opened.press();
     assert.equal(await home.stored(name), draft);
   });

@@ -81,6 +81,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let askedInVain = false;
   // How many times the connection was lost: what was asked before a loss is not shown after it.
   let losses = 0;
+  // How many of those there had been as the form asked for what it changes afresh.
+  let lossesAsAsked = 0;
   // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
   let saving = false;
   // What the form shows now. Until the first reply it shows what the server rendered.
@@ -171,6 +173,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // lost again, and the next reply asks again.
       if (asksAfresh) return;
       asksAfresh = true;
+      lossesAsAsked = losses;
       dropOldError();
       showAgain();
       try {
@@ -295,8 +298,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   /** Puts what the server said of a refused change on the error line, and shows the form: as it was, unless told how. */
   function showRefusal(message: string, showForm = showAgain, field?: string) {
     setError(message, field);
-    // The form that asks for what it changes afresh is unavailable for that alone, and is not once this is shown.
-    refusedWhileUnavailable = !canSubmit && !asksAfresh;
+    // The form that asks for what it changes afresh is unavailable for that alone, and is not once this is shown, unless
+    // the connection was lost again before this came.
+    refusedWhileUnavailable = !canSubmit && !(asksAfresh && losses === lossesAsAsked);
     showForm();
   }
 
