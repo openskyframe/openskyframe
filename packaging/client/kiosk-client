@@ -85,8 +85,10 @@ while alive; do
       ;;
   esac
   wait "$client" || true
-  # By its own number too, in case it has not made its group yet.
+  # The guard has nothing left to do. By its own number too, in case it has not made its group yet, and waited for, so that
+  # none is left beside the next client or after this loop.
   kill -TERM "-$guarding" "$guarding" 2>/dev/null || true
+  wait "$guarding" 2>/dev/null || true
   kill -KILL "-$client" 2>/dev/null || true
   alive || break
   sleep 2

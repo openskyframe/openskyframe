@@ -6,7 +6,7 @@
 // compositor, is in test/kiosk-autostart.test.ts. The real session is checked in CI by check-kiosk-in-systemd.sh.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const clientLoop = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "kiosk-client");
 const realSleep = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
 const realTimeout = spawnSync("sh", ["-c", "command -v timeout"], { encoding: "utf8" }).stdout.trim();
+const realSetsid = spawnSync("sh", ["-c", "command -v setsid"], { encoding: "utf8" }).stdout.trim();
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 const wallWindow = "firefox-esr: Family calendar · OpenSkyframe — Mozilla Firefox";
 
@@ -25,12 +26,14 @@ interface Session {
   asked?: string;
   /** What wlrctl does when it is asked for the list of windows. */
   list?: string;
+  /** What setsid does, which the loop starts each client and its guard with. */
+  setsid?: string;
   /** How many real seconds the loop's limit on wlrctl lasts. */
   listLimit?: number;
 }
 
 /** Starts the client loop in a stand-in kiosk session. */
-function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `cat "$MACHINE/windows"`, listLimit = 10 }: Session) {
+function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `cat "$MACHINE/windows"`, listLimit = 10, setsid = `exec ${realSetsid} "$@"` }: Session) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
   const bin = join(directory, "bin");
   mkdirSync(bin);
@@ -51,7 +54,7 @@ while kill -0 ${process.pid} 2>/dev/null; do ${realSleep} 0.05; done`);
   // The seconds here pass a thousand times faster than a client starts, so the list is given once the client last started
   // runs: no second is counted before it.
   standIn("wlrctl", `[ "$*" = "toplevel list" ] || { echo "The stand-in wlrctl was asked: $*" >&2; exit 1; }
-until grep -E '^(client|asked)' "$MACHINE/notes" | tail -n 1 | grep -q '^client'; do ${realSleep} 0.01; done
+until grep -E '^(client|asked|killed)' "$MACHINE/notes" | tail -n 1 | grep -q '^client'; do ${realSleep} 0.01; done
 echo listed >>"$MACHINE/notes"
 ${list}`);
   // The loop waits 1 second at a time only for a client it has asked to end, which needs some real time to do so.
@@ -60,6 +63,7 @@ ${list}`);
 echo "sleep $1" >>"$MACHINE/notes"
 [ "$1" = 1 ] && exec ${realSleep} 0.1
 exec ${realSleep} 0.002`);
+  standIn("setsid", setsid);
   // The limit the loop puts on the time wlrctl may take, in the real seconds the test gives for it.
   standIn("timeout", `shift; exec ${realTimeout} ${listLimit} "$@"`);
   // Reads what is never written, and so ends with the test's process, however that ends; the loop ends with it.
@@ -92,6 +96,11 @@ exec ${realSleep} 0.002`);
   });
   return {
     notes, starts,
+    /** Kills the client last started, whose window was seen: no window is listed again before the next client runs. */
+    killClient: () => {
+      appendFileSync(join(directory, "notes"), "killed\n");
+      process.kill(starts().clients.at(-1)!, "SIGKILL");
+    },
     endCompositor: () => compositor.kill("SIGKILL"),
     ended: () => loop.exitCode !== null || loop.signalCode !== null,
     /** The loop's own lines: bash, where it is sh, also reports a client that was killed. */
@@ -192,7 +201,7 @@ test("a client that exits by itself before it shows a window is started again wi
 test("once a client has shown its window, the next one without a window is given 60 seconds again, however long the ones before were given", async (t) => {
   const session = kioskSession(t, { client: `[ "$start" != 3 ] || ${opensWindow}` });
   await session.until("the third client's window being noted", () => session.journal().length >= 3);
-  process.kill(session.starts().clients[2]!, "SIGKILL");
+  session.killClient();
   await session.until("the client after it having no window", () => session.journal().length >= 4);
   assert.match(session.journal()[2]!, /shows a window again \(starts without a window before it: 2\)/);
   assert.match(session.journal()[3]!, /for 60 seconds.*in a row: 1; the next one is given 120 seconds/);
@@ -218,6 +227,24 @@ for (const [when, client] of [["before its client has shown a window", ""], ["af
     assert.equal(runs(clients[0]!), false, "the client still runs after its session has ended");
   });
 }
+
+test("the guard of a client that has ended is waited for, so that no guard is left beside the next client, or after the loop", async (t) => {
+  // The guard, the only one of the two that setsid starts sh for, here takes a while to end, whether it is asked to or finds its client gone.
+  const session = kioskSession(t, {
+    // The first client exits once its guard is ready to be asked.
+    client: `[ "$start" -gt 1 ] || { until grep -q "guard ready" "$MACHINE/notes"; do ${realSleep} 0.01; done; exit 1; }; ${opensWindow}`,
+    setsid: `[ "$1" = sh ] || exec ${realSetsid} "$@"
+exec ${realSetsid} sh -c 'end() { trap "" TERM; ${realSleep} 0.5; echo guard ended >>"$MACHINE/notes"; exit; }
+trap end TERM; echo guard ready >>"$MACHINE/notes"; "$@" & wait; end' kiosk-client-guard "$@"`,
+  });
+  await session.until("the second client and its guard running", () => session.starts().clients.length === 2 && session.notes().filter((note) => note === "guard ready").length === 2);
+  const beforeSecond = session.notes().slice(0, session.notes().findLastIndex((note) => note.startsWith("client ")));
+  assert.ok(beforeSecond.includes("guard ended"), `the second client was started beside the first one's guard: ${session.notes().join(", ")}`);
+  process.kill(session.starts().clients[1]!, "SIGKILL");
+  session.endCompositor();
+  await session.until("the loop ending", session.ended);
+  assert.equal(session.notes().filter((note) => note === "guard ended").length, session.starts().clients.length, "a guard outlived the loop");
+});
 
 test("the kiosk session has its Firefox never offer Troubleshoot Mode, whose window would stand in the wall display's place after several starts that were ended before they finished", (t) => {
   const home = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-session-"));
