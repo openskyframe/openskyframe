@@ -114,6 +114,24 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
+test("a check stopped between the start of a group and the next command ends that group too", async () => {
+  // The moment is too short to meet, so the script runs here with a pause in it.
+  const text = readFileSync(script, "utf8");
+  const start = '2>&1 &\n';
+  assert.equal(text.split(start).length, 2, "Expected one command that starts a group");
+  const paused = join(scratch, "paused.sh");
+  writeFileSync(paused, text.replace(start, `${start}  sleep 1\n`));
+  const folder = packageOf("starting", "echo $$ >first.next; mv first.next first; exec sleep 20", "exit 0");
+  const run = spawn("sh", [paused, "one"], { cwd: folder, env: env(folder), stdio: "ignore" });
+  const ended = new Promise<number | null>((done) => run.on("close", done));
+  for (let tries = 0; !existsSync(join(folder, "first")) && tries < 500; tries += 1) await new Promise((done) => setTimeout(done, 20));
+  const signalled = Date.now();
+  run.kill("SIGTERM");
+  assert.equal(await ended, 143);
+  assert.ok(Date.now() - signalled < 10_000, "Expected the check not to wait for the group to end by itself");
+  assert.throws(() => process.kill(Number(readFileSync(join(folder, "first"), "utf8")), 0), { code: "ESRCH" });
+});
+
 test("a check given no group fails", () => {
   assert.equal(spawnSync("sh", [script], { encoding: "utf8" }).status, 1);
 });
