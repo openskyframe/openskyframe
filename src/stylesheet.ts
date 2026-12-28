@@ -320,10 +320,17 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 .widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chores widget (chores-widget.ts): how many of today's chores are completed and how many are overdue, then in its
    list sizes the open ones, each pressed where its title is to complete it, as a list item is checked off, and
-   under the title its due date, for an overdue one, and its assignee, which wrap so that nothing of them is hidden; then
-   how many more there are, leading to the chores page. */
-.widget-chores-count { color: var(--color-text-secondary); font-size: var(--type-secondary); }
-.widget-chore-detail { padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
+   under the title its due date, for an overdue one, and its assignee, which wrap onto up to three lines; then
+   how many more there are, leading to the chores page. Its heading, which names whose chores they are, starts at the same
+   height on one line and on more, and breaks a name too long for a line. It takes at most three lines, and the line under
+   a chore too: a longer name ends in an ellipsis there, and is whole in the link's and the control's names. The due date
+   comes before the assignee, and is whole. The counts stand close together, which leaves the room three lines of heading
+   need. Under the heading's text its link has a transparent border, not padding, in which a fourth line would show. */
+:where(.widget[${wallHooks.widget}="chores"]) > .widget-title > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  padding-top: max(var(--space-12), (var(--touch) - 1.2em) / 2); border-bottom: var(--space-4) solid transparent; overflow-wrap: anywhere; }
+.widget-chores-count { margin-bottom: calc(-1 * var(--space-4)); color: var(--color-text-secondary); font-size: var(--type-secondary); line-height: 1.2; }
+.widget-chore-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
   font-size: var(--type-secondary); line-height: 1.2; overflow-wrap: anywhere; }
 /* The header of a main screen: two capsules side by side, its heading and any receipt or count in the first, and its
    controls in the second, which takes the next row where the two do not fit. It stays in sight over what scrolls. */
