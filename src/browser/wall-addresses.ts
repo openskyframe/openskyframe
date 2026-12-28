@@ -256,13 +256,16 @@ export function wallListItemEditUrl(listId: string, itemId: string, view?: Carri
 }
 /** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
 export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
+export const wallProfileFilterPath = wallRootPath + "/profile-filter";
 
 const nothingSaved = "Nothing was saved.";
 /**
  * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when the
  * post could not reach the server. The service worker answers a post to one of them with that page, and nothing is
  * queued or sent again. A new one-press control joins by being added here. The confirmation that removes a list's
- * checked items is among them: it holds no draft, and is pressed once.
+ * checked items is among them: it holds no draft, and is pressed once. A form that holds a draft or takes a password is
+ * not: the layout editor's, a series edit's and the deletion of a list are left to the browser.
  */
 export const onePressPosts: Readonly<Record<string, string>> = {
   [wallListItemCheckPath]: nothingSaved,
@@ -274,6 +277,7 @@ export const onePressPosts: Readonly<Record<string, string>> = {
   [wallChoreCompletionPath]: "Nothing was recorded.",
   [wallMealOverlayPath]: nothingSaved,
   [wallCalendarOnlyPath]: nothingSaved,
+  [wallProfileFilterPath]: nothingSaved,
 };
 
 /**

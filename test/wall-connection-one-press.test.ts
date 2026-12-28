@@ -23,6 +23,7 @@ const presses = [
   { control: "the confirmed removal of a list's checked items", address: "/wall/lists/remove-checked", words: "Nothing was saved." },
   { control: "the meal overlay switch", address: "/wall/meals/overlay", words: "Nothing was saved." },
   { control: "the calendar-only switch", address: "/wall/calendar-only", words: "Nothing was saved." },
+  { control: "the profile filter", address: "/wall/profile-filter", words: "Nothing was saved." },
   { control: "a chore's Complete or Undo", address: "/wall/chores/completion", words: "Nothing was recorded." },
 ];
 

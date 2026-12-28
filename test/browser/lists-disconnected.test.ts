@@ -212,9 +212,13 @@ test("from the week view of today, the lists pages carry only the kind of view, 
   assert.equal(await weekShown(), shownWeek);
 });
 
-test("with the server stopped, a list's check-off, the meal overlay switch and the calendar-only switch each land on the disconnected calendar, which says that nothing was saved, and when the server returns the item and the switches are as they were and no press was sent (#413)", { timeout: 120_000 }, async (t) => {
+test("with the server stopped, a list's check-off, the meal overlay switch, the calendar-only switch and the profile filter each land on the disconnected calendar, which says that nothing was saved, and when the server returns the display is on the calendar, the item, the switches and the filter are as they were, and no press was sent (#413)", { timeout: 120_000 }, async (t) => {
   const household = await pairedEditingWall(t);
-  const { origin } = household;
+  const { admin, origin } = household;
+  await admin.goto(origin + "/admin/profiles");
+  await admin.getByLabel("Name", { exact: true }).fill("Teen");
+  await admin.getByRole("button", { name: "Add profile" }).click();
+  await admin.getByRole("link", { name: "Edit Teen" }).waitFor();
   let wall = await replaceWithNewPage(household.wall, origin + "/wall/lists");
   await wall.getByLabel("List name").fill("Groceries");
   await wall.getByRole("button", { name: "Create list" }).click();
@@ -226,12 +230,13 @@ test("with the server stopped, a list's check-off, the meal overlay switch and t
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
 
-  // Three pages of the one wall display. Opened afresh, each has 15 seconds before it asks the server again: the press comes first.
+  // Four pages of the one wall display. Opened afresh, each has 15 seconds before it asks the server again: the press comes first.
   wall = await replaceWithNewPage(wall, listAddress);
   const presses = [
     { page: wall, name: "Check off Milk", postedTo: "/wall/lists/items/check" },
     { page: await wall.context().newPage(), name: "Meals on the calendar", postedTo: "/wall/meals/overlay" },
     { page: await wall.context().newPage(), name: "Hide widgets", postedTo: "/wall/calendar-only" },
+    { page: await wall.context().newPage(), name: "Hide events for Teen", postedTo: "/wall/profile-filter" },
   ];
   for (const { page } of presses.slice(1)) await page.goto(origin + "/wall/calendar");
   for (const { page, name } of presses) await page.getByRole("button", { name, exact: true }).waitFor();
@@ -253,6 +258,9 @@ test("with the server stopped, a list's check-off, the meal overlay switch and t
     await page.waitForURL((url) => url.pathname === "/wall/calendar" && !url.searchParams.has("disconnected"), { timeout: 25_000 });
   }
   await presses[2].page.getByRole("button", { name: "Hide widgets", exact: true }).waitFor();
+  const hideTeen = presses[3].page.getByRole("button", { name: "Hide events for Teen", exact: true });
+  await hideTeen.waitFor();
+  assert.equal(await hideTeen.getAttribute("aria-pressed"), "true");
   const meals = presses[1].page.getByRole("button", { name: "Meals on the calendar", exact: true });
   await meals.waitFor();
   assert.equal(await meals.getAttribute("aria-pressed"), mealsShown);
