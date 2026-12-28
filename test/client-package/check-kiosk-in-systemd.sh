@@ -73,13 +73,29 @@ inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@";
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 kiosk() { timeout --signal=TERM --kill-after=10s 300s node test/client-package/kiosk-session.ts "$@"; }
 
+# Who has the first console, for a kiosk session that ended by itself: the container is given the machine's own
+# consoles, so a login prompt of the runner's on tty1 and the kiosk session would be on one terminal, which each hangs
+# up as it starts. systemd takes an end by SIGHUP for a success and logs no more than that the unit was deactivated.
+first_console() {
+  echo "--- the first console: the kiosk session and the login prompt in the container, then the runner's own"
+  inside systemctl show "$session" getty@tty1.service --property=Id,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp || true
+  inside journalctl --unit "$session" --unit getty@tty1.service --unit systemd-logind.service --no-pager --output short-precise --lines 60 || true
+  systemctl show getty@tty1.service --property=Id,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp || true
+  timeout --signal=TERM --kill-after=5s 20s sudo --non-interactive journalctl --unit getty@tty1.service --no-pager --output short-precise --lines 40 || true
+  ps -t tty1 -o pid,lstart,args || true
+}
+
+# What the session's programs printed: logind moves them out of the unit into the login session.
+session_programs() { inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true; }
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     inside journalctl --unit "$session" --no-pager --lines 120 || true
-    # What the session's programs printed: logind moves them out of the unit into the login session.
-    inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true
+    session_programs
     inside loginctl list-sessions --no-legend || true
+    # Last, so that a job stopped at its limit has printed the session's own journal.
+    first_console
   fi
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
@@ -107,6 +123,21 @@ login_behaviour() {
   for unit in stand-in-display-manager.service "$session"; do
     echo "$unit $(inside systemctl is-enabled "$unit" 2>/dev/null || true)"
   done
+}
+# After a boot with kiosk autostart on: the kiosk session runs and goes on running. One that ended once after the boot
+# and was started again by systemd is reported, with what its programs printed and the state of the first console; one that
+# keeps ending fails, and cleanup prints the same.
+kiosk_session_runs() {
+  local status=0
+  timeout --signal=TERM --kill-after=10s 90s node test/client-package/kiosk-session-start.ts docker exec "$name" || status=$?
+  case $status in
+    0) ;;
+    3)
+      session_programs
+      first_console
+      ;;
+    *) fail "the kiosk session does not run" ;;
+  esac
 }
 # Whether a process of the kiosk account runs whose command name is the one given.
 kiosk_runs() { inside pgrep --uid "$account" --exact "$1" >/dev/null 2>&1; }
@@ -194,8 +225,8 @@ kiosk_soak() {
   echo "The kiosk soak run blanked the display through its idle path, woke it with a touch that reached no page, and recovered showing \"$during\"."
 
   # The kiosk paired by the first run opens the saved server's wall page: with no address saved and the session started
-  # again, it shows the setup screen for the next run to connect it. Its Firefox profile keeps the first run's display
-  # pairing, so the next run is shown the calendar and no pairing code.
+  # again, it shows the setup screen for the next run to connect it. The first run unpaired the kiosk when it ended, so
+  # the next run is shown a pairing code again.
   save_idle_time_only 1
   inside systemctl restart "$session"
   kiosk shows "$bidi" "$client_pages" 180
@@ -211,7 +242,7 @@ if [ "$soak" = true ]; then
   log "the soak test's kiosk adapter: kiosk autostart on, with the idle time 1 minute, and booted"
   turn_kiosk_on 1
   boot
-  inside systemctl --quiet is-active "$session" || fail "the kiosk session does not run"
+  kiosk_session_runs
   kiosk shows "$bidi" "$client_pages" 180
   write_kiosk_launcher
   log "a soak run that blanks and wakes the kiosk's display, and one whose display is kept from waking"
@@ -233,7 +264,7 @@ turn_kiosk_on 0
 
 log "2. booted again: the kiosk session runs with no login and shows the client, and the install check passes against it"
 boot
-inside systemctl --quiet is-active "$session" || fail "the kiosk session does not run"
+kiosk_session_runs
 if inside systemctl --quiet is-active stand-in-display-manager.service; then fail "the display manager runs beside the kiosk session"; fi
 inside loginctl list-sessions --no-legend | grep -F "$account" || fail "the kiosk account has no login session"
 kiosk shows "$bidi" "$client_pages" 180
