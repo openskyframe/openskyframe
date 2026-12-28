@@ -30,7 +30,7 @@ A second inline script, before the form, shows the form in that case (`src/brows
 
 The fallback works only once its own script has arrived whole and the connection has closed. An answer that is cut inside or before that script, or whose connection stays open while nothing more arrives, still leaves a heading alone.
 
-The fallback sends nothing. What the household then sends is the browser's own post, which the server answers as it does for a browser without scripts. The panel has the draft it gave back count as sent with that post too, when the wall script threw after giving it back. The calendar that says the event was saved then discards the draft, and a form that comes back in its place keeps it.
+The fallback sends nothing. What the household then sends is the browser's own post, which the server answers as it does for a browser without scripts. The panel has the draft it gave back count as sent with that post too, when the wall script threw after giving it back. The calendar that says the event was saved then discards the draft, and a form that comes back in its place keeps it. Cancel discards the draft on such a page too.
 
 It runs once, as the page is first read, and never when the page comes back from the back-forward cache. Without scripts the `noscript` style shows the form, as before. The policy of the wall pages names this script by its hash beside the wall script's and allows no other inline script.
 

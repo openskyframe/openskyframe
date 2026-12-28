@@ -233,7 +233,7 @@ test("a form whose script arrives late, or waits for its turn to clear the snaps
   assert.ok(sent.every((request) => request === "GET /wall/snapshot"), sent.join("; "));
 });
 
-test("a draft that was given back to a form whose script then threw is gone once the browser has saved it, from the add form and from the edit form", { timeout: 120_000 }, async (t) => {
+test("a draft that was given back to a form whose script then threw is gone once the browser has saved it, from the add form and from the edit form, and once Cancel is pressed", { timeout: 120_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
   await wall.addInitScript(() => {
@@ -265,6 +265,15 @@ test("a draft that was given back to a form whose script then threw is gone once
     await open();
     await restored.waitFor();
     assert.equal(await field.inputValue(), typed, name);
+    if (name === "edit form") {
+      // The page says that Cancel discards the draft, which it does without the script too.
+      await wall.getByRole("link", { name: "Cancel", exact: true }).click();
+      await wall.getByRole("link", { name: "Edit", exact: true }).click();
+      await title.waitFor();
+      assert.equal(await restored.count(), 0, "discarded by Cancel");
+      assert.equal(await field.inputValue(), "");
+      await field.fill(typed);
+    }
     await save.click();
     await saved.waitFor();
     await scriptThrows(false);

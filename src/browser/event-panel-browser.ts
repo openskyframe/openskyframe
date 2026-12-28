@@ -8,7 +8,7 @@ import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-mar
 import type { DraftField, DraftSubject, eventDrafts } from "./event-drafts.ts";
 import type { EventPanel, PanelDismissal } from "./wall-connection.ts";
 
-type PanelEvent = { type: string; target: unknown; key: string; defaultPrevented: boolean; isComposing: boolean; clientX: number; clientY: number; preventDefault(): void };
+type PanelEvent = { type: string; target: unknown; key: string; defaultPrevented: boolean; isComposing: boolean; clientX: number; clientY: number; button: number; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; preventDefault(): void };
 type PanelElement = {
   hidden: boolean;
   textContent: string | null;
@@ -103,6 +103,13 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   browser.addEventListener("submit", (event) => {
     if (event.target === form && !event.defaultPrevented) keepDraft("sent");
   });
+  // So does Cancel discard the draft, as the panel says, when the browser follows the link itself and leaves the page by it.
+  const cancel = page.querySelector("a.cancel");
+  browser.addEventListener("click", (event) => {
+    if (cancel === null || event.target !== cancel || event.defaultPrevented) return;
+    const opensElsewhere = event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+    if (holdsDraft && !opensElsewhere) drafts.forget(subject);
+  });
 
   return {
     start(): OpenedPanel {
@@ -134,7 +141,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
             const endedInside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
             if (beganOutside && event.target === outside && !endedInside) listener("keeps the draft");
           });
-          page.querySelector("a.cancel")?.addEventListener("click", (event) => {
+          cancel?.addEventListener("click", (event) => {
             event.preventDefault();
             listener("discards the draft");
           });

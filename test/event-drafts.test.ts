@@ -343,18 +343,32 @@ test("a draft of a saved event is put into the fields it names, with the revisio
  * browser sends the form (#417). `editor`: whether the form holds a draft, as every one but a deletion's does.
  */
 function openedPanel(drafts: ReturnType<typeof eventDrafts>, fields: DraftField[], { editor = true } = {}) {
-  const listeners: ((event: { target: unknown; defaultPrevented: boolean }) => void)[] = [];
+  type Listener = (event: object) => void;
+  const listeners: { on: unknown; type: string; listener: Listener }[] = [];
   const element = (more: object = {}) => ({ hidden: true, textContent: "", setAttribute() {}, addEventListener() {}, hasAttribute: () => false, querySelector: () => null, ...more });
   const form = element({ elements: fields, querySelector: (selector: string) => editor && selector === "[data-event-draft]" ? element() : null });
   const parts: Record<string, object> = { section: element(), h1: element(), "form[data-event-mutation]": form, "[data-draft-restored]": element() };
+  const cancel = element({ addEventListener(type: string, listener: Listener) { listeners.push({ on: cancel, type, listener }); } });
+  parts["a.cancel"] = cancel;
   const page = element({ closest: () => element(), querySelector: (selector: string) => parts[selector] ?? null });
-  openEventPanel({
+  const browser = {
     document: { querySelector: () => page },
-    addEventListener(type: string, listener: (typeof listeners)[number]) { if (type === "submit") listeners.push(listener); },
-  } as unknown as PanelWindow, drafts);
+    addEventListener(type: string, listener: Listener) { listeners.push({ on: browser, type, listener }); },
+  };
+  const panel = openEventPanel(browser as unknown as PanelWindow, drafts);
+  /** Tells what is on the target of an event, then what is on the window, as the event comes by them. */
+  function tell(type: string, target: object, more: object) {
+    const event = { target, defaultPrevented: false, ...more, preventDefault() { event.defaultPrevented = true; } };
+    for (const on of [target, browser]) for (const each of listeners) if (each.on === on && each.type === type) each.listener(event);
+    return event;
+  }
   return {
     /** A form of the page is submitted, by the browser itself unless a script `prevented` that. */
-    submit({ prevented = false, target = form as object } = {}) { for (const listener of listeners) listener({ target, defaultPrevented: prevented }); },
+    submit({ prevented = false, target = form as object } = {}) { tell("submit", target, { defaultPrevented: prevented }); },
+    /** Cancel is pressed. Returns whether the browser follows the link itself. */
+    pressCancel: (more: object = {}) => !tell("click", cancel, { button: 0, ...more }).defaultPrevented,
+    /** What the page's script does when it does not throw: `dismissed` is told how the panel is closed. */
+    start: (dismissed: (dismissal: string) => void) => { panel?.start().onDismiss(dismissed); },
   };
 }
 
@@ -390,4 +404,29 @@ test("a deletion that the browser sends, its script having thrown, takes the dra
   deletion.submit();
   drafts.forgetSent();
   assert.deepEqual([drafts.kept({ event: "7" }), titleOf(drafts.kept({}))], [undefined, "New"]);
+});
+
+test("Cancel discards the draft that was given back also when the script then threw, and not when it opens the link elsewhere", () => {
+  for (const [subject, form] of [[{}, addForm("2027-06-01").fields], [{ event: "7" }, [hidden("event", "7"), text("title", "Dentist")]]] as const) {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    drafts.keep({ event: "8" }, titled("Another"));
+    const panel = openedPanel(drafts, [...form]);
+    for (const elsewhere of [{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+      assert.equal(panel.pressCancel(elsewhere), true);
+      assert.ok(drafts.kept(subject), JSON.stringify(elsewhere));
+    }
+    assert.equal(panel.pressCancel(), true, "the link is followed");
+    assert.deepEqual([drafts.kept(subject), titleOf(drafts.kept({ event: "8" }))], [undefined, "Another"]);
+  }
+});
+
+test("Cancel on a page whose script runs is left to the script, which alone decides whether the panel closes", () => {
+  const { drafts } = display();
+  drafts.keep({}, titled("Typed before"));
+  const panel = openedPanel(drafts, addForm("2027-06-01").fields);
+  const dismissals: string[] = [];
+  panel.start((dismissal) => { dismissals.push(dismissal); });
+  assert.equal(panel.pressCancel(), false, "the link is not followed");
+  assert.deepEqual([dismissals, titleOf(drafts.kept({}))], [["discards the draft"], "Typed before"]);
 });
