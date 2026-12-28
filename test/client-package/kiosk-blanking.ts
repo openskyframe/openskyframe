@@ -159,21 +159,29 @@ function listedWindows(windows: Listing) {
 }
 
 /**
- * What the session reports about its display, for a failure message: its power now, the windows labwc lists and whether
- * one is minimized, the idle settings remembered, what the page server noted of the wall page, the machine's uptime
- * that this is told in, and what the page server, the backstop and display-power wrote to the journal since the time given.
+ * What the session reports about its display, for a failure message, each reading by its name and asked on its own: its
+ * power now, the windows labwc lists and whether one is minimized, the idle settings remembered, what the page server
+ * noted of the wall page, the machine's uptime that this is told in, and what the page server, the backstop and
+ * display-power wrote to the journal since the time given.
  */
+function blankingReadings(since: number): Record<string, Promise<string>> {
+  return {
+    "the display's power": displayPower(),
+    "the windows": toplevelListing().then(listedWindows),
+    "whether a window is minimized": windowMinimized().then((minimized) => minimized ? "one or more are" : "none is, or labwc did not say"),
+    "the remembered idle settings": rememberedSettings().then((read) => read ?? "none"),
+    "what the page server noted of the page": notedOfPage().then((read) => read ?? "nothing"),
+    "the machine's uptime in seconds": inContainer(["cut", "-d ", "-f1", "/proc/uptime"]).then((read) => read.trim()),
+    "the journal's last lines of the display": sessionJournal(since).then((journal) =>
+      journal.split("\n").filter((line) => /^(?:display-power|kiosk-idle|openskyframe-client):/.test(line)).slice(-40).map((line) => `\n  ${line}`).join("") || "none"),
+  };
+}
+
+/** The same in one text, once every reading is there. */
 async function blankingState(since: number) {
-  const power = await displayPower().catch((error) => `unknown (${error instanceof Error ? error.message : error})`);
-  const windows = await toplevelListing();
-  const minimized = await windowMinimized();
-  const said = (await sessionJournal(since).catch(() => "")).split("\n").filter((line) => /^(?:display-power|kiosk-idle|openskyframe-client):/.test(line)).slice(-40);
-  const reading = (what: Promise<string | undefined>) => what.then((read) => read ?? "nothing", (error) => commandFailure("reading it", error));
-  return `the display is now reported ${power}, ${listedWindows(windows)},`
-    + ` ${minimized ? "one or more of them" : "none of them"} minimized,`
-    + ` the remembered idle settings are ${await reading(rememberedSettings())},`
-    + ` the page server noted ${await reading(notedOfPage())} at an uptime of ${await reading(inContainer(["cut", "-d ", "-f1", "/proc/uptime"]).then((read) => read.trim()))} seconds,`
-    + ` and the journal's last lines of the display are ${said.length ? said.map((line) => `\n  ${line}`).join("") : "none"}\n`;
+  const read = await Promise.all(Object.entries(blankingReadings(since)).map(async ([name, reading]) =>
+    `${name}: ${await reading.catch((error) => commandFailure("reading it", error))}`));
+  return read.join("; ");
 }
 
 /** The process number of the kiosk's Firefox. */
@@ -495,14 +503,11 @@ const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-blanking-"));
 const contexts: BrowserContext[] = [];
 let kiosk: BrowserContext | undefined;
 
-/** Prints what the session shows as the check fails, each part as soon as it is read and given no more than the seconds given. */
+/** Prints what the session shows as the check fails: each reading as it arrives, none given more than the seconds given. */
 async function printState(seconds: number) {
-  await Promise.all([
-    within(seconds, "reading the session's state", blankingState(partStart)).then((state) => console.error(`When it failed, ${state}.`),
-      (reason) => console.error(`The session's state could not be read (${reason instanceof Error ? reason.message : reason}).`)),
-    within(seconds, "reading the session's processes", sessionProcesses()).then((processes) => console.error(`The kiosk session's processes then:\n${processes.trim()}`),
-      (reason) => console.error(commandFailure("reading the kiosk session's processes", reason))),
-  ]);
+  const readings = { ...blankingReadings(partStart), "the kiosk session's processes": sessionProcesses().then((processes) => `\n${processes.trim()}`) };
+  await Promise.all(Object.entries(readings).map(([name, reading]) => within(seconds, `reading ${name}`, reading)
+    .then((read) => console.error(`When it failed, ${name}: ${read}`), (error) => console.error(`When it failed, ${name}: not known, as ${commandFailure("reading it", error)}`))));
 }
 // The part's time limit asks it to end with SIGTERM, and kills it 10 seconds later.
 let ended = false;

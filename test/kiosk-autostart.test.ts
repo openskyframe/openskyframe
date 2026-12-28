@@ -160,13 +160,13 @@ function alive(pid: number) {
   }
 }
 
-async function until<T>(what: string, read: () => T | undefined) {
-  for (let tries = 0; tries < 200; tries++) {
+async function until<T>(what: string, read: () => T | undefined, seconds = 10) {
+  for (let tries = 0; tries < seconds * 20; tries++) {
     const value = read();
     if (value !== undefined) return value;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  assert.fail(`${what} did not happen within 10 seconds`);
+  assert.fail(`${what} did not happen within ${seconds} seconds`);
 }
 
 test("in the kiosk session, a client that is killed has its Firefox ended with it before the next client starts", async (t) => {
@@ -419,6 +419,29 @@ test("a backstop that ends before the session is started again, since it alone s
   // The backstop is what started it.
   process.kill(Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${first}/status`, "utf8"))?.[1]), "SIGKILL");
   await until("swayidle being started by the next backstop", () => Number(session.read("swayidle")) !== first || undefined);
+});
+
+test("a backstop that ends early, and cannot start again, has the display powered up and its window shown before each new start, whatever fails or hangs in that; the session's own end lights nothing", async (t) => {
+  const starts = (session: ReturnType<typeof kioskAccount>) => session.read("starts").split("\n").filter(Boolean).length;
+  for (const wlopm of ["works", "fails", "hangs"]) {
+    const session = kioskAccount(t);
+    const windows = labwcWindows(session, 1);
+    session.run("display-power", "off");
+    standIn(session.bin, "sleep", `exec ${realSleep} 0.05`);
+    rmSync(join(session.lib, "node", "bin", "node"));
+    standIn(join(session.lib, "node", "bin"), "node", `echo start >>"$MACHINE/starts"; exit 1`);
+    if (wlopm !== "works") standIn(session.bin, "wlopm", wlopm === "fails" ? "exit 1" : `exec ${realSleep} 1000`);
+    session.startBackstop();
+    await until(`the backstop being started again with a wlopm that ${wlopm}`, () => starts(session) >= 2 || undefined, 30);
+    if (wlopm === "works") assert.deepEqual([session.read("power"), windows()], ["on", { shown: 1, minimized: 0 }]);
+  }
+  const ending = kioskAccount(t);
+  writeFileSync(join(ending.machine, "power"), "off");
+  const backstop = ending.startBackstop();
+  await until("swayidle being started", () => ending.read("swayidle") || undefined);
+  ending.endCompositor();
+  await until("the backstop ending", () => backstop.ended() || undefined);
+  assert.deepEqual([ending.read("power"), ending.asked().filter((asked) => asked.includes("--on"))], ["off", []]);
 });
 
 test("with the idle time 0, or a configuration that cannot be read, the display is said to be blanked only once a wall page has sent its settings, and input is watched all the same", async (t) => {

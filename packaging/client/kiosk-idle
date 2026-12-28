@@ -7,7 +7,8 @@
 # and wakes the display.
 #
 # What it does is in src/client/kiosk-idle.ts, which runs until the session's compositor, labwc, ends. It is started
-# again should it end before that, since the touch that wakes a dark display is seen by it alone.
+# again should it end before that, since the touch that wakes a dark display is seen by it alone. Until it runs again no
+# touch would wake the display, so the display is powered up and its window shown first.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-idle
 set -u
@@ -17,5 +18,7 @@ while kill -0 "$compositor" 2>/dev/null; do
   "$lib/node/bin/node" "$lib/app/src/client/kiosk-idle.ts"
   kill -0 "$compositor" 2>/dev/null || break
   echo "kiosk-idle: the backstop ended before the session, so it is started again." >&2
+  # Whatever fails or hangs here, the backstop is started again.
+  for command in on show; do timeout --kill-after=1s 30s "$lib/display-power" "$command" || true; done
   sleep 5
 done

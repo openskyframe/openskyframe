@@ -51,6 +51,8 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   let watched = false;
   /** Since when nothing watches the input. */
   let goneSince: number | undefined;
+  /** What came of that was said already. */
+  let saidGone = false;
   let endWatching = () => {};
 
   /** Counts this moment as input, and starts watching anew. swayidle does not report a pause twice with no input between. */
@@ -67,6 +69,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
         return;
       }
       goneSince = undefined;
+      saidGone = false;
       inputGoesOn = happened === "input";
       lastInput = clock.now() - (inputGoesOn ? 0 : pauseSeconds * 1_000);
       if (inputGoesOn) off = undefined;
@@ -95,10 +98,19 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
       if (goneSince !== undefined) {
         // No touch would wake a screen that is off, whoever powered it off.
         if (now - goneSince >= longestUnwatched) {
-          report("nothing has watched for a touch for 30 seconds: the display is kept on.");
-          goneSince = Infinity;
-          off = undefined;
-          await powerUp();
+          const first = !saidGone;
+          saidGone = true;
+          if (first) report("nothing has watched for a touch for 30 seconds: the display is kept on.");
+          try {
+            await powerUp();
+            // A watcher that is there again by now has said so.
+            if (goneSince !== undefined) goneSince = Infinity;
+            off = undefined;
+          } catch (error) {
+            // Tried again in another 30 seconds, and said once.
+            if (goneSince !== undefined) goneSince = clock.now();
+            if (first) report(`the display could not be powered up, which is tried again every 30 seconds: ${error instanceof Error ? error.message : String(error)}`);
+          }
         }
         return;
       }

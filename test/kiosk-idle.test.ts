@@ -26,6 +26,8 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
   let tell: (happened: "input" | "idle" | "gone") => void = () => assert.fail("nothing watches the input");
   let power = "on";
   let noted = false;
+  let powerFails = false;
+  const lines: string[] = [];
   /** A watcher has just started: with no input, it says within a second that nobody touches the display. */
   let fresh = false;
   const kiosk = {
@@ -33,6 +35,9 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     power: () => power,
     /** What the page server is told: that a touch would be seen now. */
     noted: () => noted,
+    lines,
+    /** Whether display-power fails from here on. */
+    powerFails(now: boolean) { powerFails = now; },
     /** The machine's clock is set to the time given. */
     setClock(to: string) {
       const [hours, minute] = to.split(":").map(Number) as [number, number];
@@ -67,10 +72,11 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     },
   };
   const backstop = kioskBackstop({
-    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: () => undefined, noteWatched: (watched) => { noted = watched; },
+    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: (line) => { lines.push(line); }, noteWatched: (watched) => { noted = watched; },
     clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
     async displayPower(command) {
       done.push(command);
+      if (powerFails) throw new Error("wlopm has no display");
       if (command !== "show") power = command;
     },
     watchInput(listener) {
@@ -207,6 +213,25 @@ test("with the watching of the input gone, the screen is not powered off, and on
   assert.equal(lit.power(), "off");
   await lit.pass(30_000);
   assert.equal(lit.power(), "on");
+});
+
+test("with the watching gone and the power-up failing, it is tried again every 30 seconds until it succeeds, and then no more, with a line for the first failure alone", async () => {
+  const kiosk = session();
+  await kiosk.pass(1 * minutes);
+  kiosk.watcherEnds();
+  kiosk.powerFails(true);
+  const before = kiosk.lines.length;
+  await kiosk.pass(5 * minutes);
+  const tries = kiosk.done.filter((command) => command === "on").length;
+  assert.ok(tries >= 8 && tries <= 10, `${tries} tries in 5 minutes`);
+  assert.equal(kiosk.lines.filter((line) => line.includes("wlopm has no display")).length, 1);
+  assert.ok(kiosk.lines.length - before <= 2, kiosk.lines.join("\n"));
+  kiosk.powerFails(false);
+  await kiosk.pass(1 * minutes);
+  const succeeded = kiosk.done.length;
+  assert.deepEqual(kiosk.done.slice(-2), ["on", "show"]);
+  await kiosk.pass(10 * minutes);
+  assert.equal(kiosk.done.length, succeeded);
 });
 
 test("someone touching the display, or a watcher that has only just started, is not yet one that would tell of the next touch", async () => {
