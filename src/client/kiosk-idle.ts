@@ -11,14 +11,19 @@ import { pathToFileURL } from "node:url";
 import type { IdleSettings } from "../browser/kiosk-link.ts";
 import { systemClock } from "../system-clock.ts";
 import { clientDirectories, savedIdleMinutes } from "./client-configuration.ts";
-import { backstopDecides } from "./display-backstop.ts";
+import { backstopDecides, isNight } from "./display-backstop.ts";
 import type { IdleLinkAdapters } from "./idle-link.ts";
-import { displayPowerProgram, linkState, machineUptime, rememberedSettings, runDisplayPower, type LinkState } from "./idle-session.ts";
+import { displayPowerProgram, linkState, machineUptime, rememberedSettings, runDisplayPower, runs, watchNote, type LinkState } from "./idle-session.ts";
 
 /** How long input stops before swayidle says so. */
 const pauseSeconds = 1;
 /** How often the backstop looks: often enough for the minutes it counts, and little work. */
 const looksEvery = 5_000;
+/** How long nothing watches the input before a screen that may be off is powered up: longer than swayidle takes to start again. */
+const longestUnwatched = 30_000;
+
+/** Input began after a pause; it has stopped for a second, so that the next one is told of; or nothing watches it any more. */
+type Watched = "input" | "idle" | "gone";
 
 export interface KioskBackstopAdapters {
   /** The idle time saved on the setup screen, as it was when the session started. */
@@ -26,20 +31,26 @@ export interface KioskBackstopAdapters {
   remembered(): IdleSettings | undefined;
   /** What the page server was told, in the times of `clock.now`. */
   link(): LinkState;
-  /** Calls the listener as input begins after a pause, and once it has stopped for a second. Returns what ends it. */
-  watchInput(listener: (happened: "input" | "idle") => void): () => void;
+  /** Calls the listener with what happens to the input. Returns what ends it. */
+  watchInput(listener: (happened: Watched) => void): () => void;
+  /** Tells the page server whether a touch would be seen now. */
+  noteWatched(watched: boolean): void;
   displayPower: IdleLinkAdapters["displayPower"];
   /** `now` is a clock nobody sets. `timeOfDay` is the machine's clock, in milliseconds since midnight. */
   clock: { now(): number; timeOfDay(): number };
   report(line: string): void;
 }
 
-export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, displayPower, clock, report }: KioskBackstopAdapters) {
+export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, noteWatched, displayPower, clock, report }: KioskBackstopAdapters) {
   let lastInput = 0;
   /** Someone is touching the display, or something keeps the compositor from calling it idle. */
   let inputGoesOn = false;
-  /** When the backstop powered the screen off, until it has power again. */
-  let offSince: number | undefined;
+  /** The backstop powered the screen off, and it has had no power since. */
+  let off: "off" | "off in the night" | undefined;
+  /** A touch would be seen now: the compositor has called the input idle, and says so when that ends. */
+  let watched = false;
+  /** Since when nothing watches the input. */
+  let goneSince: number | undefined;
   let endWatching = () => {};
 
   /** Counts this moment as input, and starts watching anew. swayidle does not report a pause twice with no input between. */
@@ -47,12 +58,25 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
     endWatching();
     lastInput = clock.now();
     inputGoesOn = true;
-    offSince = undefined;
+    off = undefined;
+    setWatched(false);
     endWatching = watchInput((happened) => {
+      setWatched(happened === "idle");
+      if (happened === "gone") {
+        goneSince ??= clock.now();
+        return;
+      }
+      goneSince = undefined;
       inputGoesOn = happened === "input";
       lastInput = clock.now() - (inputGoesOn ? 0 : pauseSeconds * 1_000);
-      if (inputGoesOn) offSince = undefined;
+      if (inputGoesOn) off = undefined;
     });
+  }
+
+  function setWatched(now: boolean) {
+    watched = now;
+    // With no word given the page server powers nothing off, which is the safe side.
+    try { noteWatched(now); } catch (error) { report(`it could not be noted whether the input is watched: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   // What an earlier client of this session said is over.
@@ -68,26 +92,44 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
         startAgain();
       }
       const now = clock.now();
+      if (goneSince !== undefined) {
+        // No touch would wake a screen that is off, whoever powered it off.
+        if (now - goneSince >= longestUnwatched) {
+          report("nothing has watched for a touch for 30 seconds: the display is kept on.");
+          goneSince = Infinity;
+          off = undefined;
+          await powerUp();
+        }
+        return;
+      }
+      setWatched(watched);
       if (inputGoesOn) lastInput = now;
+      const settings = remembered();
+      const timeOfDay = clock.timeOfDay();
+      if (off && isNight(settings, timeOfDay)) off = "off in the night";
       const decided = backstopDecides({
-        sinceInput: now - lastInput, sinceHeard: said.heardAt === undefined ? undefined : now - said.heardAt, timeOfDay: clock.timeOfDay(),
-        settings: remembered(), savedIdleMinutes,
-        screen: offSince !== undefined ? { offFor: now - offSince } : (said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on",
+        sinceInput: now - lastInput, sinceHeard: said.heardAt === undefined ? undefined : now - said.heardAt, timeOfDay, settings, savedIdleMinutes,
+        screen: off ?? ((said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on"),
       });
       if (decided === "power off") {
+        // The input goes on, or its watching has only just started: the next look is soon enough.
+        if (!watched) return;
         const heard = said.heardAt === undefined ? "was never heard" : `was last heard ${Math.round((now - said.heardAt) / 1_000)} seconds ago`;
         report(`no input for ${Math.round((now - lastInput) / 1_000)} seconds, and the wall page, which ${heard}, has not gone dark: the display is powered off.`);
-        offSince = now;
+        off = isNight(settings, timeOfDay) ? "off in the night" : "off";
         await displayPower("off");
         // Input that came while the screen was being powered off has powered it up already, or was too early to.
-        if (offSince === undefined) await powerUp();
+        if (off === undefined) await powerUp();
       } else if (decided === "power up") {
         report("the night hours are over: the display is powered up with no input.");
         await powerUp();
         startAgain();
       }
     },
-    end: () => endWatching(),
+    end() {
+      endWatching();
+      setWatched(false);
+    },
   };
 
   async function powerUp() {
@@ -98,16 +140,11 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
 
 /** Whether the session's compositor, labwc, whose process ID it gives what it starts, still runs. */
 function compositorRuns(environment: Readonly<Record<string, string | undefined>>) {
-  try {
-    process.kill(Number(environment.LABWC_PID), 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return runs(Number(environment.LABWC_PID));
 }
 
 /** Watches the session's input with swayidle, started again when it ends before the session does. */
-function watchWithSwayidle(listener: (happened: "input" | "idle") => void) {
+function watchWithSwayidle(listener: (happened: Watched) => void) {
   let ended = false;
   let child: ReturnType<typeof spawn> | undefined;
   function start() {
@@ -122,6 +159,7 @@ function watchWithSwayidle(listener: (happened: "input" | "idle") => void) {
     const again = (why: string) => {
       if (ended || gone) return;
       gone = true;
+      listener("gone");
       console.error(`kiosk-idle: swayidle ended (${why}), so it is started again.`);
       setTimeout(() => { if (!ended) start(); }, looksEvery);
     };
@@ -150,7 +188,7 @@ async function runKioskBackstop(environment: Readonly<Record<string, string | un
   }
   const settings = rememberedSettings(configuration);
   const backstop = kioskBackstop({
-    savedIdleMinutes: saved, remembered: settings.read, link: linkState(runtime, machineUptime).read, watchInput: watchWithSwayidle,
+    savedIdleMinutes: saved, remembered: settings.read, link: linkState(runtime, machineUptime).read, watchInput: watchWithSwayidle, noteWatched: watchNote(runtime, machineUptime).note,
     displayPower: runDisplayPower, report: (line) => console.log(`kiosk-idle: ${line}`),
     clock: {
       now: machineUptime,

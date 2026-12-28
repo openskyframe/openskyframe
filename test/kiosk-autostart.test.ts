@@ -375,6 +375,11 @@ done`);
       const run = spawnSync(join(lib, program), args, { env: environment, encoding: "utf8", timeout: 30_000 });
       return { status: run.status, output: run.stdout + run.stderr };
     },
+    /** Starts a program of the package, and resolves once it has ended. */
+    start(program: string, ...args: string[]) {
+      const started = spawn(join(lib, program), args, { env: environment, stdio: "ignore" });
+      return new Promise((resolve) => { started.on("exit", resolve); });
+    },
     asked: () => existsSync(join(directory, "asked")) ? read("asked").split("\n") : [],
     /** Starts the backstop as labwc does. */
     startBackstop() {
@@ -460,6 +465,46 @@ test("blanking hides the wall display's window before the display powers down; w
     "wlrctl toplevel find state:minimized",
   ]);
   assert.equal(session.run("display-power", "sideways").status, 2);
+});
+
+test("a touch that comes while the display is being powered down powers it up again, also when a command of that hangs", async (t) => {
+  for (const [minimize, within] of [["0.4", 5_000], ["1000", 12_000]] as const) {
+    const session = kioskAccount(t);
+    standIn(session.bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"; [ "$2" != minimize ] || exec ${realSleep} ${minimize}`);
+    const off = session.start("display-power", "off");
+    await until("the display being powered down", () => session.asked().includes("wlrctl toplevel minimize") || undefined);
+    const touched = Date.now();
+    session.run("display-power", "on");
+    assert.ok(Date.now() - touched < within, `the wake took ${Date.now() - touched} ms`);
+    await off;
+    assert.deepEqual([session.read("power"), session.asked().slice(-2)], ["on", ["wlopm --off *", "wlopm --on *"]], `minimizing took ${minimize} s`);
+  }
+});
+
+test("a display-power that never lets go does not keep a touch from waking the display", async (t) => {
+  const session = kioskAccount(t);
+  writeFileSync(join(session.machine, "power"), "off");
+  const lock = join(session.machine, "runtime", "openskyframe-display-power.lock");
+  const holder = spawn("flock", [lock, realSleep, "1000"], { detached: true, stdio: "ignore" });
+  t.after(() => { try { process.kill(-holder.pid!, "SIGKILL"); } catch { /* already ended */ } });
+  await until("the lock being held", () => existsSync(lock) && spawnSync("flock", ["--nonblock", lock, "true"]).status === 1 || undefined);
+  session.run("display-power", "on");
+  assert.equal(session.read("power"), "on");
+});
+
+test("a swayidle that cannot start, or ends each time, leaves no word that the input is watched; one that runs does", async (t) => {
+  const note = (session: ReturnType<typeof kioskAccount>) => session.read("runtime/openskyframe-client/input-watched.json");
+  const watched = kioskAccount(t);
+  watched.startBackstop();
+  await until("the input being watched", () => note(watched) || undefined);
+  const failing = kioskAccount(t);
+  standIn(failing.bin, "swayidle", `echo "swayidle" >>"$MACHINE/asked"; exit 1`);
+  const backstop = failing.startBackstop();
+  await until("swayidle ending", () => /swayidle ended \(exit status 1\)/.test(backstop.printed()) || undefined);
+  assert.equal(note(failing), "");
+  // It ends after it has said that nobody touches the display.
+  process.kill(Number(watched.read("swayidle")), "SIGKILL");
+  await until("the word being taken back", () => note(watched) === "" || undefined);
 });
 
 /**

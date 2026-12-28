@@ -2,13 +2,14 @@
 // of the time, with in-memory adapters. When it acts is a table of its own, display-backstop.test.ts. The program with
 // swayidle and the compositor is in kiosk-autostart.test.ts, and in the real session in CI (check-kiosk-in-systemd.sh).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { IdleSettings } from "../src/browser/kiosk-link.ts";
 import { idleLink } from "../src/client/idle-link.ts";
-import { idleLinkOf, linkState, rememberedSettings, type LinkState } from "../src/client/idle-session.ts";
+import { idleLinkOf, linkState, rememberedSettings, watchNote, type LinkState } from "../src/client/idle-session.ts";
 import { kioskBackstop } from "../src/client/kiosk-idle.ts";
 
 const minutes = 60_000;
@@ -18,17 +19,29 @@ const overnight = { from: "22:00", to: "06:30" };
 function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { settings?: IdleSettings; savedIdleMinutes?: number; time?: string } = {}) {
   let now = 5 * 24 * 60 * minutes;
   const [hour, minute] = time.split(":").map(Number) as [number, number];
-  const midnight = now - (hour * 60 + minute) * minutes;
+  let midnight = now - (hour * 60 + minute) * minutes;
   const said: LinkState = {};
   const done: string[] = [];
   let watchers = 0;
-  let tell: (happened: "input" | "idle") => void = () => assert.fail("nothing watches the input");
+  let tell: (happened: "input" | "idle" | "gone") => void = () => assert.fail("nothing watches the input");
   let power = "on";
+  let noted = false;
   /** A watcher has just started: with no input, it says within a second that nobody touches the display. */
   let fresh = false;
   const kiosk = {
     settings, said, done,
     power: () => power,
+    /** What the page server is told: that a touch would be seen now. */
+    noted: () => noted,
+    /** The machine's clock is set to the time given. */
+    setClock(to: string) {
+      const [hours, minute] = to.split(":").map(Number) as [number, number];
+      midnight = now - (hours * 60 + minute) * minutes;
+    },
+    /** swayidle ends, and does not start again. */
+    watcherEnds() { fresh = false; tell("gone"); },
+    /** It is there again, and nobody touches the display. */
+    watcherReturns() { tell("idle"); },
     /** How many times the watching of the input has been started. */
     watchers: () => watchers,
     wallPage: {
@@ -54,7 +67,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     },
   };
   const backstop = kioskBackstop({
-    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: () => undefined,
+    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: () => undefined, noteWatched: (watched) => { noted = watched; },
     clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
     async displayPower(command) {
       done.push(command);
@@ -168,6 +181,45 @@ test("what the page sends is followed from the next look on, and once forgotten 
   assert.deepEqual(kiosk.done, ["off"]);
 });
 
+test("the machine's clock set forward over the end of the night hours does not leave a screen off that the backstop powered off in them", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "23:00" });
+  await kiosk.pass(10 * minutes);
+  assert.equal(kiosk.power(), "off");
+  kiosk.setClock("09:00");
+  await kiosk.pass(5_000);
+  assert.deepEqual(kiosk.done, ["off", "on", "show"]);
+});
+
+test("with the watching of the input gone, the screen is not powered off, and one that is off is powered up, since no touch would wake it", async () => {
+  const lit = session({ settings: { darkAfterMinutes: 5, nightHours: null } });
+  await lit.pass(3 * minutes);
+  assert.equal(lit.noted(), true);
+  lit.watcherEnds();
+  assert.equal(lit.noted(), false);
+  await lit.pass(60 * minutes);
+  assert.ok(!lit.done.includes("off"));
+  lit.watcherReturns();
+  await lit.pass(8 * minutes);
+  assert.deepEqual([lit.power(), lit.noted()], ["off", true]);
+  // A short absence, as when swayidle is started again, changes nothing.
+  lit.watcherEnds();
+  await lit.pass(10_000);
+  assert.equal(lit.power(), "off");
+  await lit.pass(30_000);
+  assert.equal(lit.power(), "on");
+});
+
+test("someone touching the display, or a watcher that has only just started, is not yet one that would tell of the next touch", async () => {
+  const kiosk = session();
+  assert.equal(kiosk.noted(), false);
+  await kiosk.pass(5_000);
+  assert.equal(kiosk.noted(), true);
+  kiosk.input();
+  assert.equal(kiosk.noted(), false);
+  kiosk.inputEnds();
+  assert.equal(kiosk.noted(), true);
+});
+
 function folder(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-session-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -178,6 +230,9 @@ test("the settings the page sent are kept in the client's configuration director
   const directory = join(folder(t), "configuration");
   const settings = { darkAfterMinutes: 45, nightHours: overnight };
   assert.equal(rememberedSettings(directory).read(), undefined);
+  const nightOnly = { darkAfterMinutes: null, nightHours: overnight };
+  rememberedSettings(directory).save(nightOnly);
+  assert.deepEqual(rememberedSettings(directory).read(), nightOnly);
   rememberedSettings(directory).forget();
   rememberedSettings(directory).save(settings);
   assert.deepEqual(rememberedSettings(directory).read(), settings);
@@ -215,4 +270,24 @@ test("a client that starts in the kiosk session powers the screen up and starts 
   assert.deepEqual([powered, linkState(runtime, () => 0).read()], [[], {}]);
   await idleLink(idleLinkOf({ HOME: home, XDG_RUNTIME_DIR: runtime, OPENSKYFRAME_CLIENT_KIOSK_SESSION: "1" }, power)).clientStarted();
   assert.deepEqual([powered, Object.keys(linkState(runtime, () => 0).read())], [["on", "show"], ["awakeAt"]]);
+});
+
+test("the note that the input is watched counts while it is fresh and the program that wrote it runs, and not once it is taken back", (t) => {
+  const runtime = folder(t);
+  let now = 1_000;
+  const page = watchNote(runtime, () => now);
+  assert.equal(page.watched(), false);
+  page.note(true);
+  assert.equal(page.watched(), true);
+  now += 14_000;
+  assert.equal(page.watched(), true);
+  now += 2_000;
+  assert.equal(page.watched(), false);
+  page.note(true);
+  page.note(false);
+  assert.equal(page.watched(), false);
+  // A program that was killed took nothing back.
+  const { pid } = spawnSync("true");
+  watchNote(runtime, () => now, pid).note(true);
+  assert.equal(page.watched(), false);
 });

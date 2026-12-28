@@ -23,6 +23,8 @@ export interface IdleLinkAdapters {
     dark(): void;
     /** The screen has power with no input made: the backstop's idle time starts again. */
     restart(): void;
+    /** Whether a touch is known to be seen now, and so to wake a screen that is off. */
+    watched(): boolean;
   };
   clock: { now(): number; wait(milliseconds: number): Promise<void> };
   report?: (line: string) => void;
@@ -34,22 +36,36 @@ const largestMessage = 1024;
 /** The least time between two changes of the screen's power, so that a page that does not stop asking cannot flicker it. */
 const leastBetweenChanges = 1_000;
 
+/**
+ * How long the watching of the input is waited for before a page that went dark is left on a lit screen: it starts again
+ * after each power-up with no input, and after a failure of its own, which takes 6 to 7 seconds.
+ */
+const watchedWithin = 15_000;
+
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
-/** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Undefined when they are none. */
-export function readIdleSettings(given: unknown): IdleSettings | undefined {
-  if (typeof given !== "object" || given === null) return undefined;
+/** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Otherwise why they are none, in words of the client's own. */
+function idleSettingsOrRefusal(given: unknown): IdleSettings | string {
+  if (typeof given !== "object" || given === null) return "they are no JSON object";
   const { darkAfterMinutes, nightHours } = given as Partial<Record<keyof IdleSettings, unknown>>;
   if (darkAfterMinutes !== null
-    && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return undefined;
+    && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return `darkAfterMinutes is neither null nor a whole number from 1 to ${longestIdleMinutes}`;
   if (nightHours === null) return { darkAfterMinutes, nightHours };
-  if (typeof nightHours !== "object" || nightHours === undefined) return undefined;
+  const refusal = "nightHours is neither null nor two different times from 00:00 to 23:59, from and to";
+  if (typeof nightHours !== "object" || nightHours === undefined) return refusal;
   const { from, to } = nightHours as { from?: unknown; to?: unknown };
-  if (typeof from !== "string" || typeof to !== "string" || !clockTime.test(from) || !clockTime.test(to) || from === to) return undefined;
+  if (typeof from !== "string" || typeof to !== "string" || !clockTime.test(from) || !clockTime.test(to) || from === to) return refusal;
   return { darkAfterMinutes, nightHours: { from, to } };
 }
 
-function readMessage(body: string): KioskMessage | undefined {
+/** Idle settings as they were kept. Undefined when they are none. */
+export function readIdleSettings(given: unknown): IdleSettings | undefined {
+  const read = idleSettingsOrRefusal(given);
+  return typeof read === "string" ? undefined : read;
+}
+
+/** The page's message. Undefined when it is none, and why when it is one whose idle settings are refused. */
+function readMessage(body: string): KioskMessage | { refused: string } | undefined {
   let given: { kind?: unknown; settings?: unknown } | null;
   try {
     given = JSON.parse(body) as typeof given;
@@ -59,8 +75,8 @@ function readMessage(body: string): KioskMessage | undefined {
   switch (given?.kind) {
     case "heartbeat": {
       if (given.settings === undefined) return { kind: "heartbeat" };
-      const settings = readIdleSettings(given.settings);
-      return settings && { kind: "heartbeat", settings };
+      const settings = idleSettingsOrRefusal(given.settings);
+      return typeof settings === "string" ? { refused: settings } : { kind: "heartbeat", settings };
     }
     case "dark": case "awake": case "no settings": return { kind: given.kind };
     default: return undefined;
@@ -87,6 +103,8 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   let wanted: "dark" | "awake" | "client started" | undefined;
   let changing = false;
   let changedAt = -Infinity;
+  /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
+  const refusals = new Set<string>();
 
   async function power(command: "off" | "on" | "show") {
     try {
@@ -105,6 +123,18 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     }
   }
 
+  /** Whether a touch is seen, waited for a while. Not waited for any longer once the page says something else. */
+  async function watchedSoon() {
+    for (const until = clock.now() + watchedWithin; !backstop.watched(); await clock.wait(1_000)) {
+      if (wanted) return false;
+      if (clock.now() >= until) {
+        report("The wall page went dark, and the display is left on: nothing watches for the touch that would wake it (kiosk-idle).");
+        return false;
+      }
+    }
+    return !wanted;
+  }
+
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
   async function change(next: NonNullable<typeof wanted>) {
     wanted = next;
@@ -117,6 +147,8 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
       wanted = undefined;
       changedAt = clock.now();
       if (now === "dark") {
+        // A page that is black on a lit screen wakes at a touch. A screen that is off with nobody to see the touch does not.
+        if (!await watchedSoon()) continue;
         report("The wall page went dark, so the display is powered off.");
         keep(() => backstop.dark());
         await power("off");
@@ -135,6 +167,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     keep(() => backstop.heard());
     if (message.kind === "heartbeat") {
       // Each page that opens sends them: they are written only when they are others.
+      if (message.settings) refusals.clear();
       if (message.settings && JSON.stringify(remembered.read()) !== JSON.stringify(message.settings)) keep(() => remembered.save(message.settings as IdleSettings));
       return;
     }
@@ -156,6 +189,11 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
       if (body === undefined) return end(413, { ...cors, Connection: "close" });
       const message = readMessage(body);
       if (!message) return end(400, cors);
+      if ("refused" in message) {
+        if (!refusals.has(message.refused)) report(`The wall page's idle settings were refused, as ${message.refused}. Those kept before stay in force.`);
+        refusals.add(message.refused);
+        return end(400, cors);
+      }
       follow(message);
       end(204, cors);
     },

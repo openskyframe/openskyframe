@@ -268,7 +268,7 @@ echo "Passed: the client without a window was ended and started again, and the w
 log "5. blank after idle and wake on touch"
 # The display is the headless output's, and labwc reports its power through the protocol a real display's goes through.
 # The touches are wlrctl's virtual pointer: the headless output has no touchscreen.
-timeout --signal=TERM --kill-after=10s 1500s node test/client-package/kiosk-blanking.ts "$bidi" "$RUNNER_TEMP/kiosk-firefox" "$origin" "$ca" "$name"
+timeout --signal=TERM --kill-after=10s 900s node test/client-package/kiosk-blanking.ts "$bidi" "$RUNNER_TEMP/kiosk-firefox" "$origin" "$ca" "$name"
 
 log "6. while the kiosk runs, the machine switches to a console"
 # The documented action is Ctrl+Alt+F2, which labwc turns into a switch to the second console on a machine with a

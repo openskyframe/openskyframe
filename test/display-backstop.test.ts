@@ -52,13 +52,13 @@ const rows: Row[] = [
   ["night hours hold in every mode: Screensaver only", { ...night, settings: { darkAfterMinutes: null, nightHours: overnight }, timeOfDay: at("23:00"), sinceInput: 4 * minutes }, "power off"],
 
   ["a screen that is off is not powered off again: by the page", { sinceInput: 400 * minutes, screen: "off by the page" }, undefined],
-  ["a screen that is off is not powered off again: by the backstop", { ...night, timeOfDay: at("23:00"), sinceInput: 9 * hours, screen: { offFor: 1 * hours } }, undefined],
-  ["the night hours end: a screen the backstop powered off in them is powered up", { ...night, timeOfDay: at("06:30"), sinceInput: 9 * hours, screen: { offFor: 8 * hours } }, "power up"],
-  ["the same when that is seen a few seconds late, with the page heard again", { ...night, sinceHeard: 0, timeOfDay: at("06:30") + 5 * seconds, sinceInput: 9 * hours, screen: { offFor: 8 * hours } }, "power up"],
-  ["the same for one powered off before they started", { ...night, timeOfDay: at("06:30"), sinceInput: 20 * hours, screen: { offFor: 14 * hours } }, "power up"],
+  ["a screen that is off is not powered off again: by the backstop", { ...night, timeOfDay: at("23:00"), sinceInput: 9 * hours, screen: "off in the night" }, undefined],
+  ["the night hours end: a screen the backstop had off in them is powered up", { ...night, timeOfDay: at("06:30"), sinceInput: 9 * hours, screen: "off in the night" }, "power up"],
+  ["the same when that is seen a few seconds late, with the page heard again", { ...night, sinceHeard: 0, timeOfDay: at("06:30") + 5 * seconds, sinceInput: 9 * hours, screen: "off in the night" }, "power up"],
+  ["the same when the machine's clock is set from the night to the day", { ...night, timeOfDay: at("15:00"), sinceInput: 10 * minutes, screen: "off in the night" }, "power up"],
   ["one the page powered off is the page's to power up", { ...night, timeOfDay: at("06:30"), sinceInput: 9 * hours, screen: "off by the page" }, undefined],
-  ["one powered off in the afternoon stays off that day", { ...night, timeOfDay: at("16:00"), sinceInput: 7 * hours, screen: { offFor: 1 * hours } }, undefined],
-  ["with no night hours a screen stays off", { ...silent, sinceInput: 30 * hours, screen: { offFor: 24 * hours } }, undefined],
+  ["one powered off in the afternoon stays off that day", { ...night, timeOfDay: at("16:00"), sinceInput: 7 * hours, screen: "off" }, undefined],
+  ["with no night hours a screen stays off", { ...silent, sinceInput: 30 * hours, screen: "off" }, undefined],
 ];
 
 for (const [what, moment, decides] of rows) {

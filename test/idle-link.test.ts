@@ -14,7 +14,7 @@ const server = "https://192.168.1.20:8443";
 const settings: IdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
-async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false } = {}) {
+async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-link-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
@@ -23,6 +23,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     restartedAt: undefined as number | undefined,
   };
   const lines: string[] = [];
+  const watcher = { there: watched };
   const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
@@ -43,6 +44,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
         heard() { write(); session.heardAt = now; },
         dark() { write(); session.darkAt = now; },
         restart() { write(); session.restartedAt = now; },
+        watched: () => watcher.there,
       },
       clock: { now: () => now, wait },
       report: (line) => { lines.push(line); },
@@ -66,7 +68,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     });
   }
   return {
-    session, send, lines,
+    session, send, lines, watcher,
     says: (message: unknown) => send({ body: JSON.stringify(message) }),
     now: () => now,
     /** The clock moves on, and what waited for that goes on. */
@@ -237,4 +239,59 @@ test("the journal has a line for each change of the screen and none for each pos
   }
   await pass(5_000);
   assert.ok(lines.length > 0 && lines.length <= 3, lines.join("\n"));
+});
+
+test("the screen is not powered off while nothing watches for the touch that is to wake it: the page stays black on a lit screen, and that is said once", async (t) => {
+  const { session, says, pass, lines } = await clientPages(t, { watched: false });
+  await says({ kind: "dark" });
+  await pass(60_000);
+  assert.deepEqual([[...session.powered], session.darkAt], [[], undefined]);
+  assert.equal(lines.filter((line) => line.includes("nothing watches")).length, 1, lines.join("\n"));
+  await says({ kind: "awake" });
+  await pass(2_000);
+  assert.deepEqual([...session.powered], ["on", "show"]);
+});
+
+test("a page that goes dark in the seconds in which the watching starts again has the screen powered off once it has, unless the page is awake by then", async (t) => {
+  for (const awake of [false, true]) {
+    const { session, says, pass, watcher } = await clientPages(t, { watched: false });
+    await says({ kind: "dark" });
+    await pass(5_000);
+    if (awake) await says({ kind: "awake" });
+    watcher.there = true;
+    await pass(3_000);
+    assert.deepEqual([...session.powered], awake ? ["on", "show"] : ["off"]);
+  }
+});
+
+test("Screensaver only with night hours is taken, and kept as it was sent", async (t) => {
+  const { session, says } = await clientPages(t);
+  const nightOnly: IdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30" } };
+  assert.equal((await says({ kind: "heartbeat", settings: nightOnly })).status, 204);
+  assert.deepEqual(session.remembered, nightOnly);
+});
+
+test("idle settings that are refused are said in the log with the reason, once for the same refusal and with nothing of what was posted, and the settings kept before stay in force", async (t) => {
+  const { session, says, send, lines } = await clientPages(t);
+  await says({ kind: "heartbeat", settings });
+  const badTime = { kind: "heartbeat", settings: { darkAfterMinutes: 98765, nightHours: null } };
+  for (let minute = 0; minute < 5; minute++) assert.equal((await says(badTime)).status, 400);
+  assert.equal(lines.length, 1, lines.join("\n"));
+  assert.match(lines[0]!, /idle settings.*refused.*darkAfterMinutes.*kept before stay in force/);
+  assert.doesNotMatch(lines[0]!, /98765/);
+  // Another reason is another refusal.
+  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "SECRET\n", to: "06:00" } } })).status, 400);
+  assert.equal(lines.length, 2);
+  assert.match(lines[1]!, /nightHours/);
+  assert.doesNotMatch(lines[1]!, /SECRET|\n/);
+  // So is the first one again once settings have been taken, and only then.
+  await says(badTime);
+  assert.equal(lines.length, 2);
+  await says({ kind: "heartbeat", settings });
+  await says(badTime);
+  assert.equal(lines.length, 3);
+  assert.deepEqual(session.remembered, settings);
+  // A refused origin writes nothing.
+  await send({ origin: "https://elsewhere.example", body: JSON.stringify(badTime) });
+  assert.equal(lines.length, 3);
 });

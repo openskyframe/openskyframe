@@ -25,8 +25,8 @@ export interface BackstopMoment {
   settings: IdleSettings | undefined;
   /** The idle time saved on the setup screen, which holds while nothing is remembered. 0 is never. */
   savedIdleMinutes: number;
-  /** Whether the screen is on, and if the backstop powered it off, for how long it has been off. */
-  screen: "on" | "off by the page" | { offFor: number };
+  /** Whether the screen is on, or who powered it off: "off" is the backstop, and "off in the night" once night hours were seen since. */
+  screen: "on" | "off by the page" | "off" | "off in the night";
 }
 
 /** Milliseconds since midnight of a time such as 06:30. */
@@ -40,18 +40,24 @@ function since(from: number, to: number) {
   return (to - from + day) % day;
 }
 
+/** Whether it is within the night hours of the settings, if they have any. */
+export function isNight(settings: IdleSettings | undefined, timeOfDay: number) {
+  if (!settings?.nightHours) return false;
+  const from = timeOf(settings.nightHours.from);
+  return since(from, timeOfDay) < since(from, timeOf(settings.nightHours.to));
+}
+
 /** What the backstop does now with the screen, or nothing. */
 export function backstopDecides({ sinceInput, sinceHeard, timeOfDay, settings, savedIdleMinutes, screen }: BackstopMoment): "power off" | "power up" | undefined {
-  const hours = settings?.nightHours && { from: timeOf(settings.nightHours.from), to: timeOf(settings.nightHours.to) };
-  const isNight = hours ? since(hours.from, timeOfDay) < since(hours.from, hours.to) : false;
-  if (screen === "off by the page") return undefined;
+  const night = isNight(settings, timeOfDay);
   // The night hours have ended since the backstop powered the screen off. The page may be heard again by now, but it
   // does not know that the screen is off, and only the backstop powers it up.
-  if (screen !== "on") return hours && !isNight && since(hours.to, timeOfDay) < screen.offFor ? "power up" : undefined;
+  if (screen === "off in the night" && settings?.nightHours && !night) return "power up";
+  if (screen !== "on") return undefined;
 
   const limits: number[] = [];
   if (settings?.darkAfterMinutes) limits.push(settings.darkAfterMinutes * minute + margin);
   if (!settings && savedIdleMinutes > 0) limits.push(savedIdleMinutes * minute);
-  if (isNight && (sinceHeard === undefined || sinceHeard >= silentAfter)) limits.push(nightDarkAfter + margin);
+  if (night && (sinceHeard === undefined || sinceHeard >= silentAfter)) limits.push(nightDarkAfter + margin);
   return limits.some((limit) => sinceInput >= limit) ? "power off" : undefined;
 }

@@ -27,10 +27,10 @@
 //     once 1 second passes with no input;
 //   - an event created while the display was blank is shown with no touch beyond the waking one, and a second touch over
 //     the control activates it;
-//   - after the page says that it is awake, with no input, the display is on, the window shown and the page visible, and
-//     with still no input the backstop powers the display down again (#405);
-//   - with Firefox stopped, the backstop powers the display down by the remembered night hours, and a Firefox that the
-//     session starts in its place powers it up, as a touch does (#405).
+//   - after the page says that it is awake, with no input, the display is on, the window shown and the page visible (#405);
+//   - with still no input, and Firefox stopped, the backstop powers the display down again, by the remembered night hours,
+//     and a Firefox that the session starts in its place powers it up, as a touch does (#405). That the backstop goes by
+//     the remembered dark time and its margin too is left to the table of times, test/display-backstop.test.ts.
 // Last, it reports whether a page's screen wake lock keeps the session from counting as idle, and whether it does once
 // the lock is released. That is a finding for ADR-0017, not a check: either answer passes.
 import { execFile } from "node:child_process";
@@ -494,6 +494,24 @@ const partStart = Math.floor(Date.now() / 1_000) - 1;
 const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-blanking-"));
 const contexts: BrowserContext[] = [];
 let kiosk: BrowserContext | undefined;
+
+/** Prints what the session shows as the check fails, each part as soon as it is read and given no more than the seconds given. */
+async function printState(seconds: number) {
+  await Promise.all([
+    within(seconds, "reading the session's state", blankingState(partStart)).then((state) => console.error(`When it failed, ${state}.`),
+      (reason) => console.error(`The session's state could not be read (${reason instanceof Error ? reason.message : reason}).`)),
+    within(seconds, "reading the session's processes", sessionProcesses()).then((processes) => console.error(`The kiosk session's processes then:\n${processes.trim()}`),
+      (reason) => console.error(commandFailure("reading the kiosk session's processes", reason))),
+  ]);
+}
+// The part's time limit asks it to end with SIGTERM, and kills it 10 seconds later.
+let ended = false;
+process.once("SIGTERM", () => {
+  ended = true;
+  console.error(`FAILED: the part was ended after ${Math.round(Date.now() / 1_000 - partStart)} seconds, before it was done, as its time limit does; the last line above that says "Passed" tells how far it was.`);
+  void printState(8).finally(() => process.exit(143));
+});
+
 try {
   if (/^(?:127\.|localhost$|\[?::1)/.test(new URL(origin).hostname)) throw new Error(`the server is at ${origin}, not at a private address, so nothing would be proved of a page at one`);
 
@@ -667,36 +685,30 @@ try {
     throw new Error(`it is ${visibility}`);
   });
   report("Passed: once the page says that it is awake, with no input, the display is powered up, the window shown and the page visible.");
-  // The remembered dark time made 1 minute. The page goes by its own, so it does not go dark, and the backstop does it.
-  const shortened = await postFromPage(wall, { kind: "heartbeat", settings: { darkAfterMinutes: 1, nightHours: null } });
-  if (shortened !== "answered 204") throw new Error(`the shortened idle settings: ${shortened}`);
-  const againAfter = await poweredDownAfter(awakeAt, 165, 240);
-  if (!await byTheBackstop(awakeSince)) throw new Error("the display was powered down, and the backstop did not say that it did it");
-  report(`Passed: with still no input, the backstop powered the display down again ${againAfter.toFixed(0)} seconds after it was powered up, the remembered dark time of 1 minute and the margin of 2.`);
-
-  // Firefox stopped: the remembered night hours, around now by the machine's clock, are the backstop's once the page is silent.
-  await displayAwake();
+  // Night hours remembered, around now by the machine's clock, and Firefox stopped at once: one wait shows that the
+  // backstop acts again after a power-up with no input, on a page that is silent, by what the page sent last.
   const [from, to] = (await inContainer(["sh", "-c", "date --date='1 hour ago' +%H:%M; date --date='1 hour' +%H:%M"])).trim().split("\n");
   const night = { darkAfterMinutes: 360, nightHours: { from, to } };
   const nightPost = await postFromPage(wall, { kind: "heartbeat", settings: night });
   if (nightPost !== "answered 204") throw new Error(`the idle settings with night hours: ${nightPost}`);
   await until("the settings with night hours being remembered", 10, async () => (await rememberedSettings()) === JSON.stringify(night) ? true : undefined);
-  const stopSince = Math.floor(Date.now() / 1_000) - 1;
   const stopped = await kioskFirefox();
   await inContainer(["pkill", "--signal", "STOP", "--uid", account, "--exact", "firefox-esr"]);
-  await inSession(["wlrctl", "pointer", "move", "3", "3"]);
-  const silentAfter = await poweredDownAfter(Date.now(), 225, 300);
-  const said = await byTheBackstop(stopSince);
+  const silentAfter = await poweredDownAfter(awakeAt, 225, 300);
+  const said = await byTheBackstop(awakeSince);
   if (!said) throw new Error("with Firefox stopped, the display was powered down, and the backstop did not say that it did it");
-  report(`Passed: with Firefox stopped, the backstop powered the display down ${silentAfter.toFixed(0)} seconds after the last input, by the remembered night hours: "${said}".`);
+  report(`Passed: with still no input, and Firefox stopped, the backstop powered the display down again ${silentAfter.toFixed(0)} seconds after it was powered up, by the remembered night hours: "${said}".`);
 
   // A Firefox that the session starts again is a touch: the display has power, and its idle time starts.
   const before = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
   const killedSince = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["kill", "-KILL", stopped]);
   await until("the display being reported powered up by the client that the session starts again", 90, async () => (await displayPower()) === "on" ? true : undefined);
-  const after = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
-  if (after.awakeAt === undefined || after.awakeAt === before.awakeAt) throw new Error("the client that was started again did not have the backstop's idle time start again");
+  // Noted once the display has power and its window was looked for, so a moment after it is reported powered up.
+  await until("the backstop's idle time starting again with the client that was started again", 30, async () => {
+    const { awakeAt: startedAt } = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
+    return startedAt !== undefined && startedAt !== before.awakeAt ? true : undefined;
+  });
   for (const onFrom = Date.now(); Date.now() - onFrom < 30_000; await pause(2_000)) {
     if (await displayPower() !== "on") throw new Error(`the display was powered down ${((Date.now() - onFrom) / 1_000).toFixed(0)} seconds after the client was started again`);
   }
@@ -726,8 +738,8 @@ try {
   report(`::notice title=Screen wake lock and swayidle (#405)::${found}`);
 } catch (error) {
   console.error(`FAILED: ${error instanceof Error ? error.message : error}`);
-  console.error(`When it failed, ${await blankingState(partStart).catch((reason) => `the session's state could not be read (${reason instanceof Error ? reason.message : reason})`)}.`);
-  console.error(`The kiosk session's processes then:\n${(await sessionProcesses().catch((reason) => commandFailure("reading them", reason))).trim()}`);
+  // Its time limit ends the commands under way too, and the state is being printed then.
+  if (!ended) await printState(60);
   process.exitCode = 1;
 } finally {
   if (kiosk) await within(60, "closing Playwright's hold on the kiosk's Firefox", kiosk.close()).catch(() => undefined);
