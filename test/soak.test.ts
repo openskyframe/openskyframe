@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  disconnectedShownWithin, interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind,
+  ChangedByHousehold, disconnectedShownWithin, interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type InterruptionKind,
   type SoakOptions, type WallReading,
 } from "./soak-run.ts";
-import { causableKinds, readSoakArguments, soakSeed } from "./soak.ts";
+import { causableKinds, readSoakArguments, soakSeed, stopOnSignals } from "./soak.ts";
 
 const allKinds = [...interruptionKinds];
 
@@ -257,7 +257,7 @@ test("when an event cannot be removed at the end, the log names it and why, the 
     };
     model.options.health = async () => { atTheEnd = true; return { status: "working" }; };
     const log: string[] = [];
-    const result = await runSoak({ ...model.options, schedule: fastSchedule(), growthAfterSamples: 2, signal: controller.signal, log(line) {
+    const result = await runSoak({ ...model.options, schedule: fastSchedule(), growthAfterSamples: 2, removeWithin: 50, signal: controller.signal, log(line) {
       log.push(line);
       if (line.includes("interruption 2 (") && line.includes("recovered")) {
         if (stuckAfter || stop) atTheEnd = true;
@@ -270,6 +270,94 @@ test("when an event cannot be removed at the end, the log names it and why, the 
     assert.equal(result.passed, passed);
     if (!stop) assert.deepEqual(result, undisturbed.result);
     assert.match(log.at(-1)!, last);
+  }
+});
+
+test("a server that is still down when the run ends, as after a stop during its restart, is asked again until it answers, and the run's events are then removed", async () => {
+  const model = household({ holding: householdsOwn });
+  const { holds, remove } = model.options.household;
+  let asked = 0;
+  let removals = 0;
+  model.options.health = async () => {
+    model.options.household.holds = async (title) => { if (++asked <= 5) throw new Error("the server did not answer"); return holds(title); };
+    // One removal reaches the household, and the answer to it is lost.
+    model.options.household.remove = async (title) => { await remove(title); if (++removals === 1) throw new Error("the page did not say Event deleted."); };
+    return { status: "working" };
+  };
+  const { result, log } = await soak(model);
+  assert.equal(result.passed, true);
+  assert.deepEqual(model.held, householdsOwn);
+  assert.ok(asked > 5);
+  assert.ok(!log.some((line) => line.includes("could not remove")), log.join("\n"));
+  assert.equal(log.filter((line) => / changed: removed ".*" at the end of the run$/.test(line)).length, 3, log.join("\n"));
+});
+
+test("a run stopped while it creates, renames or removes an event causes no further interruption, which could be a restart of a machine", async () => {
+  for (const change of ["create", "rename", "remove"] as const) {
+    const model = household({ holding: householdsOwn });
+    const controller = new AbortController();
+    const { household: events } = model.options;
+    const original = events[change] as (...titles: string[]) => Promise<void>;
+    let causedBefore = -1;
+    events[change] = async (...titles: string[]) => {
+      await original(...titles);
+      if (causedBefore < 0) causedBefore = model.caused.length;
+      controller.abort();
+    };
+    const { result, log } = await soak(model, fastSchedule(), { signal: controller.signal });
+    assert.ok(causedBefore >= 0, `Expected the run to ${change} an event`);
+    assert.equal(model.caused.length, causedBefore, change);
+    assert.ok(log.at(-1)!.endsWith(` result: stopped early, ${causedBefore ? `after interruption ${causedBefore}` : "before any interruption was recovered from"}`), log.at(-1));
+    assert.equal(result.passed, false);
+    assert.deepEqual(model.held, householdsOwn, change);
+  }
+});
+
+test("an event of the run that the household changes while the run goes on is left alone and named in the log, and the run goes on and passes", async () => {
+  for (const change of ["rename", "remove"] as const) {
+    const model = household({ holding: householdsOwn });
+    const { household: events } = model.options;
+    const original = events[change] as (...titles: string[]) => Promise<void>;
+    let changed = "";
+    events[change] = async (...titles: string[]) => {
+      if (!changed) {
+        changed = titles[0];
+        model.held.find(({ title }) => title === changed)!.title = "Renamed by the household";
+        throw new ChangedByHousehold(`the household shows 0 events titled "${changed}" on the date it was created on`);
+      }
+      return original(...titles);
+    };
+    const { result, log } = await soak(model);
+    assert.equal(result.passed, true, result.reason);
+    assert.equal(model.caused.length, allKinds.length);
+    assert.deepEqual(model.held.map(({ title }) => title).sort(), [...householdsOwn.map(({ title }) => title), "Renamed by the household"].sort(), change);
+    assert.equal(log.filter((line) => line.endsWith(` changed: left "${changed}" alone from now on: the household shows 0 events titled "${changed}" on the date it was created on`)).length, 1, log.join("\n"));
+  }
+});
+
+test("what the run changed besides its events is put back before the result is logged, however the run ended; what cannot be put back is named in the log, and neither the rest nor the result changes for it", async () => {
+  const runs: { model: ReturnType<typeof household>; last: RegExp | undefined }[] = [
+    { model: household(), last: / result: pass: / }, { model: household({ stuckAfter: 1 }), last: / result: fail: interruption 1 / }, { model: household(), last: undefined },
+  ];
+  // The third ends with an error, as when an event cannot be created.
+  runs[2].model.options.household.create = async () => { throw new Error("the page did not say Event saved."); };
+  for (const { model, last } of runs) {
+    const done: string[] = [];
+    const log: string[] = [];
+    const run = runSoak({ ...model.options, schedule: fastSchedule(), log: (line) => log.push(line), putBackWithin: 50, puttingBack: [
+      { what: "turn wall editing off again", async does() { assert.equal(model.held.length, 0, "Expected the run's events to be removed first"); done.push("editing"); return "turned wall editing off again"; } },
+      { what: "unpair a wall display", does: () => new Promise(() => undefined) },
+      { what: "remove the run's own files", async does() { done.push("files"); throw new Error("ENOTEMPTY: directory not empty\nrmdir"); } },
+    ] });
+    if (last) await run;
+    else await assert.rejects(run, /^Error: the page did not say Event saved\.$/);
+    assert.deepEqual(done, ["editing", "files"]);
+    const said = log.map((line) => line.replace(/^\S+ \S+ /, ""));
+    const from = said.indexOf("put back: turned wall editing off again");
+    assert.deepEqual(said.slice(from, from + 3), ["put back: turned wall editing off again", "could not unpair a wall display: it was not done in time",
+      "could not remove the run's own files: ENOTEMPTY: directory not empty"]);
+    if (last) assert.match(log.at(-1)!, last);
+    assert.equal(log.length, from + 3 + (last ? 1 : 0));
   }
 });
 
@@ -422,6 +510,21 @@ test("an interruption that the installation or the wall display does not go thro
   assert.ok(log.some((line) => /interruption \d \(long network loss\): ended .* after it was caused; the wall display showed the disconnected calendar snapshot while it lasted$/.test(line)), log.join("\n"));
   assert.equal(result.passed, false);
   assert.match(result.reason, /^interruption \d \(client restart\) failed while it lasted: the wall display did not start again$/);
+});
+
+test("the first signal stops the run, a second Ctrl-C a second or more later ends it at once, and neither the signal that npm passes on nor a terminal that closes, however often it is told, does", () => {
+  let time = 0;
+  const stops: string[] = [];
+  const handler = () => stopOnSignals({ stop: () => stops.push(`stop at ${time}`), endAtOnce: () => stops.push(`end at ${time}`), now: () => time });
+  const sends = (...signals: [number, "SIGINT" | "SIGTERM" | "SIGHUP"][]) => {
+    stops.length = 0;
+    const receive = handler();
+    for (const [at, signal] of signals) { time = at; receive(signal); }
+    return [...stops];
+  };
+  assert.deepEqual(sends([5_000, "SIGINT"], [5_020, "SIGINT"], [5_999, "SIGINT"]), ["stop at 5000"]);
+  assert.deepEqual(sends([5_000, "SIGINT"], [6_000, "SIGINT"]), ["stop at 5000", "end at 6000"]);
+  assert.deepEqual(sends([5_000, "SIGHUP"], [9_000, "SIGHUP"], [10_000, "SIGTERM"]), ["stop at 5000", "end at 10000"]);
 });
 
 const address = ["https://192.168.50.20:8443", "--certificate-authority", "ca.pem"];

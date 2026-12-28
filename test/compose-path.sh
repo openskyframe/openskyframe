@@ -180,11 +180,13 @@ soak_rehearsal() {
   local run runs=()
   for run in "$log" "$prevented"; do
     grep -E ' changed: removed "Soak event [0-9]+(, moved)?" at the end of the run$' "$run" >/dev/null || { echo "A soak rehearsal removed no event at its end: $run"; exit 1; }
-    if grep -F " could not remove " "$run"; then echo "A soak rehearsal left an event in the household"; exit 1; fi
+    if grep -E " could not (remove|turn|unpair) " "$run"; then echo "A soak rehearsal left something of its own in the household"; exit 1; fi
+    grep -F ' put back: turned "Allow wall editing" off again' "$run" >/dev/null || { echo "A soak rehearsal left wall editing on: $run"; exit 1; }
+    grep -E ' put back: unpaired the wall displays the run paired: [0-9]+, [0-9]+$' "$run" >/dev/null || { echo "A soak rehearsal left its wall displays paired: $run"; exit 1; }
     runs+=("$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)[0-9]{4}" .*/\1/p' "$run" | sort -u)")
   done
   if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
-  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events."
+  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and put back what else they changed."
 }
 
 set_up_backups() {

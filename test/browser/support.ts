@@ -14,14 +14,14 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts and service workers, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo" | "serviceWorkers"> & { textSize?: number };
 
 /** Whether Playwright closes the browser, and at SIGINT ends the process, when the process is sent a signal, as it does unless told not to. */
-export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM">;
+export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM" | "handleSIGHUP">;
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences & SignalHandling = {}) {
   mkdirSync(profile, { recursive: true });

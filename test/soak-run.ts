@@ -144,6 +144,9 @@ export type HouseholdEvents = {
   holds(title: string): Promise<boolean>;
 };
 
+/** The household changed or removed an event the run created, which is then the household's: the run leaves it alone. */
+export class ChangedByHousehold extends Error {}
+
 /**
  * What the watcher reads on the wall display, from outside and without a touch, once. A recovery may carry a note of
  * what the wall display showed over the calendar, which is logged with it.
@@ -222,6 +225,9 @@ export type Watcher = {
 export type Usage = { memory?: number; storage?: number; notRead?: { memory?: string; storage?: string } };
 export type Sampler = { name: string; sample(): Promise<Usage> };
 
+/** One thing a run puts back when it ends: what, as "could not ..." goes on, and doing it, which may resolve with what was done. */
+export type PuttingBack = { what: string; does(): Promise<string | void> };
+
 export type SoakOptions = {
   schedule: readonly Interruption[];
   causes: Causes;
@@ -240,6 +246,10 @@ export type SoakOptions = {
   growthAfterSamples?: number;
   /** How long removing the run's events when it ends may take in all. */
   removeWithin?: number;
+  /** What the run changed besides its events, put back in turn once they are removed, before the result is logged. */
+  puttingBack?: readonly PuttingBack[];
+  /** How long each of them may take. */
+  putBackWithin?: number;
   log(line: string): void;
   /** Stops the run early: it then ends its log with a line that says so. */
   signal?: AbortSignal;
@@ -253,6 +263,8 @@ export const recoveryWithin = 5 * minute;
 
 /** How long a run that ends has to remove its events: enough for each, and little beside a run whose server is gone. */
 const removesWithin = 2 * minute;
+/** How long putting back one other thing may take: signing in, and a server that is still starting. */
+const putsBackWithin = 3 * minute;
 
 /**
  * The titles of one run's events, in turn, which no other run gives: "Soak event", then ten random digits that are the
@@ -272,6 +284,29 @@ type OwnEvent = { title: string; renamedTo?: string; unsure: boolean };
 
 const stoppedEarly = Symbol("stopped early");
 const firstLine = (error: unknown) => error instanceof Error ? error.message.split("\n")[0] : String(error);
+
+/** What an action resolves with, unless it takes longer than the time given, in milliseconds, which fails as said. */
+async function within<T>(time: number, late: string, action: () => Promise<T>): Promise<T> {
+  if (time <= 0) throw new Error(late);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([action(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(late)), time); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Puts back each thing in turn, whatever becomes of the others, and says in the log what was done and what could not be. */
+export async function putBack(things: readonly PuttingBack[], log: (line: string) => void, time = putsBackWithin) {
+  for (const { what, does } of things) {
+    try {
+      const done = await within(time, "it was not done in time", does);
+      if (done) log(`put back: ${done}`);
+    } catch (error) {
+      log(`could not ${what}: ${firstLine(error)}`);
+    }
+  }
+}
 
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 const seconds = (milliseconds: number) => `${Math.round(milliseconds / 100) / 10} s`;
@@ -313,8 +348,8 @@ function unboundedGrowth(samples: Map<string, Usage[]>, enough: number) {
 }
 
 /**
- * Runs the soak test on the schedule given, and removes the events it created. Resolves with the result, which is also
- * the log's last line; what could not be removed changes neither.
+ * Runs the soak test on the schedule given, removes the events it created and puts back what else it changed. Resolves with
+ * the result, which is also the log's last line; what could not be removed or put back changes neither.
  */
 export async function runSoak(options: SoakOptions): Promise<SoakResult> {
   const { schedule, causes, household, watcher, samplers, signal, now = Date.now } = options;
@@ -373,59 +408,78 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
     log(`changed: created "${event.title}" ${when}`);
     return event.title;
   }
+  /** Makes one change to an event of the run's, unless the household has changed it, which leaves it to the household. */
+  async function change(event: OwnEvent, action: () => Promise<void>) {
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      if (!(error instanceof ChangedByHousehold)) throw error;
+      own.splice(own.indexOf(event), 1);
+      log(`changed: left "${event.title}" alone from now on: ${firstLine(error)}`);
+      return false;
+    }
+  }
   async function changeBetween() {
     const newest = own.at(-1);
     if (newest) {
       const from = newest.title;
       const to = `${from}, moved`;
       newest.renamedTo = to;
-      await household.rename(from, to);
-      newest.title = to;
-      newest.renamedTo = undefined;
-      log(`changed: renamed "${from}" to "${to}"`);
+      if (await change(newest, () => household.rename(from, to))) {
+        newest.title = to;
+        newest.renamedTo = undefined;
+        log(`changed: renamed "${from}" to "${to}"`);
+      }
     }
     while (own.length >= 2) {
       const [oldest] = own;
       oldest.unsure = true;
-      await household.remove(oldest.title);
+      if (!await change(oldest, () => household.remove(oldest.title))) continue;
       own.shift();
       lastRemoved = oldest.title;
       log(`changed: removed "${lastRemoved}"`);
     }
   }
   /**
-   * Removes the events the run created and has not removed, and no other, as far as the household can be reached in the
-   * time allowed. It names in the log each one it could not remove, and never fails.
+   * Removes the events the run created and has not removed, and no other. The server may be down as the run ends, so an
+   * event that could not be removed is tried again until the time allowed is over. It names in the log each event it
+   * could not remove, and never fails.
    */
   async function removeOwnEvents() {
     const deadline = Date.now() + (options.removeWithin ?? removesWithin);
-    async function inTime<T>(action: () => Promise<T>): Promise<T> {
-      const late = new Error("the household did not answer in time");
-      const left = deadline - Date.now();
-      if (left <= 0) throw late;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([action(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(late), left); })]);
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    for (const { title, renamedTo, unsure } of own) {
-      const titles = renamedTo === undefined ? [title] : [renamedTo, title];
-      try {
-        let removed: string | undefined;
-        for (const each of titles) {
-          if (removed !== undefined || !await inTime(() => household.holds(each))) continue;
-          await inTime(() => household.remove(each));
-          removed = each;
+    const inTime = <T>(action: () => Promise<T>) => within(deadline - Date.now(), "the household did not answer in time", action);
+    const notRemoved = ({ title, renamedTo }: OwnEvent, reason: string) => log(
+      `changed: could not remove ${[renamedTo, title].filter((each) => each !== undefined).map((each) => `"${each}"`).join(" or ")} at the end of the run, `
+      + `and the household may still hold it: ${reason}`);
+    let left = own.map((event) => ({ event, asked: undefined as string | undefined, reason: "" }));
+    while (left.length) {
+      const again: typeof left = [];
+      for (const each of left) {
+        const { event } = each;
+        try {
+          let removed: string | undefined;
+          for (const title of [event.renamedTo, event.title]) {
+            if (title === undefined || removed !== undefined || !await inTime(() => household.holds(title))) continue;
+            each.asked = title;
+            await inTime(() => household.remove(title));
+            removed = title;
+          }
+          // One whose removal was asked for before and is there no more was removed, though the answer was lost.
+          removed ??= each.asked;
+          if (removed !== undefined) log(`changed: removed "${removed}" at the end of the run`);
+          else if (!event.unsure) notRemoved(event, "the household shows no event of that title on its date");
+        } catch (error) {
+          if (error instanceof ChangedByHousehold) notRemoved(event, firstLine(error));
+          // What was said while there was time says more than that the time is over.
+          else again.push({ ...each, reason: each.reason && Date.now() >= deadline ? each.reason : firstLine(error) });
         }
-        if (removed !== undefined) log(`changed: removed "${removed}" at the end of the run`);
-        else if (!unsure) throw new Error("the household shows no event of that title on its date");
-      } catch (error) {
-        log(`changed: could not remove ${titles.map((each) => `"${each}"`).join(" or ")} at the end of the run, `
-          + `and the household may still hold it: ${firstLine(error)}`);
       }
+      left = again;
+      if (Date.now() + options.lookEvery >= deadline) break;
+      if (left.length) await new Promise((resolve) => setTimeout(resolve, options.lookEvery));
     }
+    for (const { event, reason } of left) notRemoved(event, reason);
   }
 
   let done = 0;
@@ -441,6 +495,8 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
         await wait(interruption.waitBefore);
         await changeBetween();
         let shows = await create("just before the interruption");
+        // Stopped as the events were changed: the interruption, which may restart a machine, is not caused any more.
+        if (signal?.aborted) throw stoppedEarly;
         const caused = now();
         log(`${name}: caused${interruption.lasts === undefined ? "" : `, to last ${seconds(interruption.lasts)}`}`);
         let saw: string | void;
@@ -503,6 +559,7 @@ export async function runSoak(options: SoakOptions): Promise<SoakResult> {
     ended = await drive();
   } finally {
     await removeOwnEvents();
+    await putBack(options.puttingBack ?? [], log, options.putBackWithin);
   }
   const { stopped, passed, reason } = ended;
   log(stopped ? `result: stopped early, ${stopped}` : `result: ${passed ? "pass" : "fail"}: ${reason}`);

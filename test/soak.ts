@@ -7,8 +7,10 @@
 // file as it happens, so a run stopped early, with Ctrl-C or a signal, leaves a readable log that says so.
 //
 // The household may be a real one. The run changes and removes only events it created, titled as no other run's are, and
-// removes the last of them when it ends, naming in the log any it could not remove. A run stopped early first lets the
-// interruption under way end, then removes its events; a second Ctrl-C ends it at once and leaves them.
+// leaves alone one the household has changed. When it ends it removes the last of them, turns "Allow wall editing" off
+// again if it turned it on, and unpairs the wall displays it paired, naming in the log what it could not do. A run
+// stopped early, with Ctrl-C, SIGTERM or its terminal closing, first lets the interruption under way end; a second
+// Ctrl-C ends it at once and leaves all of that as it is.
 //
 //   npm run soak -- <address> --certificate-authority <file> <the install check's adapter flags> [--seed <number>]
 //     [--hours <hours> | --rehearsal [--prevent-recovery]] [--log <file>] [--recover-within <seconds>]
@@ -32,15 +34,16 @@ import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword, type SignalHandling } from "./browser/support.ts";
 import {
   containerAdapter, dockerRunner, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
 } from "./install-check.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import {
-  interruptionKinds, judgeWallDisplay, networkLossShown, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
-  type Look, type Sampler, type SoakResult, type WallReading, type Watcher,
+  ChangedByHousehold, interruptionKinds, judgeWallDisplay, networkLossShown, putBack, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
+  type Look, type PuttingBack, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
 import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
@@ -59,7 +62,7 @@ const preventedRecoversWithin = 30_000;
  * The signals that stop the run leave its browsers to it: Playwright would otherwise close them and end the process at
  * Ctrl-C, before the run removes its events and says in its log that it was stopped.
  */
-const outlivesStop: SignalHandling = { handleSIGINT: false, handleSIGTERM: false };
+const outlivesStop: SignalHandling = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 
 /** Every file under a directory, with its size: what a wall display's profile holds. */
 function directorySize(directory: string): number {
@@ -184,10 +187,10 @@ const dayCell = (page: Page, date: string) => page.getByRole("cell").filter({ ha
 /**
  * The household's ordinary changes, made on a second wall display as a member of the household makes them there: each
  * event timed on the household's date of the moment, and renamed and removed from its details, opened from its own
- * date's cell. Only an event created here is changed or removed, and only once its details say that they are its own:
- * the household may be a real one.
+ * date's cell. Only an event created here is changed or removed, and only when the last page before that shows the title
+ * it was given here: the household may be a real one, and one that changed the event has made it its own.
  */
-function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents & { dateOf(title: string): string | undefined } {
+export function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents & { dateOf(title: string): string | undefined } {
   /** The date of each event created here, by its title, from before the household is given the event or the title. */
   const dates = new Map<string, string>();
   let current = paired;
@@ -211,10 +214,27 @@ function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents 
   const detailsOf = async (title: string) => {
     const entries = await entriesOf(title);
     const found = await entries?.count() ?? 0;
-    if (found !== 1) throw new Error(`the household shows ${found} events titled "${title}" on the date it was created on`);
-    const page = await open((await entries!.getAttribute("href"))!);
-    await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor({ timeout: shownWithin });
-    return page;
+    if (found !== 1) throw new ChangedByHousehold(`the household shows ${found} events titled "${title}" on the date it was created on`);
+    return open((await entries!.getAttribute("href"))!);
+  };
+  /** Waits for what a page of an event's shows next, which is not to be when the household has changed the event. */
+  const next = async (page: Page, awaited: Locator) => {
+    const changed = page.getByText(/^(Another wall display changed this event|Event no longer available)/).filter({ visible: true });
+    await awaited.or(changed).first().waitFor({ timeout: shownWithin });
+    if (await changed.count()) throw new ChangedByHousehold(`the household's calendar says: ${(await changed.first().innerText()).trim()}`);
+    return awaited;
+  };
+  /** Follows the link of that name on the event's details, and waits for the page about to change the event to show it. */
+  const follow = async (page: Page, link: string, shows: Locator) => {
+    await (await next(page, page.getByRole("link", { name: link, exact: true }))).click();
+    return next(page, shows);
+  };
+  /**
+   * That the last page before a change shows the event as the run left it. The page also holds the event's revision, so
+   * the server refuses the change of an event that has changed since that page was made.
+   */
+  const assertOwn = (title: string, shown: string) => {
+    if (shown !== title) throw new ChangedByHousehold(`the event titled "${title}" is titled "${shown}" now`);
   };
   return {
     dateOf: (title) => dates.get(title),
@@ -231,18 +251,20 @@ function householdOnAWallDisplay(paired: Page, origin: string): HouseholdEvents 
     },
     async rename(from: string, to: string) {
       const page = await detailsOf(from);
-      await page.getByRole("link", { name: "Edit", exact: true }).click();
-      await page.getByLabel("Title").fill(to);
+      const field = await follow(page, "Edit", page.getByLabel("Title"));
+      assertOwn(from, await field.inputValue());
+      await field.fill(to);
       dates.set(to, dates.get(from)!);
       await page.getByRole("button", { name: "Save event" }).click();
-      await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor({ timeout: shownWithin });
+      await next(page, page.getByRole("status").filter({ hasText: "Event saved." }));
       dates.delete(from);
     },
     async remove(title: string) {
       const page = await detailsOf(title);
-      await page.getByRole("link", { name: "Delete", exact: true }).click();
+      const reviewed = await follow(page, "Delete", page.locator(`[${wallHooks.reviewedEvent}]`).getByRole("heading"));
+      assertOwn(title, (await reviewed.innerText()).trim());
       await page.getByRole("button", { name: "Delete event" }).click();
-      await page.getByRole("status").filter({ hasText: "Event deleted." }).waitFor({ timeout: shownWithin });
+      await next(page, page.getByRole("status").filter({ hasText: "Event deleted." }));
       dates.delete(title);
     },
     async holds(title: string) { return (await (await entriesOf(title))?.count() ?? 0) > 0; },
@@ -383,6 +405,11 @@ export function causableKinds(adapter: InstallationAdapter, kiosk?: KioskAdapter
   return interruptionKinds.filter((kind) => can[kind]);
 }
 
+/** The administrator's password was refused. */
+class SignInRefused extends Error {}
+/** How long after the run's end a server that does not answer is asked again to put back what the run changed in administration. */
+const administersWithin = 90_000;
+
 /** Runs the soak test as asked, writing its log as it goes. Resolves with the result, the log's last line. */
 export async function soak(asked: SoakArguments, { write = console.log, signal }: { write?: (line: string) => void; signal?: AbortSignal } = {}): Promise<SoakResult> {
   const { address, certificateAuthority, adapter } = asked;
@@ -399,48 +426,127 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   const wall = watchedWallDisplay(asked.wallDisplay, directory, certificateAuthority, origin);
   let admin: BrowserContext | undefined;
   let editor: BrowserContext | undefined;
+  /** What the run changed in Household administration, to be put back when it ends. */
+  let turnedEditingOn = false;
+  const pairedByTheRun: number[] = [];
+  let password = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword;
+  /** Household administration in a browser of the run's own, the administrator signed in, claiming a household that is not claimed yet. */
+  async function administration() {
+    admin ??= await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority, outlivesStop);
+    const page = await admin.newPage();
+    await page.goto(origin + "/admin");
+    const setup = page.getByLabel("Setup code");
+    const signIn = page.getByRole("heading", { name: "Administrator sign-in" });
+    const signedIn = page.getByRole("heading", { name: "Household administration" });
+    await setup.or(signIn).or(signedIn).first().waitFor({ timeout: shownWithin });
+    if (await setup.count()) {
+      await setup.fill(await adapter.setupCode());
+      await page.getByLabel("Administrator password").fill(testAdministratorPassword);
+      await page.getByLabel("Household timezone").selectOption("UTC");
+      await page.getByRole("button", { name: "Create administrator" }).click();
+      await signIn.waitFor({ timeout: shownWithin });
+      password = testAdministratorPassword;
+      header("claimed the household, with the install check's administrator password");
+    }
+    if (await signIn.count()) {
+      await page.getByLabel("Administrator password").fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      const refused = page.getByRole("alert").filter({ visible: true });
+      await signedIn.or(refused).first().waitFor({ timeout: shownWithin });
+      if (await refused.count()) throw new SignInRefused(`the administrator's sign-in was refused: ${(await refused.first().innerText()).trim()}`);
+    }
+    return page;
+  }
+  async function saveWallEditing(page: Page, allowed: boolean) {
+    await page.getByRole("checkbox", { name: "Allow wall editing" }).setChecked(allowed);
+    await page.getByRole("button", { name: "Save calendar settings" }).click();
+    await page.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  }
+  const revokeButton = /^Revoke wall display (\d+)$/;
+  /** The numbers of the paired wall displays, on a page asked for now and wholly loaded. */
+  const pairedDisplays = async (page: Page) => {
+    await page.goto(origin + "/admin");
+    return (await page.getByRole("button", { name: revokeButton }).evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? "")))
+      .map((name) => Number(name.match(revokeButton)?.[1]));
+  };
+  /** Does something in Household administration at the end, trying again while the server does not answer. */
+  async function administerAtTheEnd(action: (page: Page) => Promise<void>) {
+    const until = Date.now() + administersWithin;
+    for (;;) {
+      try {
+        const page = await administration();
+        await action(page);
+        await page.close();
+        return;
+      } catch (error) {
+        // A password that is refused is not tried again and again: the server would then keep the administrator out too.
+        if (error instanceof SignInRefused || Date.now() >= until) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+    }
+  }
+  const puttingBack: PuttingBack[] = [
+    { what: "close the run's browsers", async does() { await Promise.all([closeWithin(editor), closeWithin(admin), wall.close()]); admin = undefined; } },
+    {
+      what: 'turn "Allow wall editing" off again, as it was before the run',
+      async does() {
+        if (!turnedEditingOn) return;
+        await administerAtTheEnd((page) => saveWallEditing(page, false));
+        return 'turned "Allow wall editing" off again, as it was before the run';
+      },
+    },
+    {
+      what: "unpair the wall displays the run paired",
+      async does() {
+        if (pairedByTheRun.length === 0) return;
+        await administerAtTheEnd(async (page) => {
+          for (const display of pairedByTheRun) {
+            if (!(await pairedDisplays(page)).includes(display)) continue;
+            await page.getByRole("button", { name: `Revoke wall display ${display}`, exact: true }).click();
+            await page.waitForURL((url) => url.pathname === "/admin").catch(() => undefined);
+          }
+          const left = (await pairedDisplays(page)).filter((display) => pairedByTheRun.includes(display));
+          if (left.length) throw new Error(`Household administration still lists wall display ${left.join(", ")}`);
+        });
+        return `unpaired the wall displays the run paired: ${pairedByTheRun.join(", ")}`;
+      },
+    },
+    { what: "close the administrator's browser", does: () => closeWithin(admin) },
+    { what: `remove the run's own files in ${directory}`, async does() { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } },
+  ];
+  let putsBack = false;
   try {
     // The household: claimed by the run when it is not yet, the administrator signed in, wall editing allowed, and
     // the watched wall display and the household's own paired.
-    admin = await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority, outlivesStop);
-    const administrator = await admin.newPage();
-    await administrator.goto(origin + "/admin");
-    const password = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword;
-    const setup = administrator.getByLabel("Setup code");
-    const signIn = administrator.getByRole("heading", { name: "Administrator sign-in" });
-    await setup.or(signIn).first().waitFor({ timeout: shownWithin });
-    if (await setup.count()) {
-      await setup.fill(await adapter.setupCode());
-      await administrator.getByLabel("Administrator password").fill(testAdministratorPassword);
-      await administrator.getByLabel("Household timezone").selectOption("UTC");
-      await administrator.getByRole("button", { name: "Create administrator" }).click();
-      await signIn.waitFor({ timeout: shownWithin });
-      header("claimed the household, with the install check's administrator password");
-    }
-    await signIn.waitFor({ timeout: shownWithin });
-    await administrator.getByLabel("Administrator password").fill(password);
-    await administrator.getByRole("button", { name: "Sign in" }).click();
-    await administrator.getByRole("heading", { name: "Household administration" }).waitFor({ timeout: shownWithin });
-    const editing = administrator.getByRole("checkbox", { name: "Allow wall editing" });
-    if (!await editing.isChecked()) {
-      await editing.check();
-      await administrator.getByRole("button", { name: "Save calendar settings" }).click();
-      await administrator.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+    const administrator = await administration();
+    if (!await administrator.getByRole("checkbox", { name: "Allow wall editing" }).isChecked()) {
+      turnedEditingOn = true;
+      await saveWallEditing(administrator, true);
+      header('turned "Allow wall editing" on, until the run ends');
     }
     const pair = async (page: Page, packagedClient: boolean) => {
       if (packagedClient) {
         await page.getByLabel("Server address").fill(origin);
         await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
         await page.getByRole("button", { name: "Test and save" }).click();
-        // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
-        return approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
       } else {
         await page.goto(origin + "/wall");
         await page.getByLabel("Server URL").fill(origin);
         await page.getByRole("button", { name: "Connect display" }).click();
       }
-      await approveShownPairingCode(administrator, page, { timeout: shownWithin });
-      return "approved";
+      // The wall display the run pairs is the one that is paired after and was not before: the server gives each a
+      // number of its own and never gives it again. When the household pairs one at that moment, neither is told apart.
+      const before = await pairedDisplays(administrator);
+      try {
+        // A kiosk used before keeps its display pairing in its own Firefox profile, and then shows no pairing code.
+        if (packagedClient) return await approvePairingUnlessKept(administrator, page, { timeout: shownWithin });
+        await approveShownPairingCode(administrator, page, { timeout: shownWithin });
+        return "approved";
+      } finally {
+        const added = (await pairedDisplays(administrator)).filter((display) => !before.includes(display));
+        if (added.length === 1) pairedByTheRun.push(added[0]);
+        else if (added.length) header(`wall displays ${added.join(" and ")} were paired at the same moment: the run does not know which is its own, and leaves both paired`);
+      }
     };
     const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
     editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority, outlivesStop);
@@ -448,7 +554,7 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
     await pair(editorPage, false);
     header(watched === "kept" ? "the watched wall display kept the display pairing it had; paired the household's wall display"
       : "paired the watched wall display and the household's wall display");
-    await admin.close();
+    await closeWithin(admin);
     admin = undefined;
 
     const household = householdOnAWallDisplay(editorPage, origin);
@@ -476,17 +582,16 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
     };
     const samplers: Sampler[] = [kiosk?.sampler ?? wall.sampler];
     if (adapter.usage) samplers.unshift({ name: "server", sample: () => adapter.usage!() });
+    putsBack = true;
     return await runSoak({
       schedule, causes: Object.fromEntries(kinds.map((kind) => [kind, causes[kind]])), household,
       watcher: wallWatcher(() => wall.page, household.dateOf), samplers,
       health: () => readHealth(origin, certificateAuthority).then(() => ({ status: "working" }), (error: Error) => ({ status: error.message })),
-      recoverWithin: asked.recoverWithin, lookEvery: 1_000, sampleEvery: asked.rehearsal ? 60_000 : 5 * 60_000, log, signal,
+      recoverWithin: asked.recoverWithin, lookEvery: 1_000, sampleEvery: asked.rehearsal ? 60_000 : 5 * 60_000, puttingBack, log, signal,
     });
   } finally {
-    await editor?.close().catch(() => undefined);
-    await admin?.close().catch(() => undefined);
-    await wall.close().catch(() => undefined);
-    rmSync(directory, { recursive: true, force: true });
+    // Once it starts, the run puts everything back before it logs its result.
+    if (!putsBack) await putBack(puttingBack, header);
   }
 }
 
@@ -502,6 +607,20 @@ const usage = "Usage: npm run soak -- <address> --certificate-authority <file> "
 /** Two signals this close, in milliseconds, are one stop: at Ctrl-C the terminal sends one, and npm passes on another. */
 const sameStopWithin = 1_000;
 
+/**
+ * What the run does with each signal it is sent: the first stops it, and a later Ctrl-C or SIGTERM ends it at once. A
+ * terminal that closes is never a second wish: SIGHUP may be sent by the terminal, the shell and the system in turn.
+ */
+export function stopOnSignals({ stop, endAtOnce, now = Date.now }: { stop(): void; endAtOnce(): void; now?: () => number }) {
+  let stoppedAt: number | undefined;
+  return (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => {
+    if (stoppedAt === undefined) {
+      stoppedAt = now();
+      stop();
+    } else if (signal !== "SIGHUP" && now() - stoppedAt >= sameStopWithin) endAtOnce();
+  };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const asked = readSoakArguments(process.argv.slice(2));
   if (!asked) {
@@ -509,20 +628,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 2;
   } else {
     const controller = new AbortController();
-    let stoppedAt: number | undefined;
-    const stop = () => {
-      if (stoppedAt === undefined) {
-        stoppedAt = Date.now();
+    const receive = stopOnSignals({
+      stop() {
         controller.abort();
-        console.error("Stopping: the interruption under way ends first, and then the run removes its events. Press Ctrl-C again to end it at once and leave them.");
-      } else if (Date.now() - stoppedAt >= sameStopWithin) {
-        const said = `${new Date().toISOString()} result: stopped early, at once: the household may still hold events of the run`;
+        console.error("Stopping: the interruption under way ends first, and then the run removes its events and puts back what else it changed. "
+          + "Press Ctrl-C again to end it at once and leave them.");
+      },
+      endAtOnce() {
+        const said = `${new Date().toISOString()} result: stopped early, at once: the household may still hold events, wall display pairings and "Allow wall editing" of the run`;
         if (asked.log) appendFileSync(asked.log, said + "\n");
         console.error(said);
         process.exit(1);
-      }
-    };
-    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, stop);
+      },
+    });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => receive(signal));
     try {
       const result = await soak(asked, { signal: controller.signal });
       process.exitCode = result.passed ? 0 : 1;
