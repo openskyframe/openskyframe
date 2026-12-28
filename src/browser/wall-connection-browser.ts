@@ -21,7 +21,7 @@ import type {
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
-import { controlToFocus, forgetFocusLeft, leaveFocusOn } from "./focus-return.ts";
+import { controlToFocus, forgetFocusLeft, leaveFocusOn, rememberEntry } from "./focus-return.ts";
 import type { OpenedPanel } from "./event-panel-browser.ts";
 
 export type PageElement = {
@@ -70,7 +70,7 @@ export type BrowserWindow = {
     querySelectorAll(selector: string): Iterable<PageElement>;
     createElement(tag: string): PageElement;
     title: string;
-    addEventListener(type: string, listener: () => void): void;
+    addEventListener(type: string, listener: (event: { target: unknown }) => void): void;
   };
   FormData: new (form: unknown) => unknown;
   URLSearchParams: new (fields: unknown) => { toString(): string };
@@ -890,11 +890,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
   else if (about) view = { kind: "about", returnView: carriedCalendarView(browser.location.search) };
-  // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
-  // calendar is hidden.
+  // A calendar view is served hidden as a whole. Of the disconnected calendar page only the calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor, the meal plan, the confirmations about a shared list, the chores page and the About page are
-  // served shown: each is hidden only as it leaves.
+  // Event details, the layout editor, the meal plan, the confirmations about a shared list, the chores page and the About
+  // page are served shown: each is hidden only as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main") ?? about?.closest("main");
   const formPage = form?.closest("main");
@@ -913,7 +912,14 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   }
   const session = browserSession(browser);
   const focusLeft = calendar ? controlToFocus(browser.document, session) : undefined;
-  forgetFocusLeft(session);
+  forgetFocusLeft(session, opened !== undefined);
+  // A link that is followed is pressed first, with a finger or with Enter. What is drawn on the page later has it too.
+  if (calendar) {
+    browser.document.addEventListener("click", ({ target }) => {
+      const link = (target as PageElement | null)?.closest?.("a[href]");
+      if (link) rememberEntry(browser.document, session, link as unknown as Parameters<typeof rememberEntry>[2]);
+    });
+  }
   // As far as the page reaches without its form, and all the way once that is revealed.
   returnToPlace();
   // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
@@ -943,12 +949,11 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       // The page opens at its top.
     }
   };
-  if (view?.kind === "form" && opened && behind) {
-    const { subject } = view;
+  // What the panel is about: the event that focus returns to.
+  const inPanel = view?.kind === "event details" ? view : view?.kind === "form" && view.subject.about === "event" ? view.subject : undefined;
+  if ((view?.kind === "form" || view?.kind === "event details") && inPanel && opened && behind) {
     let drawings = 0;
-    const leaveFocus = () => {
-      if (subject.about === "event") leaveFocusOn(session, { event: subject.event, occurrence: subject.occurrence, visible: opened.lastUsedKeys() });
-    };
+    const leaveFocus = () => leaveFocusOn(session, { event: inPanel.event, occurrence: inPanel.occurrence, visible: opened.lastUsedKeys() });
     const panel: EventPanel = {
       calendarRevision: calendarBehind?.dataset[hookDataKey(wallHooks.calendarRevision)],
       showCalendar(shown) {
@@ -1008,6 +1013,8 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         else opened?.focusHeading();
         returnToPlace();
       } else if (hidden) {
+        // Of what is served shown, an event's details alone are in a panel.
+        if (eventDetails) opened?.focusHeading();
         if (!hidden.hidden) return;
         hidden.hidden = false;
         if (!calendar) return;

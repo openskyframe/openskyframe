@@ -4,7 +4,7 @@
 // draft, refusing one that names anything the layout does not know, applies one step to it, and draws the editor's
 // page: each region with its switch, its size, its units used and its widgets, an "Add widget" choice, the problems
 // the draft has, and a schematic of the frame drawn from the draft.
-import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import { adminPage, errorMessage, escapeHtml, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { cannotBePlacedSentence, dropAction } from "./browser/layout-drag.ts";
 import { wallCalendarPath, wallLayoutEditorPath, wallScriptPath } from "./browser/wall-addresses.ts";
@@ -15,7 +15,7 @@ import {
   sideRegionSizes, wallLayoutPaths, widgetTitle,
   type LayoutArrangement, type LayoutPreset, type LayoutProblem, type NavigationPosition, type RegionLayout, type RegionName, type RegionSize, type WidgetPlacement,
 } from "./wall-layout.ts";
-import { wallPinEditorField } from "./wall-pin.ts";
+import { wallPinEditorField, type wallPinField } from "./wall-pin.ts";
 import { optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetSize, type WidgetType } from "./wall-widgets.ts";
 
 /**
@@ -424,31 +424,29 @@ function problemList(problems: readonly LayoutProblem[]) {
 
 /**
  * The editor as a wall display is given it, which has a wall PIN set: the household's current month (YYYY-MM), which
- * its script leaves for when the connection is lost, whether the draft differs from the stored layout, and whether
- * the wall PIN of the Save that led to it was refused.
+ * its script leaves for when the connection is lost, and whether the draft differs from the stored layout.
  */
 export interface WallDoor {
   month: string;
   draftChanged: boolean;
-  pinRefused?: boolean;
 }
 
 /**
  * The layout editor's page, showing the draft given, held at the revision given, with every problem it has as Save
  * would find it, and a notice or an error when there is one. In administration, or at a wall display (`wall`): there
- * it posts to the wall's address, Save carries the wall PIN, Cancel returns to the calendar, and the wall display's
- * script keeps it current with the server.
+ * it posts to the wall's address, Save carries the wall PIN, whose field the error may be about, Cancel returns to
+ * the calendar, and the wall display's script keeps it current with the server.
  */
 export function layoutEditorPage(
   layout: LayoutArrangement, revision: string, registry: readonly WidgetType[],
-  { notice, error, wall }: { notice?: EditorNotice; error?: string; wall?: WallDoor } = {},
+  { notice, error, wall }: { notice?: EditorNotice; error?: PageError<typeof wallPinField>; wall?: WallDoor } = {},
 ) {
   const wallForm = wall
     ? ` ${wallHooks.wallLayoutEditor}="${escapeHtml(wall.month)}" ${wallHooks.layoutDraftChanged}="${wall.draftChanged}"` : "";
   return adminPage("Wall layout", `
     <p>Every paired wall display shows this layout. A change is a draft until it is saved${wall ? " with the wall PIN" : ""}.</p>
     ${notice ? notices[notice] : ""}
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     ${problemList(layoutProblems(layout, registry))}
     ${schematic(layout, registry)}
     <form method="post" action="${wall ? wallLayoutEditorPath : wallLayoutPaths.editor}" class="layout-editor"${wallForm}>
@@ -465,7 +463,7 @@ export function layoutEditorPage(
         ${button({ kind: "restore-default" }, "Restore default", "Restore default layout")}
       </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}${wall ? `
       <p class="layout-connection" role="status" ${wallHooks.layoutEditorStatus} hidden></p>
-      ${wallPinEditorField(wall.pinRefused ?? false)}` : ""}
+      ${wallPinEditorField(error)}` : ""}
       <p class="layout-actions">
         ${wall ? button({ kind: "save" }, "Save wall layout", "Save wall layout").replace(">", ` ${wallHooks.layoutSave}>`)
           : button({ kind: "save" }, "Save wall layout", "Save wall layout")}

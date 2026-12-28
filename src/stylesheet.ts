@@ -321,10 +321,17 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 .widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chores widget (chores-widget.ts): how many of today's chores are completed and how many are overdue, then in its
    list sizes the open ones, each pressed where its title is to complete it, as a list item is checked off, and
-   under the title its due date, for an overdue one, and its assignee, which wrap so that nothing of them is hidden; then
-   how many more there are, leading to the chores page. */
-.widget-chores-count { color: var(--color-text-secondary); font-size: var(--type-secondary); }
-.widget-chore-detail { padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
+   under the title its due date, for an overdue one, and its assignee, which wrap onto up to three lines; then
+   how many more there are, leading to the chores page. Its heading, which names whose chores they are, starts at the same
+   height on one line and on more, and breaks a name too long for a line. It takes at most three lines, and the line under
+   a chore too: a longer name ends in an ellipsis there, and is whole in the link's and the control's names. The due date
+   comes before the assignee, and is whole. The counts stand close together, which leaves the room three lines of heading
+   need. Under the heading's text its link has a transparent border, not padding, in which a fourth line would show. */
+:where(.widget[${wallHooks.widget}="chores"]) > .widget-title > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  padding-top: max(var(--space-12), (var(--touch) - 1.2em) / 2); border-bottom: var(--space-4) solid transparent; overflow-wrap: anywhere; }
+.widget-chores-count { margin-bottom: calc(-1 * var(--space-4)); color: var(--color-text-secondary); font-size: var(--type-secondary); line-height: 1.2; }
+.widget-chore-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);
   font-size: var(--type-secondary); line-height: 1.2; overflow-wrap: anywhere; }
 /* The header of a main screen: two capsules side by side, its heading and any receipt or count in the first, and its
    controls in the second, which takes the next row where the two do not fit. It stays in sight over what scrolls. */
@@ -793,8 +800,8 @@ section > :last-child { margin-bottom: 0; }
 .notices { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diagnostics-items li + li { padding-top: var(--space-16); border-top: 1px solid var(--color-border); }
 /* An event's details open with the calendar it is in and, larger, when it is. */
-.sheet ${eventDetails} > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
-.sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
+.sheet ${eventDetails} > .panel-fields > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.sheet ${eventDetails} > .panel-fields > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
 .notes { white-space: pre-wrap; }
 /* The event, occurrence or series as it is now, shown for review beside the change that is asked for. */
 ${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
@@ -900,8 +907,9 @@ textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]
 .sheet p:not(.event-actions, .actions) a:not(.cancel):hover { color: var(--accent-hover); text-decoration-thickness: 3px; }
 .sheet p:not(.event-actions, .actions) a:not(.cancel):active { color: var(--accent-pressed); background: var(--fill-accent-pressed); }
 .sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
+.sheet p.event-actions a { border-radius: var(--radius-pill); }
 
-/* The panel an event is added, edited or deleted in (event-panel.ts), over the calendar it was opened from. A browser
+/* The panel an event is shown, added, edited or deleted in (event-panel.ts), over the calendar it was opened from. A browser
    without scripts has no use for the calendar, which it could not close the panel to: the page is a sheet like the others. */
 .over-calendar > .sheet { min-height: calc(100dvh - 2 * var(--frame-margin)); }
 .over-calendar > .wall-calendar { display: none; }
@@ -934,15 +942,25 @@ ${panel} .panel-fields > :last-child { margin-bottom: 0; }
 ${panel} > form > :is(button, .cancel) { margin: var(--space-16) 0 var(--space-24); }
 ${panel} > form > .panel-fields + button { margin-left: ${panelInset}; }
 ${panel} > form > :focus-visible, ${panel} .panel-fields:focus-visible { outline-color: var(--color-text-primary); }
+/* An event's details, which have no form: what they say scrolls, and the ways on and out stay at the foot. */
+${panel} > ${eventDetails} { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; margin: 0; }
+${panel} > ${eventDetails} > .event-actions { flex: none; margin: var(--space-16) ${panelInset} 0; }
+${panel} > ${eventDetails} > .event-actions:last-child { margin-bottom: var(--space-24); }
+${panel} > ${eventDetails} a:focus-visible { outline-color: var(--color-text-primary); }
 /* Text on the glass itself is in the one colour that reads on it, and what has a colour of its own lies on a solid fill. */
-${panel} :is(.help, legend) { color: var(--color-text-primary); }
+${panel} :is(.help, legend, ${eventDetails} > .panel-fields > p:first-child) { color: var(--color-text-primary); }
 ${panel} fieldset { background: var(--color-surface-calendar); }
+${panel} ${eventDetails} .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
 /* Above an on-screen keyboard the panel takes all the height there is, and gives most of it to the fields. */
 @media (max-height: 38rem) {
   .over-calendar > .sheet { padding: var(--space-8); }
   ${panel} > h1 { margin-block: var(--space-12) var(--space-8); font-size: var(--type-heading); }
   ${panel} .panel-fields { padding-block: var(--space-16); }
   ${panel} > form > :is(button, .cancel) { margin-block: var(--space-8); }
+  /* Details may have three rows of ways on and out, and nothing in them brings up a keyboard: all of them scroll. */
+  ${panel}:has(> ${eventDetails}) { overflow-y: auto; }
+  ${panel} > ${eventDetails} { flex: none; }
+  ${panel} > ${eventDetails} > .panel-fields { overflow: visible; }
 }
 /* Too low for its text size to keep its heading in place, as with doubled text above a keyboard: all of it scrolls but the
    buttons, which stay at the foot on an opaque strip, and what takes focus is brought clear of them. */

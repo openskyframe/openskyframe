@@ -51,14 +51,22 @@ test("each of the three parts of the walk of every page, in a light colour schem
   }
 });
 
-test("the navigation bar is a group of its own, and the regions, the layout editor and the picture that covers a month view nobody touches are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
+test("the navigation bar is a group of its own, and the regions, the layout editor and the chores widget in the narrowest region (#444) are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const navigationBar = groupOf("test/browser/navigation-bar.test.ts");
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/layout-editor.test.ts", "test/browser/wall-regions.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/wall-regions.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
+});
+
+test("the soak test's runs in Firefox that pass and are stopped, and those that lose their server or cannot tell which wall display is their own, are a group each, so each stays well under the limit (#440)", () => {
+  for (const file of ["test/browser/soak.test.ts", "test/browser/soak-server-and-pairing.test.ts"]) {
+    const group = groups.find((each) => filesOf(each).includes(file));
+    assert.ok(group, `Expected ${file} in a group`);
+    assert.deepEqual(filesOf(group), [file]);
+  }
 });
 
 test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals and chores pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {

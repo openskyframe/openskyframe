@@ -25,7 +25,7 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         # The groups of package.json, each run by its script check:<group>, the household group after the typecheck;
         # test/check-groups.test.ts holds this list to them.
-        group: ["server", "household", "wall"]
+        group: ["server", "packaging", "household", "wall"]
         exclude:
           - { node: "22", runner: ubuntu-24.04-arm }
     steps:
@@ -86,7 +86,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "floating-bars", "lists-disconnected"]
+        group: ["pages", "connection-and-dark", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "floating-bars", "lists-disconnected", "soak", "soak-server-and-pairing"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -96,6 +96,7 @@ jobs:
           - { node: pinned, group: appearance-and-view-sizes, runner: ubuntu-24.04-arm }
           - { node: pinned, group: events, runner: ubuntu-24.04-arm }
           - { node: pinned, group: event-panel, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: event-details-panel, runner: ubuntu-24.04-arm }
           - { node: pinned, group: light-walk, runner: ubuntu-24.04-arm }
           - { node: pinned, group: light-walk-continued, runner: ubuntu-24.04-arm }
           - { node: pinned, group: light-walk-last, runner: ubuntu-24.04-arm }
@@ -109,6 +110,8 @@ jobs:
           - { node: pinned, group: idle-picture, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: soak, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: soak-server-and-pairing, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,7 +175,7 @@ jobs:
       matrix:
         node: ["24", "current"]
         # The groups of the checks job.
-        group: ["server", "household", "wall"]
+        group: ["server", "packaging", "household", "wall"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
