@@ -24,8 +24,9 @@ case "$cache_is:$3" in
   *: | *:*[!0-9]*) began=$((now - 60)) ;;
   *) began="$3" ;;
 esac
-[ "$began" -le "$now" ] || began="$now"
-deadline=$((began + 285))
+# Nor is a time that no restore of a minute can have begun at.
+if [ "$began" -gt "$now" ] || [ "$began" -lt $((now - 90)) ]; then began=$((now - 60)); fi
+deadline=$((began + ${TIME_LIMIT:-285}))
 attempt_limit="${ATTEMPT_LIMIT:-75}"
 # Kept free for the installation, which took about 7 s on slow runners, when the downloads take all the time they may.
 install_limit="${INSTALL_LIMIT:-30}"
@@ -154,40 +155,25 @@ while :; do
   esac
 done
 
-# Makes the mirror of what was downloaded, for the next run, whole or not at all. What is in the folder by then is what
-# a failed restore left. A restored cache that lacked a package is not made again: GitHub does not change a saved
-# cache, and the next runner image or Playwright version starts a new one.
-make_cache() {
-  new="$work/cache"
-  mkdir -p "$new" || return
-  sudo apt-get indextargets -o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$work/ubuntu-only" \
-    --format '$(CREATED_BY) $(RELEASE) $(METAKEY) $(FILENAME)' >"$work/targets" || return
-  while read -r kind suite key file; do
-    [ "$kind" = Packages ] || continue
-    folder="$new/dists/$suite"
-    mkdir -p "$folder/$(dirname "$key")" || return
-    "${APT_HELPER:-/usr/lib/apt/apt-helper}" cat-file "$file" >"$folder/$key" || return
-    cp "${file%"_$(echo "$key" | tr / _)"*}_InRelease" "$folder/InRelease" || return
-  done <"$work/targets"
-  find "$new/dists" -name Packages -exec sed -n 's/^Filename: //p' {} + | sort -u >"$work/paths" || return
-  # apt names a file <package>_<version>_<architecture>.deb, with the epoch that the server's name leaves out.
-  for file in "$archives"/*.deb; do
-    name="$(basename "$file" | sed 's/_[0-9]*%3a/_/')"
-    path="$(awk -F/ -v name="$name" '$NF == name { print; exit }' "$work/paths")"
-    [ -n "$path" ] || { say "$name is in none of the package lists"; return 1; }
-    mkdir -p "$new/$(dirname "$path")" && cp "$file" "$new/$path" || return
-  done
-  chmod -R a+rX "$new" && mv "$new" "$cache"
-}
-archives="${APT_ARCHIVES:-/var/cache/apt/archives}"
-# First what the job needs: the script ends in time without a cache made.
+# First what the job needs: the script ends in time without a cache made. What is in the folder by then is what a failed
+# restore left. A restored cache that lacked a package is not made again: GitHub does not change a saved cache, and the
+# next runner image or Playwright version starts a new one.
 install_packages
 if [ "$cache_is" = make ]; then
   rm -rf "$cache"
-  if [ "$(left)" -lt 10 ]; then
+  # Stopped 5 s before the script's time is over, which leaves 2 s to end when asked and the rest to clean up.
+  make_limit=$(($(left) - 5))
+  if [ "$make_limit" -lt "${CACHE_MINIMUM:-5}" ]; then
     warn "no time was left to make the cache: the next run downloads the packages again"
-  elif ! make_cache; then
-    rm -rf "$cache"
-    warn "the cache could not be made: the next run downloads the packages again"
+  else
+    status=0
+    timeout --signal=TERM --kill-after=2s "${make_limit}s" sh "$(dirname "$0")/make-system-packages-cache.sh" "$cache" "$work" "$work/ubuntu-only" || status=$?
+    if [ "$status" -ne 0 ]; then
+      rm -rf "$cache"
+      case "$status" in
+        124 | 137) warn "making the cache ran out of time: the next run downloads the packages again" ;;
+        *) warn "the cache could not be made: the next run downloads the packages again" ;;
+      esac
+    fi
   fi
 fi

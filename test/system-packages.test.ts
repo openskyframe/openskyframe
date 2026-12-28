@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = readFileSync(join(root, "scripts/install-system-packages.sh"), "utf8");
+const makeCache = readFileSync(join(root, "scripts/make-system-packages-cache.sh"), "utf8");
 const restore = readFileSync(join(root, ".github/actions/restore-system-packages/action.yml"), "utf8");
 const action = readFileSync(join(root, ".github/actions/install-system-packages/action.yml"), "utf8");
 const workflows = readdirSync(join(root, ".github/workflows")).map((name) => ({ name, text: readFileSync(join(root, ".github/workflows", name), "utf8") }));
@@ -44,8 +45,8 @@ case " $* " in
 esac
 `;
 
-function run(name: string, { hangs = 0, cached, cache: cacheIs = cached ? "restored" : "make", seconds = 60, realPlaywright = false, forbidden = false, unlisted = false, began, ownLimits = false }:
-  { hangs?: number; cached?: string[]; cache?: "restored" | "make" | "none" | ""; seconds?: number; realPlaywright?: boolean; forbidden?: boolean; unlisted?: boolean; began?: string; ownLimits?: boolean }) {
+function run(name: string, { hangs = 0, cached, cache: cacheIs = cached ? "restored" : "make", seconds = 60, realPlaywright = false, forbidden = false, unlisted = false, slowCache = false, began, ownLimits = false }:
+  { hangs?: number; cached?: string[]; cache?: "restored" | "make" | "none" | ""; seconds?: number; realPlaywright?: boolean; forbidden?: boolean; unlisted?: boolean; slowCache?: boolean; began?: string; ownLimits?: boolean }) {
   const folder = join(scratch, name);
   const [bin, lists, archives, cache] = ["bin", "lists", "archives", "cache"].map((part) => join(folder, part));
   for (const made of [bin, lists, archives]) mkdirSync(made, { recursive: true });
@@ -53,7 +54,7 @@ function run(name: string, { hangs = 0, cached, cache: cacheIs = cached ? "resto
   program("apt-get", aptGet);
   program("sudo", '#!/bin/sh\nexec "$@"\n');
   program("dpkg", "#!/bin/sh\necho amd64\n");
-  program("apt-helper", '#!/bin/sh\ncat "$2"\n');
+  program("apt-helper", `#!/bin/sh\n${slowCache ? "exec sleep 100" : 'cat "$2"'}\n`);
   if (!realPlaywright) program("npx", "#!/bin/sh\napt-get install -s --no-install-recommends libfirefox\n");
   writeFileSync(join(folder, "hangs"), String(hangs));
   writeFileSync(join(folder, "calls"), "");
@@ -71,13 +72,12 @@ function run(name: string, { hangs = 0, cached, cache: cacheIs = cached ? "resto
       writeFileSync(join(cache, "pool/main", one, `${one}_1_amd64.deb`), one);
     }
   }
-  // The script ends 285 s after the restore began.
   const deadline = Math.floor(Date.now() / 1000) + seconds;
-  const result = spawnSync("sh", ["scripts/install-system-packages.sh", cache, cacheIs, began ?? String(deadline - 285)], {
+  const result = spawnSync("sh", ["scripts/install-system-packages.sh", cache, cacheIs, began ?? String(deadline - seconds)], {
     cwd: root, encoding: "utf8", timeout: 90_000,
     env: {
       ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: folder, CACHE: cache, APT_ARCHIVES: archives, APT_HELPER: join(bin, "apt-helper"),
-      UBUNTU_SOURCES: join(folder, "ubuntu.sources"), ...(ownLimits ? {} : { ATTEMPT_LIMIT: "3", INSTALL_LIMIT: "2", RETRY_PAUSE: "0" }), PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: "ubuntu24.04-x64",
+      UBUNTU_SOURCES: join(folder, "ubuntu.sources"), ...(ownLimits ? {} : { TIME_LIMIT: String(seconds), ATTEMPT_LIMIT: "3", INSTALL_LIMIT: "2", RETRY_PAUSE: "0", CACHE_MINIMUM: "1" }), PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: "ubuntu24.04-x64",
     },
   });
   const read = (file: string) => existsSync(join(folder, file)) ? readFileSync(join(folder, file), "utf8").trim().split("\n") : [];
@@ -149,6 +149,15 @@ test("a package file that is in none of the lists leaves no cache to save, and t
   assert.equal(installed.length, 3);
 });
 
+test("making the cache is stopped before the script's time is over, and then there is none to save", () => {
+  const { status, output, installed, cache, inTime } = run("slow-cache", { slowCache: true, seconds: 12 });
+  assert.equal(status, 0, output);
+  assert.match(output, /^::warning .*::making the cache ran out of time/m);
+  assert.ok(!existsSync(cache));
+  assert.ok(inTime, "Expected the script to end before its time was over");
+  assert.equal(installed.length, 3);
+});
+
 test("after a restore that was stopped, and in the release, no cache is used and none is made", () => {
   for (const cacheIs of ["", "none"] as const) {
     const { status, output, calls, cache } = run(`unused-${cacheIs}`, { cached: ["libfirefox"], cache: cacheIs });
@@ -192,7 +201,7 @@ test("the packages are those that the installed Playwright names for Firefox, an
 });
 
 test("apt keeps checking signatures: nothing here turns a check off", () => {
-  for (const text of [script, action, restore]) assert.doesNotMatch(text, /trusted[:=]|allow-(?:unauthenticated|insecure|downgrade)|AllowInsecure|no-check|force-yes|Verify-/i);
+  for (const text of [script, makeCache, action, restore]) assert.doesNotMatch(text, /trusted[:=]|allow-(?:unauthenticated|insecure|downgrade)|AllowInsecure|no-check|force-yes|Verify-/i);
   assert.match(script, /Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
 });
 
@@ -204,7 +213,8 @@ test("the restore, the download and the installation end within 5 minutes in eve
     "restore stopped at its minute": { took: 60, cache: "", began: () => String(now() - 60), least: 185 },
     "no time recorded": { took: 60, cache: "", began: () => "", least: 185 },
     "a time that is none": { took: 60, cache: "", began: () => "12:30", least: 185 },
-    "a time to come": { took: 0, cache: "make", began: () => String(now() + 1000), least: 240 },
+    "a time to come": { took: 60, cache: "make", began: () => String(now() + 1000), least: 185 },
+    "a time long ago": { took: 60, cache: "make", began: () => "5", least: 185 },
     "release": { took: 0, cache: "none", began: () => "", least: 240 },
   } as const;
   const kept = Number(script.match(/INSTALL_LIMIT:-(\d+)/)?.[1]);
@@ -220,6 +230,7 @@ test("the restore, the download and the installation end within 5 minutes in eve
 });
 
 test("the cache's key names the system release, the architecture, the runner image, the Playwright version and the script with the other packages", () => {
+  assert.match(restore, /script=\$\(cat scripts\/install-system-packages\.sh scripts\/make-system-packages-cache\.sh \| sha256sum/);
   const key = restore.match(/key=(.*)" >>/)?.[1];
   assert.equal(key, "system-packages-$system-image-${ImageVersion:-unknown}-playwright-$playwright-script-$script");
   assert.match(restore, /system=.*\$ID-\$VERSION_ID-\$\(dpkg --print-architecture\)/);

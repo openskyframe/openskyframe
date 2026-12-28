@@ -20,7 +20,7 @@ runs:
   using: composite
   steps:
     # What decides which packages fit: the system's release and architecture, the runner image, which has some of the
-    # packages already, the Playwright version, which names Firefox's packages, and the script, which names the others.
+    # packages already, the Playwright version, which names Firefox's packages, and the scripts, which name the others.
     # GitHub publishes a new runner image every week or two, and a new image starts a new cache, so none grows old.
     - name: Name the cache of the operating system packages
       id: name
@@ -29,7 +29,7 @@ runs:
         echo "began=$(date +%s)" >> "$GITHUB_OUTPUT"
         system=$(. /etc/os-release && echo "$ID-$VERSION_ID-$(dpkg --print-architecture)")
         playwright=$(node -p 'require("playwright-core/package.json").version')
-        script=$(sha256sum scripts/install-system-packages.sh | cut -c1-16)
+        script=$(cat scripts/install-system-packages.sh scripts/make-system-packages-cache.sh | sha256sum | cut -c1-16)
         echo "key=system-packages-$system-image-${ImageVersion:-unknown}-playwright-$playwright-script-$script" >> "$GITHUB_OUTPUT"
     # The caches of main serve every run, those of forks included; what a pull request saves, it alone can read. There
     # are no restore-keys: a cache of another image or version is not used. The folder is outside the home folder, where
