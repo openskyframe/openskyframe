@@ -4,8 +4,8 @@
 # was killed does not hold the client's profile. The group is ended with no "--" before it: the kill of dash, Debian's
 # sh, takes "--" for a process ID and ends nothing.
 #
-# A client that shows no window is ended, and so started again (#421): Firefox was seen to run, its page loaded, with no
-# window listed by labwc, which leaves the display blank for as long as that Firefox runs. A client is given 60 seconds
+# A client that shows no window is ended, and so started again (#421): Firefox was seen to run with no window listed by
+# labwc, which leaves the display blank for as long as that Firefox runs. A client is given 60 seconds
 # to show its window: on CI's runners the window is there within 2 seconds, and the rest is for a machine that starts
 # from a cold disk. After each start without a window in a row the next is given twice as long, up to 480 seconds, so a
 # machine slower than that still gets its wall display, and one whose client never shows a window is not kept busy with
@@ -13,14 +13,17 @@
 # starts.
 #
 # Any window labwc lists counts, and a client that has shown one is not watched any more. A window minimized as the
-# display is blanked (display-power) is still listed, so it is never taken for a missing one. When the list cannot be
-# read, nothing is known of the window, and the client is left running.
+# display is blanked (display-power) is still listed, so it is never taken for a missing one. While wlrctl
+# fails or does not answer, nothing is known of the window: those seconds are not counted, and the client is left running.
+# A wlrctl whose connection drops once it is made exits as if there were no window, so such an answer counts as none.
 #
 # The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
 # starts. labwc starts this loop in a process session of its own, and the kiosk session's programs run in its login
 # session, not in openskyframe-client-kiosk.service, so neither labwc's end nor the unit's stop ends the loop. Without
 # this, a session started again would find the last session's loop still starting clients every 2 seconds, each
-# finding the client's port taken, with that login session kept open.
+# finding the client's port taken, with that login session kept open. A client that outlives its session would hold the
+# port and the profile from the next session's client in the same way, so each has a guard, which asks it to end once
+# labwc has ended and kills it 5 seconds later. A client that ends with labwc, as Firefox does, is not waited for.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-client [Firefox option...]
 compositor=${LABWC_PID:?kiosk-client runs in the kiosk session, where labwc sets LABWC_PID}
@@ -48,9 +51,17 @@ window_shown() {
   done
   return 1
 }
+# The guard of the client given, run beside it in a process group of its own, which is ended when the client has ended.
+guard='while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 2; done
+kill -TERM "$2" 2>/dev/null
+for _ in 1 2 3 4 5; do kill -0 "$2" 2>/dev/null || exit 0; sleep 1; done
+echo "kiosk-client: the session has ended and its client has not, so the client is killed." >&2
+kill -KILL "-$2" 2>/dev/null'
 while alive; do
   setsid openskyframe-client "$@" &
   client=$!
+  setsid sh -c "$guard" kiosk-client-guard "$compositor" "$client" &
+  guarding=$!
   window_shown
   case $? in
     0)
@@ -74,6 +85,8 @@ while alive; do
       ;;
   esac
   wait "$client" || true
+  # By its own number too, in case it has not made its group yet.
+  kill -TERM "-$guarding" "$guarding" 2>/dev/null || true
   kill -KILL "-$client" 2>/dev/null || true
   alive || break
   sleep 2

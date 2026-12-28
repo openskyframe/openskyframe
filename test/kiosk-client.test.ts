@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const clientLoop = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "kiosk-client");
 const realSleep = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
+const realTimeout = spawnSync("sh", ["-c", "command -v timeout"], { encoding: "utf8" }).stdout.trim();
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 const wallWindow = "firefox-esr: Family calendar · OpenSkyframe — Mozilla Firefox";
 
@@ -24,10 +25,12 @@ interface Session {
   asked?: string;
   /** What wlrctl does when it is asked for the list of windows. */
   list?: string;
+  /** How many real seconds the loop's limit on wlrctl lasts. */
+  listLimit?: number;
 }
 
 /** Starts the client loop in a stand-in kiosk session. */
-function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `cat "$MACHINE/windows"` }: Session) {
+function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `cat "$MACHINE/windows"`, listLimit = 10 }: Session) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
   const bin = join(directory, "bin");
   mkdirSync(bin);
@@ -37,14 +40,14 @@ function kioskSession(t: TestContext, { client = "", asked = "exit 0", list = `c
   };
   writeFileSync(join(directory, "windows"), "");
   writeFileSync(join(directory, "notes"), "");
-  // A client's windows go with it, as labwc drops those of a program that ended.
+  // A client's windows go with it, as labwc drops those of a program that ended. A client runs in a process session of its
+  // own, which nothing ends when the test itself is stopped midway, so it ends by itself once the test's process is gone.
   standIn("openskyframe-client", `: >"$MACHINE/windows"
 start=$(($(grep -c '^client' "$MACHINE/notes") + 1))
 trap 'echo "asked to end" >>"$MACHINE/notes"; ${asked}' TERM
 echo "client $$" >>"$MACHINE/notes"
 ${client}
-${realSleep} 1000 &
-while :; do wait; ${realSleep} 0.05; done`);
+while kill -0 ${process.pid} 2>/dev/null; do ${realSleep} 0.05; done`);
   // The seconds here pass a thousand times faster than a client starts, so the list is given once the client last started
   // runs: no second is counted before it.
   standIn("wlrctl", `[ "$*" = "toplevel list" ] || { echo "The stand-in wlrctl was asked: $*" >&2; exit 1; }
@@ -52,10 +55,15 @@ until grep -E '^(client|asked)' "$MACHINE/notes" | tail -n 1 | grep -q '^client'
 echo listed >>"$MACHINE/notes"
 ${list}`);
   // The loop waits 1 second at a time only for a client it has asked to end, which needs some real time to do so.
-  standIn("sleep", `echo "sleep $1" >>"$MACHINE/notes"
+  // The guard beside each client sleeps too, and its seconds are not the loop's.
+  standIn("sleep", `grep -q kiosk-client-guard "/proc/$PPID/cmdline" && exec ${realSleep} 0.05
+echo "sleep $1" >>"$MACHINE/notes"
 [ "$1" = 1 ] && exec ${realSleep} 0.1
 exec ${realSleep} 0.002`);
-  const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
+  // The limit the loop puts on the time wlrctl may take, in the real seconds the test gives for it.
+  standIn("timeout", `shift; exec ${realTimeout} ${listLimit} "$@"`);
+  // Reads what is never written, and so ends with the test's process, however that ends; the loop ends with it.
+  const compositor = spawn("cat", { stdio: ["pipe", "ignore", "ignore"] });
   const loop = spawn("sh", [clientLoop], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -79,11 +87,15 @@ exec ${realSleep} 0.002`);
     try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
     if (existsSync(directory)) for (const client of starts().clients) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    // A stand-in ended just now may still have written a file as the folder is emptied.
+    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
   return {
     notes, starts,
-    journal: () => journal.trim().split("\n").filter(Boolean),
+    endCompositor: () => compositor.kill("SIGKILL"),
+    ended: () => loop.exitCode !== null || loop.signalCode !== null,
+    /** The loop's own lines: bash, where it is sh, also reports a client that was killed. */
+    journal: () => journal.split("\n").filter((line) => line.startsWith("kiosk-client: ")),
     windows: (listed: string) => writeFileSync(join(directory, "windows"), listed),
     async until(what: string, reached: () => boolean, seconds = 15) {
       for (const deadline = Date.now() + seconds * 1_000; !reached(); await pause(20)) {
@@ -91,6 +103,15 @@ exec ${realSleep} 0.002`);
       }
     },
   };
+}
+
+function runs(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const opensWindow = `echo "${wallWindow}" >"$MACHINE/windows"`;
@@ -166,4 +187,43 @@ test("a client that exits by itself before it shows a window is started again wi
   await session.until("the third client having no window for 60 seconds", () => session.journal().length >= 1);
   assert.ok(session.starts().between.slice(0, 2).every((seconds) => seconds < 60), `Expected both started again at once: ${session.starts().between.join(", ")}`);
   assert.match(session.journal()[0]!, /for 60 seconds.*in a row: 1;/);
+});
+
+test("once a client has shown its window, the next one without a window is given 60 seconds again, however long the ones before were given", async (t) => {
+  const session = kioskSession(t, { client: `[ "$start" != 3 ] || ${opensWindow}` });
+  await session.until("the third client's window being noted", () => session.journal().length >= 3);
+  process.kill(session.starts().clients[2]!, "SIGKILL");
+  await session.until("the client after it having no window", () => session.journal().length >= 4);
+  assert.match(session.journal()[2]!, /shows a window again \(starts without a window before it: 2\)/);
+  assert.match(session.journal()[3]!, /for 60 seconds.*in a row: 1; the next one is given 120 seconds/);
+});
+
+test("a list of windows that is never answered does not hold the loop: it is given up, and the client is left running", async (t) => {
+  const session = kioskSession(t, { list: `exec ${realSleep} 1000`, listLimit: 0.5 });
+  await session.until("the list being asked for again", () => session.notes().filter((note) => note === "listed").length >= 2);
+  assert.equal(session.starts().clients.length, 1);
+  assert.match(session.journal()[0]!, /could not be listed/);
+});
+
+for (const [when, client] of [["before its client has shown a window", ""], ["after its client has shown a window", opensWindow]] as const) {
+  test(`when the session's compositor ends ${when}, a client that outlives it is ended, so that it does not keep the port and the profile from the next session's client`, async (t) => {
+    const session = kioskSession(t, { client, asked: ":" });
+    await session.until("the windows being listed", () => session.notes().includes("listed"));
+    await pause(200);
+    session.endCompositor();
+    await session.until("the loop ending", session.ended);
+    const { clients } = session.starts();
+    assert.equal(clients.length, 1, "a client was started after the compositor had ended");
+    assert.ok(session.notes().includes("asked to end"), "the client was killed without being asked to end");
+    assert.equal(runs(clients[0]!), false, "the client still runs after its session has ended");
+  });
+}
+
+test("the kiosk session has its Firefox never offer Troubleshoot Mode, whose window would stand in the wall display's place after several starts that were ended before they finished", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-session-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, "labwc"), `#!/bin/sh\necho "MOZ_DISABLE_AUTO_SAFE_MODE=$MOZ_DISABLE_AUTO_SAFE_MODE"\n`);
+  chmodSync(join(home, "labwc"), 0o755);
+  const run = spawnSync("sh", [join(dirname(clientLoop), "kiosk-session")], { env: { PATH: `${home}:${process.env.PATH}`, HOME: home }, encoding: "utf8", timeout: 30_000 });
+  assert.equal(run.stdout, "MOZ_DISABLE_AUTO_SAFE_MODE=1\n", run.stderr);
 });

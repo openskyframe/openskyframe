@@ -63,8 +63,8 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 kiosk() { timeout --signal=TERM --kill-after=10s 300s node test/client-package/kiosk-session.ts "$@"; }
-# The kiosk shows the page, as "kiosk shows" takes it, in a window. A Firefox can load its page with no window (#421), and
-# the session then starts it again after 60 seconds, so the page is waited for again once labwc lists the window.
+# The kiosk shows the page, as "kiosk shows" takes it, in a window. That reads the page alone, which a
+# Firefox with no window may have loaded too (#421); the session then starts it again after 60 seconds, so the page is waited for again once labwc lists the window.
 kiosk_shows_in_a_window() {
   kiosk shows "$@"
   kiosk window "$bidi" 120 "$in_session"
@@ -233,8 +233,8 @@ inside systemctl show --property NRestarts "$session"
 log "4, continued. a client whose Firefox runs with no window: the session ends it and starts it again, and the wall display has its window"
 kiosk window "$bidi" 120 "$in_session"
 # What makes Firefox start without its window is not known, so the check has it start so by its own means, once: a
-# firefox-esr found before Debian's, which runs Debian's with --headless when a file asks for it. Everything else is as
-# in the failure: Firefox runs, answers WebDriver BiDi and loads its page, and labwc lists no window.
+# firefox-esr found before Debian's, which runs Debian's with --headless when a file asks for it. That Firefox
+# runs, answers WebDriver BiDi and loads its page, and labwc lists no window, which is how the failures are read.
 inside_reading sh -c 'cat >/usr/local/bin/firefox-esr && chmod 755 /usr/local/bin/firefox-esr' <<WINDOWLESS
 #!/bin/sh
 if rm "$home/start-without-window" 2>/dev/null; then exec /usr/bin/firefox-esr --headless "\$@"; fi

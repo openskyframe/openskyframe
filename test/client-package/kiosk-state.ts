@@ -1,7 +1,8 @@
 // What the kiosk session's CI checks say about it when they fail (#421): the windows labwc lists, which of them is
-// active or minimized, the on-screen keyboard's state and Firefox's processes. Firefox was seen to run, its page loaded
-// and document.hasFocus() true, with no window listed by labwc, which a check that reads the page alone takes for a
-// keyboard that does not come up. Never used on a household's machine.
+// active or minimized, the on-screen keyboard's state and Firefox's processes. Two CI jobs had
+// Firefox running with no window listed by labwc. Two more failed as a keyboard that did not come up, with the page
+// loaded, and are read as the same: with remote debugging, document.hasFocus() is true without a window, so a check that
+// reads the page alone cannot tell the two apart. Never used on a household's machine.
 import type { KioskProgram } from "./kiosk-session.ts";
 
 /** Why a program run in the session failed, in one line. */

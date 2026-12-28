@@ -28,8 +28,8 @@
 //     the windows labwc lists, the active one and the keyboard's state are printed with it (kiosk-state.ts).
 //
 //   node test/client-package/kiosk-session.ts window <port> <seconds> <command that runs a program in the kiosk session>
-//     Waits until labwc lists a window of the kiosk session, and prints it. Firefox can load its page with no window
-//     (#421), which "shows" does not see. Exits 1 when labwc lists none within the seconds given.
+//     Waits until labwc lists a window of the kiosk session, and prints it. "shows" reads the page alone, and
+//     does not see that Firefox has no window (#421). Exits 1 when labwc lists none within the seconds given.
 //
 //   node test/client-package/kiosk-session.ts attach <port>
 //     Stands in for Firefox when the install check starts its wall display: it says where the kiosk's Firefox listens,
