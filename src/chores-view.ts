@@ -4,7 +4,7 @@
 // form that edits one, the confirmation that archives one, the overdue occurrences with their skip controls, and chore
 // history by month. All are drawn with the one stylesheet and no style of their own; every form is sent by the browser
 // and works without scripts.
-import { adminPage, errorMessage, fieldErrorAttributes } from "./admin-view.ts";
+import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { choresAddress, wallChoreCompletionPath, wallChoresPath, type CarriedCalendarView } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { weekdayNames } from "./calendar-date.ts";
@@ -236,31 +236,31 @@ function choices(offered: Record<string, string>, chosen: string) {
  * form offers, when there is one, and a help text.
  */
 /**
- * The fields of a chore definition, filled with the draft. The field a refusal is about, if any, takes the page's
+ * The fields of a chore definition, filled with the draft. The field the page's error is about, if any, takes the
  * error (fieldErrorAttributes); for the weekdays, that is the first weekday's checkbox.
  */
-function definitionFields(draft: ChoreDraft, profiles: readonly HouseholdProfile[], date: { min?: string; help: string }, inError?: ChoreRefusal) {
+function definitionFields(draft: ChoreDraft, profiles: readonly HouseholdProfile[], date: { min?: string; help: string }, error?: PageError<ChoreRefusal>) {
   const fields = choreDefinitionFields;
   const assignees = [
     `<option value="${householdAssigneeValue}"${draft.assignee === householdAssigneeValue ? " selected" : ""}>${householdAssignment}</option>`,
     ...profiles.map(({ id, name }) => `<option value="${escapeHtml(id)}"${draft.assignee === id ? " selected" : ""}>${escapeHtml(name)}</option>`),
   ];
-  return `<label>Title<input name="${fields.title}" required maxlength="${choreTitleLimit}" autocomplete="off" value="${escapeHtml(draft.title)}"${fieldErrorAttributes(inError === "title")}></label>
-      <label>Notes<textarea name="${fields.notes}" maxlength="${choreNotesLimit}"${fieldErrorAttributes(inError === "notes", "chore-notes-help")}>${escapeHtml(draft.notes)}</textarea></label>
+  return `<label>Title<input name="${fields.title}" required maxlength="${choreTitleLimit}" autocomplete="off" value="${escapeHtml(draft.title)}"${fieldErrorAttributes(error?.field === "title")}></label>
+      <label>Notes<textarea name="${fields.notes}" maxlength="${choreNotesLimit}"${fieldErrorAttributes(error?.field === "notes", "chore-notes-help")}>${escapeHtml(draft.notes)}</textarea></label>
       <div id="chore-notes-help" class="help">Optional. Say how the chore is done.</div>
-      <label>Assigned to<select name="${fields.assignee}"${fieldErrorAttributes(inError === "assignee", "chore-assignee-help")}>
+      <label>Assigned to<select name="${fields.assignee}"${fieldErrorAttributes(error?.field === "assignee", "chore-assignee-help")}>
           ${assignees.join("\n          ")}
         </select></label>
       <div id="chore-assignee-help" class="help">A household profile, or the household for a shared chore, which one completion covers. A chore each person must do is one chore for each.</div>
-      <label>Schedule<select name="${fields.schedule}"${fieldErrorAttributes(inError === "schedule")}>
+      <label>Schedule<select name="${fields.schedule}"${fieldErrorAttributes(error?.field === "schedule")}>
           ${choices({ once: "Once on a date", daily: "Every day", weekly: "Every week on the weekdays selected" }, draft.schedule)}
         </select></label>
-      <label>Date, for a chore scheduled once<input type="date" name="${fields.date}"${date.min ? ` min="${date.min}"` : ""} value="${escapeHtml(draft.date)}"${fieldErrorAttributes(inError === "date", "chore-date-help")}></label>
+      <label>Date, for a chore scheduled once<input type="date" name="${fields.date}"${date.min ? ` min="${date.min}"` : ""} value="${escapeHtml(draft.date)}"${fieldErrorAttributes(error?.field === "date", "chore-date-help")}></label>
       <div id="chore-date-help" class="help">${date.help}</div>
       <fieldset class="chore-weekdays">
         <legend>Weekdays, for a chore scheduled every week</legend>
         ${weekdayNames.map((weekday, index) => `<label class="checkbox"><input type="checkbox" name="${fields.weekdays}" value="${weekday}"${
-          draft.weekdays.includes(weekday) ? " checked" : ""}${fieldErrorAttributes(inError === "weekdays" && index === 0)}>${capitalized(weekday)}</label>`).join("\n        ")}
+          draft.weekdays.includes(weekday) ? " checked" : ""}${fieldErrorAttributes(error?.field === "weekdays" && index === 0)}>${capitalized(weekday)}</label>`).join("\n        ")}
       </fieldset>`;
 }
 
@@ -271,7 +271,7 @@ function definitionFields(draft: ChoreDraft, profiles: readonly HouseholdProfile
  */
 export function choreDefinitionsPage(
   definitions: readonly ChoreDefinition[], today: string,
-  { draft = emptyChoreDraft, error, inError, profiles = [] }: { draft?: ChoreDraft; error?: string; inError?: ChoreRefusal; profiles?: readonly HouseholdProfile[] } = {},
+  { draft = emptyChoreDraft, error, profiles = [] }: { draft?: ChoreDraft; error?: PageError<ChoreRefusal>; profiles?: readonly HouseholdProfile[] } = {},
 ) {
   const current = definitions.filter(({ archivedOn }) => archivedOn === undefined);
   const archived = definitions.filter(({ archivedOn }) => archivedOn !== undefined);
@@ -292,9 +292,9 @@ export function choreDefinitionsPage(
     <h2 id="chores-current">Chore definitions</h2>
     ${list}${archivedList}
     <h2>Add a chore</h2>
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="${choresPaths.page}">
-      ${definitionFields(draft, profiles, { min: today, help: "Today or later." }, inError)}
+      ${definitionFields(draft, profiles, { min: today, help: "Today or later." }, error)}
       <p>A chore scheduled every day or every week starts today.</p>
       <button type="submit">Add chore</button>
     </form>
@@ -329,16 +329,16 @@ export const changedChoreMessage = "This chore was changed after the form was op
  */
 export function choreEditPage(
   { id, title }: ChoreDefinition,
-  { draft, revision, error, inError, profiles = [] }: { draft: ChoreDraft; revision: string; error?: string; inError?: ChoreRefusal; profiles?: readonly HouseholdProfile[] },
+  { draft, revision, error, profiles = [] }: { draft: ChoreDraft; revision: string; error?: PageError<ChoreRefusal>; profiles?: readonly HouseholdProfile[] },
 ) {
   return adminPage(`Edit ${escapeHtml(title)}`, `
     <p class="edit-consequence">Changes to the schedule and the assignment apply from tomorrow: today's and earlier occurrences keep the schedule and the assignment they have.</p>
     <p class="edit-consequence">A new title or new notes show on today's and earlier occurrences at once.</p>
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="${choresPaths.edit}">
       <input type="hidden" name="${choreArchiveField}" value="${escapeHtml(id)}">
       <input type="hidden" name="${choreRevisionField}" value="${escapeHtml(revision)}">
-      ${definitionFields(draft, profiles, { help: "A new date must be after today." }, inError)}
+      ${definitionFields(draft, profiles, { help: "A new date must be after today." }, error)}
       <button type="submit">Save chore</button>
       <a class="cancel" href="${choresPaths.page}">Cancel</a>
     </form>`);
