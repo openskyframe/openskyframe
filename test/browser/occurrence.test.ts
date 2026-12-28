@@ -26,18 +26,18 @@ test("a wall display changes one occurrence of a series and cancels another usin
   const wall = await replaceWithNewPage(adding, origin + june);
 
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
-  async function tabTo(target: Locator) {
+  async function tabTo(target: Locator, key: "Tab" | "Shift+Tab" = "Tab") {
     await target.waitFor();
     // An event that was just changed has focus on the calendar.
     if (await target.evaluate((element) => element === document.activeElement)) return;
     for (let presses = 0; presses < 60; presses++) {
-      await wall.keyboard.press("Tab");
+      await wall.keyboard.press(key);
       if (await target.evaluate((element) => element === document.activeElement)) return;
     }
-    assert.fail(`Tab did not reach ${target}`);
+    assert.fail(`${key} did not reach ${target}`);
   }
-  async function activate(target: Locator) {
-    await tabTo(target);
+  async function activate(target: Locator, key?: "Shift+Tab") {
+    await tabTo(target, key);
     await wall.keyboard.press("Enter");
   }
   async function retype(target: Locator, text: string) {
@@ -45,8 +45,10 @@ test("a wall display changes one occurrence of a series and cancels another usin
     await wall.keyboard.press("Control+A");
     await wall.keyboard.type(text);
   }
+  const focusOn = (date: string) =>
+    wall.waitForFunction((day) => document.activeElement?.closest("td")?.querySelector(`time[datetime="${day}"]`), date);
   async function openFocused(date: string) {
-    await wall.waitForFunction((day) => document.activeElement?.closest("td")?.querySelector(`time[datetime="${day}"]`), date);
+    await focusOn(date);
     await wall.keyboard.press("Enter");
   }
   const lessons = wall.getByRole("link", { name: "Swim lesson" });
@@ -127,8 +129,10 @@ test("a wall display changes one occurrence of a series and cancels another usin
   await activate(wall.getByRole("link", { name: "Return to calendar" }));
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
-  // The occurrence of June 10 is cancelled, after a confirmation that names it.
-  await activate(dayCell(wall, "2027-06-10").getByRole("link", { name: "Swim lesson" }));
+  // The occurrence of June 10 is cancelled, after a confirmation that names it. Focus is on the changed occurrence, whose
+  // details were closed, and June 10 is before it.
+  await focusOn("2027-06-13");
+  await activate(dayCell(wall, "2027-06-10").getByRole("link", { name: "Swim lesson" }), "Shift+Tab");
   await wall.getByRole("heading", { name: "Swim lesson" }).waitFor();
   await activate(deleteOccurrence);
   await wall.getByRole("heading", { name: "Delete this occurrence" }).waitFor();

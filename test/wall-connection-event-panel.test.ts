@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay, type EventFormSubject } from "../src/browser/wall-connection.ts";
-import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+import {
+  inMemoryClock, inMemoryIdleness, inMemoryNetwork, inMemoryPage, inMemoryStorage, type RenderedView,
+} from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
 const noon = Date.UTC(2027, 5, 1, 12);
@@ -142,7 +144,7 @@ test("a revoked pairing takes the panel and the calendar behind it off the scree
   await settled();
   assert.deepEqual(restricted.told(), ["hide", "go to " + june]);
   assert.equal(restricted.page.panel.calendar, undefined);
-  assert.equal(restricted.page.panel.discarded, "every draft of what is gone");
+  assert.equal(restricted.page.panel.discarded, "every draft of the event");
 });
 
 test("while the server is lost the calendar stays behind the panel for no longer than it may be kept, and is there again with the server", async () => {
@@ -197,4 +199,125 @@ test("a calendar that another page of the display cleared leaves the panel, and 
   await settled();
   assert.deepEqual(week.page.panel.keptDraft, { title: "Typed" });
   assert.deepEqual(week.told(), ["hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-09"]);
+});
+
+/** The details of an event in their panel, whose first snapshot request was answered. */
+async function openDetails(shown: { returnView?: { kind: "week"; date: string } } = {}) {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(noon);
+  const network = inMemoryNetwork(clock, {});
+  const page = inMemoryPage({
+    kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, calendarBehind: "calendar-1", ...shown,
+  });
+  connectWallDisplay({ storage, clock, network, page });
+  await settled();
+  network.requests[0].reply(200, snapshotReply());
+  await settled();
+  page.panel.keptDraft = { title: "Kept before" };
+  const since = page.instructions.length;
+  const nextRequest = async () => {
+    clock.advance(15_000);
+    await settled();
+    return network.requests[network.requests.length - 1];
+  };
+  return {
+    storage, page, network, nextRequest, snapshots: snapshotStore({ storage, lock: storage.lock, now: clock.now }),
+    told: () => page.instructions.slice(since),
+  };
+}
+
+test("closing an event's details leaves their calendar on screen and goes to the view they were opened from, and what was typed into a form of the event stays kept", async () => {
+  for (const dismissal of ["keeps the draft", "discards the draft"] as const) {
+    const { page, told } = await openDetails();
+    page.dismiss(dismissal);
+    assert.deepEqual(told(), closed);
+    assert.equal(page.panel.calendar, "as rendered");
+    assert.deepEqual(page.panel.keptDraft, { title: "Kept before" });
+    // A second press while the calendar is on its way does nothing more.
+    page.dismiss(dismissal);
+    assert.deepEqual(told(), closed);
+  }
+  const week = await openDetails({ returnView: { kind: "week", date: "2027-06-09" } });
+  week.page.dismiss("keeps the draft");
+  assert.deepEqual(week.told(), ["close panel", "go to /wall/calendar?view=week&date=2027-06-09 and keep its place"]);
+});
+
+test("a calendar that changed is drawn again behind an event's details, once, while the event itself is as it was", async () => {
+  const { page, nextRequest, told } = await openDetails();
+  for (let reply = 0; reply < 2; reply++) {
+    (await nextRequest()).reply(200, snapshotReply({ revision: "calendar-2" }));
+    await settled();
+  }
+  assert.deepEqual(told(), ["show June 2027 behind"]);
+  assert.equal(page.panel.calendar, "June 2027");
+});
+
+test("details that are out of date, and those of an event that is gone or may not be shown any more, leave the screen with their calendar, and the drafts of the last two are discarded", async () => {
+  for (const [eventState, instructions, discarded] of [
+    ["changed", ["hide", "reload"], undefined],
+    ["missing", ["hide", "reload"], "every draft of what is gone"],
+    ["restricted", ["hide", "go to /wall/calendar?month=2027-06"], "every draft of the event"],
+  ] as const) {
+    const { page, nextRequest, told } = await openDetails();
+    (await nextRequest()).reply(200, snapshotReply({ revision: "calendar-2", eventState }));
+    await settled();
+    assert.deepEqual(told(), instructions, eventState);
+    assert.equal(page.panel.calendar, undefined, eventState);
+    assert.equal(page.panel.discarded, discarded, eventState);
+  }
+  const revoked = await openDetails();
+  (await revoked.nextRequest()).reply(403, "<h1>Display access required</h1>");
+  await settled();
+  assert.deepEqual(revoked.told(), ["hide", "go to /wall"]);
+  assert.equal(revoked.page.panel.calendar, undefined);
+});
+
+test("as the server is lost an event's details leave for the disconnected calendar of their view, and a calendar that another page of the display cleared leaves them", async () => {
+  const lost = await openDetails({ returnView: { kind: "week", date: "2027-06-09" } });
+  (await lost.nextRequest()).fail();
+  await settled();
+  assert.deepEqual(lost.told(), ["hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-09"]);
+
+  const cleared = await openDetails();
+  await cleared.snapshots.clearDisconnected(true);
+  cleared.storage.changedElsewhere("openskyframe.disconnectedCalendar");
+  assert.deepEqual(cleared.told(), ["show nothing behind"]);
+  (await cleared.nextRequest()).reply(200, snapshotReply());
+  await settled();
+  assert.equal(cleared.page.panel.calendar, "June 2027");
+});
+
+test("a page in a panel that is held while the display is idle has no calendar drawn behind it, though the event may be shown again meanwhile, and is replaced on wake", async () => {
+  const about = { month: "2027-06", event: "event-7" };
+  for (const [name, rendered, states] of [
+    ["details, editing turned off", { kind: "event details", revision: "revision-1", canEdit: true, ...about }, { canEdit: false }],
+    ["details, busy-only", { kind: "event details", revision: "revision-1", canEdit: true, ...about }, { eventState: "restricted" }],
+    ["a form, busy-only", { kind: "form", action: "Saving", address: "/wall/events/edit", subject: { about: "event", ...about } }, { eventState: "restricted" }],
+  ] as [string, RenderedView, object][]) {
+    const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+    const network = inMemoryNetwork(clock, {});
+    const idleness = inMemoryIdleness({ covered: false });
+    const page = inMemoryPage({ ...rendered, calendarBehind: "calendar-1" } as RenderedView);
+    connectWallDisplay({ storage, clock, network, page, idleness });
+    await settled();
+    network.requests[0].reply(200, snapshotReply());
+    await settled();
+    idleness.start();
+    const answered = async (change: object) => {
+      clock.advance(15_000);
+      await settled();
+      network.requests[network.requests.length - 1].reply(200, { ...snapshotReply(), ...change });
+      await settled();
+    };
+    await answered({ revision: "calendar-2", ...states });
+    const since = page.instructions.length;
+    assert.equal(page.revealed(), false, name);
+    await answered({ revision: "calendar-3" });
+    await answered({ revision: "calendar-4", ...states });
+    assert.deepEqual(page.instructions.slice(since).filter((each) => each.endsWith("behind")), [], name);
+    assert.equal(page.panel.calendar, undefined, name);
+    idleness.wake();
+    await settled();
+    assert.match(page.instructions.at(-1) ?? "", /^(reload|go to \/wall\/calendar\?month=2027-06)$/, name);
+  }
 });

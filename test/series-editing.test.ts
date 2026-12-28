@@ -156,7 +156,7 @@ test("the confirmation page for a series deletion names the series, says that ev
 
 test("a single event's details page on a wall-editable calendar offers \"Make this repeat\" at an address that carries scope=series, which opens the series form with the recurrence controls and the password field, prefilled from the event with Repeats at \"Does not repeat\"", async (t) => {
   const { send, wall, addresses, open } = await seriesHousehold(t);
-  const details = await (await send(addresses(picnic, undefined, "2027-05").details, wall)).text();
+  const details = withoutCalendarBehind(await (await send(addresses(picnic, undefined, "2027-05").details, wall)).text());
   assert.deepEqual(linksOf(details).map(({ name }) => name), ["Edit", "Make this repeat", "Delete", "Return to calendar"]);
   const makeRepeat = linksOf(details).find(({ name }) => name === "Make this repeat")?.href;
   assert.equal(makeRepeat, `/wall/events/edit?event=${picnic}&month=2027-05&scope=series`);
@@ -186,7 +186,7 @@ test("the details page of an event on a calendar that is not wall-editable offer
   const { send, post, wall, addresses, open, setAccess, directory } = await seriesHousehold(t);
   // A calendar that is not wall-editable offers no action at all.
   await setAccess("public", false);
-  assert.deepEqual(linksOf(await (await send(addresses(picnic, undefined, "2027-05").details, wall)).text()).map(({ name }) => name), ["Return to calendar"]);
+  assert.deepEqual(linksOf(withoutCalendarBehind(await (await send(addresses(picnic, undefined, "2027-05").details, wall)).text())).map(({ name }) => name), ["Return to calendar"]);
   assert.equal((await send(addresses(picnic, undefined, "2027-05").seriesForm, wall)).status, 403);
   await setAccess("public", true);
 
@@ -236,7 +236,7 @@ test("recurrence fields posted to a single event's ordinary edit route are not r
     assert.deepEqual(datesShowing(await monthView("2028-05"), title), [], about);
     const details = await send(addresses(picnic, undefined, "2027-05").details, wall);
     assert.equal(details.status, 200, about);
-    assert.deepEqual(linksOf(await details.text()).map(({ name }) => name), ["Edit", "Make this repeat", "Delete", "Return to calendar"], about);
+    assert.deepEqual(linksOf(withoutCalendarBehind(await details.text())).map(({ name }) => name), ["Edit", "Make this repeat", "Delete", "Return to calendar"], about);
   }
 
   // With the scope of the entire series in the form, the post is a series edit, which needs the password.
@@ -835,7 +835,7 @@ test("posting the series form of a series with no exception with Repeats at \"Do
   assert.deepEqual(cardsByDate(june), { "2027-06-10": [{ title: "Piano lesson", repeats: false, starts: "4:00 PM" }] });
   assert.equal((await monthView("2027-07")).includes("Piano lesson"), false);
   // It is a single event again: its details are reached without an occurrence, and offer what a single event's do.
-  const details = await (await send(addresses(lesson).details, wall)).text();
+  const details = withoutCalendarBehind(await (await send(addresses(lesson).details, wall)).text());
   assert.deepEqual(linksOf(details).map(({ name }) => name), ["Edit", "Make this repeat", "Delete", "Return to calendar"]);
 });
 

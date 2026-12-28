@@ -448,6 +448,8 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     /** Whether this browser can ever open the disconnected calendar page. */
     canWorkDisconnected,
     isLeaving: () => leaving,
+    /** Whether the page waits to be replaced, with nothing on screen that is out of date. It is never shown again as it was. */
+    isHeld: () => held !== undefined,
     askServer,
     leave,
     sendingRequest,
