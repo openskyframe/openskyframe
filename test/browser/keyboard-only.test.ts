@@ -57,7 +57,7 @@ test("a keyboard alone, with no pointer, claims the installation, signs in, appr
   await approve.waitFor();
   await tabTo(admin, approve);
   await admin.keyboard.press("Enter");
-  await admin.getByRole("status").filter({ hasText: "Wall display approved." }).waitFor();
+  await admin.getByRole("status").filter({ hasText: "Wall display 1 approved." }).waitFor();
   await tabTo(admin, admin.getByRole("checkbox", { name: "Allow wall editing" }));
   await admin.keyboard.press("Space");
   await tabTo(admin, admin.getByRole("button", { name: "Save calendar settings" }));

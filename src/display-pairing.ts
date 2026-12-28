@@ -6,10 +6,19 @@ import { holdsTable } from "./diagnostics-fields.ts";
 
 export const pairingDurationMinutes = 5;
 
+/** How many waiting wall displays are listed, however many wait: anyone who can reach the server can add to them. */
+export const listedWaitingDisplays = 10;
+
 /** A wall display that shows its pairing code and waits for an administrator to approve it. */
 export interface WaitingDisplay {
   code: string;
   askedAt: number;
+}
+
+/** The waiting wall displays that are listed, and whether more are waiting than those. */
+export interface WaitingDisplays {
+  listed: WaitingDisplay[];
+  more: boolean;
 }
 
 /** A pairing code as people read it, in groups of four, on the wall display and in Household administration alike. */
@@ -49,11 +58,11 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     SELECT pairing_code FROM wall_display WHERE credential_hash = ? AND pairing_expires_at > ?
   `);
   const waiting = database.prepare(`
-    SELECT pairing_code, pairing_expires_at FROM wall_display WHERE pairing_expires_at > ? ORDER BY id
+    SELECT pairing_code, pairing_expires_at FROM wall_display WHERE pairing_expires_at > ? ORDER BY id LIMIT ?
   `);
   const approve = database.prepare(`
     UPDATE wall_display SET pairing_code = NULL, pairing_expires_at = NULL
-    WHERE pairing_code = ? AND pairing_expires_at > ?
+    WHERE pairing_code = ? AND pairing_expires_at > ? RETURNING id
   `);
   const paired = database.prepare("SELECT id FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
   const list = database.prepare("SELECT id, theme, effects FROM wall_display WHERE pairing_code IS NULL ORDER BY id");
@@ -80,11 +89,15 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       const code = pending.get(credentialHash, now())?.pairing_code;
       return typeof code === "string" ? code : undefined;
     },
-    /** Every wall display whose pairing code can still be approved, in the order they asked. It grants them nothing. */
-    waiting(): WaitingDisplay[] {
-      return waiting.all(now()).map((row) => ({
-        code: String(row.pairing_code), askedAt: Number(row.pairing_expires_at) - pairingDurationMinutes * 60_000,
-      }));
+    /** The first wall displays to ask whose pairing codes can still be approved, in that order. It grants them nothing. */
+    waiting(): WaitingDisplays {
+      const rows = waiting.all(now(), listedWaitingDisplays + 1);
+      return {
+        listed: rows.slice(0, listedWaitingDisplays).map((row) => ({
+          code: String(row.pairing_code), askedAt: Number(row.pairing_expires_at) - pairingDurationMinutes * 60_000,
+        })),
+        more: rows.length > listedWaitingDisplays,
+      };
     },
     paired(credentialHash: string) {
       return paired.get(credentialHash) !== undefined;
@@ -94,9 +107,12 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       const id = paired.get(credentialHash)?.id;
       return typeof id === "number" ? id : undefined;
     },
+    /** Pairs the waiting wall display with this code and gives its id, or nothing when none can be approved by it. */
     approve(submittedCode: string) {
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
-      return /^[A-F0-9]{12}$/.test(code) && approve.run(code, now()).changes === 1;
+      if (!/^[A-F0-9]{12}$/.test(code)) return undefined;
+      const id = approve.all(code, now())[0]?.id;
+      return typeof id === "number" ? id : undefined;
     },
     /** Every paired wall display, with its appearance, in the order they were paired. */
     list() {

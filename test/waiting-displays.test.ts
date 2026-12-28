@@ -62,7 +62,7 @@ test("a signed-in administrator approves a waiting wall display by choosing it f
   const approved = await household.post(listed.action, listed.fields, household.admin);
 
   assert.equal(approved.status, 303);
-  assert.match(await (await household.send(approved.headers.get("location") ?? "", household.admin)).text(), /<p role="status">Wall display approved\.<\/p>/);
+  assert.match(await (await household.send(approved.headers.get("location") ?? "", household.admin)).text(), /<p role="status">Wall display 1 approved\.<\/p>/);
   assert.equal(await household.status(wall.cookie), 200);
   assert.equal((await household.send("/wall", wall.cookie)).headers.get("location"), "/wall/calendar");
   assert.equal((await household.send("/wall/calendar", wall.cookie)).status, 200);
@@ -133,7 +133,7 @@ test("an approval from the list without an administrator session, from another o
   assert.equal((await household.post(action, fields, household.admin)).status, 303);
   const again = await household.post(action, fields, household.admin);
   assert.equal(again.status, 400);
-  assert.match(await again.text(), /role="alert"[^>]*>That wall display is no longer waiting to pair\. Nothing was approved\./);
+  assert.match(await again.text(), /role="alert"[^>]*>This request approved nothing\. That wall display may already be approved, or its code expired\./);
   assert.equal(await household.status(other.cookie), 204);
 
   // The list was read while the other was waiting; its code expires before the approval arrives.
@@ -170,4 +170,54 @@ test("typing the code a waiting wall display shows still approves that display a
 
   assert.equal((await household.send("/wall/calendar", wall.cookie)).status, 200);
   assert.equal(await household.status(other.cookie), 204);
+});
+
+test("an approval names the wall display as the list of paired displays does, whether its code was chosen or typed, so that a wrong one can be found and revoked", async (t) => {
+  const household = await claimedHousehold(t);
+  const first = await household.waitingWall();
+  const second = await household.waitingWall();
+  const third = await household.waitingWall();
+  const chosen = waitingDisplays(await household.administration()).find(({ code }) => code === third.code);
+  assert.ok(chosen);
+
+  for (const [fields, id, wall] of [[chosen.fields, 3, third], [{ code: second.code }, 2, second]] as const) {
+    const approved = await household.post("/admin/displays", fields, household.admin);
+    const page = await (await household.send(approved.headers.get("location") ?? "", household.admin)).text();
+    assert.match(page, new RegExp(`<p role="status">Wall display ${id} approved\\.</p>`));
+    assert.match(page.slice(page.indexOf("<h3>Paired wall displays</h3>")), new RegExp(`<span class="display-name">Wall display ${id}</span>`));
+    assert.equal((await household.post("/admin/displays/revoke", { displayId: String(id) }, household.admin)).status, 303);
+    assert.equal(await household.status(wall.cookie), 410);
+  }
+  assert.equal(await household.status(first.cookie), 204);
+});
+
+test("Household administration lists at most 10 waiting wall displays and says when more are waiting", async (t) => {
+  const household = await claimedHousehold(t);
+  const codes: string[] = [];
+  for (let asked = 0; asked < 10; asked++) codes.push((await household.waitingWall()).code);
+  const ten = await household.administration();
+  assert.deepEqual(waitingDisplays(ten).map(({ code }) => code), codes);
+  assert.doesNotMatch(ten, /More wall displays are waiting/);
+
+  await household.waitingWall();
+  const eleven = await household.administration();
+  assert.deepEqual(waitingDisplays(eleven).map(({ code }) => code), codes);
+  assert.match(eleven, /More wall displays are waiting than the 10 listed here\. If the wall shows a code that is not listed, type it under Pairing code\./);
+});
+
+test("with several thousand wall displays waiting, Household administration stays small, keeps the typed code before the list, and typing the code of a display that is not listed approves it", async (t) => {
+  const household = await claimedHousehold(t);
+  await household.waitingWall();
+  const oneWaiting = (await household.administration()).length;
+  for (let asked = 0; asked < 4000; asked++) await household.post("/wall/connect", { serverUrl: origin });
+  const wall = await household.waitingWall();
+
+  const page = await household.administration();
+  assert.equal(waitingDisplays(page).length, 10);
+  assert.ok(!page.includes(wall.code));
+  assert.ok(page.length < oneWaiting + 10_000, `Expected a small page, not ${page.length} characters against ${oneWaiting} with one waiting`);
+  assert.ok(page.indexOf('name="code"') < page.indexOf("<h3>Waiting to pair</h3>"), "Expected the typed code before the list");
+
+  assert.equal((await household.post("/admin/displays", { code: wall.code }, household.admin)).status, 303);
+  assert.equal((await household.send("/wall/calendar", wall.cookie)).status, 200);
 });
