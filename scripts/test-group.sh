@@ -19,4 +19,6 @@ while IFS= read -r file || [ -n "$file" ]; do
   set -- "$@" "$file"
 done <"$list"
 [ "$files" -gt 0 ] || refuse "$list names no test file"
-exec node --test --experimental-test-isolation=none "$@"
+# A group that a signal stops does not pass, which Node alone does not see to (scripts/stopped-group.ts).
+folder="$(cd "$(dirname "$0")" && pwd)" || refuse "its own folder cannot be read"
+exec node --import "$folder/stopped-group.ts" --test --experimental-test-isolation=none "$@"

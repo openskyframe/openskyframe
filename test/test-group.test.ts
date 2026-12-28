@@ -27,13 +27,23 @@ testFile("one", 'test("one", () => {});');
 testFile("two", 'test("two", () => {});');
 testFile("in-no-list", 'test("in no list", () => {});');
 testFile("failing", 'test("failing", () => { throw new Error("broken"); });');
-testFile("hanging", 'process.on("SIGTERM", () => process.exit(43));\ntest("hanging", () => new Promise((done) => setTimeout(done, 60_000)));');
+// Each says in the file "waits" that the signal can come: hanging once its test runs, and loading while no test is there
+// yet. The status is set as the process exits, since on Node 22 the test runner ends it before a handler of the file's.
+const waits = join(folder, "waits");
+const saysThatItWaits = `writeFileSync(${JSON.stringify(waits)}, String(process.pid))`;
+testFile("hanging", `import { writeFileSync } from "node:fs";
+process.on("exit", () => { process.exitCode = 43; });
+test("hanging", () => { ${saysThatItWaits}; return new Promise((done) => setTimeout(done, 60_000)); });`);
+testFile("loading", `import { writeFileSync } from "node:fs";
+${saysThatItWaits};
+await new Promise((done) => setTimeout(done, 60_000));`);
 testFile("stuck", 'test("stuck", () => new Promise((done) => setTimeout(done, 60_000)));');
 const list = (group: string, text: string) => writeFileSync(join(folder, "test", "groups", `${group}.txt`), text);
 list("two-files", "test/one.test.mjs\ntest/two.test.mjs\n");
 list("browser/nested", "test/two.test.mjs\n");
 list("fails", "test/failing.test.mjs\ntest/one.test.mjs\n");
 list("hangs", "test/hanging.test.mjs\n");
+list("loads", "test/loading.test.mjs\n");
 list("sticks", "test/stuck.test.mjs\n");
 list("empty", "");
 list("blank", "\n\n");
@@ -87,11 +97,25 @@ test("a group that runs out of time gives the status 124 of the timeout around i
   assert.throws(() => process.kill(result.processes[0], 0), { code: "ESRCH" }, "Expected the test process to have ended");
 });
 
+/** Runs a group and sends the script the signal once a test file says that it waits. */
+async function stopped(group: string, signal: NodeJS.Signals) {
+  rmSync(waits, { force: true });
+  const child = spawn("sh", [script, group], { cwd: folder, env, stdio: "ignore" });
+  const ended = new Promise((done) => child.on("close", (status, by) => done({ status, signal: by })));
+  for (let tries = 0; !existsSync(waits) && tries < 500; tries += 1) await new Promise((done) => setTimeout(done, 20));
+  assert.ok(existsSync(waits), "Expected the test file to have been read");
+  child.kill(signal);
+  const end = await ended;
+  assert.throws(() => process.kill(Number(readFileSync(waits, "utf8")), 0), { code: "ESRCH" }, "Expected the test process to have ended");
+  return end;
+}
+
 test("a signal sent to the script reaches the tests, and the status they end with comes back", async () => {
-  rmSync(ran, { force: true });
-  const child = spawn("sh", [script, "hangs"], { cwd: folder, env, stdio: "ignore" });
-  const ended = new Promise((done) => child.on("close", (status, signal) => done({ status, signal })));
-  for (let tries = 0; !existsSync(ran) && tries < 500; tries += 1) await new Promise((done) => setTimeout(done, 20));
-  child.kill("SIGTERM");
-  assert.deepEqual(await ended, { status: 43, signal: null });
+  assert.deepEqual(await stopped("hangs", "SIGTERM"), { status: 43, signal: null });
 });
+
+for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
+  test(`a group stopped by ${signal} while its files are still read, before any test is there, does not pass`, async () => {
+    assert.deepEqual(await stopped("loads", signal), { status, signal: null });
+  });
+}

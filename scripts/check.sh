@@ -21,14 +21,20 @@ stop() {
   done
   exit "$1"
 }
-trap 'stop 129' HUP
-trap 'stop 130' INT
-trap 'stop 143' TERM
+# While the groups are being started a signal is only noted, as the group just started may not be in the list yet.
+stopped=""
+trap 'stopped=129' HUP
+trap 'stopped=130' INT
+trap 'stopped=143' TERM
 echo "check: running side by side: $*"
 for group in "$@"; do
   npm run "check:$group" >"$folder/$group" 2>&1 &
   running="$running $!"
 done
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 143' TERM
+[ -z "$stopped" ] || stop "$stopped"
 result=0
 for group in "$@"; do
   set -- $running
