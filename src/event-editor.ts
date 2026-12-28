@@ -14,6 +14,7 @@ import { householdTimezones } from "./household.ts";
 import { calendarViewShowing } from "./calendar-view.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
+import { formFallbackScript } from "./wall-view.ts";
 import { notesLimit, titleLimit } from "./text-limits.ts";
 import { profileLabel, profileLabels } from "./profiles-view.ts";
 import {
@@ -268,7 +269,7 @@ function mutationStatus(returnView: CalendarViewAddress) {
       <a href="${calendar}" ${wallHooks.returnToCalendar} hidden>Return to the calendar</a>
       <a href="${calendar}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    ${revealedWithoutScripts("form")}`;
+    ${revealedWithoutScripts("form")}<script ${wallHooks.formFallback}>${formFallbackScript}</script>`;
 }
 
 /**

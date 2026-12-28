@@ -34,6 +34,9 @@ export const wallHooks = {
   eventPanel: "data-event-panel",
   // On a form that the server rendered holding a draft that was posted, so that closing it keeps the draft.
   draftOpen: "data-draft-open",
+  // The script before an event form that shows the form should the wall script not get as far (form-fallback.ts). The wall
+  // script takes it off the page as it undertakes to show the form itself.
+  formFallback: "data-form-fallback",
   // The line of an event form where the script says that what was typed before is there again.
   draftRestored: "data-draft-restored",
 

@@ -972,6 +972,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         else root.setAttribute(hook, value);
       }
     },
+    undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
     reveal() {
       if (form) {
         form.hidden = false;

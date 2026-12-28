@@ -1,7 +1,8 @@
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
-import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import type { FallbackSelectors } from "./browser/form-fallback.ts";
+import { hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 
 export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
@@ -26,3 +27,17 @@ export function waitingForDisplayApprovalPage(code: string) {
 // Every live wall page runs the same script: the small page behaviours and the connection module, which are browser
 // source (ADR-0013), linked together with the line that hands them the page.
 export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstartWallPage(globalThis);\n";
+
+/**
+ * What an event form's page runs besides, from before its form: it shows the form when the wall script did not get as
+ * far as undertaking to (browser/form-fallback.ts). It is a script of its own, inline, so that it is there whatever
+ * becomes of the wall script and of the rest of the page.
+ */
+export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nshowFormWithoutWallScript(globalThis, ${JSON.stringify({
+  fallback: hookSelector(wallHooks.formFallback),
+  form: `form${hookSelector(wallHooks.eventMutation)}`,
+  afterForm: hookSelector(wallHooks.calendarBehind),
+  status: hookSelector(wallHooks.mutationStatus),
+  statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
+  returnToCalendar: hookSelector(wallHooks.returnToCalendar),
+} satisfies FallbackSelectors)});\n`;
