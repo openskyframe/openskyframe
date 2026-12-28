@@ -210,27 +210,29 @@ test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
   // The script that shows the form should the wall script not get as far (#417).
   const withFormFallback = ["<script data-form-fallback>", "<script>"];
   const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
+  // The first does nothing: with it the page has no body until its stylesheet has arrived.
+  const calendarViewScripts = ["<script>", "<script>"];
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
     "add-form": withFormFallback,
     "add-form-after-refused-series": withFormFallback,
     "add-form-with-profiles": withFormFallback,
-    "agenda-view": ["<script>"],
-    "agenda-view-busy-only": ["<script>"],
-    "agenda-view-with-profiles": ["<script>"],
+    "agenda-view": calendarViewScripts,
+    "agenda-view-busy-only": calendarViewScripts,
+    "agenda-view-with-profiles": calendarViewScripts,
     "changed-occurrence-details": ["<script>"],
     "connect": wallScriptAtItsAddress,
-    "day-view": ["<script>"],
-    "day-view-busy-only": ["<script>"],
-    "day-view-with-profiles": ["<script>"],
+    "day-view": calendarViewScripts,
+    "day-view-busy-only": calendarViewScripts,
+    "day-view-with-profiles": calendarViewScripts,
     "delete-confirmation": withFormFallback,
     "delete-confirmation-after-stale-delete": withFormFallback,
     "disconnected-calendar": ["<script>"],
@@ -264,20 +266,20 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "list-page-after-stale-move": ["<script>"],
     "lists-index": ["<script>"],
     "lists-index-empty": ["<script>"],
-    "month-view": ["<script>"],
-    "month-view-with-crowded-dates": ["<script>"],
-    "month-view-calendar-only": ["<script>"],
-    "month-view-with-meals": ["<script>"],
-    "month-view-with-meals-widget": ["<script>"],
-    "month-view-with-empty-meals-widget": ["<script>"],
-    "month-view-with-profile-filter": ["<script>"],
-    "month-view-with-profile-hidden": ["<script>"],
-    "month-view-with-profiles": ["<script>"],
-    "month-view-with-wall-pin": ["<script>"],
-    "month-view-with-lists-widgets": ["<script>"],
-    "month-view-with-recurrence-exceptions": ["<script>"],
-    "month-view-with-screensaver-plugin": ["<script>"],
-    "month-view-with-series": ["<script>"],
+    "month-view": calendarViewScripts,
+    "month-view-with-crowded-dates": calendarViewScripts,
+    "month-view-calendar-only": calendarViewScripts,
+    "month-view-with-meals": calendarViewScripts,
+    "month-view-with-meals-widget": calendarViewScripts,
+    "month-view-with-empty-meals-widget": calendarViewScripts,
+    "month-view-with-profile-filter": calendarViewScripts,
+    "month-view-with-profile-hidden": calendarViewScripts,
+    "month-view-with-profiles": calendarViewScripts,
+    "month-view-with-wall-pin": calendarViewScripts,
+    "month-view-with-lists-widgets": calendarViewScripts,
+    "month-view-with-recurrence-exceptions": calendarViewScripts,
+    "month-view-with-screensaver-plugin": calendarViewScripts,
+    "month-view-with-series": calendarViewScripts,
     "occurrence-cancellation": withFormFallback,
     "occurrence-cancellation-after-stale-cancellation": withFormFallback,
     "occurrence-details": ["<script>"],
@@ -304,10 +306,10 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "series-review-after-too-many-wrong-passwords": withFormFallback,
     "series-review-after-wrong-password": withFormFallback,
     "series-review-with-profiles": withFormFallback,
-    "week-view": ["<script>"],
-    "week-view-busy-only": ["<script>"],
-    "week-view-with-profile-hidden": ["<script>"],
-    "week-view-with-profiles": ["<script>"],
+    "week-view": calendarViewScripts,
+    "week-view-busy-only": calendarViewScripts,
+    "week-view-with-profile-hidden": calendarViewScripts,
+    "week-view-with-profiles": calendarViewScripts,
     "wall-layout-editor": bothAtTheirAddresses,
     "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,

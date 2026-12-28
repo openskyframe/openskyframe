@@ -27,6 +27,14 @@ export function revealedWithoutScripts(what: keyof typeof revealWithoutScripts) 
 export const pageStyleSources = ["'self'", ...Object.values(revealWithoutScripts).map((style) =>
   `'sha256-${createHash("sha256").update(style).digest("base64")}'`)].join(" ");
 
+/**
+ * A script that does nothing, for the head of a page that serves its calendar hidden for its script to show. No script
+ * runs before the stylesheets above it have arrived, and what comes after a script waits for it. Without this one the
+ * body is there first, and as the stylesheet arrives Firefox can paint it before the script at its end has run: the
+ * frame without its calendar. With it there is no body to paint until then, and the page before stays on screen.
+ */
+export const stylesheetFirst = "0;";
+
 /** The root element of every page, as it opens. */
 const rootElement = '<html lang="en">';
 

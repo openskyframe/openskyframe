@@ -59,7 +59,7 @@ import {
 } from "./calendar-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
 import { withCalendarBehind } from "./event-panel.ts";
-import { pageStyleSources, statingAppearance } from "./page-shell.ts";
+import { pageStyleSources, statingAppearance, stylesheetFirst } from "./page-shell.ts";
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
@@ -164,7 +164,7 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHashes = [wallScript, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
