@@ -117,6 +117,28 @@ test("a form opened after a disconnection is revealed only once the old snapshot
   assert.equal(moments.filter((each) => each.told === "reveal").length, 1);
 });
 
+test("a form's page is told that it will be revealed as soon as the module has asked to clear the snapshot, and never when the module throws before that", async () => {
+  const { page } = openForm();
+  assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false]);
+  await settled();
+  assert.equal(page.revealed(), true);
+
+  const { storage, clock } = wallDisplay();
+  const network = { ...inMemoryNetwork(clock), whenDisconnectedPageReady() { throw new Error("made to throw"); } };
+  const failed = inMemoryPage({ kind: "form", action: "Saving", subject: { about: "event", month: "2027-06", event: "event-7" }, address: editAddress });
+  assert.throws(() => connectWallDisplay({ storage, clock, network, page: failed }), /made to throw/);
+  await settled();
+  assert.deepEqual([failed.revealUndertaken(), failed.revealed()], [false, false]);
+});
+
+test("a form's page is not told that it will be revealed when the browser refuses the lock under which the snapshot is cleared", async () => {
+  const { storage, clock } = wallDisplay();
+  const page = inMemoryPage({ kind: "form", action: "Saving", subject: { about: "event", month: "2027-06", event: "event-7" }, address: editAddress });
+  connectWallDisplay({ storage: { ...storage, lock() { throw new Error("made to throw"); } }, clock, network: inMemoryNetwork(clock), page });
+  await settled();
+  assert.deepEqual([page.revealUndertaken(), page.revealed()], [false, false]);
+});
+
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
