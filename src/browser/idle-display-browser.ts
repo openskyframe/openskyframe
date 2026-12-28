@@ -6,14 +6,19 @@ import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
+import { monthLaidOut } from "./wall-connection-browser.ts";
 import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
+import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { WallHook } from "./wall-markup.ts";
 
-type IdleElement = ReadElement & {
+type IdleElement = Omit<ReadElement, "querySelector" | "querySelectorAll"> & {
   dataset: Record<string, string | undefined>;
+  closest(selector: string): unknown;
+  querySelector(selector: string): IdleElement | null;
+  querySelectorAll(selector: string): Iterable<IdleElement>;
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
@@ -80,6 +85,13 @@ const layerEvents = [
 const pictureColours = {
   background: "--color-background", surface: "--color-surface-calendar", text: "--color-text-primary", secondary: "--color-text-secondary",
   border: "--color-border", accent: "--color-accent", weekend: "--fill-weekend", fill: "--fill-accent",
+  // Of the glass look, for what is drawn on a canvas alone.
+  washStart: "--picture-wash-start", washMiddle: "--picture-wash-middle", washEnd: "--picture-wash-end",
+  washLowerLeft: "--picture-wash-lower-left", washRight: "--picture-wash-right", washLowerRight: "--picture-wash-lower-right",
+  glassStart: "--picture-glass-start", glassMiddle: "--picture-glass-middle", glassEnd: "--picture-glass-end",
+  rimStart: "--picture-rim-start", rimUpper: "--picture-rim-upper", rimLower: "--picture-rim-lower",
+  rimEnd: "--picture-rim-end", highlight: "--picture-highlight", shading: "--picture-shading",
+  hairline: "--picture-hairline", shadow: "--picture-shadow",
 };
 
 /**
@@ -101,35 +113,74 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   const calendarHook = find(hookSelector(wallHooks.pairedCalendar)) ? wallHooks.pairedCalendar : wallHooks.snapshotCalendar;
   const calendarOnPage = () => find(hookSelector(calendarHook));
 
+  /** Where the page has the dates of a month, and what they draw. */
+  function datesOf(calendar: IdleElement, calendarTop: number): Omit<CalendarPlace["calendar"], "x" | "y" | "width" | "bottom"> {
+    const cells = Array.from(calendar.querySelectorAll("tbody td"));
+    const below = (selector: string) => cells.flatMap((cell) => {
+      const part = cell.querySelector(selector)?.getBoundingClientRect();
+      // What is hidden has no size.
+      return part && part.width > 0 ? [part.y - cell.getBoundingClientRect().y] : [];
+    })[0];
+    const [number, entries] = [below(".day-number"), below(".events")];
+    return {
+      weeks: cells.filter((_, index) => index % 7 === 0).map((cell) => {
+        const { y, bottom } = cell.getBoundingClientRect();
+        return { y: y - calendarTop, height: bottom - y };
+      }),
+      ...number !== undefined && { number }, ...entries !== undefined && { entries },
+      more: cells.map((cell) => {
+        const { y, bottom } = cell.querySelector(hookSelector(wallHooks.moreOnDate))?.getBoundingClientRect() ?? { y: 0, bottom: 0 };
+        return bottom - y;
+      }),
+    };
+  }
+
   function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
     const title = heading.getBoundingClientRect();
+    const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
-      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom) },
+      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom), ...datesOf(calendar, y) },
       title: { x: title.x, y: title.y },
+      ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
     };
+  }
+
+  function read(calendar: IdleElement, title: string) {
+    const place = placeOf(calendar, find("h1") ?? calendar);
+    // The calendar has no size until the page shows it.
+    return place.calendar.width === 0 ? undefined : { ...monthCalendar(calendar, title), place };
+  }
+  const titleOf = (heading: IdleElement) => heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? "";
+
+  function monthOnPage() {
+    const calendar = calendarOnPage();
+    const heading = find("h1");
+    const mark = calendar?.dataset[hookDataKey(calendarHook)];
+    return calendar && heading && mark && calendarViewMarked(mark).kind === "month" ? { calendar, title: titleOf(heading) } : undefined;
   }
 
   return {
     hidden: () => document.hidden,
     paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
     calendar() {
-      const calendar = calendarOnPage();
-      const heading = find("h1");
-      const mark = calendar?.dataset[hookDataKey(calendarHook)];
-      if (!calendar || !heading || !mark || calendarViewMarked(mark).kind !== "month") return undefined;
-      const place = placeOf(calendar, heading);
-      // The calendar has no size until the page shows it.
-      if (place.calendar.width === 0) return undefined;
-      return { ...monthCalendar(calendar, heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? ""), place };
+      const month = monthOnPage();
+      return month && read(month.calendar, month.title);
     },
-    calendarOf({ title, month, calendarHtml }) {
+    laidOut(snapshot) {
+      const shown = monthOnPage();
       // The snapshot of a month alone names it so.
-      if (month === undefined) return undefined;
-      const calendar = document.createElement("div") as ReadElement & { innerHTML: string };
-      calendar.innerHTML = calendarHtml;
-      return monthCalendar(calendar, title);
+      if (!shown || snapshot && snapshot.month === undefined) return undefined;
+      const title = snapshot?.title ?? shown.title;
+      return monthLaidOut(browser as unknown as BrowserWindow, shown.calendar as unknown as PageElement, snapshot?.calendarHtml, (element) => {
+        const calendar = element as unknown as IdleElement;
+        const measured = read(calendar, title);
+        if (measured || !snapshot) return measured;
+        // How much a date has room for is not known: it draws no entry, and counts them all.
+        const asWritten = monthCalendar(calendar, title);
+        return { ...asWritten, days: asWritten.days.map((day) => ({ ...day, events: [], more: day.more + day.events.length })) };
+      });
     },
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
@@ -143,7 +194,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       const valueOf = (name: string) => computed.getPropertyValue(name).trim();
       const colours = Object.fromEntries(Object.entries(pictureColours).map(([name, property]) => [name, valueOf(property)]));
       for (const { colour } of profiles) colours[colour] = valueOf(`--profile-${colour}`);
-      return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours };
+      return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours, ...valueOf("--wash") === "none" && { plain: true } };
     },
     wantsLessMotion: () => root.dataset[hookDataKey(wallHooks.appearanceEffects)] === "reduced" || (lessMotion?.matches ?? false),
     releaseField() {

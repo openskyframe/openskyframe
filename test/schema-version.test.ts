@@ -273,7 +273,7 @@ test("a start that cannot begin a migration's transaction, because another conne
   t.after(() => other.close());
   other.exec("BEGIN IMMEDIATE");
 
-  assert.throws(() => open(directory), (error: Error) =>
+  assert.throws(() => openAdministration({ directory, origin, passwordCost: recordedPasswordCost, databaseWait: 100 }), (error: Error) =>
     error.message.includes("Migration 1 (baseline) failed") && error.message.includes("schema version 0"));
 
   other.exec("ROLLBACK");

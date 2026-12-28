@@ -1,0 +1,3 @@
+test/browser/chores-widget.test.ts
+test/browser/layout-editor.test.ts
+test/browser/wall-regions.test.ts

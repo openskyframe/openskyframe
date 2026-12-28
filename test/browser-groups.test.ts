@@ -1,24 +1,37 @@
-// The Firefox suite in groups of files (#303): each group is a script test:browser:<group> of package.json that stops
+// The Firefox suite in groups of files (#303): each group is a list of test files, test/groups/browser/<group>.txt, one
+// to a line (#427), a script test:browser:<group> of package.json that runs the files of the list and stops
 // itself after 10 minutes, and a CI job of its own, so that no one run comes near that limit as tests arrive.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { listedFiles } from "./group-lists.ts";
 
 const scripts: Record<string, string> = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const suiteFiles = readdirSync(new URL("browser/", import.meta.url)).filter((name) => name.endsWith(".test.ts")).map((name) => `test/browser/${name}`);
 
 const groupPrefix = "test:browser:";
-const groupCommand = "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none ";
+const groupCommand = "timeout --signal=TERM --kill-after=10s 600s sh scripts/test-group.sh browser/";
 const groups = Object.keys(scripts).filter((name) => name.startsWith(groupPrefix)).map((name) => name.slice(groupPrefix.length));
 
-function filesOf(group: string) {
-  const script = scripts[groupPrefix + group];
-  assert.ok(script.startsWith(groupCommand), `Expected test:browser:${group} to run its files under a 10-minute limit, got ${script}`);
-  return script.slice(groupCommand.length).split(" ");
-}
+// test/check-groups.test.ts alone checks the lists of the application tests, and is in one of them itself, so a list that
+// lost its line would drop it unnoticed. This file is in the other list, and the two look after each other.
+test("the test of the application tests' lists is in one of them, and this test in another, so neither can drop out unnoticed", () => {
+  const listOf = (file: string) => readdirSync(new URL("groups/", import.meta.url)).filter((name) => name.endsWith(".txt") && listedFiles(name.slice(0, -".txt".length)).includes(file));
+  const [guard, own] = [listOf("test/check-groups.test.ts"), listOf("test/browser-groups.test.ts")];
+  assert.equal(guard.length, 1, "Expected test/check-groups.test.ts in exactly one list of the application tests");
+  assert.equal(own.length, 1, "Expected test/browser-groups.test.ts in exactly one list of the application tests");
+  assert.notDeepEqual(guard, own, "Expected the two in different lists");
+});
 
-test("every file of the Firefox suite is in exactly one group, and each group stops itself after 10 minutes", () => {
+const filesOf = (group: string) => listedFiles(`browser/${group}`);
+
+test("each group runs the files of its own list and stops itself after 10 minutes, and no list is without a group", () => {
+  for (const group of groups) assert.equal(scripts[groupPrefix + group], groupCommand + group);
+  assert.deepEqual(readdirSync(new URL("groups/browser/", import.meta.url)).sort(), groups.map((group) => `${group}.txt`).sort());
+});
+
+test("every file of the Firefox suite is in exactly one group", () => {
   assert.ok(groups.length > 1, "Expected the Firefox suite in more than one group");
   const grouped = groups.flatMap(filesOf);
   assert.deepEqual(grouped.filter((file) => !suiteFiles.includes(file)), [], "Expected every grouped file to be a file of the suite");
@@ -44,7 +57,7 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts", "test/browser/chores-widget.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/wall-regions.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
@@ -52,8 +65,8 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
-  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts", "test/browser/meals-disconnected.test.ts",
-    "test/browser/chores-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(lists), ["test/browser/chores-disconnected.test.ts", "test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts",
+    "test/browser/meals-disconnected.test.ts"]);
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
@@ -73,22 +86,25 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, and the places of the picture's dates, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts"]);
-  assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
-    "test/browser/lists-posted-page.test.ts", "test/browser/chores-outage.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-view.test.ts"]);
+  assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts",
+    "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
-  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts"]);
+  const places = groupOf("test/browser/idle-picture-places.test.ts");
+  assert.ok(places);
+  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

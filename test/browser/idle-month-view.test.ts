@@ -173,7 +173,7 @@ test("an event added on another wall display while the picture runs is drawn in 
   const address = wall.url();
   const other = await pairAnotherWall();
   await other.getByRole("link", { name: "Add event" }).click();
-  await other.getByLabel("Title").fill("Swimming gala");
+  await other.getByLabel("Title").fill("Gala");
   await other.getByLabel("Event type").selectOption("all-day");
   // Another date of the month than today, whose three events leave room for few more.
   const today = await other.getByLabel("First day", { exact: true }).inputValue();
@@ -184,18 +184,18 @@ test("an event added on another wall display while the picture runs is drawn in 
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
-  assert.equal((await written()).includes("Swimming gala"), false);
+  assert.equal((await written()).includes("Gala"), false);
   await nextCheck();
   await afterOpening();
-  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Gala"));
   await assertSamePicture();
   await showsReadOnly(wall);
-  assert.match(await readable(wall), /Swimming gala/);
+  assert.match(await readable(wall), /Gala/);
   // Its card is painted once more on its own as it comes loose, long after the checks that follow.
   // Checks that bring nothing new leave it as it is.
-  const drawn = (await written()).filter((words) => words === "Swimming gala").length;
+  const drawn = (await written()).filter((words) => words === "Gala").length;
   for (let check = 0; check < 3; check++) await nextCheck();
-  assert.equal((await written()).filter((words) => words === "Swimming gala").length, drawn);
+  assert.equal((await written()).filter((words) => words === "Gala").length, drawn);
   await assertSamePicture();
 
   const fingers = fingersOn(wall);
@@ -203,12 +203,12 @@ test("an event added on another wall display while the picture runs is drawn in 
   // Held down for a while: the changed calendar is there at once, and its page is not replaced under the finger.
   await run(wall, 2000);
   assert.equal(await wall.locator("canvas").evaluate((layer) => getComputedStyle(layer).opacity), "0");
-  assert.match(await readable(wall), /Swimming gala/);
+  assert.match(await readable(wall), /Gala/);
   assert.deepEqual(await told(), []);
   await fingers.lift([960, 540]);
   assert.deepEqual(await told(), []);
   await run(wall, 1000);
-  await wall.getByRole("link", { name: "Swimming gala" }).first().waitFor();
+  await wall.getByRole("link", { name: "Gala" }).first().waitFor();
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   assert.deepEqual(await told(), []);
   assert.equal(await wall.locator("canvas").count(), 0);
@@ -386,7 +386,14 @@ test("the still calendar: Reduced effects put it in place of a running picture a
   await nextCheck();
   await wall.waitForFunction(() => document.documentElement.dataset.effects === "reduced" && document.querySelectorAll("canvas").length === 1);
   const first = await written();
-  for (const words of ["Dentist", "Choir practice", "Bin day", await clockReads(wall)]) assert.ok(first.includes(words), `${words} is not among ${first.join(", ")}`);
+  for (const words of ["Dentist", await clockReads(wall)]) assert.ok(first.includes(words), `${words} is not among ${first.join(", ")}`);
+  // The others are counted, as many as the page has no room for.
+  const shown = await wall.evaluate(() => Array.from(document.querySelectorAll("td .events > li:not([hidden]) .event-title"), (title) => title.textContent));
+  for (const title of ["Choir practice", "Bin day"]) assert.equal(first.includes(title), shown.includes(title), title);
+  // An event that runs past midnight is on two dates, each with a count of its own.
+  const counted = await wall.evaluate(() => Array.from(document.querySelectorAll("td .events > li:not([hidden])"), (entry) => entry.textContent?.trim() ?? "").filter((words) => /^\+\d+ more$/.test(words)));
+  assert.ok(counted.length > 0, "Expected the page to count what it has no room for");
+  assert.deepEqual(new Set(first.filter((words) => /^\+\d+ more$/.test(words))), new Set(counted), first.join(", "));
 
   // To the beginning of the next minute, when only the heading is written anew: the month is there already.
   await forget();
