@@ -47,6 +47,34 @@ export async function assertPageStays(page: Page) {
 }
 
 /**
+ * Holds `name` on the element at `value`, or off it when that is null, whatever the page's own script does to it, and
+ * returns what lets go of it and puts back what the page last gave it. A live wall page checks with the server every 15
+ * seconds and puts what the reply says back over what a test has set: the appearance on the root element, whether a form
+ * can be sent, and its message. A plain setting is therefore gone when a reply lands before it is read (#353). What the
+ * page sets is overruled before anything else can look, as a mutation observer runs at the end of the script that set it.
+ */
+export async function holdAttribute(held: Locator, name: string, value: string | null) {
+  const hold = await held.evaluateHandle((element, { name, value }) => {
+    const put = (to: string | null) => to === null ? element.removeAttribute(name) : element.setAttribute(name, to);
+    let pagesOwn = element.getAttribute(name);
+    const observer = new MutationObserver(() => {
+      const now = element.getAttribute(name);
+      if (now === value) return;
+      pagesOwn = now;
+      put(value);
+    });
+    put(value);
+    observer.observe(element, { attributeFilter: [name] });
+    return { release() { observer.disconnect(); put(pagesOwn); } };
+  }, { name, value });
+  return async () => {
+    // Fails when the page was replaced meanwhile: what was read then was not held.
+    await hold.evaluate((hold) => hold.release());
+    await hold.dispose();
+  };
+}
+
+/**
  * Closes the page given and returns a new page of the same wall display, opened at `url`, for a test that would
  * otherwise send a live wall page somewhere itself with `goto` or `reload`. Firefox cancels a page's requests when a
  * navigation starts. A live wall page whose snapshot request is cancelled counts the connection as lost and replaces

@@ -1038,6 +1038,81 @@ test("a paired wall display whose snapshot is gone reconnects to the month in th
   assert.equal(unnamed.moments.at(-1)?.told, "go to /wall/calendar");
 });
 
+// #411: the server lost again just after it returned.
+
+/** A disconnected calendar page that was answered that the wall display is paired, and has cleared up to leave. */
+async function reconnectedDisplay() {
+  const display = await displayWithSnapshot();
+  const { network } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].reply(200);
+  await settled();
+  return display;
+}
+
+test("the live calendar a reconnect returns to, started in the same millisecond as the clearing, has kept its own calendar by the time it is revealed, before its first request is answered", async () => {
+  const display = await reconnectedDisplay();
+
+  const { moment, network } = display.openMonthView({ calendarHtml: juneWithSwimming, requestedAt: display.clock.now() });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.equal(revealed.kept?.calendarHtml, juneWithSwimming);
+  assert.equal(network.requests[0].url, "/wall/snapshot?month=2027-06");
+});
+
+// Firefox gives both of its clocks to the whole millisecond, so a page's start read from them can come out a few
+// milliseconds earlier than it was: in a run of eight returns, as much as one before the clearing.
+test("the live calendar a reconnect returns to keeps its own calendar when its start reads 3 milliseconds before the clearing", async () => {
+  const display = await reconnectedDisplay();
+
+  const { moment } = display.openMonthView({ calendarHtml: juneWithSwimming, requestedAt: display.clock.now() - 3 });
+  await settled();
+
+  assert.equal(moment("reveal")[0]?.kept?.calendarHtml, juneWithSwimming);
+});
+
+test("a wall display that loses the server again before the returning live calendar's first request is answered shows that calendar on the disconnected calendar page", async () => {
+  const display = await reconnectedDisplay();
+  const live = display.openMonthView({ calendarHtml: juneWithSwimming, requestedAt: display.clock.now() });
+  await settled();
+
+  live.network.requests[0].fail();
+  await settled();
+  assert.equal(live.moments.at(-1)?.told, disconnectedJune);
+  const { page } = display.openDisconnectedPage();
+  await settled();
+
+  assert.equal(page.screen()?.title, "June 2027");
+  assert.equal(page.screen()?.calendar?.html, juneWithSwimming);
+});
+
+test("after a reconnect, a calendar asked for before it, while the server was lost, is neither kept nor shown", async () => {
+  const display = await reconnectedDisplay();
+  const asked = display.clock.now() - 1_000;
+
+  assert.equal(await display.snapshots.keep(snapshotReply(privateJune, asked), asked, true), false);
+  const { moment } = display.openMonthView({ calendarHtml: privateJune, requestedAt: asked });
+  await settled();
+
+  assert.equal(moment("reveal")[0]?.kept, undefined);
+  assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Private appointment/);
+});
+
+test("after a revoked pairing, a calendar asked for in the same millisecond as the clearing, or earlier, is refused", async () => {
+  const display = await displayWithSnapshot();
+  const { network } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].reply(410);
+  await settled();
+  const now = display.clock.now();
+
+  for (const asked of [now, now - 1]) {
+    assert.equal(await display.snapshots.keep(snapshotReply(privateJune, asked), asked, true), false, String(asked - now));
+  }
+  assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Private appointment/);
+});
+
 // #129: the disconnected calendar snapshot of whichever calendar view the wall display last showed.
 
 const agenda = "<ol class=\"agenda\"><li><h2><time datetime=\"2027-06-10\">Thursday, June 10</time></h2></li></ol>";

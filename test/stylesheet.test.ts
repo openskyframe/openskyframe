@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { wallRootPath } from "../src/browser/wall-addresses.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
-import { materials, sizes, themes, type Theme } from "../src/design-tokens.ts";
+import { behindPanel, materials, sizes, themes, type Theme } from "../src/design-tokens.ts";
 import { reducedEffectsRoot, stylesheet, stylesheetPath } from "../src/stylesheet.ts";
 
 const origin = "https://192.168.50.20:8443";
@@ -193,11 +193,14 @@ test("the browser's reduced-motion and reduced-transparency preferences select t
     assert.equal(mode["--motion"], "0s", theme);
     for (const [name, { surface, opacity, blur }] of Object.entries(materials)) {
       assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity[theme]}\\)$`), `${theme}: ${name}`);
-      assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), `${theme}: ${name}`);
+      if (blur > 0) assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), `${theme}: ${name}`);
       // The dark theme's colours come before the reduced-effects rules, so its translucent materials do not win over them.
       assert.equal(mode[`--${name}`], themes[theme][surface], `${theme}: ${name}`);
-      assert.equal(mode[`--${name}-backdrop`], "none", `${theme}: ${name}`);
+      assert.equal(mode[`--${name}-backdrop`], blur > 0 ? "none" : undefined, `${theme}: ${name}`);
     }
+    // Behind an event panel the plain page covers the calendar, whose words so do not show through.
+    assert.equal(full["--behind"], `blur(${behindPanel.blur}px)`, theme);
+    assert.deepEqual([mode["--behind"], mode["--dim"]], ["none", themes[theme]["color.background"]], theme);
   }
   // The rules the preferences select set custom properties of the root element and nothing else.
   const selected = styleRules(stylesheet).filter(({ within }) => within.some((condition) => /prefers-reduced/.test(condition)));
@@ -220,9 +223,9 @@ test("a page that states a wall display's appearance is drawn in its theme whate
       assert.deepEqual(full, drawnIn, how);
       const reduced = rootProperties(scheme, [statedTheme(theme), reducedEffectsRoot]);
       assert.equal(reduced["--motion"], "0s", how);
-      for (const [name, { surface }] of Object.entries(materials)) {
+      for (const [name, { surface, blur }] of Object.entries(materials)) {
         assert.equal(reduced[`--${name}`], themes[theme][surface], `${how}: ${name}`);
-        assert.equal(reduced[`--${name}-backdrop`], "none", `${how}: ${name}`);
+        assert.equal(reduced[`--${name}-backdrop`], blur > 0 ? "none" : undefined, `${how}: ${name}`);
       }
       // The browser's own preferences still apply over a stated appearance of full effects.
       for (const asked of ["(prefers-reduced-motion: reduce)", "(prefers-reduced-transparency: reduce)"]) {
@@ -246,7 +249,13 @@ test("everything that moves or lets the page show through does so by the tokens 
   assert.doesNotMatch(stylesheet, /@keyframes/);
   const filters = all.filter(({ name }) => /backdrop-filter$/.test(name));
   assert.ok(filters.length > 0);
-  for (const { selector, value } of filters) assert.match(value, /^var\(--(?:glass|frosted)-backdrop\)$/, selector);
+  // Nothing behind an event panel is blurred a second time.
+  const behindAPanel = ".over-calendar > .sheet:not([hidden]) + .wall-calendar";
+  for (const { selector, value } of filters) {
+    if (selector.startsWith(behindAPanel)) assert.equal(value, "none", selector);
+    else assert.match(value, /^var\(--(?:glass|frosted)-backdrop\)$/, selector);
+  }
+  assert.deepEqual(all.filter(({ name }) => name === "filter"), [{ selector: behindAPanel, name: "filter", value: "var(--behind)" }]);
   for (const { selector, value } of all.filter(({ value }) => /var\(--(?:glass|frosted)\)/.test(value))) {
     assert.ok(filters.some((filter) => filter.selector === selector), `${selector} lays a material without its backdrop`);
   }
@@ -258,7 +267,8 @@ test("each component is drawn in the material DESIGN.md §5 gives it: glass for 
     .map(({ selector }) => selector);
   assert.deepEqual(drawing("glass"), [":is(.wall-calendar header > *, .navigation-bar)"]);
   assert.deepEqual(drawing("frosted"), [".widget"]);
-  assert.deepEqual(drawing("wash"), [".wall-calendar::before"]);
+  assert.deepEqual(drawing("panel"), ["main[data-event-panel] > section"]);
+  assert.deepEqual(drawing("wash"), [".wall-calendar::before", ".over-calendar::before"]);
   const solid = (selector: string) => {
     const own = rules.filter((rule) => rule.within.length === 0 && rule.selector === selector).flatMap(({ declarations }) => declarations);
     assert.equal(own.findLast(([name]) => name === "background")?.[1], "var(--color-surface-calendar)", selector);
@@ -267,13 +277,14 @@ test("each component is drawn in the material DESIGN.md §5 gives it: glass for 
 });
 
 test("every surface that lays a translucent material has the one lens edge, whose rim and shadows are tokens that reduced effects replace", () => {
-  const surfaces = ":is(.wall-calendar header > *, .navigation-bar, .widget)";
   const own = (selector: string) => Object.fromEntries(styleRules(stylesheet).filter((rule) => rule.selector === selector).flatMap(({ declarations }) => declarations));
-  assert.equal(own(surfaces)["box-shadow"], "var(--lens)");
-  assert.equal(own(surfaces).border, "0");
-  const rim = own(`${surfaces}::before`);
-  assert.equal(rim.background, "var(--rim)");
-  assert.equal(rim["pointer-events"], "none");
+  for (const surfaces of [":is(.wall-calendar header > *, .navigation-bar, .widget)", "main[data-event-panel] > section"]) {
+    assert.equal(own(surfaces)["box-shadow"], "var(--lens)");
+    assert.equal(own(surfaces).border, "0");
+    const rim = own(`${surfaces}::before`);
+    assert.equal(rim.background, "var(--rim)");
+    assert.equal(rim["pointer-events"], "none");
+  }
   // Nothing else draws a rim, and no surface has a border of its own besides.
-  assert.equal(stylesheet.split("var(--rim)").length, 2);
+  assert.equal(stylesheet.split("var(--rim)").length, 3);
 });

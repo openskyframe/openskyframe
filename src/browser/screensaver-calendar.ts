@@ -20,7 +20,10 @@ function wordsOf(element: ReadElement | null) {
   return (element?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-/** The month view of a live page, or of a snapshot reply, whose markup is the same without links. */
+/**
+ * The month view of a live page, or of a snapshot reply, whose markup is the same without links. A reply is as the
+ * server wrote it until the page's script has fitted it. What is not drawn is not told.
+ */
 export function monthCalendar(calendar: ReadElement, title: string): Omit<CalendarData, "place"> {
   const profiles = new Map<string, CalendarData["profiles"][number]>();
   const seen = new Map<string, number>();
@@ -48,12 +51,16 @@ export function monthCalendar(calendar: ReadElement, title: string): Omit<Calend
     };
   }
 
-  function readDay(cell: ReadElement, column: number): CalendarDay {
+  const entriesOf = (cell: ReadElement) => Array.from(cell.querySelectorAll(".events li")).filter((entry) => entry.querySelector(".event-title") !== null);
+  const cells = Array.from(calendar.querySelectorAll("tbody td"));
+
+  function readDay(cell: ReadElement, index: number): CalendarDay {
+    const column = index % 7;
     const number = cell.querySelector(".day-number");
     const date = number?.getAttribute("datetime") ?? null;
     // What the date draws: the entries its week holds, and its "+N more" while it counts any (text-size-fit.ts).
     const drawn = (element: ReadElement) => !element.hasAttribute("hidden");
-    const entries = Array.from(cell.querySelectorAll(".events li")).filter((entry) => drawn(entry) && entry.querySelector(".event-title") !== null);
+    const entries = entriesOf(cell).filter(drawn);
     const more = Array.from(cell.querySelectorAll(hookSelector(wallHooks.moreOnDate))).find(drawn);
     return {
       date, day: number ? Number(wordsOf(number)) : null, heading: wordsOf(number),
@@ -63,6 +70,6 @@ export function monthCalendar(calendar: ReadElement, title: string): Omit<Calend
     };
   }
 
-  const days = Array.from(calendar.querySelectorAll("tbody td"), (cell, index) => readDay(cell, index % 7));
-  return { view: "month", title, weekdays: Array.from(calendar.querySelectorAll("thead th"), wordsOf), days, profiles: [...profiles.values()] };
+  const days = cells.map(readDay);
+  return { view: "month", title, weekdays: Array.from(calendar.querySelectorAll("thead th"), wordsOf), days, profiles: [...profiles.values()], empty: wordsOf(calendar.querySelector("p.empty")) };
 }

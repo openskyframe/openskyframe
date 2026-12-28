@@ -41,11 +41,12 @@ export function statingAppearance(page: string, { theme, effects }: Appearance) 
 }
 
 /**
- * A page. `layout` is the calendar that fills the frame or the sheet in the middle of it. `styles` is given only for
+ * A page. `layout` is the calendar that fills the frame, the sheet in the middle of it, or an event panel over the
+ * calendar (event-panel.ts). `styles` is given only for
  * the disconnected calendar page, which carries the stylesheet's text because it cannot ask the server for it.
  */
 export function pageDocument(
-  { title, layout, head = "", body, styles }: { title: string; layout: "wall-calendar" | "sheet"; head?: string; body: string; styles?: string },
+  { title, layout, head = "", body, styles }: { title: string; layout: "wall-calendar" | "sheet" | "over-calendar"; head?: string; body: string; styles?: string },
 ) {
   return `<!doctype html>
 ${rootElement}
