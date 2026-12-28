@@ -65,7 +65,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "floating-bars", "lists-disconnected"]
+        group: ["pages", "connection-and-dark", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -87,6 +87,8 @@ jobs:
           - { node: pinned, group: idle-display, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-dark, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-picture, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
     steps:
@@ -122,12 +124,31 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
-      # The operating system packages cannot be cached, as Playwright's CI guide says: they are installed on every run.
+      # Playwright's CI guide calls the operating system packages not cacheable, and installed they are not. What is
+      # downloaded for them can be kept, for one system release, architecture and runner image: the signed package lists
+      # and the package files, which apt checks and installs on every run (#471).
+      # The restore and the installation share 5 minutes, and a cache that hangs takes 1 of them at most: the script of the
+      # installation ends 285 s after the restore began, and the step's own limit is for a script that hangs. The save has
+      # a step of its own too, since a post step has no limit.
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the tests need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools openssl
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
       - name: Browser tests without WAN access
         env:
           GROUP: ${{ matrix.group }}
@@ -345,11 +366,25 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
       - name: Name the installation directory
         run: echo "INSTALL=$RUNNER_TEMP/openskyframe" >> "$GITHUB_ENV"
       - name: Build the images of three versions and two test builds with an injected fault
@@ -436,11 +471,25 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
       - name: Build the server packages
         timeout-minutes: 10
         env:
@@ -509,11 +558,25 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
       # The packaged client's Firefox tests run here, as a file group of their own, so that the Firefox suite of the
       # checks job stays within its limit.
       - name: The packaged client's setup screen in Firefox
@@ -621,9 +684,25 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: npx --no-install playwright-core install-deps firefox
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
       # Ubuntu 24.04 forbids unprivileged user namespaces to programs without an AppArmor profile, and so the kiosk's
       # Firefox its sandbox; Debian 13, where the client runs, does not.
       - name: Allow unprivileged user namespaces as Debian 13 does

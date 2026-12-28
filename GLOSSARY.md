@@ -50,8 +50,12 @@ _Avoid_: Ambient mode, idle animation
 **Falling pieces**
 The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
 
+**Screensaver plugin**
+A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place.
+_Avoid_: Add-on, extension (for a screensaver)
+
 **Still calendar**
-The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
+The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion, and in place of a **Screensaver plugin** that failed. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
@@ -163,7 +167,7 @@ _Avoid_: Rail (but for the name of the "Right rail" layout preset), strip (but f
 
 **Widget**
 A built-in panel in a **Region** that shows one kind of **Household** information, drawn by a widget type registered against the widget contract.
-_Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
+_Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin (for a widget)
 
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.

@@ -16,7 +16,8 @@ import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply
 import {
   calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScreensaverFramePath, wallScreensaverPluginPath, wallScriptPath,
+  wallSnapshotPath, wallSnapshotWorkerPath,
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
@@ -62,6 +63,7 @@ import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-cale
 import { withCalendarBehind } from "./event-panel.ts";
 import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFirst } from "./page-shell.ts";
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
+import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
@@ -168,10 +170,12 @@ const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((
 
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self'; worker-src 'self'`,
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self'; worker-src 'self'; frame-src 'self'`,
     ...pageHeaders,
   });
 }
+
+const pluginFrame = screensaverFrame();
 
 // The stylesheet's address never changes and carries no household data. A browser keeps it and asks each time
 // whether it is still current, so a new server version is seen at once and no page names a version of it.
@@ -402,6 +406,11 @@ interface AdministrationOptions {
    * is shown. A test brings its own to stand in for a component that refuses, such as chores.
    */
   profileDeletionChecks?: readonly ProfileDeletionCheck[];
+  /**
+   * The text of the screensaver plugin that every wall display runs in place of Falling pieces. None can be installed
+   * yet: a test brings its own.
+   */
+  screensaverPlugin?: string;
 }
 
 /** The notice about the wall PIN that administration's address asks for, if it asks for one. */
@@ -413,7 +422,7 @@ export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
   log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes: givenWidgetTypes,
-  profileDeletionChecks, databaseWait,
+  profileDeletionChecks, screensaverPlugin, databaseWait,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -2160,8 +2169,15 @@ export function openAdministration({
     const appearance = store.displays.appearance(display);
     const idleSettings = store.displays.idleSettings(display);
     if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
-    const page = statingAppearance(await response.text(), appearance);
+    const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
     return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
+  }
+
+  /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
+  function serveScreensaver(path: string) {
+    if (path === wallScreensaverFramePath) return html(pluginFrame.page, 200, { "Content-Security-Policy": pluginFrame.policy });
+    if (screensaverPlugin === undefined) return new Response(null, { status: 404, headers });
+    return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
   async function handleWall(request: Request, url: URL) {
@@ -2198,13 +2214,14 @@ export function openAdministration({
     const changingFilter = request.method === "POST" && path === wallProfileFilterPath;
     const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
     const editingLayout = readingOrSubmitting && path === wallLayoutEditorPath;
+    const servingScreensaver = request.method === "GET" && (path === wallScreensaverFramePath || path === wallScreensaverPluginPath);
     const listRoute = listRouteOf(request, path);
     const aboutLists = listRoute !== undefined;
     const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath || path === wallMealPlanReplyPath))
       || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
     const aboutChores = (request.method === "GET" && path === wallChoresPath) || (request.method === "POST" && path === wallChoreCompletionPath);
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter || aboutLists || aboutMeals || aboutChores
-      || switchingCalendarOnly || editingLayout) {
+      || switchingCalendarOnly || editingLayout || servingScreensaver) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -2214,12 +2231,13 @@ export function openAdministration({
         if (listSentByScript(request, listRoute) || (path === wallMealSlotPath && request.headers.get("accept") === "application/json")) {
           return changeReply({ outcome: "not-permitted" });
         }
-        // The snapshot reply, the lists reply and the meal plan reply are read by the wall display's script, which a
-        // redirect would not tell.
-        if (household && display && !store.displays.pendingCode(display) && request.method === "GET" && !refreshingSnapshot
+        // The snapshot reply, the lists reply, the meal plan reply and a screensaver plugin are read by the wall display's
+        // script, which a redirect would not tell, and the plugin's frame is no page of its own.
+        if (household && display && !store.displays.pendingCode(display) && request.method === "GET" && !refreshingSnapshot && !servingScreensaver
           && listRoute !== "reply" && path !== wallMealPlanReplyPath) return redirect(wallPairingPath);
         return displayAccessRequired();
       }
+      if (servingScreensaver) return serveScreensaver(path);
       if (aboutLists) return inDisplayAppearance(display, await manageLists(request, url, display));
       // The meal plan reply is JSON, which is sent as it is.
       if (aboutMeals) return inDisplayAppearance(display, await manageMeals(request, url, display, household.timezone));

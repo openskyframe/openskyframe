@@ -19,6 +19,8 @@ export const wallHooks = {
   whenIdle: "data-when-idle",
   screensaverAfter: "data-screensaver-after",
   darkAfter: "data-dark-after",
+  // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
+  screensaverPlugin: "data-screensaver-plugin",
 
   // A calendar view. The calendar element: its value names the view (calendarViewMark in wall-addresses.ts), which for
   // the month view is its month and for another view its kind and anchor date, and its content is the snapshot's calendar.

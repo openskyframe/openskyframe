@@ -58,7 +58,7 @@ export function comparableChangeReply(reply: string) {
 export async function wallRenderings() {
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
-  const app = openAdministration({ directory, origin });
+  let app = openAdministration({ directory, origin });
   try {
     const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
     const post = (path: string, fields: Record<string, string> | [string, string][], cookie = "") => app.handle(new Request(origin + path, {
@@ -550,6 +550,10 @@ export async function wallRenderings() {
     await page("chores-filtered", send(`/wall/chores?profile=${teen}`, wall));
     await listChanges("applied", 200);
     await mealChange("applied", 200);
+    // Last, the same server started with a screensaver plugin, which a page says of the display.
+    app.close();
+    app = openAdministration({ directory, origin, screensaverPlugin: "export function start() {}" });
+    await page("month-view-with-screensaver-plugin", send("/wall/calendar?month=2027-06", wall));
     return { pages, replies, changeReplies };
   } finally {
     app.close();
