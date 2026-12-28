@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { ServerResponse } from "node:http";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
+import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
@@ -195,6 +196,7 @@ test("a series review that arrives only in part shows its form when all of the f
   assert.equal(inForm.stopped(), 1);
   assert.equal(await wall.locator("form[data-event-mutation]").isVisible(), false);
   inForm.restore();
+  await assertAuditedInEveryAppearance(wall, "an event form that arrived only in part");
   await wall.getByRole("link", { name: "Return to the calendar", exact: true }).click();
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 });
@@ -229,4 +231,49 @@ test("a form whose script arrives late, or waits for its turn to clear the snaps
   await saveReviewed(wall).waitFor();
   assert.equal(await isMarked(), false);
   assert.ok(sent.every((request) => request === "GET /wall/snapshot"), sent.join("; "));
+});
+
+test("a draft that was given back to a form whose script then threw is gone once the browser has saved it, from the add form and from the edit form", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired);
+  await wall.addInitScript(() => {
+    if (!location.pathname.startsWith("/wall/events") || localStorage.getItem("test.throws") === null) return;
+    Object.defineProperty(navigator, "serviceWorker", { get() { throw new Error("made to throw"); } });
+  });
+  const scriptThrows = (throws: boolean) => wall.evaluate((on) => {
+    if (on) localStorage.setItem("test.throws", "");
+    else localStorage.removeItem("test.throws");
+  }, throws);
+  const restored = wall.getByRole("status").filter({ hasText: "What you typed before is back" });
+  const saved = wall.getByRole("status").filter({ hasText: "Event saved." });
+  const [title, place, save] = [wall.getByLabel("Title"), wall.getByLabel("Location"), wall.getByRole("button", { name: "Save event" })];
+  const openAdd = async () => { await wall.getByRole("link", { name: "Add event" }).click(); await title.waitFor(); };
+  const openEdit = async () => {
+    await wall.getByRole("link", { name: "Dentist" }).click();
+    await wall.getByRole("link", { name: "Edit", exact: true }).click();
+    await title.waitFor();
+  };
+  await wall.goto(origin + june);
+  for (const [name, open, field, typed, empty] of [["add form", openAdd, title, "Dentist", ""], ["edit form", openEdit, place, "Clinic", "Clinic"]] as const) {
+    await open();
+    await field.fill(typed);
+    if (name === "add form") await wall.getByLabel("Start", { exact: true }).fill("2027-06-09T09:00");
+    if (name === "add form") await wall.getByLabel("End", { exact: true }).fill("2027-06-09T10:00");
+    await wall.keyboard.press("Escape");
+    await wall.locator("[data-paired-calendar]").waitFor();
+    await scriptThrows(true);
+    await open();
+    await restored.waitFor();
+    assert.equal(await field.inputValue(), typed, name);
+    await save.click();
+    await saved.waitFor();
+    await scriptThrows(false);
+    await open();
+    assert.equal(await restored.count(), 0, `${name}: nothing is given back`);
+    assert.equal(await field.inputValue(), empty, name);
+    await title.fill(name === "add form" ? "Swim lesson" : "Dentist, checked");
+    await save.click();
+    await saved.waitFor();
+  }
+  await wall.getByRole("link", { name: "Dentist, checked" }).waitFor();
 });

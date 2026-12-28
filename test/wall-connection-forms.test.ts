@@ -131,6 +131,14 @@ test("a form's page is told that it will be revealed as soon as the module has a
   assert.deepEqual([failed.revealUndertaken(), failed.revealed()], [false, false]);
 });
 
+test("a form's page is not told that it will be revealed when the browser refuses the lock under which the snapshot is cleared", async () => {
+  const { storage, clock } = wallDisplay();
+  const page = inMemoryPage({ kind: "form", action: "Saving", subject: { about: "event", month: "2027-06", event: "event-7" }, address: editAddress });
+  connectWallDisplay({ storage: { ...storage, lock() { throw new Error("made to throw"); } }, clock, network: inMemoryNetwork(clock), page });
+  await settled();
+  assert.deepEqual([page.revealUndertaken(), page.revealed()], [false, false]);
+});
+
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,

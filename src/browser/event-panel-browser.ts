@@ -86,25 +86,32 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
     }
   }
 
+  // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
+  let gone = false;
+  function keepDraft(sent?: "sent") {
+    if (gone) return;
+    if (!holdsDraft) {
+      if (sent) drafts.markGoneAsSent(subject);
+      return;
+    }
+    const draft = draftIn(fields(), kept, answered);
+    if (draft) drafts.keep(subject, draft, sent !== undefined);
+    else drafts.forget(subject);
+  }
+  // A form the browser sends by itself is sent as much as one the connection module has it send. The page may be left with
+  // that alone, when its script throws after this (#417). A submission that a script takes over is prevented by now.
+  browser.addEventListener("submit", (event) => {
+    if (event.target === form && !event.defaultPrevented) keepDraft("sent");
+  });
+
   return {
     start(): OpenedPanel {
-      // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
-      let gone = false;
       let usedKeys = false;
       for (const type of ["keydown", "pointerdown"]) {
         browser.addEventListener(type, () => { usedKeys = type === "keydown"; }, { capture: true, passive: true });
       }
       return {
-        keepDraft(sent) {
-          if (gone) return;
-          if (!holdsDraft) {
-            if (sent) drafts.markGoneAsSent(subject);
-            return;
-          }
-          const draft = draftIn(fields(), kept, answered);
-          if (draft) drafts.keep(subject, draft, sent !== undefined);
-          else drafts.forget(subject);
-        },
+        keepDraft,
         discardDraft(because) {
           if (because) {
             gone = true;

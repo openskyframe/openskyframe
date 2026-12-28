@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draftIn, draftLifetime, eventDrafts, putDraft, type Draft, type DraftField } from "../src/browser/event-drafts.ts";
+import { openEventPanel, type PanelWindow } from "../src/browser/event-panel-browser.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const text = (name: string, defaultValue = "", value = defaultValue): DraftField => ({ name, type: "text", value, defaultValue });
@@ -335,4 +336,58 @@ test("a draft of a saved event is put into the fields it names, with the revisio
   });
   assert.deepEqual(fields.map(({ type, value, checked }) => type === "checkbox" ? checked : value),
     ["2027-07", "r1", "Typed", "Here", "2027-06-09T11:00", "2027-06-09T12:00", true, false, ""]);
+});
+
+/**
+ * The page of an event form whose wall script threw once the panel had its draft back: nothing was started, and the
+ * browser sends the form (#417). `editor`: whether the form holds a draft, as every one but a deletion's does.
+ */
+function openedPanel(drafts: ReturnType<typeof eventDrafts>, fields: DraftField[], { editor = true } = {}) {
+  const listeners: ((event: { target: unknown; defaultPrevented: boolean }) => void)[] = [];
+  const element = (more: object = {}) => ({ hidden: true, textContent: "", setAttribute() {}, addEventListener() {}, hasAttribute: () => false, querySelector: () => null, ...more });
+  const form = element({ elements: fields, querySelector: (selector: string) => editor && selector === "[data-event-draft]" ? element() : null });
+  const parts: Record<string, object> = { section: element(), h1: element(), "form[data-event-mutation]": form, "[data-draft-restored]": element() };
+  const page = element({ closest: () => element(), querySelector: (selector: string) => parts[selector] ?? null });
+  openEventPanel({
+    document: { querySelector: () => page },
+    addEventListener(type: string, listener: (typeof listeners)[number]) { if (type === "submit") listeners.push(listener); },
+  } as unknown as PanelWindow, drafts);
+  return {
+    /** A form of the page is submitted, by the browser itself unless a script `prevented` that. */
+    submit({ prevented = false, target = form as object } = {}) { for (const listener of listeners) listener({ target, defaultPrevented: prevented }); },
+  };
+}
+
+test("a draft in a form that the browser sends, its script having thrown, is forgotten once the calendar says it was saved, and kept until then", () => {
+  const editForm = () => [hidden("event", "7"), hidden("revision", "2"), text("title", "Dentist"), text("location")];
+  for (const [subject, form] of [[{}, () => addForm("2027-06-01").fields], [{ event: "7" }, editForm]] as const) {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    const refused = openedPanel(drafts, form());
+    refused.submit();
+    assert.deepEqual(drafts.kept(subject)?.entries.filter(([name]) => name === "title"), [["title", "Typed before"]]);
+    // The answer is a form again, so nothing was saved; a calendar that is opened then says nothing of this draft.
+    const again = openedPanel(drafts, form());
+    drafts.forgetSent();
+    assert.ok(drafts.kept(subject), "refused");
+    // A submission that the script takes over, and one of another form of the page, are not this form's.
+    again.submit({ prevented: true });
+    again.submit({ target: {} });
+    drafts.forgetSent();
+    assert.ok(drafts.kept(subject), "not sent");
+    again.submit();
+    drafts.forgetSent();
+    assert.equal(drafts.kept(subject), undefined, "saved");
+  }
+});
+
+test("a deletion that the browser sends, its script having thrown, takes the drafts about the event with it once the calendar says it was done", () => {
+  const { drafts } = display();
+  drafts.keep({ event: "7" }, titled("Typed"));
+  drafts.keep({}, titled("New"));
+  const deletion = openedPanel(drafts, [hidden("event", "7"), hidden("revision", "2")], { editor: false });
+  assert.ok(drafts.kept({ event: "7" }));
+  deletion.submit();
+  drafts.forgetSent();
+  assert.deepEqual([drafts.kept({ event: "7" }), titleOf(drafts.kept({}))], [undefined, "New"]);
 });
