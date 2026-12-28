@@ -4,19 +4,92 @@
 # was killed does not hold the client's profile. The group is ended with no "--" before it: the kill of dash, Debian's
 # sh, takes "--" for a process ID and ends nothing.
 #
+# A client that shows no window is ended, and so started again (#421): Firefox was seen to run with no window listed by
+# labwc, which leaves the display blank for as long as that Firefox runs. A client is given 60 seconds
+# to show its window: on CI's runners the window is there within 2 seconds, and the rest is for a machine that starts
+# from a cold disk. After each start without a window in a row the next is given twice as long, up to 480 seconds, so a
+# machine slower than that still gets its wall display, and one whose client never shows a window is not kept busy with
+# starts. The seconds are counted by the waits here and not read from the clock, which may be set while the machine
+# starts.
+#
+# Any window labwc lists counts, and a client that has shown one is not watched any more. A window minimized as the
+# display is blanked (display-power) is still listed, so it is never taken for a missing one. While wlrctl
+# fails or does not answer, nothing is known of the window: those seconds are not counted, and the client is left running.
+# A wlrctl whose connection drops once it is made exits as if there were no window, so such an answer counts as none.
+#
 # The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
 # starts. labwc starts this loop in a process session of its own, and the kiosk session's programs run in its login
 # session, not in openskyframe-client-kiosk.service, so neither labwc's end nor the unit's stop ends the loop. Without
 # this, a session started again would find the last session's loop still starting clients every 2 seconds, each
-# finding the client's port taken, with that login session kept open.
+# finding the client's port taken, with that login session kept open. A client that outlives its session would hold the
+# port and the profile from the next session's client in the same way, so each has a guard, which asks it to end once
+# labwc has ended and kills it 5 seconds later. A client that ends with labwc, as Firefox does, is not waited for.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-client [Firefox option...]
 compositor=${LABWC_PID:?kiosk-client runs in the kiosk session, where labwc sets LABWC_PID}
-while kill -0 "$compositor" 2>/dev/null; do
+first=60
+longest=480
+given=$first
+missing=0
+alive() { kill -0 "$compositor" 2>/dev/null; }
+# Watches the client just started until labwc lists a window (status 0), the client or the session has ended (1), or
+# labwc has listed none for the seconds the client is given (2).
+window_shown() {
+  waited=0
+  unknown=
+  while alive && kill -0 "$client" 2>/dev/null; do
+    # The list, and not a search for a window: a search that finds none exits as one that could not ask does.
+    if windows=$(timeout 10 wlrctl toplevel list 2>/dev/null); then
+      [ -z "$windows" ] || return 0
+      [ "$waited" -lt "$given" ] || return 2
+      waited=$((waited + 2))
+    elif [ -z "$unknown" ]; then
+      unknown=1
+      echo "kiosk-client: labwc's windows could not be listed, so whether the client shows one is not known; it is left running." >&2
+    fi
+    sleep 2
+  done
+  return 1
+}
+# The guard of the client given, run beside it in a process group of its own, which is ended when the client has ended.
+guard='while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 2; done
+kill -TERM "$2" 2>/dev/null
+for _ in 1 2 3 4 5; do kill -0 "$2" 2>/dev/null || exit 0; sleep 1; done
+echo "kiosk-client: the session has ended and its client has not, so the client is killed." >&2
+kill -KILL "-$2" 2>/dev/null'
+while alive; do
   setsid openskyframe-client "$@" &
   client=$!
+  setsid sh -c "$guard" kiosk-client-guard "$compositor" "$client" &
+  guarding=$!
+  window_shown
+  case $? in
+    0)
+      [ "$missing" -eq 0 ] || echo "kiosk-client: the client shows a window again (starts without a window before it: $missing)."
+      missing=0
+      given=$first
+      ;;
+    2)
+      missing=$((missing + 1))
+      waited=$given
+      given=$((given * 2))
+      [ "$given" -le "$longest" ] || given=$longest
+      echo "kiosk-client: labwc listed no window for $waited seconds after the client was started, so the client is ended and started again (starts without a window in a row: $missing; the next one is given $given seconds)." >&2
+      # Asked first, so that Firefox saves its profile, which holds the display pairing; killed below if it stays.
+      kill -TERM "$client" 2>/dev/null
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$client" 2>/dev/null || break
+        sleep 1
+      done
+      kill -KILL "-$client" 2>/dev/null
+      ;;
+  esac
   wait "$client" || true
+  # The guard has nothing left to do. By its own number too, in case it has not made its group yet, and waited for, so that
+  # none is left beside the next client or after this loop.
+  kill -TERM "-$guarding" "$guarding" 2>/dev/null || true
+  wait "$guarding" 2>/dev/null || true
   kill -KILL "-$client" 2>/dev/null || true
-  kill -0 "$compositor" 2>/dev/null || break
+  alive || break
   sleep 2
 done
