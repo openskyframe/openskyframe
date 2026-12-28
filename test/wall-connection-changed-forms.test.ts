@@ -114,11 +114,18 @@ async function household(t: TestContext) {
     connectWallDisplay({ storage, clock, network, page: wallPage });
 
     let answered = 0;
+    // What the form changes as it is now was asked for, and is not answered while `holdsQuestions`.
+    let holdsQuestions = false;
+    const questions: InMemoryRequest[] = [];
     /** The app answers every request sent so far, and each that follows from those. `respond` answers a save in its place. */
     async function answer(respond?: (save: InMemoryRequest) => void | Promise<void>) {
       await settled();
       while (answered < network.requests.length) {
         const request = network.requests[answered++];
+        if (holdsQuestions && request.method === "GET" && request.asksForJson) {
+          questions.push(request);
+          continue;
+        }
         if (respond && request.method === "POST") await respond(request);
         else request.reply(...await handle(request));
         await settled();
@@ -127,7 +134,23 @@ async function household(t: TestContext) {
     }
     await answer();
     return {
-      look, moments, form, instructions: wallPage.instructions, answer,
+      look, moments, form, instructions: wallPage.instructions, answer, questions,
+      requests: () => network.requests.length,
+      /** From now on what the form changes is asked for in vain, until `answerQuestion`. */
+      holdQuestions() { holdsQuestions = true; },
+      /** The app answers the last question that was held, and no other is held. */
+      async answerQuestion() {
+        holdsQuestions = false;
+        questions.at(-1)?.reply(...await handle(questions.at(-1)!));
+        await answer();
+      },
+      /** Time passes with nothing answered but what the app answers at once. */
+      async pass(milliseconds: number) {
+        for (let passed = 0; passed < milliseconds; passed += 1_000) {
+          clock.advance(1_000);
+          await answer();
+        }
+      },
       saves: () => network.requests.filter(({ method }) => method === "POST"),
       focusMoves: () => wallPage.instructions.filter((told) => told.startsWith("focus")),
       async press(respond?: (save: InMemoryRequest) => void | Promise<void>) {
@@ -156,6 +179,12 @@ async function household(t: TestContext) {
     };
   }
 
+  /** The app stores the save. */
+  async function store(save: InMemoryRequest) {
+    const [status, body] = await handle(save);
+    assert.deepEqual([status, JSON.parse(body).outcome], [200, "applied"]);
+  }
+
   return {
     open,
     /** Another wall display saves something else into what the form changes. */
@@ -164,9 +193,13 @@ async function household(t: TestContext) {
     stored: async (name: FormName) => Object.fromEntries(postedBy(await page(addresses[name])).fields)[forms[name].field],
     /** The app stores the save, and the connection drops before its answer arrives. */
     async storeAndLoseAnswer(save: InMemoryRequest) {
-      const [status, body] = await handle(save);
-      assert.deepEqual([status, JSON.parse(body).outcome], [200, "applied"]);
+      await store(save);
       save.fail();
+    },
+    /** The app stores the save, and something in front of the server answers it in the app's place. */
+    async storeAndAnswer(save: InMemoryRequest, status: number, body: string) {
+      await store(save);
+      save.reply(status, body);
     },
   };
 }
@@ -258,7 +291,130 @@ for (const name of formNames) {
     await opened.press();
     assert.equal(opened.look().error, changed);
   });
+
+  test(`the ${name} form cannot be saved from the server's return until what it changes is told as it is now, so that a change made while the server was lost is reviewed before it is saved over (#453)`, async (t) => {
+    const home = await household(t);
+    const opened = await home.open(name);
+    await home.changeElsewhere(name);
+    await opened.press();
+    await opened.loseServer();
+    await home.changeElsewhere(name, "Something else");
+    opened.holdQuestions();
+    await opened.findServer();
+    assert.equal(opened.questions.length, 1);
+    assert.deepEqual(opened.look(), { draft, current: "Unavailable while disconnected", canSubmit: false, message: paused, error: "", fieldInError: undefined });
+
+    const before = opened.requests();
+    await opened.press();
+    assert.equal(opened.requests(), before);
+    await opened.answerQuestion();
+    assert.match(opened.look().current ?? "", showing(name, "Something else"));
+    assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [true, "", changed]);
+    assert.equal(opened.saves().length, 1);
+    assert.equal(await home.stored(name), "Something else");
+
+    await opened.press();
+    assert.equal(await home.stored(name), draft);
+  });
+
+  test(`the ${name} form whose own save was stored and its answer lost sends no other save before what it changes is told as it is now, which does not say who made the change (#453)`, async (t) => {
+    const home = await household(t);
+    const opened = await home.open(name);
+    await home.changeElsewhere(name);
+    await opened.press();
+    await opened.press(home.storeAndLoseAnswer);
+    opened.holdQuestions();
+    await opened.findServer();
+    await opened.press();
+    assert.equal(opened.saves().length, 2);
+
+    await opened.answerQuestion();
+    assert.deepEqual([opened.look().canSubmit, opened.look().error], [true, afterLostAnswer]);
+    assert.match(opened.look().current ?? "", showing(name, draft));
+  });
+
+  test(`the ${name} form asks again when what it changes is not told within 4 seconds, one question at a time, and can be saved once it is told (#453)`, async (t) => {
+    const home = await household(t);
+    const opened = await home.open(name);
+    await home.changeElsewhere(name);
+    await opened.press();
+    await opened.loseServer();
+    opened.holdQuestions();
+    await opened.findServer();
+    // The server goes on answering the snapshot requests meanwhile.
+    await opened.pass(3_000);
+    assert.equal(opened.questions.length, 1);
+    await opened.pass(1_000);
+    assert.deepEqual([opened.look().canSubmit, opened.look().message], [false, paused]);
+    await opened.pass(3_000);
+    assert.equal(opened.questions.length, 2);
+
+    await opened.answerQuestion();
+    assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [true, "", ""]);
+    assert.match(opened.look().current ?? "", showing(name, elsewhere));
+    await opened.press();
+    assert.equal(await home.stored(name), draft);
+  });
+
+  for (const status of [502, 504]) {
+    test(`the ${name} form whose save was stored and answered ${status} by something in front of the server says that the server is unavailable, not that it refused the change, and then does not say who made the change (#453)`, async (t) => {
+      const home = await household(t);
+      const opened = await home.open(name);
+      await opened.press((save) => home.storeAndAnswer(save, status, "<h1>Bad gateway</h1>"));
+      assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [false, "The server is unavailable. Saving is paused.", ""]);
+
+      await opened.findServer();
+      await opened.press();
+      assert.equal(opened.look().error, afterLostAnswer);
+    });
+  }
 }
+
+/** The item form after a stale save and an outage, with its question about the item as it is now waiting for an answer. */
+async function askingAfterOutage(t: TestContext) {
+  const home = await household(t);
+  const opened = await home.open("edit item");
+  await home.changeElsewhere("edit item");
+  await opened.press();
+  await opened.loseServer();
+  opened.holdQuestions();
+  await opened.findServer();
+  return { opened, question: opened.questions[0] };
+}
+
+test("an item form told after an outage that its item is gone says so with its draft, and asks about it no more until the server is lost again (#453)", async (t) => {
+  const { opened, question } = await askingAfterOutage(t);
+  question.reply(404, { outcome: "missing" });
+  await opened.answer();
+
+  const gone = { draft: "Oat milk", current: "Unavailable while disconnected", canSubmit: true, message: "", error: "Item no longer available.", fieldInError: undefined };
+  assert.deepEqual(opened.look(), gone);
+  await opened.pass(15_000);
+  await opened.pass(15_000);
+  assert.deepEqual(opened.look(), gone);
+  assert.equal(opened.questions.length, 1);
+
+  await opened.loseServer();
+  await opened.findServer();
+  assert.equal(opened.questions.length, 2);
+});
+
+test("an item form whose question after an outage is answered with a server error stays paused and asks again, and with a refusal that says nothing can be saved at the revision it holds (#453)", async (t) => {
+  const { opened, question } = await askingAfterOutage(t);
+  question.reply(502, "<h1>Bad gateway</h1>");
+  await opened.answer();
+  assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [false, "The server is unavailable. Saving is paused.", ""]);
+  await opened.pass(3_000);
+  assert.equal(opened.questions.length, 2);
+
+  opened.questions[1].reply(400, "<h1>Bad request</h1>");
+  await opened.answer();
+  assert.deepEqual([opened.look().canSubmit, opened.look().message, opened.look().error], [true, "", ""]);
+  await opened.pass(15_000);
+  assert.equal(opened.questions.length, 2);
+  await opened.press();
+  assert.match(opened.instructions.at(-1) ?? "", /^go to /);
+});
 
 test("the meal slot form whose cleared slot was stored and its answer lost says that the slot is now empty without saying who cleared it (#453)", async (t) => {
   const home = await household(t);

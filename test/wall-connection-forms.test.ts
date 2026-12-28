@@ -2171,7 +2171,7 @@ test("a form that names no event and no month says the server, not the calendar 
   await settled();
   network.requests[3].reply(200, snapshotReply());
   await settled();
-  changeRequests()[0].reply(500, "Internal error");
+  changeRequests()[0].reply(400, "Bad request");
   await settled();
 
   assert.deepEqual(form.shown, { ...storedSavingAllowed, error: "The server did not accept this change." });

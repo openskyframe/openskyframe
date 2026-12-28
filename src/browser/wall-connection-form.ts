@@ -72,6 +72,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // Whether the current panel holds what the form changes as it is now: as the server rendered it, or as the module
   // put it from a stale change reply.
   let holdsCurrent = view.renderedCurrent;
+  // On a form of its own: whether that is being asked for afresh after the server was lost. Until it is told the form
+  // cannot be saved: the answer puts a new revision into the form, and a save pressed before would carry one that the
+  // household was not shown (#453).
+  let asksAfresh = false;
+  // Whether that was answered with something other than what the form changes, which is that it is gone, or nothing that
+  // can be read. It is not asked again until the server is lost again.
+  let askedInVain = false;
   // How many times the connection was lost: what was asked before a loss is not shown after it.
   let losses = 0;
   // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
@@ -133,12 +140,17 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   /**
-   * Saving has come back. An error line from before the form could not be saved is about a draft the household has
+   * The server answers again. An error line from before the form could not be saved is about a draft the household has
    * since been unable to send, and goes. One that arrived while it could not be saved has not had its press yet, and
    * stays until that press.
    */
-  function resumeSaving(panels: Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
+  function dropOldError() {
     if (!canSubmit && !refusedWhileUnavailable) setError("");
+  }
+
+  /** Saving has come back. */
+  function resumeSaving(panels: Pick<FormState, "showsDraft" | "showsCurrentEvent"> & { subjectReplacedBy?: string }) {
+    dropOldError();
     show("", panels);
   }
 
@@ -146,12 +158,26 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
    * The server answers again after it was lost, and the page showed "Unavailable while disconnected" in place of its
    * subject: what the page showed of it is asked for afresh around the draft. The index and a list's page ask the
    * lists reply for it; a form of its own whose current panel held its subject asks for its subject as it is now, as the
-   * press of "Review current event" does, and any other form showed nothing of its subject but the draft.
+   * press of "Review current event" does, and cannot be saved until that is answered; any other form showed nothing of
+   * its subject but the draft.
    */
   async function askForSubjectAfresh(lists: ListsState | undefined) {
     if (page === undefined) {
-      if (holdsCurrent) await askForCurrentEvent();
-      else show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
+      if (!holdsCurrent) {
+        resumeSaving({ showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
+        return;
+      }
+      // The snapshot requests go on meanwhile, and ask nothing more. Should this one get no answer, the connection is
+      // lost again, and the next reply asks again.
+      if (asksAfresh) return;
+      asksAfresh = true;
+      dropOldError();
+      showAgain();
+      try {
+        await askForCurrentEvent();
+      } finally {
+        asksAfresh = false;
+      }
       return;
     }
     // Only a list's page is told its list is missing: the index is about no one list. It offers the way back to Lists,
@@ -206,8 +232,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
           const address = page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
           return { goTo: address, keepsPlace: true };
         }
-        resumeSaving({ showsDraft: true, showsCurrentEvent: true });
-        if (replacedBy !== "") void askForSubjectAfresh(lists);
+        const isToldAfresh = replacedBy !== "" && !askedInVain;
+        // A form of its own stays as it was, paused, until it is told: the index and a list's page only add something.
+        if (page || !isToldAfresh) resumeSaving({ showsDraft: true, showsCurrentEvent: true });
+        if (isToldAfresh) void askForSubjectAfresh(lists);
         return "stay";
       }
       sentNatively = false;
@@ -241,6 +269,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
      */
     afterConnectionLoss() {
       losses++;
+      askedInVain = false;
       sentNatively = false;
       if (event !== undefined) {
         // The page goes and the draft does not: the form has it again once it is opened again.
@@ -266,8 +295,18 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   /** Puts what the server said of a refused change on the error line, and shows the form: as it was, unless told how. */
   function showRefusal(message: string, showForm = showAgain, field?: string) {
     setError(message, field);
-    refusedWhileUnavailable = !canSubmit;
+    // The form that asks for what it changes afresh is unavailable for that alone, and is not once this is shown.
+    refusedWhileUnavailable = !canSubmit && !asksAfresh;
     showForm();
+  }
+
+  /**
+   * What the form changes was asked for afresh and not told. The form can be saved at the revision it holds, which the
+   * server refuses if it is no longer the current one, and goes on showing nothing of what it changes.
+   */
+  function showAskedInVain(message: string) {
+    askedInVain = true;
+    showRefusal(message, () => show("", { showsDraft: true, showsCurrentEvent: true }));
   }
 
   /**
@@ -304,11 +343,14 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
       if (change === undefined) {
         // The server answered, but not with a change reply. With a status that says the request succeeded it may
-        // have applied the change: the next snapshot reply tells the household. With any other it did not.
-        if (reply.status >= 200 && reply.status <= 299) {
-          if (sendsChange) answerLost = true;
-          showServerUnavailable();
-        } else showRefusal(words.notAccepted);
+        // have applied the change, and so it may with a server error, which something in front of the server can answer
+        // with once the change is stored: the next reply tells the household. With any other it did not.
+        const succeeded = reply.status >= 200 && reply.status <= 299;
+        const failed = reply.status >= 500;
+        if (sendsChange && (succeeded || failed)) answerLost = true;
+        if (succeeded || (failed && event === undefined)) showServerUnavailable();
+        else if (asksAfresh) showAskedInVain("");
+        else showRefusal(words.notAccepted);
       } else if (change.outcome === "applied") {
         if (view.action === "Deleting") panel?.discardDraft("gone");
         else panel?.discardDraft();
@@ -317,7 +359,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else if (change.outcome === "missing" && view.subject.about === "stored") {
         // No snapshot reply can say so of anything but an event: the error line does, and the draft stays. The reply
         // says what is gone when it is not what the form changes, as the list of an item form.
-        showRefusal(change.message ?? view.subject.name + " no longer available.");
+        const gone = change.message ?? view.subject.name + " no longer available.";
+        if (asksAfresh) showAskedInVain(gone);
+        else showRefusal(gone);
       } else if (change.outcome === "missing" || change.outcome === "not-permitted") {
         // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
