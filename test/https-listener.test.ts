@@ -65,10 +65,11 @@ const silentReply = (async () => {
     streamed.send(": opened\n\n");
     return streamed.reply();
   });
-  const opened = Date.now();
+  // Not Date, which a test of another file in the same process may have replaced meanwhile.
+  const opened = performance.now();
   const { reply } = await open("/silent");
   await ended(reply);
-  const closedAfter = Date.now() - opened;
+  const closedAfter = performance.now() - opened;
   const cancelled = await Promise.race([streamed.cancellation.then(() => true), wait(1_000).then(() => false)]);
   return { closedAfter, cancelled };
 })();
@@ -110,10 +111,10 @@ test("the first part of a reply reaches the browser before the second is produce
   assert.equal(secondProduced, false, "The first part arrived only after the second was produced");
   assert.equal(String((await chunks.next()).value), "second part\n");
 
-  const gone = Date.now();
+  const gone = performance.now();
   destroy();
   await Promise.race([streamed.cancellation, wait(1_000).then(() => assert.fail("The reply was not cancelled within a second"))]);
-  assert.ok(Date.now() - gone < 1_000);
+  assert.ok(performance.now() - gone < 1_000);
 });
 
 test("a reply whose body is bytes that are not valid text arrives at the browser byte for byte", { timeout: 5_000 }, async () => {
