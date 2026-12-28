@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type LaunchOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
@@ -14,13 +14,16 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts and service workers, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo" | "serviceWorkers"> & { textSize?: number };
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
+/** Whether Playwright closes the browser, and at SIGINT ends the process, when the process is sent a signal, as it does unless told not to. */
+export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM" | "handleSIGHUP">;
+
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences & SignalHandling = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   // A profile started before, as a wall display's restarted by the soak test, already has its trust store.

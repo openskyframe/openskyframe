@@ -130,9 +130,11 @@ test("the kiosk adapter runs each command through the command that reaches the w
  * The wall display's machine, as the commands that reach it answer: asked to reboot, it goes down 30 s later, comes back
  * after another 60 s as a new boot, and its kiosk session runs 10 s after that. While it is down no command reaches it.
  * A reboot may be `refused`, which leaves it running, or `drops` the command that asked for it as the machine goes
- * down; `comesBack: false` stands for a machine that stays down, and `sessionRuns: false` for a session that does not.
+ * down; `bootId` is what it prints for its boot id in every boot, instead of one of its own; `comesBack: false` stands for a machine that stays down, and `sessionRuns: false` for a session that does not.
  */
-function wallMachine(clock: ReturnType<typeof steppedClock>, { refused = false, drops = false, comesBack = true, sessionRuns = true, bootReadable = true } = {}) {
+function wallMachine(clock: ReturnType<typeof steppedClock>, { refused = false, drops = false, comesBack = true, sessionRuns = true, bootReadable = true, bootId }: {
+  refused?: boolean; drops?: boolean; comesBack?: boolean; sessionRuns?: boolean; bootReadable?: boolean; bootId?: string;
+} = {}) {
   let asked: number | undefined;
   const ran: string[] = [];
   const failed = (said: string) => Object.assign(new Error(`ssh root@wall-display sh -s failed: ${said}`), { code: 1, stderr: `${said}\n` });
@@ -150,7 +152,7 @@ function wallMachine(clock: ReturnType<typeof steppedClock>, { refused = false, 
     }
     if (command === "cat /proc/sys/kernel/random/boot_id") {
       if (!bootReadable) throw failed("Permission denied");
-      return since < 30_000 ? "11111111-aaaa\n" : "22222222-bbbb\n";
+      return since < 30_000 ? bootId ?? "1b4e28ba-2fa1-11d2-883f-0016d3cca427\n" : bootId ?? "6fa459ea-ee8a-4ca4-894e-db77e160355e\n";
     }
     if (command === "systemctl is-active openskyframe-client-kiosk.service") {
       if (since < 30_000 || (sessionRuns && since >= 100_000)) return "active\n";
@@ -198,6 +200,11 @@ test("the client machine restart is not asked for when the boot the machine runs
   const { machine, ran } = wallMachine(steppedClock(), { bootReadable: false });
   await assert.rejects(machine.reboot(), /Permission denied$/);
   assert.ok(!ran.includes("systemctl reboot"), ran.join(", "));
+  for (const bootId of ["\n", "Welcome to the wall display\n"]) {
+    const greeting = wallMachine(steppedClock(), { bootId });
+    await assert.rejects(greeting.machine.reboot(), /^Error: the wall display's machine gave no boot id: it said "/);
+    assert.ok(!greeting.ran.includes("systemctl reboot"), greeting.ran.join(", "));
+  }
 });
 
 /**

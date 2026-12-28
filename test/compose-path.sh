@@ -176,7 +176,17 @@ soak_rehearsal() {
   if [ "$status" -ne 1 ]; then echo "The soak rehearsal kept from recovering ended with exit status $status, not 1"; exit 1; fi
   tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (short network loss) was not recovered from within 30 s: " >/dev/null \
     || { echo "The soak rehearsal kept from recovering does not end naming the interruption:"; tail -n 1 "$prevented"; exit 1; }
-  echo "The soak rehearsal kept from recovering failed, naming the interruption."
+  # Both runs were against one household: each has titles of its own, and removes its events, the failed one as well (#440).
+  local run runs=()
+  for run in "$log" "$prevented"; do
+    grep -E ' changed: removed "Soak event [0-9]+(, moved)?" at the end of the run$' "$run" >/dev/null || { echo "A soak rehearsal removed no event at its end: $run"; exit 1; }
+    if grep -E " could not (remove|turn|unpair) " "$run"; then echo "A soak rehearsal left something of its own in the household"; exit 1; fi
+    grep -F ' put back: turned "Allow wall editing" off again' "$run" >/dev/null || { echo "A soak rehearsal left wall editing on: $run"; exit 1; }
+    grep -E ' put back: unpaired the wall displays the run paired: [0-9]+, [0-9]+$' "$run" >/dev/null || { echo "A soak rehearsal left its wall displays paired: $run"; exit 1; }
+    runs+=("$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)[0-9]{4}" .*/\1/p' "$run" | sort -u)")
+  done
+  if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
+  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and put back what else they changed."
 }
 
 set_up_backups() {

@@ -12,7 +12,8 @@ export const kioskSessionUnit = "openskyframe-client-kiosk.service";
 
 /** How a check reaches the kiosk session's machine: as root, and in the session as the kiosk account with its display. */
 export interface KioskShell {
-  asRoot(args: string[]): Promise<string>;
+  /** `outlives` lets the command finish when the program that asked for it ends first, where the shell can. */
+  asRoot(args: string[], options?: { outlives?: boolean }): Promise<string>;
   inSession(args: string[]): Promise<string>;
 }
 

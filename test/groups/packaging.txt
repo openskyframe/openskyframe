@@ -18,6 +18,7 @@ test/part-written-file.test.ts
 test/pre-commit-hook.test.ts
 test/publishing.test.ts
 test/release-tree.test.ts
+test/run-program.test.ts
 test/server-package-update-script.test.ts
 test/server-package.test.ts
 test/test-group.test.ts

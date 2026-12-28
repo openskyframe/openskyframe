@@ -225,8 +225,8 @@ kiosk_soak() {
   echo "The kiosk soak run blanked the display through its idle path, woke it with a touch that reached no page, and recovered showing \"$during\"."
 
   # The kiosk paired by the first run opens the saved server's wall page: with no address saved and the session started
-  # again, it shows the setup screen for the next run to connect it. Its Firefox profile keeps the first run's display
-  # pairing, so the next run is shown the calendar and no pairing code.
+  # again, it shows the setup screen for the next run to connect it. The first run unpaired the kiosk when it ended, so
+  # the next run is shown a pairing code again.
   save_idle_time_only 1
   inside systemctl restart "$session"
   kiosk shows "$bidi" "$client_pages" 180
