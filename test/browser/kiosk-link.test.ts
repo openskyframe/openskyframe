@@ -6,7 +6,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
-import { dark, holdClock, idleWall, jump, minutes, untilDark } from "./idle-wall.ts";
+import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
+import { withDatabase } from "../recorded-household.ts";
+import { dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
 import { replaceWithNewPage } from "./support.ts";
 
 type Sent = { method?: string; host?: string; origin?: string; type?: string; cookie?: string; body: string };
@@ -42,16 +44,17 @@ async function standInClient(t: TestContext, answer = (_request: IncomingMessage
   };
 }
 
-/** The month view of a paired wall display, opened as the packaged client opens it, its clock held. */
+/** The month view of a paired wall display, opened as the packaged client opens it, its clock held, and what the kiosk check records in it. */
 async function handedOver(household: Awaited<ReturnType<typeof idleWall>>) {
   const wall = await replaceWithNewPage(household.wall);
+  const record = await recordPage(wall);
   const errors: string[] = [];
   wall.on("pageerror", (error) => errors.push(error.message));
   await wall.clock.install({ time: Date.now() });
   await wall.goto(wallHandoverUrl(household.origin));
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   await holdClock(wall);
-  return { wall, errors };
+  return { wall, errors, record };
 }
 
 const settings = { darkAfterMinutes: 360, nightHours: null };
@@ -98,4 +101,53 @@ test("a client that never answers, or whose page server is gone, keeps the page 
     if (round === "never answers") client.close();
   }
   assert.deepEqual(errors, []);
+});
+
+test("a calendar that changes while the display is blank has the hidden page load itself again: the page that comes is lit and says that it is alive, not that it is awake; the kiosk check's record tells that from a press, one that a cover takes too (CI run 52386518722)", { timeout: 90_000 }, async (t) => {
+  const client = await standInClient(t);
+  const household = await idleWall(t, { aboutConfig: client.aboutConfig });
+  const { wall, record } = await handedOver(household);
+  const kinds = () => client.sent.map(({ body }) => (JSON.parse(body) as { kind: string }).kind);
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await record.begin();
+  for (let tries = 0; !kinds().includes("dark") && tries < 100; tries++) await wall.waitForTimeout(50);
+  const saidBefore = client.sent.length;
+
+  await turn(wall, true);
+  withDatabase(household.dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
+  await jump(wall, 16_000);
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  await client.until(saidBefore + 1);
+  assert.deepEqual([...new Set(kinds().slice(saidBefore))], ["heartbeat"]);
+  assert.equal(await wall.locator(dark).count(), 0);
+  // Playwright's clock takes the browser's word on how a page came away, so that word is told apart below, without it.
+  const reloaded = (await record.read()).map((entry) => entry.happened === "document" ? { ...entry, came: "reload" } : entry);
+  assert.equal(reloaded.filter(({ happened }) => happened === "document").length, 1);
+  assert.equal(reachedByTouch(reloaded), undefined, JSON.stringify(reloaded));
+
+  // A press that takes the page elsewhere is still told after it.
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").waitFor();
+  assert.match(reachedByTouch(await record.read()) ?? "", /received pointerdown.* on a "Add event"/);
+
+  await wall.goto(household.origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  await holdClock(wall);
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await record.begin();
+  await wall.mouse.click(400, 400);
+  assert.match(reachedByTouch(await record.read()) ?? "", /received pointerdown/);
+
+  const { admin, origin } = household;
+  const unheld = await recordPage(admin);
+  await admin.goto(origin + "/admin");
+  await unheld.begin();
+  await admin.reload();
+  const itself = await unheld.read();
+  assert.deepEqual(itself.filter(({ happened }) => happened === "document").map(({ came }) => came), ["reload"]);
+  assert.equal(reachedByTouch(itself), undefined, JSON.stringify(itself));
+  await admin.goto(origin + "/admin");
+  assert.match(reachedByTouch(await unheld.read()) ?? "", /^it went to .*\/admin \(navigate\)$/);
 });

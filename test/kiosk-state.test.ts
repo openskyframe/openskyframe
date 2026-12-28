@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { assertWindow, describedSession, sessionProcessesScript, windowListed } from "./client-package/kiosk-state.ts";
+import { reachedByTouch, toldRecord, type PageRecord } from "./client-package/page-record.ts";
 import type { KioskProgram } from "./client-package/kiosk-session.ts";
 
 const wallWindow = "firefox-esr: Pair this wall display · OpenSkyframe — Mozilla Firefox";
@@ -109,4 +110,21 @@ esac
   for (const read of ["a wall page", "the kept settings", "the noted times", "a line of the backstop"]) assert.ok(printed.includes(read), `${read} is not in: ${printed}`);
   assert.match(printed, /power.*did not finish within 8 seconds/);
   assert.ok(settingsAfter < 6_000, `the kept settings were printed only after ${settingsAfter} ms`);
+});
+
+const month = "https://10.1.0.86:8443/wall/calendar/month";
+const blanked: PageRecord = { at: 1_000, happened: "recording", address: month, visibility: "hidden" };
+
+test("a page that loads itself again under a blank display is not taken for one that a touch reached, as in CI run 52386518722; a press is, whatever came of it, and so is any other way to another page", () => {
+  const reloaded: PageRecord = { at: 1_400, happened: "document", address: month, came: "reload", visibility: "hidden" };
+  assert.equal(reachedByTouch([blanked]), undefined);
+  assert.equal(reachedByTouch([blanked, { at: 1_200, happened: "left", address: month, visibility: "hidden" }, reloaded, { at: 2_000, happened: "visibility", visibility: "visible" }, reloaded]), undefined);
+  assert.match(reachedByTouch([blanked, { at: 1_100, happened: "pointerdown", on: 'a "Add event"', visibility: "visible" }, reloaded])!, /received pointerdown on a "Add event"/);
+  assert.match(reachedByTouch([blanked, reloaded, { at: 1_500, happened: "click", on: "main", visibility: "visible" }])!, /received click on main/);
+  assert.match(reachedByTouch([blanked, { ...reloaded, address: `${month}#add`, came: "navigate" }])!, /went to .*#add \(navigate\)/);
+  assert.match(reachedByTouch([blanked, { ...reloaded, came: "navigate" }])!, /went to .*month \(navigate\)/);
+  // A record that does not go back to the blank proves nothing.
+  assert.match(reachedByTouch([reloaded])!, /no record/);
+  assert.match(reachedByTouch([])!, /no record/);
+  assert.equal(toldRecord([blanked, reloaded]), `0 ms recording ${month}, hidden; 400 ms document ${month}, reload, hidden`);
 });

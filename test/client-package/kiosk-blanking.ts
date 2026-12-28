@@ -24,7 +24,8 @@
 //     kiosk session gives a client to show its window, is not taken for one without a window and started again (#421);
 //   - a touch over the "Add event" control powers the display up and activates nothing, and neither does a second touch
 //     straight after it, while the window is still hidden as the panel lights up (#90): the window is shown again only
-//     once 1 second passes with no input;
+//     once 1 second passes with no input. The page may load itself again meanwhile, for its changed calendar, which is
+//     told from a touch by what it recorded (page-record.ts);
 //   - an event created while the display was blank is shown with no touch beyond the waking one, and a second touch over
 //     the control activates it;
 //   - after the page says that it is awake, with no input, the display is on, the window shown and the page visible (#405);
@@ -41,6 +42,7 @@ import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
+import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
 import { approveShownPairingCode, launchTrustedFirefox, pairWall, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
@@ -423,14 +425,6 @@ async function pointAt(wall: Page, control: Locator) {
   if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
 }
 
-/** Records, in the page, every press and click it receives from now on. */
-async function recordPresses(wall: Page) {
-  await within(10, "recording presses in the page", wall.evaluate(`globalThis.kioskPresses = [];
-    for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) addEventListener(type, () => globalThis.kioskPresses.push(type), { capture: true });
-    "recording"`));
-  return async () => JSON.parse(await within(10, "reading the presses the page received", wall.evaluate("JSON.stringify(globalThis.kioskPresses ?? null)")) as string) as string[] | null;
-}
-
 /** Reads JSON that an expression in the page gives, a promise's too. Given as text, as the kiosk's own policy is not Playwright's to bend. */
 async function inPage<T>(wall: Page, what: string, expression: string, seconds = 15) {
   return JSON.parse(await within(seconds, what, wall.evaluate(`(async () => JSON.stringify(await (${expression}) ?? null))()`)) as string) as T;
@@ -502,10 +496,13 @@ const partStart = Math.floor(Date.now() / 1_000) - 1;
 const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-blanking-"));
 const contexts: BrowserContext[] = [];
 let kiosk: BrowserContext | undefined;
+/** Reads what the wall page recorded since the blank. */
+let recorded: (() => Promise<PageRecord[]>) | undefined;
 
 /** Prints what the session shows as the check fails: each reading as it arrives, none given more than the seconds given. */
 async function printState(seconds: number) {
-  const readings = { ...blankingReadings(partStart), "the kiosk session's processes": sessionProcesses().then((processes) => `\n${processes.trim()}`) };
+  const readings = { ...blankingReadings(partStart), "the kiosk session's processes": sessionProcesses().then((processes) => `\n${processes.trim()}`),
+    "what the wall page recorded since the blank": recorded ? recorded().then(toldRecord) : Promise.resolve("nothing yet") };
   await Promise.all(Object.entries(readings).map(([name, reading]) => within(seconds, `reading ${name}`, reading)
     .then((read) => console.error(`When it failed, ${name}: ${read}`), (error) => console.error(`When it failed, ${name}: not known, as ${commandFailure("reading it", error)}`))));
 }
@@ -604,6 +601,7 @@ try {
   report("Passed: the wall page gets the answer to a simple request and to one with a preflight.");
 
   // The page goes dark, and the display with it.
+  const record = await recordPage(wall);
   await pointAt(wall, wall.getByRole("link", { name: "Add event" }));
   const darkSince = Math.floor(Date.now() / 1_000) - 1;
   const wentDark = await goDark(wall);
@@ -615,7 +613,10 @@ try {
   if (lag > 1_000) throw new Error(`the display was reported powered down ${lag} ms after the page went dark, more than 1 second`);
   await until("the wall display's window being hidden", 5, async () => await windowMinimized() ? true : undefined);
   report(`Passed: the display is reported powered down ${lag} ms after the page went dark, by the page and not by the backstop.`);
-  const presses = await recordPresses(wall);
+  // The page that went dark was loaded with the record in it.
+  await record.begin();
+  const recordedFrom = Date.now();
+  recorded = record.read;
 
   // A window hidden by the blank is not a missing one (#421): the client runs on, hidden for longer than the 60 seconds
   // kiosk-client gives a client to show its window. They are counted from the blank and not from Firefox's start.
@@ -653,16 +654,22 @@ try {
   if (hiddenFor < 0.8) throw new Error(`the wall display's window was shown again ${hiddenFor.toFixed(1)} seconds after the last touch, before 1 second without input`);
   report(`Passed: a second touch ${between.toFixed(1)} seconds after the waking one, while the window is hidden, lands on no page, and the window is shown again ${hiddenFor.toFixed(1)} seconds after the last touch.`);
   await pause(3_000);
-  const received = await presses();
-  if (received === null || received.length !== 0) throw new Error(`the waking touch, or the touch after it while the window was hidden, reached the page: it received ${received?.join(", ") ?? "a navigation"}`);
-  if (await within(10, "counting the event form's title fields", wall.getByLabel("Title").count()) !== 0) throw new Error("the waking touch opened the event form");
+  const noTouchReached = async () => {
+    const reached = reachedByTouch(await record.read());
+    if (reached) throw new Error(`the waking touch, or the touch after it while the window was hidden, reached the page: ${reached}`);
+  };
+  await noTouchReached();
+  // Asked again should the page load itself again just then.
+  if (await until("the page answering how many title fields it has", 20, () => wall.getByLabel("Title").count()) !== 0) throw new Error("the waking touch opened the event form");
 
   // Current after the wake, with no touch beyond the waking one.
   // Found as the browser tests find an event: in its date's cell of the month calendar, as the wall page's widgets may
   // name it too.
   await wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${today}"]`) })
     .getByText(eventTitle, { exact: true }).waitFor({ timeout: 40_000 });
+  await noTouchReached();
   report("Passed: the event created while the display was blank is shown after the wake, with no touch beyond the waking one.");
+  report(`The page's own record of it, the touches being made ${wakingTouch - recordedFrom} and ${lastTouch - recordedFrom} ms after its start: ${toldRecord(await record.read())}.`);
 
   const wokenClient = await kioskFirefox();
   if (wokenClient !== hiddenClient) throw new Error(`the client was started again while its window was hidden (its Firefox was ${hiddenClient} and is ${wokenClient})`);
