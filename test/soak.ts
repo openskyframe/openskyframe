@@ -269,26 +269,27 @@ export function householdOnAWallDisplay(paired: Page, origin: string, { within =
   const assertOwn = (title: string, shown: string) => {
     if (shown !== title) throw new ChangedByHousehold(`the event titled "${title}" is titled "${shown}" now`);
   };
+  // Every label and name is asked for whole: an event of the household's titled "Title deeds" is a link of that name.
   return {
     dateOf: (title) => dates.get(title),
     async create(title: string) {
       const date = await onLiveCalendar("/wall/calendar", householdToday);
       const page = current;
-      await page.getByRole("link", { name: "Add event" }).click();
-      await page.getByLabel("Title").fill(title);
+      await page.getByRole("link", { name: "Add event", exact: true }).click();
+      await page.getByLabel("Title", { exact: true }).fill(title);
       await page.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
       await page.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
       dates.set(title, date);
-      await page.getByRole("button", { name: "Save event" }).click();
+      await page.getByRole("button", { name: "Save event", exact: true }).click();
       await next(page, page.getByRole("status").filter({ hasText: "Event saved." }));
     },
     async rename(from: string, to: string) {
       const page = await detailsOf(from);
-      const field = await follow(page, from, "Edit", page.getByLabel("Title"));
+      const field = await follow(page, from, "Edit", page.getByLabel("Title", { exact: true }));
       assertOwn(from, await field.inputValue());
       await field.fill(to);
       dates.set(to, dates.get(from)!);
-      await page.getByRole("button", { name: "Save event" }).click();
+      await page.getByRole("button", { name: "Save event", exact: true }).click();
       await next(page, page.getByRole("status").filter({ hasText: "Event saved." }));
       dates.delete(from);
     },
@@ -296,7 +297,7 @@ export function householdOnAWallDisplay(paired: Page, origin: string, { within =
       const page = await detailsOf(title);
       const reviewed = await follow(page, title, "Delete", page.locator(`[${wallHooks.reviewedEvent}]`).getByRole("heading"));
       assertOwn(title, (await reviewed.innerText()).trim());
-      await page.getByRole("button", { name: "Delete event" }).click();
+      await page.getByRole("button", { name: "Delete event", exact: true }).click();
       await next(page, page.getByRole("status").filter({ hasText: "Event deleted." }));
       dates.delete(title);
     },

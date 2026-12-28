@@ -167,12 +167,12 @@ export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay 
       await until(`the wall display's page being live, with "${control}" usable and no idle picture over it`, 60, async () => {
         const wall = page();
         const covered = await wall.locator(".idle-layer").count() > 0;
-        const usable = await wall.getByRole("link", { name: control }).first().isVisible();
+        const usable = await wall.getByRole("link", { name: control, exact: true }).first().isVisible();
         if (!covered && usable) return true;
         await shell.inSession(["wlrctl", "pointer", "move", "1", "1"]);
         throw new Error(covered ? "the wall page's idle module has a layer over the page" : `the wall page offers no usable "${control}"`);
       });
-      await pointAt(shell, page(), page().getByRole("link", { name: control }).first());
+      await pointAt(shell, page(), page().getByRole("link", { name: control, exact: true }).first());
     },
     recordPresses: () => recordPressesAcrossPages(page()),
     async touch() { await shell.inSession(["wlrctl", "pointer", "click"]); },

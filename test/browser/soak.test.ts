@@ -101,8 +101,8 @@ test("the soak test changes and removes an event only when the last page before 
     const address = await member.getByRole("cell").locator("a").filter({ has: member.getByText(from, { exact: true }) }).getAttribute("href");
     member = await replaceWithNewPage(member, origin + address);
     await member.getByRole("link", { name: "Edit", exact: true }).click();
-    await member.getByLabel("Title").fill(to);
-    await member.getByRole("button", { name: "Save event" }).click();
+    await member.getByLabel("Title", { exact: true }).fill(to);
+    await member.getByRole("button", { name: "Save event", exact: true }).click();
     await member.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
   };
   /** Has the household rename the event just before the server is given the run's next request of that method to that page. */

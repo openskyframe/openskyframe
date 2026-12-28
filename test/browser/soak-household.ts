@@ -20,11 +20,11 @@ export async function eventsHeld(wall: Page, origin: string) {
 /** Adds an event of an hour on the date given, as a member of the household does, and returns the wall display's page. */
 export async function addEvent(wall: Page, origin: string, title: string, date: string) {
   const page = await replaceWithNewPage(wall, origin + "/wall/calendar");
-  await page.getByRole("link", { name: "Add event" }).click();
-  await page.getByLabel("Title").fill(title);
+  await page.getByRole("link", { name: "Add event", exact: true }).click();
+  await page.getByLabel("Title", { exact: true }).fill(title);
   await page.getByLabel("Start", { exact: true }).fill(`${date}T09:00`);
   await page.getByLabel("End", { exact: true }).fill(`${date}T10:00`);
-  await page.getByRole("button", { name: "Save event" }).click();
+  await page.getByRole("button", { name: "Save event", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
   return page;
 }
@@ -49,7 +49,8 @@ export async function administered(admin: Page, origin: string) {
 
 /**
  * A household whose today holds more events than the month view draws, among them those an earlier run of the soak test
- * left there, and which holds another of them on another date of the month. Its wall displays may not edit events.
+ * left there, and which holds another of them on another date of the month, with events whose titles hold the words of
+ * the controls and fields the soak test uses. Its wall displays may not edit events.
  */
 export async function householdWithEvents(t: TestContext) {
   const household = await pairedEditingWall(t);
@@ -57,7 +58,8 @@ export async function householdWithEvents(t: TestContext) {
   let page = household.wall;
   const today = await todayOf(page);
   const another = today.slice(0, 8) + (today.endsWith("10") ? "20" : "10");
-  for (const [title, date] of [["Soak event 1", today], ["Soak event 2", today], ["Soak event 2, moved", today], ["Dentist", today], ["Soak event 1", another]]) {
+  for (const [title, date] of [["Soak event 1", today], ["Soak event 2", today], ["Soak event 2, moved", today], ["Dentist", today], ["Soak event 1", another],
+    ["Title deeds", another], ["Add event invitations", another]]) {
     page = await addEvent(page, origin, title, date);
   }
   await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
@@ -70,7 +72,7 @@ export async function householdWithEvents(t: TestContext) {
   };
   const before = await read();
   assert.deepEqual(before, {
-    held: { [another]: ["Soak event 1"], [today]: ["Dentist", "Soak event 1", "Soak event 2", "Soak event 2, moved"] },
+    held: { [another]: ["Add event invitations", "Soak event 1", "Title deeds"], [today]: ["Dentist", "Soak event 1", "Soak event 2", "Soak event 2, moved"] },
     wallEditing: false, displays: ["Revoke wall display 1"],
   });
   return { ...household, certificateAuthority: join(dataDirectory, "..", "ca.pem"), before, after: read };

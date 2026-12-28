@@ -305,7 +305,7 @@ export async function runInstallCheck({
     // cell of the month calendar, as the wall page's widgets may name it too.
     const title = () => wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) })
       .getByText(eventTitle, { exact: true });
-    const addEvent = () => wall.getByRole("link", { name: "Add event" });
+    const addEvent = () => wall.getByRole("link", { name: "Add event", exact: true });
     const disconnected = () => wall.getByText("Disconnected · Calendar read-only", { exact: true });
     /** Ends the packaged client's process and starts it again: what the wall display shows is then its own doing. */
     async function restartPackagedClient() {
@@ -326,10 +326,10 @@ export async function runInstallCheck({
       // The live wall page is never navigated by the check itself (see replaceWithNewPage).
       wall = await replaceWithNewPage(wall, monthUrl);
       await addEvent().click();
-      await wall.getByLabel("Title").fill(eventTitle);
+      await wall.getByLabel("Title", { exact: true }).fill(eventTitle);
       await wall.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
       await wall.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
-      await wall.getByRole("button", { name: "Save event" }).click();
+      await wall.getByRole("button", { name: "Save event", exact: true }).click();
       await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
       await title().waitFor();
     });
