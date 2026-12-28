@@ -87,6 +87,11 @@ export function carriedCalendarView(query: string): CarriedCalendarView {
   const parameters = namingParameters(query);
   return calendarViewNamed(parameters) ?? calendarViewFollowingToday(parameters) ?? { kind: "month" };
 }
+
+/** The calendar view a calendar address on this server names, such as the one a widget is on, as `carriedCalendarView` reads it. */
+export function calendarViewOf(address: string) {
+  return carriedCalendarView(address.slice(Math.max(0, address.indexOf("?"))));
+}
 /**
  * Meals: the meal plan one week at a time, a meal slot's form, which is posted to its own address, and where the
  * calendar's control posts whether the meal overlay is shown, which returns to the calendar it was pressed on.

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
-  drawnTypeSize, lens, reducedEffectsDeclarations, rootFontSize, rootRem, saturated, shadowColour, sizes, themes, tokenDeclarations, viewRoles, washColours, washes,
+  behindPanel, colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
+  drawnTypeSize, lens, pictureColours, reducedEffectsDeclarations, rootFontSize, rootRem, saturated, shadowColour, sizes, themes, tokenDeclarations, viewRoles, washColours, washes,
   type Material, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
@@ -68,6 +68,15 @@ test("the wash, the glass and frosted materials and the lens edge have the value
       assert.equal(`${blur} px blur, ${saturation}% saturation`, surfaces[row][2], name);
     }
 
+    const { surface, opacity } = materials.panel;
+    assert.equal(surface, "color.surface.calendar");
+    assert.equal(`${Math.round(opacity[theme] * 100)}%`, surfaces["Event panel"][column], theme);
+    const dim = behindPanel.dim[theme];
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(dim.colour.slice(at, at + 2), 16));
+    const backdrop = surfaces["Event panel's backdrop, over the whole screen"];
+    assert.equal(`rgb(${r} ${g} ${b}) at ${Math.round(dim.opacity * 100)}%`, backdrop[column], theme);
+    assert.equal(`${behindPanel.blur} px blur`, backdrop[2]);
+
     // A part of the edge in DESIGN.md's words: "White; white at 35%; color.accent at 55%; white".
     const said = ({ of, share }: { of: string; share: number }) => share === 1 ? of : `${of} at ${Math.round(share * 100)}%`;
     const { rim, highlight, shading, hairline } = lens[theme];
@@ -111,11 +120,11 @@ test("with reduced effects the wash is gone, and the rim and the lens give way t
   }
 });
 
-test("text on glass and on frosted reaches 4.5:1 over the lightest and the darkest thing that can pass beneath it, with the blur and its saturation and without, in both themes", () => {
+test("text on glass, on frosted and on an event panel reaches 4.5:1 over the lightest and the darkest thing that can pass beneath it, with the blur and its saturation and without, in both themes", () => {
   // Worked by hand from the matrix of the CSS saturate() filter: 180% of #285E9F, and 160% of #1A626B, whose red falls below none.
   assert.equal(saturated("#285E9F", 1.8), "#0263D8");
   assert.equal(saturated("#1A626B", 1.6), "#006B79");
-  const texts = { glass: ["color.text.primary"], frosted: ["color.text.primary", "color.text.secondary"] } as const;
+  const texts = { glass: ["color.text.primary"], frosted: ["color.text.primary", "color.text.secondary"], panel: ["color.text.primary"] } as const;
   for (const theme of everyTheme) {
     // Glass floats over the calendar, whatever it draws, and over the wash. Frosted widgets stand on the wash alone,
     // whose fields blend into each other.
@@ -123,7 +132,9 @@ test("text on glass and on frosted reaches 4.5:1 over the lightest and the darke
       [0, 0.25, 0.5, 0.75].map((share) => composite(one, share, other))));
     const calendar = [...Object.values(themes[theme]), ...Object.keys(mixes).map((name) => colour(name as keyof typeof mixes, theme)),
       ...Object.values(profilePalette).map((values) => values[theme])];
-    for (const [name, beneath] of [["glass", [...wash, ...calendar]], ["frosted", wash]] as const) {
+    const { colour: dims, opacity: dimmed } = behindPanel.dim[theme];
+    const behind = [...wash, ...calendar].map((each) => composite(dims, dimmed, each));
+    for (const [name, beneath] of [["glass", [...wash, ...calendar]], ["frosted", wash], ["panel", behind]] as const) {
       const { surface, opacity, saturation } = materials[name];
       for (const text of texts[name]) {
         for (const under of beneath) {
@@ -309,7 +320,8 @@ test("sizes are within what DESIGN.md §6 gives", () => {
     assert.equal(Math.round(parseFloat(declared[name]) * 18), px, name);
     assert.ok(stylesheet.includes(`var(${name})`), `${name} is not used`);
   }
-  for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
+  // The event panel has no backdrop filter of its own (ADR-0028).
+  for (const { blur } of [materials.glass, materials.frosted, behindPanel]) assert.ok(blur >= 12 && blur <= 24);
 });
 
 test("the root element is drawn at 18 px: the stylesheet sets its font to the body token, 1.125 rem of the browser's 16 px default", () => {
@@ -388,7 +400,7 @@ test("a page that states a wall display's theme is given that theme's colours, a
 test("with a light preference, or none, every colour is declared as it was before the dark theme", () => {
   const light = properties(tokenDeclarations().split("@media")[0]);
   // The colours the declaration gave before this theme, a disabled control's fill in the border's colour, and what
-  // the liquid glass look (DESIGN.md §5) draws its two materials and their outline with. Its gradients and shadows of
+  // the liquid glass look (DESIGN.md §5) draws its materials and their outline with. Its gradients and shadows of
   // many parts are held to DESIGN.md's tables above.
   const before = {
     "--color-background": "#E7EEF5", "--color-surface-calendar": "#FAFCFF", "--color-text-primary": "#172337",
@@ -398,6 +410,7 @@ test("with a light preference, or none, every colour is declared as it was befor
     "--fill-error-pressed": "#EDDBDF", "--accent-hover": "#245188", "--accent-pressed": "#214573", "--error-hover": "#8A2D39",
     "--error-pressed": "#6C2B39", "--glass": "rgb(250 252 255 / 0.66)", "--glass-opaque": "#FAFCFF",
     "--frosted": "rgb(250 252 255 / 0.66)", "--frosted-opaque": "#FAFCFF",
+    "--panel": "rgb(250 252 255 / 0.68)", "--panel-opaque": "#FAFCFF", "--dim": "rgb(14 44 56 / 0.2)",
     "--shadow-low": "0 1px 2px rgb(23 35 55 / 0.08), 0 6px 20px rgb(23 35 55 / 0.08)",
     "--shadow-raised": "0 2px 4px rgb(23 35 55 / 0.08), 0 18px 48px rgb(23 35 55 / 0.14)",
     "--fill-disabled": "#CBD6E2", "--edge-outline": "#768494",
@@ -405,7 +418,7 @@ test("with a light preference, or none, every colour is declared as it was befor
     "--profile-sky": "#1D6290", "--profile-teal": "#0F6B66", "--profile-violet": "#6A3D9E", "--profile-rose": "#A12E66",
     "--profile-indigo": "#3A47A3", "--profile-moss": "#4A6620", "--profile-clay": "#9C4222", "--profile-slate": "#505D6C",
   };
-  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([name, value]) => /#|rgb\(/.test(value) && !["--wash", "--rim", "--lens"].includes(name))), before);
+  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([name, value]) => /#|rgb\(/.test(value) && !["--wash", "--rim", "--lens"].includes(name) && !name.startsWith("--picture-"))), before);
   assert.equal(light["color-scheme"], undefined);
 });
 
@@ -424,4 +437,14 @@ test("the stylesheet as served opens with the token declaration and names no col
   const read = new Set([...rest.matchAll(/var\((--[a-z0-9-]+)/g)].map(([, name]) => name));
   const declared = new Set([...declaration.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map(([, name]) => name));
   assert.deepEqual([...read].filter((name) => !declared.has(name)), []);
+});
+
+test("a picture's glass has the colours of the page's rim, from its first corner to its last", () => {
+  const declared = tokenDeclarations();
+  const rims = [...declared.matchAll(/--rim: linear-gradient\(150deg, (.*?)\);/g)].map(([, stops]) => [...stops.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)].map(([, ...parts]) => parts.map(Number)));
+  for (const [index, theme] of (["light", "dark"] as const).entries()) {
+    const colours = pictureColours(theme);
+    const ofPicture = ["rim-start", "rim-upper", "rim-lower", "rim-end"].map((name) => [1, 3, 5, 7].map((at) => parseInt(colours[name].slice(at, at + 2), 16)));
+    assert.deepEqual(ofPicture, rims[index].map(([red, green, blue, share]) => [red, green, blue, Math.round(share * 255)]), theme);
+  }
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { withoutCalendarBehind } from "./panel-markup.ts";
 import { openAdministration } from "../src/administration.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 
@@ -738,7 +739,7 @@ test("an add form posted with an event timezone that is not offered, or with non
   for (const timezone of ["US/Pacific", ""]) {
     const refused = await post("/wall/events", { ...draft, timezone }, wall);
     assert.equal(refused.status, 400, timezone);
-    const page = await refused.text();
+    const page = withoutCalendarBehind(await refused.text());
     assert.match(page, /Choose a valid event type and timezone\./, timezone);
     // There is no event yet, and the timezone was never offered: the option names neither.
     assert.match(page, /<select name="timezone" required>\s*<option value="" selected>Choose a timezone<\/option>/, timezone);
@@ -1282,13 +1283,13 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
   // A single event is its own occurrence: its form and its confirmation open whatever scope the address names.
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
     const address = `${path}?event=${original.requestId}&month=2027-05`;
-    const page = await (await send(address, wall)).text();
+    const page = withoutCalendarBehind(await (await send(address, wall)).text());
     for (const scope of ["&scope=occurrence", "&scope=series", "&scope=everything", "&scope=Series", "&scope=occurrence&scope=series", "&scope=series&scope=series"]) {
       const opened = await send(address + scope, wall);
       assert.equal(opened.status, 200, path + scope);
       // Only the edit address with exactly series is another page: the form that makes the event repeat.
       if (path === "/wall/events/edit" && scope === "&scope=series") assert.match(await opened.text(), /<h1>Make this repeat<\/h1>/);
-      else assert.equal(await opened.text(), page, path + scope);
+      else assert.equal(withoutCalendarBehind(await opened.text()), page, path + scope);
     }
   }
   const { revision: picnicRevision } = eventForm(await (await send(`/wall/events/edit?event=${original.requestId}&month=2027-05`, wall)).text());
@@ -1449,7 +1450,7 @@ test("the add form offers the recurrence controls, each with its own accessible 
     assert.doesNotMatch(control, /\b(?:required|min|max|step|pattern|minlength|maxlength)\b(?!-)|type="number"/, control);
   }
   assert.doesNotMatch(add, /name="(?:dayOfMonth|monthDay|interval)"/);
-  assert.doesNotMatch(edit, /name="(?:repeats|weekdays|ends|endDate|count|password)"|Repeats|Weekdays/);
+  assert.doesNotMatch(withoutCalendarBehind(edit), /name="(?:repeats|weekdays|ends|endDate|count|password)"|Repeats|Weekdays/);
 });
 
 test("a snapshot request with event, month and occurrence is answered with the keys and version the snapshot reply has today", async (t) => {
@@ -1550,7 +1551,7 @@ async function openOccurrenceForm({ send, wall, lesson }: SeriesFixture, date: s
   const opened = await send(occurrenceAddresses(lesson, date).edit, display);
   assert.equal(opened.status, 200, date);
   const page = await opened.text();
-  const fields = Object.fromEntries(Array.from(page.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g), ([, name, value]) => [name, value]));
+  const fields = Object.fromEntries(Array.from(withoutCalendarBehind(page).matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g), ([, name, value]) => [name, value]));
   fields.notes = page.match(/<textarea name="notes"[^>]*>\n([^<]*)<\/textarea>/)?.[1] ?? "";
   return { page, path: eventForm(page).path, fields };
 }
@@ -1608,7 +1609,7 @@ test("the occurrence form contains no recurrence control, no event type control,
 
   assert.match(page, /<h1>Edit this occurrence<\/h1>/);
   assert.doesNotMatch(page, /name="(?:repeats|weekdays|ends|endDate|count|kind|timezone|password)"/);
-  assert.doesNotMatch(page, /<select|type="password"|Repeats|Weekdays|Event type|<label>Event timezone/);
+  assert.doesNotMatch(withoutCalendarBehind(page), /<select|type="password"|Repeats|Weekdays|Event type|<label>Event timezone/);
   assert.equal(page.match(/<input type="hidden" name="scope" value="([^"]*)">/)?.[1], "occurrence");
   assert.equal(page.split('name="scope"').length - 1, 1);
   assert.equal(path, occurrenceAddresses(fixture.lesson, "2027-06-17").edit);
@@ -1859,7 +1860,7 @@ test("cancelling one occurrence removes it from the month view and leaves the se
   // What will be removed, named by its title and its own date and time, on the calendar it is on (ADR-0002).
   assert.match(confirmation, /<h2>Piano lesson<\/h2>\s*<p>Native calendar<\/p>\s*<p>Jun 17, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
   assert.match(confirmation, /<p>This removes only this occurrence\. Every other occurrence of the series stays\.<\/p>/);
-  assert.doesNotMatch(confirmation, /only this event|password/i);
+  assert.doesNotMatch(withoutCalendarBehind(confirmation), /only this event|password/i);
   assert.match(confirmation, /<input type="hidden" name="occurrence" value="2027-06-17">\s*<input type="hidden" name="scope" value="occurrence">/);
   assert.match(confirmation, /<button class="delete-event" type="submit">Delete occurrence<\/button>/);
   assert.equal(path, cancel);

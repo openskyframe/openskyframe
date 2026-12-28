@@ -11,6 +11,8 @@ import { monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { listsWidget, type ListsWidgetSource } from "../src/lists-widget.ts";
+import { choresWidget } from "../src/chores-widget.ts";
+import type { ChoreOccurrence } from "../src/chores.ts";
 import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
 
 const timezone = "America/Chicago";
@@ -67,6 +69,26 @@ const listsFixture: ListsWidgetSource = (() => {
   };
 })();
 
+/**
+ * The chores widget, reading chores of its own on June 10, 2027: more open occurrences of one profile and of the
+ * household than any size lists, one of them overdue and one completed, two of the same title for two profiles; and
+ * none at all.
+ */
+const choreProfiles = [{ id: "teen", name: "Teen" }, { id: "parent", name: "Parent" }];
+const choreOccurrences: readonly ChoreOccurrence[] = [
+  ...["Feed the cat", "Take the bins out", "Sweep the porch", "Water the plants", "Dust", "Fold laundry", "Wash up"].map((title, index) => ({
+    definition: `chore-${index}`, title, notes: "", date: "2027-06-10", assignee: { kind: "household" } as const,
+  })),
+  { definition: "bed-teen", title: "Make the bed", notes: "", date: "2027-06-10", assignee: { kind: "profile", id: "teen", name: "Teen" } },
+  { definition: "bed-parent", title: "Make the bed", notes: "", date: "2027-06-10", assignee: { kind: "profile", id: "parent", name: "Parent" }, completedAt: now },
+  { definition: "bed-teen", title: "Make the bed", notes: "", date: "2027-06-08", assignee: { kind: "profile", id: "teen", name: "Teen" } },
+];
+const everyChore = choresWidget({ profiles: () => choreProfiles, shown: () => choreOccurrences }, [
+  { state: "ready" }, { state: "ready", options: { shows: "household" } }, { state: "ready", options: { shows: "teen" } },
+  { state: "ready", options: { shows: "parent" } }, { state: "empty", options: { shows: "deleted" } },
+]);
+const noChore = choresWidget({ profiles: () => [], shown: () => [] }, [{ state: "empty" }]);
+
 const conformed: readonly (readonly [string, WidgetType])[] = [
   ...registeredWidgetTypes.map((type) => [type.title, type] as const),
   ["Meals today", everySlot], ["Meals today with nothing planned", noSlot],
@@ -76,6 +98,7 @@ const conformed: readonly (readonly [string, WidgetType])[] = [
     { state: "empty", options: { list: "done" } },
     { state: "empty", options: { list: "deleted" } },
   ])],
+  ["Chores", everyChore], ["Chores with no chores today", noChore],
 ];
 
 for (const [subject, type] of conformed) {

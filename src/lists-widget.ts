@@ -4,7 +4,7 @@
 // shows, which also tells its widgets apart. It keeps no content while disconnected: the frame shows its title and
 // "Unavailable while disconnected", with nothing of the list.
 import {
-  carriedCalendarView, carryingCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl, type CarriedCalendarView,
+  calendarViewOf, carryingCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { itemNames, uncheckedCount } from "./lists-view.ts";
@@ -78,7 +78,7 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
       const shown = list.unchecked.slice(0, count);
       const more = list.unchecked.length - shown.length;
       // The list's page carries the calendar view the widget is on, as the navigation bar's link to Lists does.
-      const shownView = carriedCalendarView(returnTo.slice(Math.max(0, returnTo.indexOf("?"))));
+      const shownView = calendarViewOf(returnTo);
       const heading = { href: wallListUrl(list.id, shownView), name: `${listsWidgetTitle}: ${list.name}, open the list` };
       const counted = `<p class="widget-list-count">${uncheckedCount(list.unchecked.length)}</p>`;
       if (shown.length === 0) {

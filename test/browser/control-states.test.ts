@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { textContrast } from "./rendered-contrast.ts";
-import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { holdAttribute, pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 // How a control looks in one state, read from what Firefox computed: its colours, what it looks like apart from its
 // colours (border style and width, underline, outline, weight, shadow geometry), its size, and the contrast its text
@@ -73,14 +73,11 @@ async function looksOf(page: Page, control: Locator, states: State[]) {
   for (const [state, attribute] of [["disabled", "disabled"], ["read-only", "readonly"]] as const) {
     if (!states.includes(state)) continue;
     // A select cannot be read-only in HTML; it says so to assistive technology, and the stylesheet draws that too.
-    const name = await control.evaluate((element, attribute) => {
-      const name = attribute === "readonly" && element.localName === "select" ? "aria-readonly"
-        : attribute === "disabled" && element.localName === "a" ? "aria-disabled" : attribute;
-      element.setAttribute(name, "true");
-      return name;
-    }, attribute);
+    const name = await control.evaluate((element, attribute) => attribute === "readonly" && element.localName === "select" ? "aria-readonly"
+      : attribute === "disabled" && element.localName === "a" ? "aria-disabled" : attribute, attribute);
+    const release = await holdAttribute(control, name, "true");
     looks[state] = await look(control);
-    await control.evaluate((element, name) => element.removeAttribute(name), name);
+    await release();
   }
   return looks;
 }
@@ -177,7 +174,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await deletion.click();
     assertStates("destructive button", await looksOf(wall, wall.getByRole("button", { name: "Delete event" }), [...pressable, "disabled"]));
     await wall.getByRole("link", { name: "Cancel" }).click();
-    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+    await wall.locator("[data-paired-calendar]").waitFor();
 
     // Household administration: a link in a sentence, a checkbox, an outlined button and the outlined button of a list row.
     await admin.goto(origin + "/admin");
@@ -186,7 +183,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     assertStates("list row button", await looksOf(admin, admin.getByRole("button", { name: /^Revoke wall display/ }), [...pressable, "disabled"]));
 
     // The disconnected calendar page: the Retry control, which the page disables while it is already trying.
-    await wall.getByRole("link", { name: "Return to calendar" }).click();
     await wall.getByRole("link", { name: "Chess club" }).waitFor();
     await display.setOffline(true);
     const retry = wall.getByRole("link", { name: "Try again" });

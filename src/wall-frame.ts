@@ -23,8 +23,9 @@ export type WallFrame = {
 /** The centre's id, which the skip link leads to. */
 export const centreId = "centre";
 
-export function wallFramePage(
-  { title, centre, navigation, regions = {}, script = wallScript, guardLiveView = false, styles }: WallFrame,
+/** What a frame holds, without the page and its skip link: the page's own, or the calendar behind an event panel. */
+export function wallFrameContents(
+  { centre, navigation, regions = {}, guardLiveView = false }: Pick<WallFrame, "centre" | "navigation" | "regions" | "guardLiveView">,
 ) {
   // The document order is the order the frame is seen in, after a skip link to the centre: a top bar, the top
   // region, the left region, the centre, the right region, the bottom region, a bottom bar.
@@ -37,11 +38,15 @@ export function wallFramePage(
   // lost the focus it had just been given, leaving focus nowhere (#306). Tab reaches each control the centre holds and
   // scrolls it into sight; the skip link leads to the centre, and the arrow keys then scroll it.
   const centreAttributes = ` id="${centreId}" tabindex="-1"${guardLiveView ? " hidden" : ""}`;
+  return `${before}<main${centreAttributes}>${centre}</main>${after}`;
+}
+
+export function wallFramePage({ title, script = wallScript, styles, ...frame }: WallFrame) {
   return pageDocument({
     title, layout: "wall-calendar", styles,
-    head: guardLiveView ? revealedWithoutScripts("page") : "",
+    head: frame.guardLiveView ? revealedWithoutScripts("page") : "",
     body: `
-  <a class="skip-link" href="#${centreId}">Skip to main content</a>${before}<main${centreAttributes}>${centre}</main>${after}
+  <a class="skip-link" href="#${centreId}">Skip to main content</a>${wallFrameContents(frame)}
   <script>${script}</script>
 `,
   });
