@@ -176,11 +176,13 @@ test("a commit removes the logs of runs more than a day old and keeps the newer 
   assert.ok(existsSync(second.log) && existsSync(third.log), "Expected the logs of today's runs to be kept");
 });
 
-// Runs the hook with the real npm on this repository's own check script, whose two groups are the given commands.
+// Runs the hook with the real npm on this repository's own check script, whose server and household groups are the given
+// commands and whose other groups pass.
 function runGroups(name: string, server: string, household: string): Promise<Run> {
   const { main } = repository(name, []);
   const { check } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
-  const scripts = { check, "check:server": server, "check:household": household };
+  const others = Object.fromEntries(check.split(" ").slice(2).map((group: string) => [`check:${group}`, "echo passed"]));
+  const scripts = { check, ...others, "check:server": server, "check:household": household };
   writeFileSync(join(main, "package.json"), JSON.stringify({ name: "groups", version: "0.0.0", private: true, scripts }));
   cpSync(fileURLToPath(new URL("../scripts", import.meta.url)), join(main, "scripts"), { recursive: true });
   return runHook(main, name, 0, { PATH: process.env.PATH ?? "" });

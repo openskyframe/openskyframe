@@ -64,6 +64,13 @@ test("CI runs each group as a job of its own, on every Node of the checks job an
   }
 });
 
+test("what a wall display shows and does runs in a group of its own, apart from the household's events, lists, meals, chores and profiles and their views, so that each stays well under the limit", () => {
+  const inGroup = (group: string, file: string) => assert.ok(listedFiles(group).includes(file), `Expected ${file} in the group ${group}`);
+  for (const file of suiteFiles.filter((name) => /^test\/(wall|idle|falling|screensaver)-/.test(name))) inGroup("wall", file);
+  for (const file of ["still-calendar", "served-scripts", "stylesheet", "layout-editor", "chores-widget", "lists-widget"]) inGroup("wall", `test/${file}.test.ts`);
+  for (const file of ["native-calendar", "series-editing", "event-panel", "shared-lists", "meal-plan", "household-profiles", "day-view", "week-view", "agenda-view", "month-view"]) inGroup("household", `test/${file}.test.ts`);
+});
+
 test("the tests of chores assigned to household profiles run in the household group alone, beside the other chore tests", () => {
   assert.deepEqual(groups.filter((group) => listedFiles(group).includes("test/chore-assignees.test.ts")), ["household"]);
   assert.ok(listedFiles("household").includes("test/chores.test.ts"));

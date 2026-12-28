@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the check of every group of application tests side by side: sh scripts/check.sh <group>...
 # Each is npm run check:<group>, which stops itself at a time limit of its own; there is none around them all (#423). Side
-# by side the two groups take about two thirds of the time they take one after the other (#428). Each group's output is
+# by side the groups take about as long as the longest of them, in place of the sum of their times (#428). Each group's output is
 # kept in a file until the group ends and then printed whole, so that the groups' lines never mix. Every group runs to
 # its end, those that failed or ran out of time are named, and the first of them in the order given gives the status.
 # A check that is stopped prints what each group had written by its end, so that a failure already there is not lost.
