@@ -147,6 +147,25 @@ test("a revoked pairing takes the panel and the calendar behind it off the scree
   assert.equal(restricted.page.panel.discarded, "every draft of the event");
 });
 
+test("an event that may not be shown any more takes the panel and the calendar behind it off the screen while the page the household pressed for is arriving, and the display goes to the calendar 30 seconds after a press that came to nothing", async () => {
+  const { page, clock, network, told, nextRequest } = await openPanel();
+  page.startLeaving();
+  (await nextRequest()).reply(200, snapshotReply({ revision: "calendar-2", eventState: "restricted" }));
+  await settled();
+  assert.deepEqual(told(), ["hide everything"]);
+  assert.deepEqual([page.revealed(), page.panel.calendar, page.panel.discarded], [false, undefined, "every draft of the event"]);
+
+  clock.advance(14_999);
+  await settled();
+  assert.deepEqual(told(), ["hide everything"]);
+  clock.advance(1);
+  await settled();
+  network.requests[network.requests.length - 1].reply(200, snapshotReply({ revision: "calendar-2", eventState: "restricted" }));
+  await settled();
+  assert.deepEqual(told().slice(-1), ["go to " + june]);
+  assert.equal(page.panel.calendar, undefined);
+});
+
 test("while the server is lost the calendar stays behind the panel for no longer than it may be kept, and is there again with the server", async () => {
   const { page, clock, told, nextRequest, network } = await openPanel();
   (await nextRequest()).fail();
@@ -221,7 +240,7 @@ async function openDetails(shown: { returnView?: { kind: "week"; date: string } 
     return network.requests[network.requests.length - 1];
   };
   return {
-    storage, page, network, nextRequest, snapshots: snapshotStore({ storage, lock: storage.lock, now: clock.now }),
+    storage, clock, page, network, nextRequest, snapshots: snapshotStore({ storage, lock: storage.lock, now: clock.now }),
     told: () => page.instructions.slice(since),
   };
 }
@@ -320,4 +339,34 @@ test("a page in a panel that is held while the display is idle has no calendar d
     await settled();
     assert.match(page.instructions.at(-1) ?? "", /^(reload|go to \/wall\/calendar\?month=2027-06)$/, name);
   }
+});
+
+test("details, and a form, whose event may not be shown any more are off the screen while the page the household pressed for is arriving, and no calendar is drawn behind them until they are replaced, though the event may be shown again meanwhile", async () => {
+  for (const [name, opened, states, moves] of [
+    ["details, deleted", openDetails, { eventState: "missing" }, "reload"],
+    ["details, hidden", openDetails, { eventState: "restricted" }, "go to " + june],
+    ["details, changed", openDetails, { eventState: "changed" }, "reload"],
+    ["a form, hidden", openPanel, { eventState: "restricted" }, "go to " + june],
+  ] as const) {
+    for (const last of ["shown again", "as it became"]) {
+      const { page, clock, network, told, nextRequest } = await opened();
+      page.startLeaving();
+      (await nextRequest()).reply(200, snapshotReply({ revision: "calendar-2", ...states }));
+      await settled();
+      assert.deepEqual(told(), ["hide everything"], name);
+      assert.deepEqual([page.revealed(), page.panel.calendar], [false, undefined], name);
+      // The press came to nothing, and 30 seconds after it the page is replaced, whatever the answer is then.
+      clock.advance(15_000);
+      await settled();
+      network.requests[network.requests.length - 1].reply(200, snapshotReply({ revision: "calendar-3", ...(last === "shown again" ? {} : states) }));
+      await settled();
+      assert.deepEqual(told().filter((each) => each.endsWith("behind")), [], name);
+      assert.equal(told().at(-1), moves, `${name}, ${last}`);
+    }
+  }
+  const { page, told, nextRequest } = await openDetails();
+  page.startLeaving();
+  (await nextRequest()).reply(403, "<h1>Display access required</h1>");
+  await settled();
+  assert.deepEqual(told(), ["hide", "go to /wall"]);
 });
