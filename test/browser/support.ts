@@ -15,19 +15,19 @@ export { testCertificates };
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
  * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
- * text alone and not the page.
+ * text alone and not the page. `aboutConfig` holds any other of Firefox's preferences.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number; aboutConfig?: Record<string, string | number | boolean> };
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, aboutConfig, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
-  const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
+  const enlarged: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs: { ...enlarged, ...aboutConfig }, ...preferences });
 }
 
 /**

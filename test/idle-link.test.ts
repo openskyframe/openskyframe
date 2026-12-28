@@ -1,0 +1,240 @@
+// The route of the packaged client's page server by which the wall page tells the kiosk session what it does (#405), asked
+// over the loopback address as Firefox asks it, with in-memory adapters for what is remembered, display-power and the clock.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { kioskLinkPath, type IdleSettings } from "../src/browser/kiosk-link.ts";
+import { saveClientConfiguration } from "../src/client/client-configuration.ts";
+import { startSetupScreen } from "../src/client/setup-screen.ts";
+
+const server = "https://192.168.1.20:8443";
+const settings: IdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
+
+/** The page server of a client with the address saved, and everything a post to it can change. */
+async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-link-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
+  const session = {
+    remembered: undefined as IdleSettings | undefined, saves: 0, powered: [] as string[], heardAt: undefined as number | undefined, darkAt: undefined as number | undefined,
+    restartedAt: undefined as number | undefined,
+  };
+  const lines: string[] = [];
+  const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
+  let now = 1_000;
+  let waits: { until: number; done: () => void }[] = [];
+  const wait = (time: number) => new Promise<void>((done) => { waits.push({ until: now + time, done }); });
+  const pages = await startSetupScreen({
+    configuration: directory, profile: join(directory, "profile"),
+    idle: {
+      remembered: {
+        read: () => session.remembered,
+        save(next) { write(); session.remembered = next; session.saves++; },
+        forget() { session.remembered = undefined; },
+      },
+      async displayPower(command) {
+        session.powered.push(command);
+        if (powerTakes) await wait(powerTakes);
+      },
+      backstop: {
+        heard() { write(); session.heardAt = now; },
+        dark() { write(); session.darkAt = now; },
+        restart() { write(); session.restartedAt = now; },
+      },
+      clock: { now: () => now, wait },
+      report: (line) => { lines.push(line); },
+    },
+  });
+  t.after(() => pages.close());
+  const { port } = new URL(pages.origin);
+
+  function send({ method = "POST", origin = server, host = `127.0.0.1:${port}`, body = "", chunked = false, headers = {} }:
+    { method?: string; origin?: string | undefined; host?: string; body?: string; chunked?: boolean; headers?: Record<string, string> } = {}) {
+    return new Promise<{ status: number; headers: Record<string, unknown> }>((resolve, reject) => {
+      const asked = request({
+        host: "127.0.0.1", port, path: kioskLinkPath, method,
+        headers: { host, ...origin === "none" ? {} : { origin }, ...chunked ? {} : { "content-length": Buffer.byteLength(body) }, ...headers },
+      }, (response) => {
+        response.resume();
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers }));
+      });
+      asked.on("error", reject);
+      asked.end(body);
+    });
+  }
+  return {
+    session, send, lines,
+    says: (message: unknown) => send({ body: JSON.stringify(message) }),
+    now: () => now,
+    /** The clock moves on, and what waited for that goes on. */
+    async pass(time: number) {
+      const until = now + time;
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const next = waits.filter((one) => one.until <= until).sort((a, b) => a.until - b.until)[0];
+        if (!next) break;
+        waits = waits.filter((one) => one !== next);
+        now = Math.max(now, next.until);
+        next.done();
+      }
+      now = until;
+    },
+  };
+}
+
+const untouched = { remembered: undefined, saves: 0, powered: [], heardAt: undefined, darkAt: undefined, restartedAt: undefined };
+
+test("a post from the saved server's wall page saves the display's idle settings, and is answered with CORS for that server alone", async (t) => {
+  const { session, says, now } = await clientPages(t);
+  const reply = await says({ kind: "heartbeat", settings });
+  assert.equal(reply.status, 204);
+  assert.equal(reply.headers["access-control-allow-origin"], server);
+  assert.equal(reply.headers.vary, "Origin");
+  assert.equal(reply.headers["access-control-allow-credentials"], undefined);
+  assert.deepEqual(session, { ...untouched, remembered: settings, saves: 1, heardAt: now() });
+});
+
+test("a post from anywhere else is refused, whatever its body claims, saves nothing and powers nothing", async (t) => {
+  const { session, send } = await clientPages(t);
+  for (const kind of ["heartbeat", "dark", "awake", "no settings"]) {
+    const body = JSON.stringify({ kind, ...kind === "heartbeat" && { settings } });
+    for (const [what, from] of Object.entries({
+      "another site": { origin: "https://elsewhere.example" }, "a page with no origin of its own": { origin: "null" }, "no Origin": { origin: "none" },
+      "another port of the server": { origin: "https://192.168.1.20" }, "the server over HTTP": { origin: "http://192.168.1.20:8443" },
+      "an address the server's begins": { origin: `${server}.elsewhere.example` }, "the client's own setup screen": { origin: "http://127.0.0.1:47380" },
+      "another name for the loopback address": { host: "localhost:47380" }, "a name that was made to lead here": { host: "elsewhere.example" },
+    })) {
+      const reply = await send({ body, ...from });
+      assert.equal(reply.status, 403, `${kind} from ${what}`);
+      assert.equal(reply.headers["access-control-allow-origin"], undefined, `${kind} from ${what}`);
+    }
+  }
+  assert.deepEqual(session, untouched);
+});
+
+test("before a server is saved nobody may post, and nobody's preflight is answered", async (t) => {
+  const { session, send, says } = await clientPages(t, { saved: false });
+  assert.equal((await says({ kind: "dark" })).status, 403);
+  assert.equal((await send({ body: '{"kind":"dark"}', origin: "undefined" })).status, 403);
+  assert.equal((await send({ method: "OPTIONS" })).status, 403);
+  assert.deepEqual(session, untouched);
+});
+
+test("a body that is too large is refused, with its length stated or not, saves nothing and powers nothing", async (t) => {
+  const { session, send } = await clientPages(t);
+  const body = JSON.stringify({ kind: "dark", padding: "x".repeat(1024) });
+  for (const chunked of [false, true]) assert.equal((await send({ body, chunked })).status, 413, chunked ? "length not stated" : "length stated");
+  assert.deepEqual(session, untouched);
+});
+
+test("a body that is none of the page's messages is refused, saves nothing and powers nothing", async (t) => {
+  const { session, send } = await clientPages(t);
+  const night = (nightHours: unknown) => JSON.stringify({ kind: "heartbeat", settings: { darkAfterMinutes: 360, nightHours } });
+  const dark = (darkAfterMinutes: unknown) => JSON.stringify({ kind: "heartbeat", settings: { darkAfterMinutes, nightHours: null } });
+  for (const body of [
+    "", "dark", "null", "[]", '"dark"', "{}", '{"kind":"off"}', '{"kind":"heartbeat","settings":null}', '{"kind":"heartbeat","settings":{}}',
+    dark(0), dark(1441), dark(1.5), dark("360"), dark(-1), night("22:00"), night({ from: "22:00" }), night({ from: "22:00", to: "22:00" }),
+    night({ from: "24:00", to: "06:00" }), night({ from: "22:60", to: "06:00" }), night({ from: "9:00", to: "10:00" }), night(["22:00", "06:00"]),
+  ]) assert.equal((await send({ body })).status, 400, body);
+  assert.deepEqual(session, untouched);
+});
+
+test("only what the session knows is kept of the settings sent", async (t) => {
+  const { session, says } = await clientPages(t);
+  assert.equal((await says({ kind: "heartbeat", settings: { ...settings, command: "off", nightHours: { ...settings.nightHours, zone: "UTC" } } })).status, 204);
+  assert.deepEqual(session.remembered, settings);
+});
+
+test("a preflight from the saved server is answered for that server and a post alone, and one from another origin or to another host is not", async (t) => {
+  const { session, send } = await clientPages(t);
+  const asks = { method: "OPTIONS", headers: { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } };
+  const reply = await send(asks);
+  assert.equal(reply.status, 204);
+  assert.equal(reply.headers["access-control-allow-origin"], server);
+  assert.equal(reply.headers["access-control-allow-methods"], "POST");
+  assert.equal(reply.headers["access-control-allow-headers"], "Content-Type");
+  for (const from of [{ origin: "https://elsewhere.example" }, { origin: "null" }, { host: "localhost:47380" }]) {
+    const refused = await send({ ...asks, ...from });
+    assert.equal(refused.status, 403);
+    assert.deepEqual(Object.keys(refused.headers).filter((name) => name.startsWith("access-control")), []);
+  }
+  assert.equal((await send({ method: "GET" })).status, 405);
+  assert.deepEqual(session, untouched);
+});
+
+test("when the page goes dark the screen is powered off; when it is awake again the screen is powered up, the window is shown and the backstop starts again", async (t) => {
+  const { session, says, now, pass } = await clientPages(t);
+  assert.equal((await says({ kind: "dark" })).status, 204);
+  assert.deepEqual(session, { ...untouched, powered: ["off"], heardAt: now(), darkAt: now() });
+  await pass(60_000);
+  const { darkAt } = session;
+  assert.equal((await says({ kind: "awake" })).status, 204);
+  assert.deepEqual(session, { ...untouched, powered: ["off", "on", "show"], heardAt: now(), darkAt, restartedAt: now() });
+});
+
+test("a heartbeat moves only the time the page was last heard: a page that starts while the screen is off does not power it up", async (t) => {
+  const { session, says, now, pass } = await clientPages(t);
+  await says({ kind: "heartbeat", settings });
+  await says({ kind: "dark" });
+  const before = { ...session, powered: [...session.powered] };
+  await pass(60_000);
+  assert.equal((await says({ kind: "heartbeat" })).status, 204);
+  // A page that takes the place of another sends the settings it has again.
+  assert.equal((await says({ kind: "heartbeat", settings })).status, 204);
+  assert.deepEqual(session, { ...before, heardAt: now() });
+});
+
+test("a page with no settings any more has the remembered ones forgotten, and powers nothing", async (t) => {
+  const { session, says } = await clientPages(t);
+  await says({ kind: "heartbeat", settings });
+  const { heardAt } = session;
+  assert.equal((await says({ kind: "no settings" })).status, 204);
+  assert.deepEqual(session, { ...untouched, saves: 1, heardAt });
+});
+
+test("a page that says dark and awake without end changes the screen at most once a second, one change at a time, and the last word holds", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerTakes: 100 });
+  for (let post = 0; post < 200; post++) await says({ kind: post % 2 ? "awake" : "dark" });
+  await pass(200);
+  assert.deepEqual(session.powered, ["off"], "Expected the first word followed at once and the others to wait");
+  await pass(900);
+  assert.deepEqual(session.powered.slice(1, 2), ["on"]);
+  await pass(10_000);
+  assert.ok(session.powered.length <= 6, session.powered.join(", "));
+  assert.deepEqual(session.powered.slice(-2), ["on", "show"]);
+});
+
+test("a display-power that fails is no failure of the client: the next word is followed", async (t) => {
+  const { session, says, pass } = await clientPages(t);
+  const push = session.powered.push.bind(session.powered);
+  session.powered.push = () => { throw new Error("wlopm has no display"); };
+  assert.equal((await says({ kind: "dark" })).status, 204);
+  session.powered.push = push;
+  assert.equal((await says({ kind: "awake" })).status, 204);
+  await pass(2_000);
+  assert.deepEqual([...session.powered], ["on", "show"]);
+});
+
+test("a disk or a runtime directory that takes nothing keeps the screen neither from going off nor from coming on, and is said", async (t) => {
+  const { session, says, pass, lines } = await clientPages(t, { fullDisk: true });
+  assert.equal((await says({ kind: "heartbeat", settings })).status, 204);
+  await says({ kind: "dark" });
+  await pass(2_000);
+  await says({ kind: "awake" });
+  await pass(2_000);
+  assert.deepEqual([...session.powered], ["off", "on", "show"]);
+  assert.ok(lines.some((line) => line.includes("ENOSPC")));
+});
+
+test("the journal has a line for each change of the screen and none for each post", async (t) => {
+  const { says, pass, lines } = await clientPages(t);
+  for (let round = 0; round < 20; round++) {
+    await says({ kind: "dark" });
+    await says({ kind: "awake" });
+  }
+  await pass(5_000);
+  assert.ok(lines.length > 0 && lines.length <= 3, lines.join("\n"));
+});

@@ -10,6 +10,8 @@ import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
+import { kioskLink } from "./kiosk-link.ts";
+import { postToClient } from "./kiosk-link-browser.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
@@ -208,6 +210,14 @@ export function startWallPage(browser: WallPageWindow) {
     clock: browserClock(browser),
     storage: browserStorage(browser),
     session: browserSession(browser),
+    // In the packaged client's kiosk, the screen behind a dark page is powered off.
+    screen: kioskLink({
+      fragment: browser.location.hash,
+      storage: browserStorage(browser),
+      clock: browserClock(browser),
+      paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+      post: (message) => postToClient(browser as unknown as Parameters<typeof postToClient>[0], message),
+    }),
     displayTimeAtRefresh,
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);

@@ -6,7 +6,7 @@
 const screensaverAfter = 10 * 60 * 1000;
 
 /** How long nobody has touched it before it goes dark: counted from the last touch too, not from the screensaver's start. */
-const darkAfter = 360 * 60 * 1000;
+export const darkAfter = 360 * 60 * 1000;
 
 export type IdleShows = "calendar" | "screensaver" | "dark";
 

@@ -1,0 +1,170 @@
+// The route of the client's page server by which the wall page tells the kiosk session what it does (#405, ADR-0017):
+// that it is alive, that it goes dark, that it is awake again, and the idle settings the session goes on with while the
+// page is silent. It can power the screen and replace those settings, and nothing else; it holds no credential.
+//
+// Any page this Firefox opens could post here, and the page's own posts are plain enough that no preflight is asked
+// for them. So nothing a request says of itself is trusted: the page server refuses every other Host, and this route
+// every Origin but the saved server's, before the body is read.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IdleSettings, KioskMessage } from "../browser/kiosk-link.ts";
+import { longestIdleMinutes } from "./client-configuration.ts";
+
+/** What the route can change, each an adapter, so that a test can read what a post did. Times are of a clock nobody sets. */
+export interface IdleLinkAdapters {
+  /** The idle settings the page sent last, kept in the client's configuration directory. */
+  remembered: { read(): IdleSettings | undefined; save(settings: IdleSettings): void; forget(): void };
+  /** Runs the kiosk session's display-power. */
+  displayPower(command: "off" | "on" | "show"): Promise<void>;
+  /** What the session's backstop (kiosk-idle.ts) is told. */
+  backstop: {
+    /** The page was heard. */
+    heard(): void;
+    /** The page has the screen powered off. */
+    dark(): void;
+    /** The screen has power with no input made: the backstop's idle time starts again. */
+    restart(): void;
+  };
+  clock: { now(): number; wait(milliseconds: number): Promise<void> };
+  report?: (line: string) => void;
+}
+
+/** The largest body taken. The page's longest message is under 100 bytes. */
+const largestMessage = 1024;
+
+/** The least time between two changes of the screen's power, so that a page that does not stop asking cannot flicker it. */
+const leastBetweenChanges = 1_000;
+
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+/** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Undefined when they are none. */
+export function readIdleSettings(given: unknown): IdleSettings | undefined {
+  if (typeof given !== "object" || given === null) return undefined;
+  const { darkAfterMinutes, nightHours } = given as Partial<Record<keyof IdleSettings, unknown>>;
+  if (darkAfterMinutes !== null
+    && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return undefined;
+  if (nightHours === null) return { darkAfterMinutes, nightHours };
+  if (typeof nightHours !== "object" || nightHours === undefined) return undefined;
+  const { from, to } = nightHours as { from?: unknown; to?: unknown };
+  if (typeof from !== "string" || typeof to !== "string" || !clockTime.test(from) || !clockTime.test(to) || from === to) return undefined;
+  return { darkAfterMinutes, nightHours: { from, to } };
+}
+
+function readMessage(body: string): KioskMessage | undefined {
+  let given: { kind?: unknown; settings?: unknown } | null;
+  try {
+    given = JSON.parse(body) as typeof given;
+  } catch {
+    return undefined;
+  }
+  switch (given?.kind) {
+    case "heartbeat": {
+      if (given.settings === undefined) return { kind: "heartbeat" };
+      const settings = readIdleSettings(given.settings);
+      return settings && { kind: "heartbeat", settings };
+    }
+    case "dark": case "awake": case "no settings": return { kind: given.kind };
+    default: return undefined;
+  }
+}
+
+/** The request's body, or undefined as soon as it is known to be larger than the largest message. */
+function readBody(request: IncomingMessage) {
+  return new Promise<string | undefined>((resolve, reject) => {
+    if (Number(request.headers["content-length"] ?? 0) > largestMessage) return resolve(undefined);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    request.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= largestMessage) chunks.push(chunk);
+      else resolve(undefined);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+}
+
+export function idleLink({ remembered, displayPower, backstop, clock, report = () => undefined }: IdleLinkAdapters) {
+  let wanted: "dark" | "awake" | "client started" | undefined;
+  let changing = false;
+  let changedAt = -Infinity;
+
+  async function power(command: "off" | "on" | "show") {
+    try {
+      await displayPower(command);
+    } catch (error) {
+      report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
+  function keep(write: () => void) {
+    try {
+      write();
+    } catch (error) {
+      report(`What the wall page says could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
+  async function change(next: NonNullable<typeof wanted>) {
+    wanted = next;
+    if (changing) return;
+    changing = true;
+    while (wanted) {
+      const wait = changedAt + leastBetweenChanges - clock.now();
+      if (wait > 0) await clock.wait(wait);
+      const now: NonNullable<typeof wanted> = wanted;
+      wanted = undefined;
+      changedAt = clock.now();
+      if (now === "dark") {
+        report("The wall page went dark, so the display is powered off.");
+        keep(() => backstop.dark());
+        await power("off");
+      } else {
+        if (now === "awake") report("The wall page is awake, so the display is powered up.");
+        await power("on");
+        await power("show");
+        keep(() => backstop.restart());
+      }
+    }
+    changing = false;
+  }
+
+  function follow(message: KioskMessage) {
+    if (message.kind === "no settings") return keep(() => remembered.forget());
+    keep(() => backstop.heard());
+    if (message.kind === "heartbeat") {
+      // Each page that opens sends them: they are written only when they are others.
+      if (message.settings && JSON.stringify(remembered.read()) !== JSON.stringify(message.settings)) keep(() => remembered.save(message.settings as IdleSettings));
+      return;
+    }
+    void change(message.kind);
+  }
+
+  return {
+    /** Answers a request to the route, whose Host the page server has checked. `saved` is the saved server's origin. */
+    async answer(request: IncomingMessage, response: ServerResponse, saved: string | undefined) {
+      const end = (status: number, headers: Record<string, string> = {}) => {
+        response.writeHead(status, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Vary: "Origin", ...headers });
+        response.end();
+      };
+      if (saved === undefined || request.headers.origin !== saved) return end(403, { Connection: "close" });
+      const cors = { "Access-Control-Allow-Origin": saved };
+      if (request.method === "OPTIONS") return end(204, { ...cors, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type" });
+      if (request.method !== "POST") return end(405, { ...cors, Allow: "POST, OPTIONS" });
+      const body = await readBody(request);
+      if (body === undefined) return end(413, { ...cors, Connection: "close" });
+      const message = readMessage(body);
+      if (!message) return end(400, cors);
+      follow(message);
+      end(204, cors);
+    },
+    /**
+     * A client that starts counts as a touch, as the page it opens does (#364): a screen that was off as the last one
+     * ended has power again, and the backstop's idle time starts.
+     */
+    clientStarted() {
+      return change("client started");
+    },
+  };
+}

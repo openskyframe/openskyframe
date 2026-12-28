@@ -317,100 +317,130 @@ test("the window keeper ends with its compositor while a window is open, and ask
   assert.deepEqual(window.asked(), asked, "Expected nothing asked of the display after the compositor ended");
 });
 
-// Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,
-// and what it runs on a blank and on a wake (packaging/client/display-power), run from a copy of the package's layout
-// with the Node running this test, against stand-ins for swayidle and the compositor's tools that record what they are
-// asked. The real session, its display powered down and woken, is checked in CI by check-kiosk-in-systemd.sh.
+// The kiosk session's backstop (packaging/client/kiosk-idle), started by labwc's autostart, and what blanks and wakes the
+// display (packaging/client/display-power, #237, #405), run from a copy of the package's layout with the Node running
+// this test, against stand-ins for swayidle and the compositor's tools that record what they are asked. When the backstop
+// acts is in display-backstop.test.ts and kiosk-idle.test.ts. The real session, its display powered down and woken, is
+// checked in CI by check-kiosk-in-systemd.sh.
 const packagedFiles = dirname(command);
 const repository = dirname(dirname(packagedFiles));
 
-/**
- * The kiosk account's home with the idle time given saved on the setup screen, or none saved, beside the server address
- * given, or before any; and the package's files.
- */
-function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: string | undefined = "https://192.168.1.20:8443") {
+/** The kiosk account's home, with the configuration file given saved by the setup screen, if any, and the package's files. */
+function kioskAccount(t: TestContext, configuration?: string) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-idle-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const lib = join(directory, "lib");
   const bin = join(directory, "bin");
   const home = join(directory, "home");
-  for (const made of [join(lib, "node", "bin"), bin, home]) mkdirSync(made, { recursive: true });
+  for (const made of [join(lib, "node", "bin"), bin, home, join(directory, "runtime")]) mkdirSync(made, { recursive: true });
   for (const program of ["kiosk-idle", "display-power"]) {
     writeFileSync(join(lib, program), readFileSync(join(packagedFiles, program)));
     chmodSync(join(lib, program), 0o755);
   }
   symlinkSync(process.execPath, join(lib, "node", "bin", "node"));
   cpSync(join(repository, "src"), join(lib, "app", "src"), { recursive: true });
-  if (idleMinutes !== undefined) {
+  if (configuration !== undefined) {
     mkdirSync(join(home, ".config", "openskyframe-client"), { recursive: true });
-    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), JSON.stringify({ serverAddress, idleMinutes }));
+    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), configuration);
   }
-  for (const tool of ["swayidle", "wlopm", "wlrctl"]) standIn(bin, tool, `echo "${tool} $*" >>"$MACHINE/asked"`);
-  const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home };
+  writeFileSync(join(directory, "power"), "on");
+  standIn(bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"`);
+  // As wlopm 0.1.0: with no option it lists the outputs, each with its power.
+  standIn(bin, "wlopm", `[ $# -gt 0 ] || { echo "HEADLESS-1 $(cat "$MACHINE/power")"; exit; }
+echo "wlopm $*" >>"$MACHINE/asked"
+echo "\${1#--}" >"$MACHINE/power"`);
+  // As swayidle 1.8.0 with one timeout: it says that nobody touches the display a while after it starts, and each time
+  // the test makes an input, that somebody does.
+  standIn(bin, "swayidle", `echo "swayidle $1 $2 $3 $5" >>"$MACHINE/asked"
+echo $$ >"$MACHINE/swayidle"
+sh -c "$4"
+while kill -0 "$PPID" 2>/dev/null; do
+  if rm "$MACHINE/input" 2>/dev/null; then sh -c "$6"; echo done >"$MACHINE/input-seen"; fi
+  ${realSleep} 0.02
+done`);
+  const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
+  const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home, XDG_RUNTIME_DIR: join(directory, "runtime"), LABWC_PID: String(compositor.pid) };
+  let backstop: ReturnType<typeof spawn> | undefined;
+  t.after(() => {
+    try { if (backstop) process.kill(-backstop.pid!, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  });
+  const read = (name: string) => existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8").trim() : "";
   return {
     lib,
     bin,
     machine: directory,
+    read,
     run(program: string, ...args: string[]) {
       const run = spawnSync(join(lib, program), args, { env: environment, encoding: "utf8", timeout: 30_000 });
       return { status: run.status, output: run.stdout + run.stderr };
     },
-    asked: () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [],
+    asked: () => existsSync(join(directory, "asked")) ? read("asked").split("\n") : [],
+    /** Starts the backstop as labwc does. */
+    startBackstop() {
+      const started = spawn(join(lib, "kiosk-idle"), { env: environment, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      backstop = started;
+      let printed = "";
+      for (const output of [started.stdout, started.stderr]) output.on("data", (written) => { printed += String(written); });
+      return { printed: () => printed, ended: () => started.exitCode !== null || started.signalCode !== null };
+    },
+    endCompositor: () => { compositor.kill("SIGKILL"); },
   };
 }
 
-test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 360 minutes (6 hours) unless another was saved, wakes it on the next input, and shows the wall display again only after 1 second with no input, counted from the last input, the lift of the waking touch", (t) => {
-  for (const [saved, seconds] of [[undefined, 21600], [1, 60], [45, 2700]] as const) {
-    const session = kioskAccount(t, saved);
-    const started = session.run("kiosk-idle");
-    assert.equal(started.status, 0, started.output);
-    assert.deepEqual(session.asked(), [
-      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 1 ${session.lib}/display-power show`,
-    ], `idle minutes saved: ${saved}`);
+test("the kiosk session's backstop watches for input from the session's start, wakes a dark display on the first input, and ends with the session", async (t) => {
+  const session = kioskAccount(t, JSON.stringify({ serverAddress: "https://192.168.1.20:8443", idleMinutes: 10 }));
+  writeFileSync(join(session.machine, "power"), "off");
+  const backstop = session.startBackstop();
+  await until("swayidle being started, and showing no window while the display is off", () => session.asked().length >= 2 ? true : undefined);
+  assert.deepEqual(session.asked(), ["swayidle -w timeout 1 resume", "wlrctl toplevel find state:minimized"]);
+  writeFileSync(join(session.machine, "input"), "");
+  await until("the input being seen", () => session.read("input-seen") || undefined);
+  assert.equal(session.read("power"), "on");
+  assert.equal(session.asked().at(-1), "wlopm --on *");
+  await until("the wake being in the journal", () => backstop.printed().includes("display-power: the display is woken.") || undefined);
+  assert.doesNotMatch(backstop.printed(), /^(?:idle|input)$/m);
+  const swayidle = Number(session.read("swayidle"));
+  session.endCompositor();
+  await until("the backstop ending", () => backstop.ended() || undefined);
+  await until("swayidle ending", () => alive(swayidle) ? undefined : true);
+});
+
+test("a backstop that ends before the session is started again, since it alone sees the touch that wakes the display", async (t) => {
+  const session = kioskAccount(t);
+  standIn(session.bin, "sleep", `exec ${realSleep} 0.05`);
+  session.startBackstop();
+  const first = await until("swayidle being started", () => Number(session.read("swayidle")) || undefined);
+  // The backstop is what started it.
+  process.kill(Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${first}/status`, "utf8"))?.[1]), "SIGKILL");
+  await until("swayidle being started by the next backstop", () => Number(session.read("swayidle")) !== first || undefined);
+});
+
+test("with the idle time 0, or a configuration that cannot be read, the display is said to be blanked only once a wall page has sent its settings, and input is watched all the same", async (t) => {
+  for (const [configuration, says] of [
+    ['{"idleMinutes": 0}', /the idle time is 0, so the display is never blanked until a wall page/], ['{"idleMinutes": 1', /the idle time could not be read, so the display is never blanked until a wall page/],
+  ] as const) {
+    const session = kioskAccount(t, configuration);
+    const backstop = session.startBackstop();
+    await until("the backstop saying so", () => says.test(backstop.printed()) || undefined);
+    await until("swayidle being started", () => session.read("swayidle") || undefined);
   }
 });
 
-test("a kiosk that saved 10 minutes, the default before it was 360, keeps blanking the display after 10 minutes", (t) => {
-  const session = kioskAccount(t, 10);
-  const started = session.run("kiosk-idle");
-  assert.equal(started.status, 0, started.output);
-  assert.deepEqual(session.asked(), [
-    `swayidle -w timeout 600 ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 1 ${session.lib}/display-power show`,
-  ]);
-});
-
-test("with the idle time set to 0, the kiosk session never blanks the display", (t) => {
-  const session = kioskAccount(t, 0);
-  const started = session.run("kiosk-idle");
-  assert.equal(started.status, 0, started.output);
+test("an input while the display is on asks nothing of it, and a window is not shown while the display is off", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 1);
+  assert.equal(session.run("display-power", "on").output, "");
   assert.deepEqual(session.asked(), []);
-});
-
-test("an idle time saved before any server address, as on a machine prepared for the kiosk, is the session's from its first start", (t) => {
-  const never = kioskAccount(t, 0, undefined);
-  const started = never.run("kiosk-idle");
-  assert.equal(started.status, 0, started.output);
-  assert.match(started.output, /the display is never blanked/);
-  assert.deepEqual(never.asked(), []);
-  const one = kioskAccount(t, 1, undefined);
-  assert.equal(one.run("kiosk-idle").status, 0);
-  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on timeout 1 ${one.lib}/display-power show`]);
-});
-
-test("a saved configuration that cannot be read, or is not JSON, is reported as an idle time that could not be read, and the display is never blanked", (t) => {
-  for (const damage of ["not JSON", "unreadable"] as const) {
-    const session = kioskAccount(t, 10);
-    const file = join(session.machine, "home", ".config", "openskyframe-client", "client.json");
-    if (damage === "not JSON") writeFileSync(file, '{"idleMinutes": 1');
-    else {
-      rmSync(file);
-      mkdirSync(file);
-    }
-    const started = session.run("kiosk-idle");
-    assert.equal(started.status, 1, damage);
-    assert.match(started.output, /kiosk-idle: the idle time could not be read, so the display is never blanked\./, damage);
-    assert.deepEqual(session.asked(), [], damage);
-  }
+  session.run("display-power", "off");
+  assert.equal(session.run("display-power", "show").status, 0);
+  assert.deepEqual(windows(), { shown: 0, minimized: 1 });
+  // Not knowing is no reason to leave a display dark, or its window hidden.
+  standIn(session.bin, "wlopm", `echo "wlopm $*" >>"$MACHINE/asked"; [ $# -gt 0 ]`);
+  session.run("display-power", "on");
+  assert.equal(session.asked().at(-1), "wlopm --on *");
+  session.run("display-power", "show");
+  assert.deepEqual(windows(), { shown: 1, minimized: 0 });
 });
 
 test("blanking hides the wall display's window before the display powers down; waking powers the display up and leaves the window hidden, so that the rest of the waking touch, and any touch while the panel lights up, reaches no page; the window is shown again apart", (t) => {
@@ -465,7 +495,7 @@ test("showing the wall display again after a wake shows every window that blanki
   const woken = session.run("display-power", "show");
   assert.equal(woken.status, 0, woken.output);
   assert.deepEqual(windows(), { shown: 2, minimized: 0 });
-  assert.match(woken.output, /display-power: input stopped, so 2 window\(s\) shown again\./);
+  assert.match(woken.output, /display-power: 2 window\(s\) shown again\./);
 });
 
 test("showing the wall display with no window minimized, as after every second without input while the display is on, does nothing and says nothing; with a window that stays minimized when activated, it says so and ends", (t) => {
@@ -478,6 +508,7 @@ test("showing the wall display with no window minimized, as after every second w
   const stuck = kioskAccount(t);
   labwcWindows(stuck, 1, true);
   assert.equal(stuck.run("display-power", "off").status, 0);
+  assert.equal(stuck.run("display-power", "on").status, 0);
   const woken = stuck.run("display-power", "show");
   assert.equal(woken.status, 0, woken.output);
   assert.match(woken.output, /display-power: a window is still minimized after \d+ activations\./);

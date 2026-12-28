@@ -3,7 +3,7 @@
 // screensaver has a say. Six hours after the last touch it goes dark: the picture ends and the page is covered in plain
 // black. One touch ends either and does nothing else. A page that is opened counts as a touch, and one that comes in
 // place of another by itself does not (last-touch.ts). It is told what happens through adapters
-// (clock, storage, input, page, and the layer it draws on) and touches nothing else, so that Node tests can say what
+// (clock, storage, input, page, the layer it draws on, and what has power over the screen) and touches nothing else, so that Node tests can say what
 // happens with the in-memory ones (idle-display-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
 import { idleShows } from "./idle-timing.ts";
@@ -84,6 +84,24 @@ export type IdleLayer = {
 
 export type IdleLabel = { words: string; place: StillPlace };
 
+/**
+ * Screen adapter: what has power over the screen behind the page, as the packaged client's kiosk session has
+ * (kiosk-link.ts). It is told, and never waited for.
+ *
+ * Powering the screen off hides the page, and a page that is hidden is not dark any more, so that it is awake when it is
+ * shown again. `awake` is not called for that, nor for being shown: in the kiosk, a touch gives the screen its power back,
+ * and calling it as the page is hidden would do so at once. So whatever ends dark without a touch, as the end of the
+ * night hours is to (#367), must call `awake` from a page that is hidden and by then no longer dark here.
+ */
+export type IdleScreen = {
+  /** The page goes dark. */
+  dark(): void;
+  /** The page has left dark, by a touch or for good. */
+  awake(): void;
+  /** The pairing was revoked: the display has no idle settings any more, and the page is about to be left. */
+  revoked(): void;
+};
+
 export type IdleDisplay = {
   clock: Pick<WallClock, "now" | "wait">;
   storage: Pick<WallStorage, "getItem" | "setItem">;
@@ -93,6 +111,8 @@ export type IdleDisplay = {
   page: IdlePage;
   layer: IdleLayer;
   screensaver: Screensaver;
+  /** Left out where nothing has power over the screen, as in an ordinary browser: dark is a black page there. */
+  screen?: IdleScreen;
 };
 
 /**
@@ -140,7 +160,7 @@ type Picture = Pick<Shown, "data" | "theme"> & {
 };
 
 /** Starts the idle module on a page. What it returns is the connection module's side of it. */
-export function startIdleDisplay({ clock, storage, session, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
+export function startIdleDisplay({ clock, storage, session, inputs, page, layer, screensaver, screen }: IdleDisplay): WallIdleness {
   const lastTouch = keptLastTouch({ clock, storage });
   let stopWaiting: (() => void) | undefined;
   /** What the times said at the last look. The page can be on screen all the same, as one without a calendar is. */
@@ -172,6 +192,11 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let over: { taken: boolean } | undefined;
   const releaseListeners: (() => void)[] = [];
   const uncoverListeners: (() => void)[] = [];
+
+  /** Tells what has power over the screen, if anything has. Whatever it makes of that, the page goes on. */
+  function tellScreen(happened: keyof IdleScreen) {
+    try { screen?.[happened](); } catch { /* The page goes dark and wakes without it. */ }
+  }
 
   /** Whether the page is covered, by a picture or in black. */
   function covered() {
@@ -218,6 +243,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   }
 
   function goDark() {
+    // Before anything that can fail or take its time.
+    tellScreen("dark");
     letGoOfTouch();
     // A picture has taken the focus already.
     if (picture) picture.end();
@@ -375,8 +402,11 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     return { theme };
   }
 
-  /** Shows the calendar at once. The layer stays, clear, for a touch that is not over. */
-  function wake() {
+  /** Shows the calendar at once, `clear` taking away what lies over it. The layer stays, clear, for a touch that is not over. */
+  function wake(clear: () => void) {
+    // Before anything that can fail or take its time.
+    if (dark) tellScreen("awake");
+    clear();
     uncover();
     touched();
   }
@@ -416,12 +446,10 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (input.kind === "key down" || input.kind === "key press" || input.kind === "key up") return takeKey(input);
     if (covered()) {
       if (input.kind === "press" || input.kind === "wheel" || input.kind === "click") {
-        layer.turnClear();
-        wake();
+        wake(() => layer.turnClear());
         followWakingTouch(input);
       } else if (input.kind === "input") {
-        clearAway();
-        wake();
+        wake(clearAway);
         release();
       }
       return "swallow";
@@ -450,8 +478,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (covered()) {
       if (input.kind === "key down") {
         wakingKeys.add(input.key);
-        clearAway();
-        wake();
+        wake(clearAway);
         stopWaitingForKey = clock.wait(longestTouch, letGoOfKey);
       }
       return "swallow";
@@ -559,6 +586,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       waking?.stopWaiting?.();
       stopWaitingForKey?.();
       waking = stopWaiting = stopWaitingForKey = undefined;
+      if (dark) tellScreen("awake");
+      tellScreen("revoked");
       uncover();
       // The layer stays until the page is gone, and takes a touch that comes meanwhile.
       if (over.taken) layer.turnClear();

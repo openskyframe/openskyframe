@@ -32,6 +32,11 @@ export const clientProfilePreferences: Readonly<Record<string, boolean | number 
   "privacy.sanitize.sanitizeOnShutdown": false,
   "privacy.clearOnShutdown_v2.cookiesAndStorage": false,
   "dom.serviceWorkers.enabled": true,
+  // The wall page tells the client's page server on 127.0.0.1 when it goes dark (#405, ADR-0017). Firefox ESR 153 asks the
+  // person at the screen before a page of another address space reaches the loopback address, and a kiosk has nobody to
+  // answer. It asks nothing of a page from a private address, by a preference of its own that a later version may change,
+  // but it does of one from a public address, as a server's IPv6 address can be. This leaves out one address, not the check.
+  "network.lna.skip-domains": "127.0.0.1",
 };
 
 /** The nickname the household's certificate authority is kept under in the profile, one per certificate. */

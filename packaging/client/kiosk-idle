@@ -1,25 +1,21 @@
 #!/bin/sh
-# Blank after idle (#237), started by labwc's autostart when the kiosk session starts: after the idle time saved on the
-# client's setup screen, 360 minutes unless another was saved, the display is powered down through labwc's output power
-# management (ADR-0017), and the next touch powers it up; the wall display is shown again once input stops. The idle
-# time is read once, here, so a change on the setup screen takes effect when the session next starts. With the idle
-# time 0 the display is never blanked.
+# The kiosk session's backstop (#405, ADR-0017), started by labwc's autostart when the kiosk session starts. The wall page
+# decides when the display goes dark, and the client's page server then powers it off (display-power). While the page
+# says nothing, because Firefox hangs or it is the disconnected calendar page, this powers the display off: 2 minutes
+# after the page would have gone dark, by the idle settings the page sent last, or, with none sent, after the idle time
+# saved on the client's setup screen, 360 minutes unless another was saved and 0 for never. It also watches for input,
+# and wakes the display.
+#
+# What it does is in src/client/kiosk-idle.ts, which runs until the session's compositor, labwc, ends. It is started
+# again should it end before that, since the touch that wakes a dark display is seen by it alone.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-idle
-set -eu
+set -u
+compositor=${LABWC_PID:?kiosk-idle runs in the kiosk session, where labwc sets LABWC_PID}
 lib=$(dirname "$(readlink -f "$0")")
-# A configuration that cannot be read ends the reading with an error, which leaves no idle time to read.
-seconds=$("$lib/node/bin/node" "$lib/app/src/client/display-blanking.ts") || seconds=
-case $seconds in
-  '' | *[!0-9]*) echo "kiosk-idle: the idle time could not be read, so the display is never blanked." >&2; exit 1 ;;
-esac
-if [ "$seconds" -eq 0 ]; then
-  echo "kiosk-idle: the idle time is 0, so the display is never blanked."
-  exit 0
-fi
-# The first input after a blank, the touch-down of the waking touch, powers the display up, and the wall display is
-# shown again only after 1 second with no input, counted from the last input, the lift of the waking touch: the rest of
-# that touch, and any touch made within a second of it while the panel lights up, lands where no window is, so none of
-# them presses anything on the page. swayidle runs each timeout once each time input stops for that long; with no
-# window hidden, show does nothing.
-exec swayidle -w timeout "$seconds" "$lib/display-power off" resume "$lib/display-power on" timeout 1 "$lib/display-power show"
+while kill -0 "$compositor" 2>/dev/null; do
+  "$lib/node/bin/node" "$lib/app/src/client/kiosk-idle.ts"
+  kill -0 "$compositor" 2>/dev/null || break
+  echo "kiosk-idle: the backstop ended before the session, so it is started again." >&2
+  sleep 5
+done

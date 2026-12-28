@@ -1,0 +1,84 @@
+// What the client's page server (idle-link.ts) and the kiosk session's backstop (kiosk-idle.ts), two programs of the
+// kiosk account, share: the idle settings the wall page sent last, kept with the client's configuration, and what the
+// page said last in this session, kept in its runtime directory, which is in memory and is gone with the session.
+import { execFile } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import type { IdleSettings } from "../browser/kiosk-link.ts";
+import { writeWholeSync } from "../part-written-file.ts";
+import { clientDirectories } from "./client-configuration.ts";
+import { readIdleSettings, type IdleLinkAdapters } from "./idle-link.ts";
+
+const settingsFile = "idle-settings.json";
+const stateFile = "idle-link.json";
+
+/** What a file holds in JSON, or undefined when it is not there or is not JSON. */
+function readJson(file: string): unknown {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function writeJson(directory: string, file: string, contents: unknown) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeWholeSync(join(directory, file), `${JSON.stringify(contents)}\n`);
+}
+
+/** The idle settings the wall page sent last, in the client's configuration directory. */
+export function rememberedSettings(configuration: string): IdleLinkAdapters["remembered"] {
+  return {
+    read: () => readIdleSettings(readJson(join(configuration, settingsFile))),
+    save: (settings: IdleSettings) => writeJson(configuration, settingsFile, settings),
+    forget: () => rmSync(join(configuration, settingsFile), { force: true }),
+  };
+}
+
+/** When the page was last heard, had the screen powered off, and was awake with no input or its client started. */
+export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number };
+
+/** What the page said last in this session, in the runtime directory given. */
+export function linkState(runtime: string, now: () => number): IdleLinkAdapters["backstop"] & { read(): LinkState } {
+  const directory = join(runtime, "openskyframe-client");
+  function read(): LinkState {
+    const kept = (readJson(join(directory, stateFile)) ?? {}) as Record<keyof LinkState, unknown>;
+    return Object.fromEntries((["heardAt", "darkAt", "awakeAt"] as const).filter((name) => typeof kept[name] === "number").map((name) => [name, kept[name]]));
+  }
+  const note = (what: LinkState) => writeJson(directory, stateFile, { ...read(), ...what });
+  return { read, heard: () => note({ heardAt: now() }), dark: () => note({ darkAt: now() }), restart: () => note({ awakeAt: now() }) };
+}
+
+/**
+ * Milliseconds since the machine started. Every program of the machine reads the same, and setting the machine's clock,
+ * as a time server does soon after a start, does not move it.
+ */
+export const machineUptime = () => Number(process.hrtime.bigint() / 1_000_000n);
+
+/** The session's display-power, which the package installs beside the application's folder. */
+export const displayPowerProgram = fileURLToPath(new URL("../../../display-power", import.meta.url));
+
+const runProgram = promisify(execFile);
+
+/** Runs the session's display-power, whose lines go to the journal with this program's own. */
+export const runDisplayPower: IdleLinkAdapters["displayPower"] = async (command) => {
+  const { stdout, stderr } = await runProgram(displayPowerProgram, [command], { timeout: 10_000, killSignal: "SIGKILL" });
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+};
+
+/**
+ * What the page server's route reaches: in the kiosk session, its screen and its backstop. Anywhere else, as in a desktop
+ * session, the client has no screen to power: the settings are kept and nothing more is done.
+ */
+export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower = runDisplayPower): IdleLinkAdapters {
+  const remembered = rememberedSettings(clientDirectories(environment).configuration);
+  const clock = { now: machineUptime, wait: (milliseconds: number) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds); }) };
+  const runtime = environment.XDG_RUNTIME_DIR;
+  if (environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION !== "1" || !runtime) {
+    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {} } };
+  }
+  return { remembered, clock, displayPower, backstop: linkState(runtime, machineUptime), report: (line) => console.log(`openskyframe-client: ${line}`) };
+}

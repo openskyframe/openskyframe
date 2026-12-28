@@ -1,27 +1,36 @@
 #!/bin/sh
-# Blanks and wakes the kiosk session's display, run by kiosk-idle's swayidle (#237).
+# Blanks and wakes the kiosk session's display (#237). The client's page server runs it when the wall page goes dark or
+# is awake again, kiosk-idle when the page is silent, and kiosk-idle's swayidle as input begins and stops (#405).
 #
 #   off   minimizes the wall display's window, then powers the display down. With no window shown, the touch that wakes
 #         the display reaches no page, so it activates nothing there.
-#   on    powers the display up, run on the first input after a blank: the touch-down of the waking touch. The window
+#   on    powers the display up, unless it is on. It is run on the first input after each pause: after a blank, that is
+#         the touch-down of the waking touch. The window
 #         stays hidden, so that the rest of that touch, its moves and its lift, reaches no page, and neither does a
 #         touch made while the panel is still lighting up.
 #   show  shows every minimized window again, run once no input has come for a few seconds: the touch after it reaches
-#         the page. With no window minimized, as after every such pause while the display is on, it does nothing.
+#         the page. With no window minimized, as after every such pause while the display is on, it does nothing. Nor
+#         does it while the display is off, as when the page went dark within a second of an input: the window of a
+#         blank display stays hidden until the display is woken.
 #
 # Usage: /usr/lib/openskyframe-client/display-power off|on|show
+# What wlopm says of the outputs, a line for each that ends in "on" or "off". When it fails, neither of these holds.
+some_off() { wlopm | grep -q ' off$'; }
+all_on() { outputs=$(wlopm) && [ -n "$outputs" ] && ! printf '%s\n' "$outputs" | grep -qv ' on$'; }
 case ${1-} in
   off)
-    echo "display-power: the idle time has passed, so the display is blanked."
+    echo "display-power: the display is blanked."
     wlrctl toplevel minimize || echo "display-power: no window was minimized." >&2
     wlopm --off '*'
     ;;
   on)
-    echo "display-power: input came, so the display is woken; the wall display is shown once input stops."
+    if all_on; then exit 0; fi
+    echo "display-power: the display is woken."
     wlopm --on '*'
     ;;
   show)
     wlrctl toplevel find state:minimized || exit 0
+    if some_off; then exit 0; fi
     # wlrctl 0.2.2 activates only the first window it matches and stops, and labwc shows a minimized window again when
     # it is activated; off minimized every window, so focus is asked once for each until none is minimized. The number
     # of tries is bounded, in case a window stays minimized when activated.
@@ -30,7 +39,7 @@ case ${1-} in
     if wlrctl toplevel find state:minimized; then
       echo "display-power: a window is still minimized after $shown activations." >&2
     else
-      echo "display-power: input stopped, so $shown window(s) shown again."
+      echo "display-power: $shown window(s) shown again."
     fi
     ;;
   *)

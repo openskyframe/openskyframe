@@ -1,0 +1,218 @@
+// The kiosk session's backstop as it runs (#405): what it makes of input, of what the client's page server was told, and
+// of the time, with in-memory adapters. When it acts is a table of its own, display-backstop.test.ts. The program with
+// swayidle and the compositor is in kiosk-autostart.test.ts, and in the real session in CI (check-kiosk-in-systemd.sh).
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { IdleSettings } from "../src/browser/kiosk-link.ts";
+import { idleLink } from "../src/client/idle-link.ts";
+import { idleLinkOf, linkState, rememberedSettings, type LinkState } from "../src/client/idle-session.ts";
+import { kioskBackstop } from "../src/client/kiosk-idle.ts";
+
+const minutes = 60_000;
+const overnight = { from: "22:00", to: "06:30" };
+
+/** A kiosk session that has just started, at the time of day given, with nobody touching it. */
+function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { settings?: IdleSettings; savedIdleMinutes?: number; time?: string } = {}) {
+  let now = 5 * 24 * 60 * minutes;
+  const [hour, minute] = time.split(":").map(Number) as [number, number];
+  const midnight = now - (hour * 60 + minute) * minutes;
+  const said: LinkState = {};
+  const done: string[] = [];
+  let watchers = 0;
+  let tell: (happened: "input" | "idle") => void = () => assert.fail("nothing watches the input");
+  let power = "on";
+  /** A watcher has just started: with no input, it says within a second that nobody touches the display. */
+  let fresh = false;
+  const kiosk = {
+    settings, said, done,
+    power: () => power,
+    /** How many times the watching of the input has been started. */
+    watchers: () => watchers,
+    wallPage: {
+      heard: () => { said.heardAt = now; },
+      dark: () => { said.heardAt = said.darkAt = now; power = "off"; },
+      awake: () => { said.heardAt = said.awakeAt = now; power = "on"; },
+    },
+    input() { fresh = false; tell("input"); power = "on"; },
+    inputEnds() { tell("idle"); },
+    touch() { this.input(); now += 1_000; this.inputEnds(); },
+    /** Time passes, with the backstop looking every 5 seconds. With `heard`, the page says each minute that it is alive. */
+    async pass(time: number, { heard = false } = {}) {
+      for (const end = now + time; now < end;) {
+        if (fresh) {
+          fresh = false;
+          now += 1_000;
+          tell("idle");
+          now += 4_000;
+        } else now += 5_000;
+        if (heard && now % minutes === 0) kiosk.wallPage.heard();
+        await backstop.look();
+      }
+    },
+  };
+  const backstop = kioskBackstop({
+    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: () => undefined,
+    clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
+    async displayPower(command) {
+      done.push(command);
+      if (command !== "show") power = command;
+    },
+    watchInput(listener) {
+      watchers++;
+      fresh = true;
+      tell = listener;
+      return () => { tell = () => assert.fail("an ended watcher was told of input"); };
+    },
+  });
+  return kiosk;
+}
+
+test("with the page silent from the start, the screen is powered off by the remembered dark time and the margin after the last input, once, and the next input starts the time again", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: null } });
+  await kiosk.pass(3 * minutes);
+  kiosk.touch();
+  await kiosk.pass(7 * minutes - 10_000);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(20_000);
+  assert.deepEqual([kiosk.power(), kiosk.done], ["off", ["off"]]);
+  await kiosk.pass(60 * minutes);
+  assert.deepEqual(kiosk.done, ["off"]);
+  kiosk.touch();
+  await kiosk.pass(7 * minutes - 10_000);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(20_000);
+  assert.equal(kiosk.power(), "off");
+});
+
+test("someone who goes on touching the display, or a page that holds a wake lock, for longer than the dark time keeps the screen on", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 1, nightHours: null } });
+  kiosk.input();
+  await kiosk.pass(20 * minutes);
+  assert.deepEqual(kiosk.done, []);
+});
+
+test("a screen the page powered off is left alone, also long after the backstop's own time and after the night hours", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 1, nightHours: overnight }, time: "21:00" });
+  await kiosk.pass(1 * minutes, { heard: true });
+  kiosk.wallPage.dark();
+  await kiosk.pass(12 * 60 * minutes);
+  assert.deepEqual(kiosk.done, []);
+});
+
+test("after the page says it is awake, with no input, the watching of the input starts again, and with still no input the backstop powers the screen off by its time counted from then", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: null } });
+  await kiosk.pass(5 * minutes, { heard: true });
+  kiosk.wallPage.dark();
+  await kiosk.pass(60 * minutes, { heard: true });
+  kiosk.wallPage.awake();
+  assert.equal(kiosk.watchers(), 1);
+  await kiosk.pass(5_000);
+  assert.equal(kiosk.watchers(), 2);
+  await kiosk.pass(7 * minutes - 10_000, { heard: true });
+  assert.deepEqual([kiosk.power(), kiosk.watchers()], ["on", 2]);
+  await kiosk.pass(10_000, { heard: true });
+  assert.deepEqual(kiosk.done, ["off"]);
+});
+
+test("a session that starts in the night hours is not powered off at once on remembered settings, nor is one whose client has just started again", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "23:00" });
+  await kiosk.pass(4 * minutes - 10_000);
+  assert.equal(kiosk.power(), "on");
+  // The client that starts again says so as a page does that is awake (idle-link.ts).
+  kiosk.wallPage.awake();
+  await kiosk.pass(4 * minutes - 5_000);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(10_000);
+  assert.equal(kiosk.power(), "off");
+});
+
+test("a screen the backstop powered off is powered up and shown as the night hours end, with no input, and its idle time counts from that moment", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: overnight }, time: "23:00" });
+  await kiosk.pass(7 * 60 * minutes + 30 * minutes - 5_000);
+  assert.deepEqual(kiosk.done, ["off"]);
+  await kiosk.pass(5_000);
+  assert.deepEqual([kiosk.done, kiosk.watchers()], [["off", "on", "show"], 2]);
+  await kiosk.pass(7 * minutes - 5_000);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(5_000);
+  assert.equal(kiosk.power(), "off");
+});
+
+test("with the server lost, the disconnected calendar page says nothing: its picture has the screen until the dark time, and a touch powers the screen up with no word from the page", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: null } });
+  await kiosk.pass(10 * minutes, { heard: true });
+  kiosk.touch();
+  await kiosk.pass(361 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.done], ["on", []]);
+  await kiosk.pass(2 * minutes);
+  assert.equal(kiosk.power(), "off");
+  kiosk.touch();
+  await kiosk.pass(361 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.done], ["on", ["off"]]);
+});
+
+test("what the page sends is followed from the next look on, and once forgotten the setup screen's saved time holds again", async () => {
+  const kiosk = session({ savedIdleMinutes: 0 });
+  await kiosk.pass(24 * 60 * minutes);
+  assert.deepEqual(kiosk.done, []);
+  kiosk.touch();
+  kiosk.settings = { darkAfterMinutes: 1, nightHours: null };
+  await kiosk.pass(4 * minutes);
+  assert.deepEqual(kiosk.done, ["off"]);
+  kiosk.touch();
+  kiosk.settings = undefined;
+  await kiosk.pass(24 * 60 * minutes);
+  assert.deepEqual(kiosk.done, ["off"]);
+});
+
+function folder(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-session-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+test("the settings the page sent are kept in the client's configuration directory from one session to the next, until they are forgotten; what is no idle settings is taken for nothing remembered", (t) => {
+  const directory = join(folder(t), "configuration");
+  const settings = { darkAfterMinutes: 45, nightHours: overnight };
+  assert.equal(rememberedSettings(directory).read(), undefined);
+  rememberedSettings(directory).forget();
+  rememberedSettings(directory).save(settings);
+  assert.deepEqual(rememberedSettings(directory).read(), settings);
+  rememberedSettings(directory).forget();
+  assert.equal(rememberedSettings(directory).read(), undefined);
+  for (const damaged of ['{"darkAfterMin', '{"darkAfterMinutes": 0, "nightHours": null}', "null"]) {
+    writeFileSync(join(directory, "idle-settings.json"), damaged);
+    assert.equal(rememberedSettings(directory).read(), undefined, damaged);
+  }
+});
+
+test("what the page server was told reaches the backstop through the session's runtime directory, and a client that starts again keeps what is there", (t) => {
+  const runtime = folder(t);
+  let now = 100;
+  assert.deepEqual(linkState(runtime, () => now).read(), {});
+  const first = linkState(runtime, () => now);
+  first.heard();
+  now = 200;
+  first.dark();
+  assert.deepEqual(linkState(runtime, () => now).read(), { heardAt: 100, darkAt: 200 });
+  now = 300;
+  linkState(runtime, () => now).restart();
+  assert.deepEqual(linkState(runtime, () => now).read(), { heardAt: 100, darkAt: 200, awakeAt: 300 });
+  mkdirSync(join(runtime, "elsewhere"));
+  assert.deepEqual(linkState(join(runtime, "elsewhere"), () => now).read(), {});
+});
+
+test("a client that starts in the kiosk session powers the screen up and starts the backstop's time again; one in a desktop session touches no screen", async (t) => {
+  const home = folder(t);
+  const runtime = folder(t);
+  const powered: string[] = [];
+  const power = async (command: string) => { powered.push(command); };
+  t.mock.method(console, "log", () => undefined);
+  await idleLink(idleLinkOf({ HOME: home, XDG_RUNTIME_DIR: runtime }, power)).clientStarted();
+  assert.deepEqual([powered, linkState(runtime, () => 0).read()], [[], {}]);
+  await idleLink(idleLinkOf({ HOME: home, XDG_RUNTIME_DIR: runtime, OPENSKYFRAME_CLIENT_KIOSK_SESSION: "1" }, power)).clientStarted();
+  assert.deepEqual([powered, Object.keys(linkState(runtime, () => 0).read())], [["on", "show"], ["awakeAt"]]);
+});
