@@ -463,25 +463,59 @@ export function openAdministration({
   const wrongPasswords = wrongPasswordLimit(now);
   const sharedSignInCount = "sign-in:shared";
   const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
-  const sessions = new Map<string, number>();
+  /**
+   * When each administrator session ends unless a request extends it, and its cap, which no request moves, under the
+   * hash of its token.
+   */
+  const sessions = new Map<string, { ends: number; cap: number }>();
+  /** The administrator session that authorized a request, whose cookie the reply extends with it. */
+  const authorizedBy = new WeakMap<Request, string>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
   // display's profile filter hides it.
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const recognizedBrowserCookie = "__Host-openskyframe-browser";
-  const sessionDuration = 8 * 60 * 60;
+  /** How long an administrator session lasts without a request, in seconds (ADR-0018). */
+  const sessionIdleLimit = 24 * 60 * 60;
+  /** How long after its sign-in an administrator session ends whatever its activity, in seconds (ADR-0018). */
+  const sessionCap = 7 * 24 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
   const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
-  /** The administrator session a request carries, when it is one that has not expired. */
+  /**
+   * The administrator session a request carries, when it is one that has not ended. The request extends it. Only what
+   * needs the session asks for it, so a wall display's own requests in the same browser do not keep a session open.
+   */
   function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > now() ? id : undefined;
+    const session = id === undefined ? undefined : sessions.get(id);
+    if (id === undefined || session === undefined || session.ends <= now()) return undefined;
+    session.ends = Math.min(now() + sessionIdleLimit * 1000, session.cap);
+    authorizedBy.set(request, id);
+    return id;
   }
 
   function activeSession(request: Request) {
     return sessionOf(request) !== undefined;
+  }
+
+  /**
+   * Answers requests, and sends the session cookie again with the lifetime its session now has when the request
+   * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
+   * nothing: the browser may hold the cookie of a newer session by then.
+   */
+  function extendingSession(answer: (request: Request) => Promise<Response>) {
+    return async (request: Request) => {
+      const reply = await answer(request);
+      const id = authorizedBy.get(request);
+      const session = id === undefined ? undefined : sessions.get(id);
+      const token = cookieValue(request, sessionCookie);
+      if (session !== undefined && token !== undefined) {
+        reply.headers.append("Set-Cookie", cookie(sessionCookie, token, Math.ceil((session.ends - now()) / 1000)));
+      }
+      return reply;
+    };
   }
 
   /**
@@ -808,14 +842,14 @@ export function openAdministration({
       }
     }
     const signedInAt = now();
-    for (const [id, expiry] of sessions) {
-      if (expiry <= signedInAt) sessions.delete(id);
+    for (const [id, session] of sessions) {
+      if (session.ends <= signedInAt) sessions.delete(id);
     }
     const previousSession = credentialHash(request, sessionCookie);
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
-    return redirect("/admin", cookie(sessionCookie, token, sessionDuration), ...cookies);
+    sessions.set(digest(token).toString("hex"), { ends: signedInAt + sessionIdleLimit * 1000, cap: signedInAt + sessionCap * 1000 });
+    return redirect("/admin", cookie(sessionCookie, token, sessionIdleLimit), ...cookies);
   }
 
   /**
@@ -2547,7 +2581,7 @@ export function openAdministration({
 
   return {
     get setupCode() { return setupCode; },
-    async handle(request: Request) {
+    handle: extendingSession(async (request) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2633,7 +2667,7 @@ export function openAdministration({
         return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);
-    },
+    }),
     close() {
       closed = true;
       scheduler?.stop();
