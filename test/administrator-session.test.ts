@@ -146,13 +146,12 @@ test("after sign-out the session's cookie no longer opens the administration pag
   await assertOpens(other, true, "a session in another browser");
 });
 
-test("a request still being answered when its session signs out does not send the session cookie again", async (t) => {
-  const { app, signIn, post, assertOpens } = await claimedHousehold(t);
-  const { cookie } = await signIn();
-  let finishBody = () => {};
+/** Posts a form of administration whose body ends only when the test says so, and gives its reply once it does. */
+function slowPost(app: { handle(request: Request): Promise<Response> }, cookie: string) {
+  let endBody = () => {};
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      finishBody = () => {
+      endBody = () => {
         controller.enqueue(new TextEncoder().encode("recoveryKey=none"));
         controller.close();
       };
@@ -162,34 +161,105 @@ test("a request still being answered when its session signs out does not send th
   const options = {
     method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" }, body, duplex: "half",
   };
-  const slow = app.handle(new Request(origin + "/admin/backups/recovery-key/confirm", options));
+  const reply = app.handle(new Request(origin + "/admin/backups/recovery-key/confirm", options));
+  return () => {
+    endBody();
+    return reply;
+  };
+}
+
+test("a request still being answered when its session signs out does not send the session cookie again", async (t) => {
+  const { app, signIn, post, assertOpens } = await claimedHousehold(t);
+  const { cookie } = await signIn();
+  const finish = slowPost(app, cookie);
 
   await post("/sign-out", {}, cookie);
-  finishBody();
-  const reply = await slow;
+  const reply = await finish();
 
   assert.equal(reply.status, 409, "the request had its session when it came");
   assert.equal(sentLifetime(reply, cookie), undefined);
   await assertOpens(cookie, false, "after the late reply");
 });
 
-test("a wall display's requests, the stylesheet and a post from another origin do not extend a session in the same browser", async (t) => {
-  const { app, signIn, assertOpens, advance } = await claimedHousehold(t);
+test("a request still being answered when another sign-in replaces its session does not send the replaced cookie over the new one", async (t) => {
+  const { app, signIn, assertOpens } = await claimedHousehold(t);
+  const replaced = (await signIn()).cookie;
+  const finish = slowPost(app, replaced);
+
+  const { cookie } = await signIn(replaced);
+  const reply = await finish();
+
+  assert.equal(reply.status, 409, "the request had its session when it came");
+  assert.equal(sentLifetime(reply, replaced), undefined);
+  await assertOpens(replaced, false, "the replaced session after the late reply");
+  await assertOpens(cookie, true, "the session of the new sign-in after the late reply");
+});
+
+test("a paired wall display's requests, the stylesheet and a post from another origin do not extend a session in the same browser", async (t) => {
+  const { app, post, signIn, assertOpens, advance } = await claimedHousehold(t);
+  const wall = (await post("/wall/connect", { serverUrl: origin })).headers.getSetCookie()[0].split(";")[0];
+  const waiting = await app.handle(new Request(origin + "/wall", { headers: { Cookie: wall } }));
+  const code = /<code[^>]*>([A-F0-9-]+)<\/code>/.exec(await waiting.text())?.[1] ?? "";
+  assert.equal((await post("/admin/displays", { code }, (await signIn()).cookie)).status, 303);
   const { cookie } = await signIn();
   advance(idleLimit - 1);
 
-  for (const [method, path, from] of [
-    ["GET", "/wall", origin], ["GET", "/wall/calendar", origin], ["GET", "/styles.css", origin],
-    ["POST", "/admin/calendar", "https://192.168.50.20:9443"],
-  ]) {
+  for (const [method, path, from, status] of [
+    ["GET", "/wall", origin, 303], ["GET", "/wall/calendar", origin, 200], ["GET", "/wall/snapshot", origin, 200],
+    ["GET", "/wall/pairing-status", origin, 200], ["GET", "/styles.css", origin, 200],
+    ["POST", "/admin/calendar", "https://192.168.50.20:9443", 403],
+  ] as const) {
     const reply = await app.handle(new Request(origin + path, {
-      method, headers: { Origin: from, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
+      method, headers: { Origin: from, Cookie: `${wall}; ${cookie}`, "Content-Type": "application/x-www-form-urlencoded" },
     }));
+    assert.equal(reply.status, status, `${method} ${path}`);
     assert.equal(sentLifetime(reply, cookie), undefined, `${method} ${path}`);
+    await reply.body?.cancel();
   }
 
   advance(1);
   await assertOpens(cookie, false, "24 hours after sign-in");
+});
+
+// A browser says in Sec-Fetch-Site where a request came from: none is a typed address or a bookmark, and same-origin a
+// link or a form of the server's own pages. SameSite=Strict still sends the cookie with a request from another port of
+// the host or from a sibling subdomain, which is same-site.
+for (const { from, extended } of [
+  { from: "same-origin", extended: true }, { from: "none", extended: true }, { from: undefined, extended: true },
+  { from: "same-site", extended: false }, { from: "cross-site", extended: false },
+]) {
+  test(`a request for administration with Sec-Fetch-Site ${from ?? "absent"} is answered and ${extended ? "extends" : "does not extend"} the session`, async (t) => {
+    const { app, signIn, assertOpens, advance } = await claimedHousehold(t);
+    const { cookie } = await signIn();
+    advance(idleLimit - 1);
+
+    for (const path of ["/admin", "/"]) {
+      const reply = await app.handle(new Request(origin + path, {
+        headers: { Cookie: cookie, ...(from === undefined ? {} : { "Sec-Fetch-Site": from }) },
+      }));
+      assert.equal(reply.status, path === "/" ? 303 : 200, path);
+      if (path === "/") assert.equal(reply.headers.get("location"), "/admin");
+      assert.equal(sentLifetime(reply, cookie), extended ? 86_400 : undefined, path);
+    }
+
+    advance(1);
+    await assertOpens(cookie, extended, "24 hours after sign-in");
+  });
+}
+
+test("a form of administration that the browser posts from the server's own page extends the session", async (t) => {
+  const { app, signIn, assertOpens, advance } = await claimedHousehold(t);
+  const { cookie } = await signIn();
+  advance(idleLimit - 1);
+
+  const reply = await app.handle(new Request(origin + "/admin/backups/recovery-key", {
+    method: "POST", headers: { Origin: origin, Cookie: cookie, "Sec-Fetch-Site": "same-origin" }, body: new URLSearchParams(),
+  }));
+
+  assert.equal(reply.status, 200);
+  assert.equal(sentLifetime(reply, cookie), 86_400);
+  advance(1);
+  await assertOpens(cookie, true, "24 hours after sign-in");
 });
 
 test("after a restart no session from before it opens the administration page, and a sign-in after it does", async (t) => {

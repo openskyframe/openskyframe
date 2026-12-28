@@ -175,11 +175,12 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 // The only source that may use them: the connection module's browser adapters, the service worker, and the
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
-// Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
-// display's password check waits its turn, the health command's pause before it asks the server again, and the
-// backup scheduler's wait for its next check.
+// Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
+// display's password check waits its turn, the health command's pause before it asks the server again, the
+// backup scheduler's wait for its next check, and the name of the Sec-Fetch-Site header, by which administration tells
+// a request sent by a page of another origin.
 const notTheBrowsers: Record<string, string[]> = {
-  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
+  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
 };
 

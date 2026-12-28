@@ -236,6 +236,16 @@ function cookie(name: string, token: string, maxAge: number) {
   return `${name}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
 }
 
+/**
+ * Whether the browser says that a page of another origin sent a request. SameSite=Strict does not tell: another port of
+ * this host and a sibling subdomain are the same site. "none" is a typed address or a bookmark. A request without the
+ * header, as from a browser that does not send it, is not taken for one from another origin.
+ */
+function sentByAnotherOrigin(request: Request) {
+  const from = request.headers.get("sec-fetch-site");
+  return from !== null && from !== "same-origin" && from !== "none";
+}
+
 function matchesServerAddress(value: string, origin: string) {
   try {
     const url = new URL(value);
@@ -468,8 +478,8 @@ export function openAdministration({
    * hash of its token.
    */
   const sessions = new Map<string, { ends: number; cap: number }>();
-  /** The administrator session that authorized a request, whose cookie the reply extends with it. */
-  const authorizedBy = new WeakMap<Request, string>();
+  /** The administrator session that a request extended, whose cookie the reply extends with it. */
+  const extendedBy = new WeakMap<Request, string>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
   // display's profile filter hides it.
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
@@ -484,15 +494,18 @@ export function openAdministration({
   const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
   /**
-   * The administrator session a request carries, when it is one that has not ended. The request extends it. Only what
-   * needs the session asks for it, so a wall display's own requests in the same browser do not keep a session open.
+   * The administrator session a request carries, when it is one that has not ended. The request extends it, unless the
+   * browser says that a page of another origin sent it. Only what needs the session asks for it, so a wall display's
+   * own requests in the same browser do not keep a session open.
    */
   function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
     const session = id === undefined ? undefined : sessions.get(id);
     if (id === undefined || session === undefined || session.ends <= now()) return undefined;
-    session.ends = Math.min(now() + sessionIdleLimit * 1000, session.cap);
-    authorizedBy.set(request, id);
+    if (!sentByAnotherOrigin(request)) {
+      session.ends = Math.min(now() + sessionIdleLimit * 1000, session.cap);
+      extendedBy.set(request, id);
+    }
     return id;
   }
 
@@ -508,7 +521,7 @@ export function openAdministration({
   function extendingSession(answer: (request: Request) => Promise<Response>) {
     return async (request: Request) => {
       const reply = await answer(request);
-      const id = authorizedBy.get(request);
+      const id = extendedBy.get(request);
       const session = id === undefined ? undefined : sessions.get(id);
       const token = cookieValue(request, sessionCookie);
       if (session !== undefined && token !== undefined) {
