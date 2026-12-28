@@ -106,6 +106,12 @@ function measureBars() {
   if (!document.title.startsWith(name + " · ") || name !== heading.querySelector(".heading-full")?.textContent) {
     problems.push(`the heading is named ${JSON.stringify(name)} and the page ${JSON.stringify(document.title)}`);
   }
+  // Its text is all of the form it draws. Beside a receipt alone, the figures of a week or an agenda leave out the year.
+  const receipt = header.querySelector(".receipt");
+  const written = form?.textContent ?? "";
+  const expected = receipt && form?.className === "heading-shortest" && written.includes(" – ") ? written.replace(/(\d+\/\d+)\/\d\d/g, "$1") : written;
+  const shownText = (form as HTMLElement | undefined)?.innerText ?? "";
+  if (shownText !== expected) problems.push(`the heading reads ${JSON.stringify(shownText)}, not ${JSON.stringify(expected)}`);
   const headingLines = Math.round(headingBox.height / parseFloat(getComputedStyle(heading).lineHeight));
   if (headingLines !== 1) problems.push(`the heading takes ${headingLines} lines`);
   const controlRows = new Set(controls.map(({ box: control }) => Math.round((control.top + control.bottom) / 2))).size;
@@ -116,7 +122,7 @@ function measureBars() {
   const steps = Array.from(nav.querySelectorAll<HTMLElement>(".step"), (step) => ({ name: step.textContent, width: step.offsetWidth, height: step.offsetHeight }));
   return {
     steps, toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems, rows,
-    form: form?.className ?? "", shownText: form?.textContent ?? "",
+    form: form?.className ?? "", shownText,
     clearance: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--toolbar-height")),
     heading: Math.round(form?.getBoundingClientRect().width ?? 0), controls: Math.round(nav.scrollWidth),
     inside: Math.round(headingCapsule.width - parseFloat(getComputedStyle(header.children[0]).paddingLeft) - parseFloat(getComputedStyle(header.children[0]).paddingRight)),
@@ -137,9 +143,13 @@ function mealsToggleRoom(pressed: boolean) {
 
 /**
  * Puts the longest receipt a calendar view shows beside its heading, as the server writes it after a change, and says
- * what then differs from the toolbar's height without it, or is cut off.
+ * what then differs from the toolbar's height without it, or is cut off. Drawn in `font`, or in the display's own.
  */
-async function wrongWithReceipt(wall: Page) {
+async function wrongWithReceipt(wall: Page, font = "") {
+  await wall.evaluate(async (font) => {
+    document.documentElement.style.fontFamily = font && `"${font}"`;
+    await new Promise(requestAnimationFrame);
+  }, font);
   const without = await wall.evaluate(measureBars);
   const cut = await wall.evaluate(() => {
     const capsule = document.querySelector("[data-toolbar] > div")!;
@@ -151,10 +161,14 @@ async function wrongWithReceipt(wall: Page) {
       || box.left < capsule.querySelector("h1")!.getBoundingClientRect().right;
   });
   const measured = await wall.evaluate(measureBars);
+  await wall.evaluate(() => {
+    document.querySelector("[data-toolbar] .receipt")!.remove();
+    document.documentElement.style.fontFamily = "";
+  });
   return [
     ...(cut ? ["the receipt is cut off or meets the heading"] : []), ...measured.problems,
     ...(Math.abs(measured.toolbar - without.toolbar) > 0.05 ? [`the toolbar grows from ${without.toolbar} to ${measured.toolbar} px`] : []),
-  ].map((problem) => `with a receipt, ${problem}`);
+  ].map((problem) => `with a receipt${font && ` in ${font}`}, ${problem}`);
 }
 
 /** Opens every view of every month of 2027, editing permitted and then read-only, and checks each as `check` says. */
@@ -187,7 +201,7 @@ async function everyViewOfEveryMonth(
   return rows;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of the one fixed height, the heading's full form whole on one line beside the controls on one, Previous and Next arrows at least 48 px each way that keep their full names, nothing overlapping, with a receipt beside the heading or none, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with its Meals toggle after the view selector, pressed and not", { timeout: 540_000 }, async (t) => {
+test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of the one fixed height, the heading's full form whole on one line beside the controls on one, Previous and Next arrows at least 48 px each way that keep their full names, nothing overlapping, with a receipt beside the heading, also in DejaVu Sans, or none, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with its Meals toggle after the view selector, pressed and not", { timeout: 540_000 }, async (t) => {
   const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   const expected = toolbarHeight();
   const failures: string[] = [];
@@ -211,7 +225,8 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is one row 
       const state = pressed ? "pressed" : "not pressed";
       row += `; Meals ${state} ${room} px with its gap, ${measuredRow(`${name}, Meals ${state}`, await wall.evaluate(measureBars))}`;
     }
-    failures.push(...(await wrongWithReceipt(wall)).map((problem) => `${name}: ${problem}`));
+    // DejaVu Sans is the widest of the common fonts, and the one the CI runners draw in.
+    for (const font of ["", "DejaVu Sans"]) failures.push(...(await wrongWithReceipt(wall, font)).map((problem) => `${name}: ${problem}`));
     return row;
   });
   t.diagnostic(rows.join("\n"));

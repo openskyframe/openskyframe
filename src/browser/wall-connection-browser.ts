@@ -722,7 +722,10 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
-/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+/**
+ * Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs.
+ * Its years are not marked: no receipt stands beside it.
+ */
 function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
   const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
   heading.setAttribute("aria-label", title);

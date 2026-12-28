@@ -292,6 +292,9 @@ export const monthWeekProperty = "--month-week-height";
 /** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
 export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
 
+/** The class of each year in the figures of a week's or an agenda's heading, which is not drawn beside a receipt. */
+export const headingYearClass = "heading-year";
+
 /** The widest a calendar view's heading form is taken to need, in half ems: wider than any toolbar's row. */
 export const mostHeadingNeeds = 80;
 

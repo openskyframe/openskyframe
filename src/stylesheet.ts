@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  endRegionsAttribute, headingFormClasses, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
+  endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
   toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
@@ -363,12 +363,14 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
    of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
    size, against the width each form needs, so that a larger text size asks for more room. It keeps the room its
    shortest form needs, "Sep 2027" or "12/15/27 – 1/11/28", in figures of its own font, and a receipt beside it takes a
-   second line in its pill for the rest, inside the toolbar's one height. Should even its shortest form not fit beside
-   the receipt's longest word, as in a wide font, the heading gives way and ends in an ellipsis. */
+   second line in its pill for the rest, inside the toolbar's one height. Beside a receipt the figures of a week or an
+   agenda leave out the year, so that they fit beside the receipt's longest word in a wide font too. Should even that
+   not fit, the heading gives way and ends in an ellipsis. */
 .wall-calendar ${toolbar} h1 { flex: 1 1 6em; min-width: 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
 .wall-calendar ${toolbar} h1[${wallHooks.shortHeadingNeeds}] { flex-basis: 15ch; }
 .wall-calendar ${toolbar} .receipt { flex: 0 9999 auto; min-width: min-content; padding: var(--space-4) var(--space-12); line-height: 1.2; }
 ${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
+${toolbar} h1:has(~ .receipt) .${headingYearClass} { display: none; }
 ${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
   ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
   ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[1]} { display: inline; }
