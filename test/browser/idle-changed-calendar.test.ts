@@ -11,6 +11,7 @@ import type { Page } from "playwright-core";
 import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { weekHeadingProperty } from "../../src/browser/wall-markup.ts";
 import { sizes } from "../../src/design-tokens.ts";
+import { stylesheetPath } from "../../src/stylesheet.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
@@ -405,14 +406,23 @@ function holdScript(response: ServerResponse, until: () => Promise<unknown>) {
 }
 
 /**
+ * The most frames for which one half-drawn picture is excused: about half a second, as the player that counts them skips
+ * some. The longest that one was seen to stay was seven frames of the recording. A black part that stays longer than the
+ * limit counts as the page's own.
+ */
+const longestHalfDrawn = 12;
+
+/**
  * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, whose pixels are
- * those of none of `pictures`, or "black". The page of `reader` plays the recording. The recorder can take a picture of
- * the window half drawn, and hold it for two frames. As one page follows another, such a picture has parts of both, so
- * each pixel may be either's. What is black in the first two after the black is not counted, and `leftBlack` is the
- * most of it in one of them.
+ * those of none of `pictures`, or "black". The page of `reader` plays the recording. The recorder takes a picture of the
+ * window every 40 ms without waiting for Firefox to finish drawing it, so it can have one half drawn, and repeats that
+ * until it has the next: for two frames, and on a busy computer for more. As one page follows another, such a picture
+ * has parts of both, so each pixel may be either's. What is black in the first two frames after the black is not
+ * counted, nor in those that repeat the second, up to `longestHalfDrawn` in all. `leftBlack` is the most of it in one of
+ * them, and `halfDrawn` how many frames had any.
  */
 async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: { x: number; y: number; width: number; height: number }) {
-  return reader.evaluate(async ({ files: [recording, ...shown], part }) => {
+  return reader.evaluate(async ({ files: [recording, ...shown], part, longestHalfDrawn }) => {
     const { width, height } = part ?? { width: 640, height: 360 };
     const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("No canvas");
@@ -425,22 +435,45 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     const expected = await Promise.all(shown.map(async (picture) => pixels(await createImageBitmap(new Blob([bytes(picture)])))));
     const player = document.createElement("video");
     player.muted = true;
+    // Of each frame, the box around what is counted, in the window's own pixels: from the left, from the top, its width and height.
+    const boxes: string[] = [];
     const frames: ("black" | number)[] = [];
-    let leftBlack = 0;
+    let [leftBlack, halfDrawn] = [0, 0];
+    let torn: Uint8ClampedArray | undefined;
+    /** Whether a frame shows the picture of the one before it: the recording changes a pixel by a little at most. */
+    const repeats = (frame: Uint8ClampedArray, before?: Uint8ClampedArray) => {
+      let changed = 0;
+      for (let index = 0; before && index < frame.length; index += 4) {
+        if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - before[index + part]) > 48)) changed++;
+      }
+      return before !== undefined && changed / (width * height) < 0.0005;
+    };
     const look = () => {
       const frame = pixels(player);
       const black = (index: number) => [0, 1, 2].every((part) => frame[index + part] < 40);
       if (frame.every((_, index) => index % 4 !== 0 || black(index))) frames.push("black");
       else {
-        const mayBeTorn = frames.slice(-2).includes("black");
+        const since = frames.length - 1 - frames.lastIndexOf("black");
+        const mayBeTorn = frames.includes("black") && (since < 2 || since < longestHalfDrawn && repeats(frame, torn));
         const counts = [0, 0];
+        let [left, top, right, bottom] = [width, height, 0, 0];
         for (let index = 0; index < frame.length; index += 4) {
-          if (expected.every((picture) => [0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48))) counts[mayBeTorn && black(index) ? 1 : 0]++;
+          if (!expected.every((picture) => [0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48))) continue;
+          const excused = mayBeTorn && black(index);
+          counts[excused ? 1 : 0]++;
+          if (excused) continue;
+          const [x, y] = [index / 4 % width, Math.floor(index / 4 / width)];
+          [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x + 1), Math.max(bottom, y + 1)];
         }
+        const scale = part ? 1 : player.videoWidth / width;
+        boxes[frames.length] = [(part?.x ?? 0) + left * scale, (part?.y ?? 0) + top * scale, (right - left) * scale, (bottom - top) * scale].join(" ");
         const [differs, stillBlack] = counts.map((pixels) => pixels / (width * height));
         frames.push(differs);
         // A black that comes later begins anew.
-        leftBlack = frames.at(-2) === "black" ? stillBlack : Math.max(leftBlack, stillBlack);
+        if (since === 0) [leftBlack, halfDrawn] = [0, 0];
+        leftBlack = Math.max(leftBlack, stillBlack);
+        if (stillBlack > 0) halfDrawn++;
+        torn = mayBeTorn && stillBlack > 0 ? frame : undefined;
       }
       player.requestVideoFrameCallback(look);
     };
@@ -449,15 +482,22 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     player.src = URL.createObjectURL(new Blob([bytes(recording)], { type: "video/webm" }));
     await player.play();
     await ended;
-    return { frames, leftBlack };
-  }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part });
+    return { frames, boxes, leftBlack, halfDrawn };
+  }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part, longestHalfDrawn });
+}
+
+/** Says of each frame since the black that differs in more than `most` which it is, in how much, and where. */
+function reportWrong(t: TestContext, what: string, { frames, boxes }: Pick<Awaited<ReturnType<typeof framesOf>>, "frames" | "boxes">, most: number) {
+  const first = frames.lastIndexOf("black") + 1;
+  const wrong = frames.flatMap((share, at) => at >= first && Number(share) > most ? [`${at - first + 1}: ${share} in the box ${boxes[at]}`] : []);
+  if (wrong.length > 0) t.diagnostic(`${what} that differ by too much, counted from the black: ${wrong.join(", ")}`);
 }
 
 for (const [what, then, server] of [
   ["the changed calendar", "the page that replaces it", "answers"], ["the changed calendar", "the disconnected calendar", "is gone"],
   ["the calendar of a new day", "the page that replaces it", "answers"],
 ] as const) {
-  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 180_000 }, async (t) => {
+  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 240_000 }, async (t) => {
     const recordings = mkdtempSync(join(tmpdir(), "openskyframe-recording-"));
     t.after(() => rmSync(recordings, { recursive: true, force: true }));
     const size = { width: 1920, height: 1080 };
@@ -485,7 +525,7 @@ for (const [what, then, server] of [
     });
     if (server === "answers") holdCalendarPages(t, () => wait(700), () => wait(300));
 
-    /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window was still black in the first two. */
+    /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window a half-drawn picture left black. */
     async function wake(wall: Page) {
       const fingers = fingersOn(wall);
       await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
@@ -528,22 +568,25 @@ for (const [what, then, server] of [
       await wall.close();
       slow = false;
 
-      const { frames, leftBlack } = await framesOf(video, [shown, last], reader);
+      const { frames, boxes, leftBlack, halfDrawn } = await framesOf(video, [shown, last], reader);
       const since = frames.slice(frames.lastIndexOf("black") + 1);
-      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in the first two`);
+      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in ${halfDrawn} frames after it`);
+      // A month without its calendar differs in little more than a hundredth of the window. The agenda moves by more.
+      const most = newDay ? 0.03 : 0.01;
+      reportWrong(t, "the frames", { frames, boxes }, most);
       assert.ok(frames.includes("black"));
       assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
-      // A month without its calendar differs in little more than a hundredth of the window. The agenda moves by more.
-      assert.deepEqual(since.filter((share) => Number(share) > (newDay ? 0.03 : 0.01)), []);
+      assert.deepEqual(since.filter((share) => Number(share) > most), []);
       // Both pictures are one, so no frame shows what either lacks. The disconnected calendar says that it is one.
       if (server === "answers") assert.deepEqual(await difference(shown, last, reader), { sameSize: true, pixels: 0, box: "" });
       if (!newDay) return leftBlack;
       // The heading is too small a part of the window to tell by that.
       const part = { x: Math.round(heading.x), y: Math.round(heading.y), width: Math.round(heading.width), height: Math.round(heading.height) };
-      const { frames: parts } = await framesOf(video, [shown, last], reader, part);
+      const { frames: parts, boxes: partBoxes } = await framesOf(video, [shown, last], reader, part);
       const headings = parts.slice(parts.lastIndexOf("black") + 1);
       assert.ok(headings.length > 25, `${headings.length} frames of the heading`);
       t.diagnostic(`the heading differs in ${Math.max(...headings.map(Number))} at most`);
+      reportWrong(t, "the frames of the heading", { frames: parts, boxes: partBoxes }, 0.15);
       // Neither the day before's heading nor a longer form of the new one.
       assert.deepEqual(headings.filter((share) => Number(share) > 0.15), []);
       return leftBlack;
@@ -564,6 +607,32 @@ for (const [what, then, server] of [
     assert.ok(leftBlack <= whole, `Part of the window stayed black in each of ${wakes} wakes, ${leftBlack} of it in the last`);
   });
 }
+
+// With its body there, the page could be painted as the stylesheet arrives, before its script has shown the calendar.
+test("a calendar page has no body until its stylesheet has arrived", { timeout: 60_000 }, async (t) => {
+  const { wall } = await idleWall(t);
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => { letGo = resolve; });
+  let isAsked = () => {};
+  const asked = new Promise<void>((resolve) => { isAsked = resolve; });
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event !== "request" || (given[0] as IncomingMessage).url !== stylesheetPath) return Reflect.apply(emit, this, [event, ...given]);
+    isAsked();
+    void held.then(() => Reflect.apply(emit, this, [event, ...given]));
+    return true;
+  });
+  await wall.reload({ waitUntil: "commit" });
+  await asked;
+  // The page has got as far as the script in its head, and no further.
+  await wall.waitForFunction(() => document.querySelector('head > link[rel="stylesheet"] ~ script') !== null);
+  assert.equal(await wall.evaluate(() => {
+    const parsed = document.querySelectorAll("*");
+    return parsed[parsed.length - 1].matches("head > script");
+  }), true);
+  letGo();
+  await wall.locator(".calendar").waitFor();
+});
 
 test("a wall display that lost the server and has it back while it is dark opens the live calendar where it was scrolled to", { timeout: 90_000 }, async (t) => {
   const { wall, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true });
