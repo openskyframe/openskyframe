@@ -16,12 +16,13 @@ const wallPages = [
 ];
 /**
  * Where the one-press controls of a list's page and the confirmation that removes the checked items post their
- * forms, and where the chores page's Complete and Undo, a calendar view's meal overlay switch and the navigation bar's
- * calendar-only switch post theirs (owner's ruling on spec #81's flow-down into spec #85).
+ * forms, and where the chores page's Complete and Undo, a calendar view's meal overlay switch, the navigation bar's
+ * calendar-only switch and the filter bar's buttons post theirs (owner's ruling on spec #81's flow-down into spec #85).
  */
 const onePressPosts = [
   "/wall/lists/items/check", "/wall/lists/items/uncheck", "/wall/lists/items/move-up", "/wall/lists/items/move-down",
   "/wall/lists/items/remove", "/wall/lists/remove-checked", "/wall/chores/completion", "/wall/meals/overlay", "/wall/calendar-only",
+  "/wall/profile-filter",
 ];
 
 type WorkerEvent = { waitUntil(work: Promise<unknown>): void };
@@ -287,7 +288,7 @@ test("the service worker leaves alone everything but a navigation to a wall page
   assert.deepEqual(worker.network.requests, []);
 });
 
-test("a one-press control of a list's page, the chores page, the meal overlay or the calendar-only switch pressed while the server is unreachable lands on the disconnected calendar page, its post sent once and not again (#173)", async (t) => {
+test("a one-press control of a list's page, the chores page, the meal overlay, the calendar-only switch or the profile filter pressed while the server is unreachable lands on the disconnected calendar page, its post sent once and not again (#173)", async (t) => {
   const worker = await installedWorker(t);
   worker.network.answer = unreachable;
 
@@ -299,6 +300,11 @@ test("a one-press control of a list's page, the chores page, the meal overlay or
   }
   assert.deepEqual(worker.network.requests.map(({ request }) => [request.url, request.method]),
     onePressPosts.map((path) => [origin + path, "POST"]));
+});
+
+test("the service worker answers the posts of the one-press controls and of nothing else: a form that holds a draft or takes a password is not among them (#413)", async (t) => {
+  const [, delivery] = (await (await workerRoute(t)).text()).match(/^deliverDisconnectedCalendar\(self, (.*)\);$/m) ?? [];
+  assert.deepEqual([...JSON.parse(delivery).onePressPaths].sort(), [...onePressPosts].sort());
 });
 
 test("a one-press post the server answers with a redirect is passed through unchanged, and a post anywhere else on the lists is left to the browser (#173)", async (t) => {

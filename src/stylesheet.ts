@@ -292,6 +292,13 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The lists and the chores widget's titles name a list or a household profile, and may take more than one line: they start
+   at the same height on one line and on more, and break a name too long for a line. On the third line a longer one ends in
+   an ellipsis, and is whole in the link's name. Under the text the link has a transparent border, not padding, in which a
+   fourth line would show. */
+:where(.widget:is([${wallHooks.widget}="lists"], [${wallHooks.widget}="chores"])) > .widget-title > a { display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3; overflow: hidden; padding-top: max(var(--space-12), (var(--touch) - 1.2em) / 2); border-bottom: var(--space-4) solid transparent;
+  overflow-wrap: anywhere; }
 /* The meals widget (meals-widget.ts): today's filled meal slots, each its slot name above its meal entry, on one line
    in the medium widget and up to three in the large one. Its title's link reaches over the whole widget, so that the
    widget is pressed as a whole; with nothing planned, a link to the meal plan stands under the words that say so. */
@@ -321,13 +328,9 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* The chores widget (chores-widget.ts): how many of today's chores are completed and how many are overdue, then in its
    list sizes the open ones, each pressed where its title is to complete it, as a list item is checked off, and
    under the title its due date, for an overdue one, and its assignee, which wrap onto up to three lines; then
-   how many more there are, leading to the chores page. Its heading, which names whose chores they are, starts at the same
-   height on one line and on more, and breaks a name too long for a line. It takes at most three lines, and the line under
-   a chore too: a longer name ends in an ellipsis there, and is whole in the link's and the control's names. The due date
-   comes before the assignee, and is whole. The counts stand close together, which leaves the room three lines of heading
-   need. Under the heading's text its link has a transparent border, not padding, in which a fourth line would show. */
-:where(.widget[${wallHooks.widget}="chores"]) > .widget-title > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-  padding-top: max(var(--space-12), (var(--touch) - 1.2em) / 2); border-bottom: var(--space-4) solid transparent; overflow-wrap: anywhere; }
+   how many more there are, leading to the chores page. The due date comes before the assignee, and is whole; an assignee's
+   name that would take a fourth line ends in an ellipsis on the third, and is whole in the control's name. The counts
+   stand close together, which leaves the room three lines of heading need. */
 .widget-chores-count { margin-bottom: calc(-1 * var(--space-4)); color: var(--color-text-secondary); font-size: var(--type-secondary); line-height: 1.2; }
 .widget-chore-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   padding-left: calc(var(--space-8) + var(--space-24) + var(--space-12)); color: var(--color-text-secondary);

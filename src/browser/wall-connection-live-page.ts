@@ -431,7 +431,9 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
 
   /** Clears what a disconnection left behind before anyone sees the page. */
   async function openAfterDisconnection() {
-    await snapshots.clearDisconnected();
+    const cleared = snapshots.clearDisconnected();
+    page.undertakeReveal();
+    await cleared;
     page.reveal();
     return true;
   }

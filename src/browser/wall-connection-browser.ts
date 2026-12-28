@@ -4,7 +4,7 @@ import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallChoreCompletionPath,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
@@ -709,8 +709,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
-    // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
-    answersChorePress: browser.location.pathname === wallChoreCompletionPath,
+    // The service worker answers a one-press post that cannot reach the server with this page, at the address posted to.
+    nothingSaved: nothingSavedWords(browser.location.pathname, browser.location.search),
     show(screen) {
       // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
       const place = placeOf(browser);
@@ -980,6 +980,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         else root.setAttribute(hook, value);
       }
     },
+    undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
     reveal() {
       if (form) {
         form.hidden = false;

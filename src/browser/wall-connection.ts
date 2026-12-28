@@ -329,11 +329,12 @@ export type DisconnectedView = {
    */
   shows: CarriedCalendarView | undefined;
   /**
-   * Whether the page is the answer to a chore's Complete or Undo that could not reach the server, as its address, the
-   * completion address, says: the service worker answers such a post with this page, and sends it no further. The
-   * page says that nothing was recorded, and never loads itself again, which would send the post.
+   * What the page says when it is the answer to a one-press post that could not reach the server, so that nothing was
+   * saved, as its address tells (`nothingSavedWords`): the service worker answers such a post with this page, and
+   * sends it no further. Such a page never loads itself again, which would send the post. Undefined on a page that
+   * answers none.
    */
-  answersChorePress?: boolean;
+  nothingSaved?: string;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -403,6 +404,11 @@ export type WallPage = {
   appearance(): Appearance | undefined;
   /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
   applyAppearance(appearance: Appearance | undefined): void;
+  /**
+   * Says that `reveal` will be called, however long that takes. A page whose script never says so, as one that threw
+   * before it did, shows its form by itself (form-fallback.ts).
+   */
+  undertakeReveal(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;

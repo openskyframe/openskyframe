@@ -101,6 +101,7 @@ No manual check has been done yet. A person writes the date, the browser, the as
 - After Save event, the status "Event saved." should be announced without moving focus.
 - On the form, each field should be heard with its label and its help. The error should be announced when the page opens, and focus should be on the field in error.
 - Unplug the server and wait for "Disconnected · Calendar read-only". The status should be announced.
+- When an event form's own script fails and the fallback shows the form, or "This page did not load completely.", focus stays on the page's body, and a screen reader may not announce either. Check what is heard, and that the form or the message can be reached by reading on.
 
 Result: open.
 
