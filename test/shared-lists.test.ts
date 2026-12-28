@@ -546,7 +546,7 @@ test("with the display's profile filter hiding a profile, the lists pages show n
   assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
 
   assert.deepEqual(await replied(), before);
-  for (const path of [`/wall/lists?${week}`, `/wall/lists?list=${listId}&${week}`]) {
+  for (const path of [`/wall/lists?${week}`, `/wall/lists/view?list=${listId}&${week}`]) {
     const page = await (await home.send(path, home.wall)).text();
     // What the page shows: its script names every address of the wall display, the filter's among them.
     assert.doesNotMatch(page.replace(/<script>[\s\S]*?<\/script>/g, ""), /profile-filter|Hidden: /, path);
