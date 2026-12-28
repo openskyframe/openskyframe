@@ -204,6 +204,9 @@ for (const { what, chosen, field, values, says } of [
 
       assert.equal(refused.status, 400, name);
       assert.ok(page.includes(`<p class="error" role="alert" id="page-error">${says}</p>`), `${name}: ${/<p class="error".*?<\/p>/.exec(page)?.[0]}`);
+      // Once, and in the form of the wall display it is about.
+      assert.equal(page.split('id="page-error"').length, 2, name);
+      assert.ok(/<form class="idle"[^>]*>\s*<input type="hidden" name="displayId" value="2">(?:(?!<\/form>)[^])*id="page-error"/.test(page), name);
       const invalid = page.match(/<(?:select|input)\b[^>]*aria-invalid="true"[^>]*>/g) ?? [];
       assert.equal(invalid.length, 1, name);
       for (const marked of [new RegExp(` name="${field}"`), / autofocus/, / aria-describedby="page-error/]) assert.match(invalid[0], marked, name);
@@ -238,6 +241,22 @@ test("each wall display's idle controls have names of their own, and the words a
   }
   const refused = await (await household.post(path, { displayId: "2", ...fieldsOf(defaults), whenIdle: "never" }, household.admin)).text();
   assert.match(refused, /<select name="whenIdle" aria-describedby="page-error [\w-]+-2" aria-invalid="true" autofocus>/);
+});
+
+test("refused idle settings for a wall display that is unknown, waiting for approval or revoked are answered that it is not paired, and not about a field", async (t) => {
+  const household = await pairedHousehold(t);
+  await household.pair();
+  await household.post("/wall/connect", { serverUrl: origin });
+  await household.post("/admin/displays/revoke", { displayId: "2" }, household.admin);
+  for (const displayId of ["99", "3", "2"]) {
+    for (const bad of [{ whenIdle: "never" }, { screensaverAfter: "0" }, { darkAfter: "10" }]) {
+      const response = await household.post(path, { displayId, ...fieldsOf(defaults), ...bad }, household.admin);
+      const page = await response.text();
+      assert.equal(response.status, 404, `${displayId} ${JSON.stringify(bad)}`);
+      assert.match(page, /<p class="error" role="alert" id="page-error">That wall display is not paired\. Nothing was saved\.<\/p>/);
+      assert.doesNotMatch(page, /aria-invalid/);
+    }
+  }
 });
 
 test("idle settings survive closing and reopening the store, and are gone when the pairing is revoked: a wall display paired again has the default ones", async (t) => {

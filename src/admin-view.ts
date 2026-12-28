@@ -155,9 +155,11 @@ function options<Value extends string>(labels: Record<Value, string>, chosen: Va
 /**
  * A paired wall display in Household administration: its appearance and its idle settings, which the administrator
  * changes and saves, and the way to revoke it. Each control's name says which wall display it belongs to. After idle
- * settings that were refused, their form holds what was typed.
+ * settings that were refused, their form holds what was typed and says why, above the control it is about: the top of the
+ * page can be far from there.
  */
-function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, inError?: FieldInError, refused?: RefusedIdleSettings) {
+function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: PageError<FieldInError>, refused?: RefusedIdleSettings) {
+  const inError = error?.field;
   const which = `wall display ${id}`;
   const errorOn = (field: keyof typeof appearanceFields | keyof typeof idleFields, help?: string) =>
     fieldErrorAttributes(typeof inError === "object" && inError.display === id && inError.field === field, help);
@@ -166,6 +168,9 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, inError?
   const minutes = (field: "screensaverAfter" | "darkAfter", label: string, stored: number) => `
           <label>${label} (minutes)<span class="visually-hidden"> of ${which}</span><input name="${idleFields[field]}" type="number" required min="${idleMinutes.min}" max="${idleMinutes.max}" step="1" inputmode="numeric" value="${escapeHtml(typed?.[field] ?? String(stored))}"${errorOn(field)}></label>`;
   const idleHelp = `idle-help-${id}`;
+  const choiceInError = typeof inError === "object" && inError.field === "whenIdle";
+  const why = typed && error ? `
+          ${errorMessage(error.message)}` : "";
   return `
       <li><span class="display-name">Wall display ${id}</span>
         <form class="appearance" method="post" action="${displayAppearancePath}">
@@ -175,9 +180,9 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, inError?
           <button type="submit" aria-label="Save appearance of ${which}">Save appearance</button>
         </form>
         <form class="idle" method="post" action="${displayIdlePath}">
-          <input type="hidden" name="displayId" value="${id}">
+          <input type="hidden" name="displayId" value="${id}">${choiceInError ? why : ""}
           <label>When idle<span class="visually-hidden"> of ${which}</span><select name="${idleFields.whenIdle}"${errorOn("whenIdle", idleHelp)}>${options(idleChoiceLabels, chosen)}</select></label>
-          <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
+          <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${choiceInError ? "" : why}${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
           <button type="submit" aria-label="Save idle settings of ${which}">Save idle settings</button>
         </form>
         <form method="post" action="/admin/displays/revoke">
@@ -205,7 +210,7 @@ export function householdPage(
   const fieldInError = error?.field;
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
-    ${errorMessage(error?.message)}
+    ${refusedIdleSettings ? "" : errorMessage(error?.message)}
     ${restored}
     ${updates}
     ${backupFailure}
@@ -229,7 +234,7 @@ export function householdPage(
       <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
-    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, fieldInError, refusedIdleSettings)).join("")}</ul>` : ""}
+    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, error, refusedIdleSettings)).join("")}</ul>` : ""}
     ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>

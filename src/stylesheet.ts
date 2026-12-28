@@ -992,7 +992,9 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .displays :is(form.appearance, form.idle) > label { flex: 1 1 8em; }
 .displays :is(form.appearance, form.idle) > button { flex: none; max-width: 100%; margin-top: 0; }
 /* The longest choice is read whole, and what is said of it stands under it, before the two times. */
-.displays form.idle > :is(label:first-of-type, .help) { flex-basis: 100%; }
+.displays form.idle > :is(label:first-of-type, .help, .error) { flex-basis: 100%; }
+.displays form.idle > .error { margin-block: 0; }
+.displays form.idle > label > select { text-overflow: ellipsis; }
 .displays form.idle > .help { margin-top: calc(-1 * var(--space-8)); }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour

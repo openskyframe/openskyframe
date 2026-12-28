@@ -107,3 +107,48 @@ test("each wall display's idle controls have names that tell them from another d
     assert.deepEqual(await whenIdle.locator("option").allTextContents(), ["Screensaver, then dark", "Screensaver only", "Dark only"]);
   }
 });
+
+test("refused idle settings say why within sight of the field they are about, light and dark, wide and narrow", { timeout: 120_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  await household.pairAnotherWall();
+  const { admin } = household;
+  for (const colorScheme of ["light", "dark"] as const) {
+    await admin.emulateMedia({ colorScheme });
+    for (const width of [1280, 390, 360, 320]) {
+      await admin.setViewportSize({ width, height: 700 });
+      await admin.goto(new URL("/admin", admin.url()).href);
+      const { screensaverAfter, darkAfter, save } = idleControls(admin, 2);
+      await screensaverAfter.fill("360");
+      await save.click();
+      const error = admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." });
+      await error.waitFor();
+      await admin.waitForFunction(() => document.activeElement?.getAttribute("name") === "darkAfter");
+      // The browser scrolls to the field in a frame of its own.
+      await admin.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+      const [message, field] = [await error.boundingBox(), await darkAfter.boundingBox()];
+      assert.ok(message && field && message.y >= 0 && field.y + field.height <= 700 && message.y < field.y, `${width} px ${colorScheme}: ${JSON.stringify({ message, field })}`);
+      assert.ok(field.y - (message.y + message.height) < 200, `${width} px ${colorScheme}: ${JSON.stringify({ message, field })}`);
+    }
+  }
+});
+
+test("the longest choice of \"When idle\" is read whole in the closed control from 390 px on, and ends in an ellipsis where a window is too narrow for it", { timeout: 60_000 }, async (t) => {
+  const { admin } = await pairedEditingWall(t);
+  const { whenIdle } = idleControls(admin, 1);
+  for (const width of [390, 375, 360, 320]) {
+    await admin.setViewportSize({ width, height: 700 });
+    const { room, words, overflow } = await whenIdle.evaluate((control) => {
+      const style = getComputedStyle(control);
+      const text = document.createElement("span");
+      text.textContent = (control as HTMLSelectElement).selectedOptions[0].textContent;
+      Object.assign(text.style, { font: style.font, position: "absolute", whiteSpace: "nowrap" });
+      document.body.append(text);
+      const words = text.getBoundingClientRect().width;
+      text.remove();
+      return { room: control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), words, overflow: style.textOverflow };
+    });
+    t.diagnostic(`${width} px: ${room} px for ${words} px`);
+    if (width >= 390) assert.ok(room >= words, `${width} px: ${room} px for ${words} px`);
+    assert.equal(overflow, "ellipsis");
+  }
+});

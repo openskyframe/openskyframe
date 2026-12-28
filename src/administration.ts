@@ -2288,6 +2288,9 @@ export function openAdministration({
 
   /** Stores a wall display's idle settings as the administrator posted them, or shows them again with what is wrong. */
   function saveIdleSettings(household: { timezone: string }, id: number, form: URLSearchParams) {
+    const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
+    // Its form is not on the page, and so an error about a field of it would be about nothing.
+    if (!store.displays.list().some((display) => display.id === id)) return notPaired();
     const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
     const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
       error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
@@ -2301,9 +2304,7 @@ export function openAdministration({
     if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
     const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
     if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
-    if (!store.displays.setIdleSettings(id, settings)) {
-      return administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
-    }
+    if (!store.displays.setIdleSettings(id, settings)) return notPaired();
     return redirect(`/admin?${idleSavedParameter}=${id}`);
   }
 
