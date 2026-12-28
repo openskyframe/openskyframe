@@ -90,7 +90,7 @@ test("the chores page, its address carrying the week view with no date, asks for
  */
 function openPageAnsweringAChorePress(storage: ReturnType<typeof inMemoryStorage>, clock: ReturnType<typeof inMemoryClock>, shows?: { kind: "week" | "day" | "agenda" | "month"; date?: string }) {
   const network = inMemoryNetwork(clock);
-  const page = inMemoryPage({ kind: "disconnected", shows: shows ?? { kind: "month" }, answersChorePress: true });
+  const page = inMemoryPage({ kind: "disconnected", shows: shows ?? { kind: "month" }, nothingSaved: "Nothing was recorded." });
   connectWallDisplay({ storage, clock, network, page });
   return { network, page };
 }

@@ -51,13 +51,13 @@ test("each of the three parts of the walk of every page, in a light colour schem
   }
 });
 
-test("the navigation bar is a group of its own, and the regions, the layout editor and the picture that covers a month view nobody touches are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
+test("the navigation bar is a group of its own, and the regions, the layout editor, the lists widget and the chores widget in the narrowest region (#444, #454) and the picture that covers a month view nobody touches are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const navigationBar = groupOf("test/browser/navigation-bar.test.ts");
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/layout-editor.test.ts", "test/browser/wall-regions.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/lists-widget.test.ts", "test/browser/wall-regions.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 

@@ -78,6 +78,11 @@ function inlineScripts(page: string) {
   return scripts;
 }
 
+/** The page's own script, the last it has: a calendar page has one in its head that does nothing. */
+function pageScript(page: string) {
+  return inlineScripts(page).at(-1) as string;
+}
+
 function assertJavaScript(text: string, name: string) {
   assert.doesNotThrow(() => new Script(text), `${name} is not valid JavaScript`);
 }
@@ -139,7 +144,7 @@ test("no script sent to a wall display's browser names the page parser, and the 
 function openDisconnectedPage(
   script: string, clock: { now: number }, stored: Map<string, string>, search = "",
   fetch: () => Promise<unknown> = () => Promise.reject(new TypeError("The server is unreachable")),
-  session = new Map<string, string>(),
+  session = new Map<string, string>(), pathname = "/wall/calendar",
 ) {
   type Element = Record<string, unknown> & {
     textContent: string; innerHTML: string; hidden: boolean;
@@ -181,7 +186,7 @@ function openDisconnectedPage(
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
     document,
-    location: { pathname: "/wall/calendar", search, origin },
+    location: { pathname, search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -453,7 +458,7 @@ test("the wall script contains the behaviour that keeps an all-day event's lengt
 
 test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
   const served = await servedToWallDisplay(t);
-  const [monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
+  const [, monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
   const [disconnectedPageScript, ...otherDisconnectedPageScripts] = inlineScripts(served.disconnectedPage);
   assert.deepEqual([otherMonthViewScripts, otherDisconnectedPageScripts], [[], []]);
   // The month view as the server rendered it a second and a half ago, on a wall display whose browser can install
@@ -557,14 +562,14 @@ test("the disconnected calendar page keeps when it was last touched, where the l
   turn(false);
   assert.equal(stored.get(lastTouchKey), String(clock.now));
   clock.now += 60_000;
-  assert.match(inlineScripts(monthPage)[0], new RegExp(lastTouchKey));
+  assert.match(pageScript(monthPage), new RegExp(lastTouchKey));
   // Opened with the server lost, as when the display starts then, it counts as a touch itself.
   openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
   assert.equal(stored.get(lastTouchKey), String(clock.now));
 });
 
 test("a live page that leaves by itself marks that in the browser's session, and one that is hidden as it leaves does not", async (t) => {
-  const script = inlineScripts((await servedToWallDisplay(t)).monthPage)[0];
+  const script = pageScript((await servedToWallDisplay(t)).monthPage);
   for (const hidden of [false, true]) {
     const calendar = {
       dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
@@ -730,4 +735,22 @@ test("on a page with the agenda, the wall script shows today's entries the serve
   assert.deepEqual({
     shown: [ended, inProgress, later, tomorrow].map(({ hidden }) => !hidden), now: inProgress.now.hidden, empty: empty.hidden, more,
   }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
+});
+
+test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that nothing was saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
+  const { disconnectedPage } = await servedToWallDisplay(t);
+  const [script] = inlineScripts(disconnectedPage);
+  const unreachable = "The local server is unreachable.";
+  for (const [pathname, search, message] of [
+    ["/wall/lists/items/check", "", unreachable + " Nothing was saved."],
+    ["/wall/chores/completion", "", unreachable + " Nothing was recorded."],
+    ["/wall/lists/remove-checked", "", unreachable + " Nothing was saved."],
+    ["/wall/lists/remove-checked", "?view=week", unreachable + " Nothing was saved."],
+    ["/wall/lists/remove-checked", "?list=groceries", unreachable],
+    ["/wall/calendar", "?disconnected=1", unreachable],
+  ]) {
+    const { element } = openDisconnectedPage(script, { now: noon }, new Map(), search, undefined, undefined, pathname);
+    await settled();
+    assert.equal(element("[data-connection-message]").textContent, message, pathname + search);
+  }
 });
