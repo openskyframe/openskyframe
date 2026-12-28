@@ -1,7 +1,7 @@
 // The wall frame: how a main screen of the wall display is arranged inside the one page shell. It has a place for
 // the navigation bar at the top or the bottom, four places for regions around the centre, and the centre, which holds
 // the screen's own content: the calendar, or another part of OpenSkyframe. Its rules are in the one stylesheet.
-import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
+import { pageDocument, revealedWithoutScripts, stylesheetFirst } from "./page-shell.ts";
 import type { RegionName } from "./wall-layout.ts";
 import { wallScript } from "./wall-view.ts";
 
@@ -44,7 +44,8 @@ export function wallFrameContents(
 export function wallFramePage({ title, script = wallScript, styles, ...frame }: WallFrame) {
   return pageDocument({
     title, layout: "wall-calendar", styles,
-    head: frame.guardLiveView ? revealedWithoutScripts("page") : "",
+    // The disconnected calendar page carries its styles, and waits for no stylesheet.
+    head: frame.guardLiveView ? (styles === undefined ? `<script>${stylesheetFirst}</script>` : "") + revealedWithoutScripts("page") : "",
     body: `
   <a class="skip-link" href="#${centreId}">Skip to main content</a>${wallFrameContents(frame)}
   <script>${script}</script>
