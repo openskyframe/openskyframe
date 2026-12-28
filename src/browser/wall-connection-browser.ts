@@ -255,8 +255,8 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
     ...(pageRevision === undefined
       ? {
         staysOnlyWithDraft: true,
-        // The list's name on the rename form and the item's text on the item form. A meal slot's form has neither.
-        draftField: [listFormFields.name, listFormFields.text].find((name) => form.elements[name] !== undefined),
+        // The list's name on the rename form, the item's text on the item form and the meal entry on a meal slot's form.
+        draftField: [listFormFields.name, listFormFields.text, mealFormFields.entry].find((name) => form.elements[name] !== undefined),
       }
       : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
@@ -283,8 +283,8 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   const error = find(hookSelector(wallHooks.mutationError));
   const draft = form.querySelector(hookSelector(wallHooks.eventDraft));
   const reviewedEvent = find(hookSelector(wallHooks.reviewedEvent));
-  // The field a refused draft marks in error, on the rename and item forms, and the help of its own that describes it:
-  // what the server rendered it described by, without the error.
+  // The field a refused draft marks in error, on the rename, item and meal slot forms, and the help of its own that
+  // describes it: what the server rendered it described by, without the error.
   const draftField = subject.about === "stored" ? subject.draftField : undefined;
   const markedField = draftField === undefined ? undefined : form.elements[draftField];
   const errorId = error?.getAttribute("id") ?? "";

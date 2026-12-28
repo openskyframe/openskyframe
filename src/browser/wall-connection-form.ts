@@ -87,6 +87,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let error = view.renderedError;
   // The field that refusal is about, marked in error for as long as the error line says so.
   let fieldInError = view.renderedFieldInError;
+  // Whether the answer to a save was lost and the form has shown no change since. The change it shows next may be that
+  // save's own, so it does not say who made it.
+  let answerLost = false;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
   // Whether the button asks for the current event, which another wall display changed, in place of sending the change.
@@ -268,9 +271,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   /**
-   * Shows a refusal that is about the draft: what it holds, or that what it changes has changed. On the rename and
-   * item forms the field that holds it is marked in error. Focus moves to it only in answer to a press, so that it
-   * does not move from under the household when the module asks for the current state on its own.
+   * Shows a refusal that is about the draft: what it holds, or that what it changes has changed. On the rename,
+   * item and meal slot forms the field that holds it is marked in error. Focus moves to it only in answer to a press,
+   * so that it does not move from under the household when the module asks for the current state on its own.
    */
   function showDraftRefusal(message: string, answersPress: boolean, showForm = showAgain) {
     const field = view.subject.about === "stored" ? view.subject.draftField : undefined;
@@ -294,6 +297,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
    */
   async function requestChangeReply(request: { form: string } | { asksForJson: true }) {
     const { requestFailed } = live.sendingRequest();
+    const sendsChange = "form" in request;
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, ...request });
       const change = readChangeReply(await reply.text());
@@ -301,8 +305,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       if (change === undefined) {
         // The server answered, but not with a change reply. With a status that says the request succeeded it may
         // have applied the change: the next snapshot reply tells the household. With any other it did not.
-        if (reply.status >= 200 && reply.status <= 299) showServerUnavailable();
-        else showRefusal(words.notAccepted);
+        if (reply.status >= 200 && reply.status <= 299) {
+          if (sendsChange) answerLost = true;
+          showServerUnavailable();
+        } else showRefusal(words.notAccepted);
       } else if (change.outcome === "applied") {
         if (view.action === "Deleting") panel?.discardDraft("gone");
         else panel?.discardDraft();
@@ -316,17 +322,28 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
       } else if (change.outcome === "stale") {
+        // The server answers every question about anything but an event as a stale save, changed or not: at the
+        // revision the form holds nothing changed, and there is nothing to say (#453).
+        const unchanged = !sendsChange && view.subject.about === "stored" && change.revision === view.revision();
         view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
         holdsCurrent = true;
-        showDraftRefusal(change.message, "form" in request, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
+        const showCurrent = () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
+        if (unchanged) {
+          showCurrent();
+          return;
+        }
+        const message = answerLost ? change.messageAfterLostAnswer ?? change.message : change.message;
+        answerLost = false;
+        showDraftRefusal(message, sendsChange, showCurrent);
       } else if (change.outcome === "invalid") {
-        showDraftRefusal(change.message, "form" in request);
+        showDraftRefusal(change.message, sendsChange);
       } else {
         showRefusal(change.message);
       }
     } catch {
       // The change may or may not have reached the server, or the current event was not told. The next snapshot
       // reply tells the household.
+      if (sendsChange) answerLost = true;
       requestFailed();
     }
   }

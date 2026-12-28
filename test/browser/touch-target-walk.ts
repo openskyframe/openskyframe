@@ -10,8 +10,9 @@ import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
-import { listFormFields, wallFormFields, wallHooks } from "../../src/browser/wall-markup.ts";
+import { listFormFields, mealFormFields, wallFormFields, wallHooks } from "../../src/browser/wall-markup.ts";
 import { listChangedMessage } from "../../src/lists-view.ts";
+import { largestEntryLength } from "../../src/meal-plan.ts";
 import { itemTextLength, listNameLength } from "../../src/shared-lists.ts";
 import { updateHoldFile } from "../../src/updates.ts";
 import { withDatabase } from "../recorded-household.ts";
@@ -532,8 +533,8 @@ async function postedByTheBrowser(button: Locator) {
 }
 
 /**
- * Presses the button of the rename or item form, which the wall display's script then sends itself, asking for JSON,
- * and has its draft refused: the script shows the refusal on the page it is on (#412).
+ * Presses the button of the rename form, the item form or a meal slot's form, which the wall display's script then sends
+ * itself, asking for JSON, and has its draft refused: the script shows the refusal on the page it is on (#412, #453).
  */
 async function refusedAsTheScriptSendsIt(button: Locator) {
   const answered = button.page().waitForResponse((response) => response.request().method() === "POST");
@@ -1468,7 +1469,14 @@ const entries: Entry[] = [
     await wall.getByLabel("Meal entry").fill("Tacos");
     return wall;
   } },
+  { screen: "meal slot form with a refused entry, sent by the script", address: "/wall/meals/slot", fieldInError: mealFormFields.entry, async arrive({ wall }) {
+    await wall.getByLabel("Meal entry").fill("n".repeat(largestEntryLength + 1));
+    await refusedAsTheScriptSendsIt(wall.getByRole("button", { name: "Save meal" }));
+    await wall.getByRole("alert").filter({ hasText: `Enter a meal entry of up to ${largestEntryLength} characters.` }).waitFor();
+    return wall;
+  } },
   { screen: "meal plan with a meal entry", address: "/wall/meals", async arrive({ wall }) {
+    await wall.getByLabel("Meal entry").fill("Tacos");
     await wall.getByRole("button", { name: "Save meal" }).click();
     await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
     return wall;

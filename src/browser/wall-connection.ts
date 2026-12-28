@@ -168,8 +168,8 @@ export type StoredFormSubject = {
    */
   staysOnlyWithDraft?: boolean;
   /**
-   * On the rename and item forms: the name of the field that holds the draft, which a save refused for its draft
-   * marks in error. Left out, no refusal marks a field.
+   * On the rename, item and meal slot forms: the name of the field that holds the draft, which a save refused for its
+   * draft marks in error. Left out, no refusal marks a field.
    */
   draftField?: string;
   /**

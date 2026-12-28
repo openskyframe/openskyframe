@@ -305,7 +305,7 @@ for (const [name, field] of [["rename", "name"], ["edit item", "text"]] as const
     }
   });
 
-  test(`the ${name} form's field, marked by a stale save, stays marked while the server is lost, is unmarked with the error line when the server answers again, and is marked again without moving focus when the module asks for the current state itself (#412)`, async () => {
+  test(`the ${name} form's field, marked by a stale save, stays marked while the server is lost, is unmarked with the error line when the server answers again, and is not marked again when the module asks for the current state itself and it is as the form holds it (#412, #453)`, async () => {
     const opened = await connected(name);
     await pressSave(opened);
     opened.latest().reply(409, refusedSaves.stale);
@@ -322,7 +322,7 @@ for (const [name, field] of [["rename", "name"], ["edit item", "text"]] as const
     assert.equal(opened.latest().asksForJson, true);
     opened.latest().reply(409, refusedSaves.stale);
     await settled();
-    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], [refusedSaves.stale.message, field]);
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined]);
     assert.equal(opened.page.instructions.filter((told) => told.startsWith("focus")).length, 1);
   });
 

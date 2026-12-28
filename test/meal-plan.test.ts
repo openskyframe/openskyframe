@@ -238,6 +238,8 @@ test("a save posted with a revision that is not the slot's is answered with stat
   assert.equal(fieldValue(page, "revision"), stored[0].revision);
   assert.deepEqual(storedSlots(home.directory), stored);
   assert.equal(entryShown(await home.page(), "2027-06-10", "dinner"), "Pizza");
+  // The field is marked as the one the error is about, as it is for an entry that cannot be stored (#453).
+  assert.match(page, /<input name="entry"[^>]* aria-describedby="page-error meal-entry-help" aria-invalid="true"/);
 });
 
 test("when the slot was cleared meanwhile, the stale save's reply says the slot is now empty", async (t) => {
@@ -631,6 +633,7 @@ test("a slot's form sent by the wall display's script is answered with a change 
   const stale = await home.script(mine.path, withFields(mine.fields, { entry: "Tacos" }));
   assert.deepEqual(stale, { status: 409, body: {
     outcome: "stale", message: "Another wall display changed this meal slot. Review the current meal entry before saving yours.",
+    messageAfterLostAnswer: "This meal slot has changed since you opened this form. Review the current meal entry before saving yours.",
     currentEventHtml: "<h2>Current meal entry</h2>\n      <p>Pizza</p>", revision: pizza.revision,
   } });
   assert.deepEqual(storedSlots(home.directory), [pizza]);
