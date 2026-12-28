@@ -104,6 +104,14 @@ export const skippedOccurrenceMessage = "That chore occurrence was skipped, so n
 type Navigation = WallFrame["navigation"];
 
 /**
+ * An occurrence as its completion control names it, escaped for markup, on the chores page and in the chores widget:
+ * by its chore's title, its assignee and, when it was due before today, its due date.
+ */
+export function occurrenceName({ title, assignee, date }: ChoreOccurrence, today: string) {
+  return `${escapeHtml(title)}, ${escapeHtml(assigneeName(assignee))}${date < today ? `, due ${fullDate(date)}` : ""}`;
+}
+
+/**
  * One occurrence: its title, its assignee and its notes, its due date when it was due before today, then its state in
  * words and the one control that changes it, named after the chore, its assignee and, for an overdue one, its date. A
  * skipped occurrence says so and has no control.
@@ -112,7 +120,6 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
   const { definition, title, notes, date, completedAt, skippedAt } = occurrence;
   const overdue = date < today;
   const assignee = escapeHtml(assigneeName(occurrence.assignee));
-  const named = `${escapeHtml(title)}, ${assignee}${overdue ? `, due ${fullDate(date)}` : ""}`;
   const completed = completedAt !== undefined;
   const skipped = skippedAt !== undefined;
   const state = completed
@@ -132,7 +139,7 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
             <input type="hidden" name="${choreFormFields.definition}" value="${escapeHtml(definition)}">
             <input type="hidden" name="${choreFormFields.date}" value="${escapeHtml(date)}">
             <input type="hidden" name="${choreFormFields.state}" value="${completed ? "open" : "completed"}">
-            <button type="submit"${completed ? ' class="undo"' : ""} aria-label="${completed ? "Undo" : "Complete"} ${named}">${completed ? "Undo" : "Complete"}</button>
+            <button type="submit"${completed ? ' class="undo"' : ""} aria-label="${completed ? "Undo" : "Complete"} ${occurrenceName(occurrence, today)}">${completed ? "Undo" : "Complete"}</button>
           </form>`}
         </li>`;
 }

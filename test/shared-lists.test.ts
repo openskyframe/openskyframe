@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -260,9 +261,19 @@ test("the add form posted twice with one request identifier and text adds one it
 
 test("the 101st list and the 501st item of a list are refused with status 400 and a message naming the limit", async (t) => {
   const home = await listsHousehold(t);
+  // The page with the form is opened once, and each list and item is sent as the form opened anew would send it, with a
+  // request id of its own: opening a page that grows with each would take most of the time.
   let address = "";
-  for (let count = 1; count <= 100; count += 1) address = await home.listAddress(`List ${count}`);
-  for (let count = 1; count <= 500; count += 1) assert.equal((await home.addItem(address, `Item ${count}`)).status, 303);
+  const create = await home.open(lists);
+  for (let count = 1; count <= 100; count += 1) {
+    const created = await home.post(create.path, withFields(create.fields, { requestId: randomUUID(), name: `List ${count}` }), home.wall);
+    assert.equal(created.status, 303);
+    address = created.headers.get("location") ?? "";
+  }
+  const add = await home.open(address, "add-item");
+  for (let count = 1; count <= 500; count += 1) {
+    assert.equal((await home.post(add.path, withFields(add.fields, { requestId: randomUUID(), text: `Item ${count}` }), home.wall)).status, 303);
+  }
 
   const list = await home.createList("List 101");
   const item = await home.addItem(address, "Item 501");

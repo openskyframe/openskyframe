@@ -165,7 +165,7 @@ test("a pairing revoked while the display is dark leaves for the pairing page wi
   assert.ok((await lit(wall, admin)).pixels > 0);
 });
 
-test("a half-written form goes dark too: it has no focus meanwhile, and a touch over its button leaves it as it was and sends nothing", { timeout: 60_000 }, async (t) => {
+test("a half-written form gets no picture, though a month is behind its panel, and goes dark: it has no focus meanwhile, and a touch over its button, a press beside its panel or Escape leaves it as it was, open, and sends nothing", { timeout: 90_000 }, async (t) => {
   const { wall, admin, origin } = await idleWall(t, { hasTouch: true });
   await wall.goto(origin + "/wall/calendar");
   await wall.getByRole("link", { name: "Add event" }).click();
@@ -182,6 +182,12 @@ test("a half-written form goes dark too: it has no focus meanwhile, and a touch 
   const sent: string[] = [];
   wall.on("request", (request) => { if (request.method() !== "GET") sent.push(request.url()); });
 
+  assert.equal(await wall.locator(".calendar > table").count(), 1);
+  await jump(wall, 11 * minutes);
+  await run(wall, 1000);
+  assert.equal(await wall.locator(".idle-layer").count(), 0);
+  assert.deepEqual(await written(), ["Swimming gala", 12, true]);
+
   await untilDark(wall);
   await wall.locator(dark).waitFor();
   assert.equal((await lit(wall, admin)).pixels, 0);
@@ -191,6 +197,22 @@ test("a half-written form goes dark too: it has no focus meanwhile, and a touch 
   assert.equal(await wall.locator(dark).count(), 0);
   assert.deepEqual(await written(), ["Swimming gala", 12, true]);
   assert.deepEqual([wall.url(), sent], [address, []]);
+
+  // On the panel's own page these two would close it.
+  const panel = await wall.locator(".sheet section").boundingBox();
+  assert.ok(panel && panel.x > 40, JSON.stringify(panel));
+  for (const wake of [() => wall.touchscreen.tap(20, 500), () => wall.keyboard.press("Escape")]) {
+    await untilDark(wall);
+    await wall.locator(dark).waitFor();
+    await wake();
+    await run(wall, 1000);
+    assert.equal(await wall.locator(dark).count(), 0);
+    assert.deepEqual(await written(), ["Swimming gala", 12, true]);
+    assert.deepEqual([wall.url(), sent], [address, []]);
+  }
+  // Awake, the same key closes it.
+  await wall.keyboard.press("Escape");
+  await wall.waitForURL((url) => url.href !== address);
 });
 
 test("the answer to a refused form is never sent again by a dark display that wakes: after a lost server that is back it opens the calendar", { timeout: 90_000 }, async (t) => {

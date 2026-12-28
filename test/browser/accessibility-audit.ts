@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
-import { assertControlsAreNamed } from "./page-semantics.ts";
+import { assertControlsAreNamed, scrollToStart } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
+import { holdAttribute } from "./support.ts";
 
 const engine = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
@@ -27,8 +28,13 @@ export const reviewedElsewhere: Record<string, string> = {
 
 type Finding = { id: string; impact: string | null; help: string; nodes: { target: string[]; failureSummary?: string }[] };
 
-/** Runs the engine over the whole page and returns what violates WCAG 2.2 A or AA, and what it could not decide. */
+/**
+ * Runs the engine over the whole page and returns what violates WCAG 2.2 A or AA, and what it could not decide. The
+ * page is read from its start, as it opens, wherever the check before left it scrolled: the engine counts a control
+ * that has been scrolled partly beneath the toolbar as covered (#432).
+ */
 export async function audit(page: Page) {
+  await scrollToStart(page);
   // Evaluated by the test, as a script of its own, which the page's policy does not govern: no page script could.
   if (!await page.evaluate(() => "axe" in window)) await page.evaluate(`${engine}\n;undefined`);
   return page.evaluate(async (tags) => {
@@ -66,13 +72,9 @@ export async function assertAuditedInEveryAppearance(page: Page, screen: string)
     await assertControlsAreNamed(page, shown);
   };
   await check(screen);
-  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceTheme);
-  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "dark"), wallHooks.appearanceTheme);
+  const release = await holdAttribute(page.locator(":root"), wallHooks.appearanceTheme, "dark");
   await check(`${screen} in the dark theme`);
-  await page.evaluate(({ hook, stated }) => {
-    if (stated === null) document.documentElement.removeAttribute(hook);
-    else document.documentElement.setAttribute(hook, stated);
-  }, { hook: wallHooks.appearanceTheme, stated });
+  await release();
   // The caller's reduced-motion setting is put back afterwards, whichever it was.
   const reducedBefore = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   await page.emulateMedia({ reducedMotion: "reduce" });

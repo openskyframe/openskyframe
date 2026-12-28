@@ -28,6 +28,8 @@ test("a wall display changes one occurrence of a series and cancels another usin
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
   async function tabTo(target: Locator) {
     await target.waitFor();
+    // An event that was just changed has focus on the calendar.
+    if (await target.evaluate((element) => element === document.activeElement)) return;
     for (let presses = 0; presses < 60; presses++) {
       await wall.keyboard.press("Tab");
       if (await target.evaluate((element) => element === document.activeElement)) return;
@@ -42,6 +44,10 @@ test("a wall display changes one occurrence of a series and cancels another usin
     await tabTo(target);
     await wall.keyboard.press("Control+A");
     await wall.keyboard.type(text);
+  }
+  async function openFocused(date: string) {
+    await wall.waitForFunction((day) => document.activeElement?.closest("td")?.querySelector(`time[datetime="${day}"]`), date);
+    await wall.keyboard.press("Enter");
   }
   const lessons = wall.getByRole("link", { name: "Swim lesson" });
   const editOccurrence = wall.getByRole("link", { name: "Edit this occurrence", exact: true });
@@ -74,6 +80,8 @@ test("a wall display changes one occurrence of a series and cancels another usin
   assert.equal(await start.inputValue(), "2027-06-09T16:00");
   await retype(title, "Discarded draft");
   await activate(cancel);
+  // The calendar again, with focus on the occurrence that was being changed.
+  await openFocused("2027-06-09");
   await wall.getByRole("heading", { name: "Swim lesson" }).waitFor();
 
   // Changed: held as a gala from 2:30 PM to 4:00 PM on June 13, a date after the series' last occurrence.
@@ -128,6 +136,7 @@ test("a wall display changes one occurrence of a series and cancels another usin
   await wall.getByText("This removes only this occurrence. Every other occurrence of the series stays.", { exact: true }).waitFor();
   assert.equal(await wall.locator('input[type="password"]').count(), 0);
   await activate(cancel);
+  await openFocused("2027-06-10");
   await wall.getByRole("heading", { name: "Swim lesson" }).waitFor();
   assert.equal(await wall.getByRole("heading", { name: "Delete this occurrence" }).count(), 0);
 
