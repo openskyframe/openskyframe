@@ -1,8 +1,9 @@
 // The trusted prelude: the first and only script of the worker that a screensaver plugin runs in. It takes everything
 // off the worker but the language and what draws, and only then loads the plugin, as a script of its own, and calls it.
 // Nothing else in the worker can send a message, and the prelude sends one for each call and a few more. A browser also
-// tells the page's own thread of each thing that it refuses in a worker, and a loop of those would hold up the waking
-// touch, so what is refused by the frame's policy is taken away here as well. What is left of that is in ADR-0029.
+// tells the page's own thread of things that it refuses in a worker, and a loop of those holds up the waking touch, so
+// the ways to that which were found are taken away here as well. One is not: a plugin can still hold up the page for
+// tens of seconds with promises that it leaves rejected (ADR-0029).
 // Browser source (ADR-0013), checked against the worker's types (tsconfig.worker.json). After the plugin is loaded this
 // uses no method that the plugin could have replaced on a prototype: such a method would be handed what this holds.
 import type { PluginCall, PluginStatus } from "./screensaver-plugin.ts";
@@ -13,7 +14,7 @@ type WorkerScope = typeof globalThis & {
   close(): void;
   addEventListener(type: "message" | "error" | "unhandledrejection", listener: (event: MessageEvent) => void): void;
 };
-/** A call as the frame's script sends it on: the start with the canvas, the address of the plugin's own script, and whether that has the word `import`. */
+/** A call as the frame's script sends it on: the start with the canvas, the address of the plugin's own script, and whether that may ask for another script. */
 type FrameCall = Exclude<PluginCall, { call: "start" }> | Extract<PluginCall, { call: "start" }> & { canvas: PaintedCanvas; plugin: string; imports: boolean };
 
 /**
@@ -65,7 +66,8 @@ function withholdTextAndAddresses(scope: WorkerScope) {
   defineProperty(FaceOfBytes, "prototype", { value: FontFace.prototype, writable: false });
   defineProperty(FontFace.prototype, "constructor", { value: FaceOfBytes, writable: false, configurable: false });
   defineProperty(scope, "FontFace", { value: FaceOfBytes });
-  if (!Reflect.deleteProperty(OffscreenCanvas.prototype, "convertToBlob")) refused();
+  // Each gives a Blob, whose `constructor` makes others. Not every browser has both.
+  for (const name of ["convertToBlob", "toBlob"]) if (!Reflect.deleteProperty(OffscreenCanvas.prototype, name)) refused();
 }
 
 /**

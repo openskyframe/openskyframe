@@ -8,6 +8,7 @@ import { openAdministration } from "../src/administration.ts";
 import { readPluginStatus } from "../src/browser/screensaver-plugin.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { privateDataDirectory, recordedPasswordCost } from "./recorded-household.ts";
+import { asksForScripts } from "../src/browser/screensaver-frame.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -136,4 +137,29 @@ test("a status is one of four plain words of exactly its own shape, and anything
     { status: "started" }, { status: "started", takes: null }, { status: "started", takes: { ...takes, stop: true } }, { status: "started", takes: { update: true, clock: true, resize: true } },
     { status: "started", takes: { ...takes, theme: "yes" } }, { status: "started", takes, more: 1 }, { status: "toString" },
   ]) assert.equal(readPluginStatus(other), undefined, JSON.stringify(other));
+});
+
+test("a plugin's text asks for scripts with the word import, or with from and a string after it, whatever white space and comments are between; other uses of from do not", () => {
+  for (const text of [
+    'import "a"', "const later = import(address)", "// no import", 'export { a } from "a"', "export*from'a'", 'export * as b from\n\t"a"', 'export { a } from/**/"a"',
+    'export { a } from /* a * b / c **/ // "\r\n /*/ */ \u2028\ufeff\u00a0"a"', "export { a } from // one\u2029'a'", 'export { "a" }from"a"', "// far from 'here'",
+  ]) assert.equal(asksForScripts(text), true, text);
+  for (const text of [
+    "", "from", "important", 'Array.from("abc")', "Array.from ( 'abc' )", 'const from = "a"', 'xfrom"a"', "from/*", 'from/*/"a"', 'from // "a"', "from / 'a'", 'from /* "a" */ (b)', "[from, 'a']", "export { a as from };",
+  ]) assert.equal(asksForScripts(text), false, text);
+});
+
+test("a long text made to be slow to read is read in a time that grows with its length alone", () => {
+  // As long as a plugin may be (#358).
+  const longest = 1024 * 1024;
+  const fill = (part: string, end = "") => part.repeat(Math.floor((longest - end.length) / part.length)) + end;
+  for (const text of [
+    fill("from/*"), fill("from/*", "*/" + "x"), fill("from//"), fill("from "), fill("from/**/"), "from" + fill(" ").slice(4), "from" + fill("/**/").slice(4), "from" + fill("//\n").slice(4),
+    fill("from/*").slice(0, longest / 2) + "*/" + fill("/**/").slice(longest / 2), fill("/*from"), fill("impor"), fill("//from \n"),
+  ]) {
+    const began = performance.now();
+    assert.equal(asksForScripts(text), false);
+    const took = performance.now() - began;
+    assert.ok(took < 1000, `${Math.round(took)} ms for ${JSON.stringify(text.slice(0, 20))}…`);
+  }
 });

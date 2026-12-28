@@ -173,15 +173,18 @@ test("a plugin with a static import from an address does not start, and the stil
   assert.deepEqual(permitted.arrived, ["/static-import"]);
 });
 
-test("a plugin that has the word import is not started, also where that is only in a comment; one with a word like important runs", { timeout: 120_000 }, async (t) => {
-  const plugin = (comment: string) => `${reporting}
+test("a plugin that has the word import, also only in a comment, or that exports from an address is not started; one with a word like important or with Array.from runs", { timeout: 120_000 }, async (t) => {
+  const plugin = (comment: string, code = "") => `${reporting}
     // ${comment}
+    ${code}
     export function start({ canvas }) { return { frame() { drawReport(canvas, "ran"); }, stop() {} }; }`;
-  const refused = await runs(t, plugin("This has no import at all."));
-  await refused.still.waitFor();
-  assert.equal(await refused.frame.count(), 0);
+  for (const text of [plugin("This has no import at all."), plugin("", `export { a as b } from /* the server */ "SERVER/export";`)]) {
+    const refused = await runs(t, text);
+    await refused.still.waitFor();
+    assert.deepEqual([await refused.frame.count(), refused.arrived], [0, []]);
+  }
 
-  const allowed = await runs(t, plugin("An important plugin, of imported pictures."));
+  const allowed = await runs(t, plugin("An important plugin, of imported pictures.", `if (Array.from("abc").length !== 3) throw new Error("Not three");`));
   assert.equal(await allowed.report(), "ran");
 });
 
@@ -205,6 +208,7 @@ async function tryAll() {
   await attempt("face by its constructor", () => loads(new (Reflect.getPrototypeOf(new FontFace("a", new ArrayBuffer(8))).constructor)("a", address("constructor"))));
   await attempt("face of a kind of its own", () => loads(new (class extends FontFace {})("a", address("own"))));
   await attempt("blob", async () => { const small = new OffscreenCanvas(4, 4); small.getContext("2d"); await small.convertToBlob(); return "reached"; });
+  await attempt("blob by toBlob", async () => { const small = new OffscreenCanvas(4, 4); small.getContext("2d"); await small.toBlob(); return "reached"; });
   await attempt("needed timer", () => new Promise((resolve) => setTimeout((...given) => resolve(given.join()), 1, "a", "b")));
   await attempt("needed interval", () => new Promise((resolve) => { const every = setInterval(() => { clearInterval(every); resolve("ran"); }, 1); }));
   await attempt("needed face", () => { const face = new FontFace("a", new Uint8Array(8), { weight: "700" }); face.loaded.catch(() => {}); return [face instanceof FontFace, face.weight].join(); });
@@ -220,11 +224,11 @@ test("no use of what a plugin is left compiles text, loads from an address or ma
   };
   const { report, arrived } = await runs(t, withheld, [screensaverPrelude(), { permissive: true }]);
   const tried = split(await report<Tried>(finished));
-  assert.deepEqual([tried.ways.length, tried.came, tried.needed, arrived], [16, ["refused"], needed, []]);
+  assert.deepEqual([tried.ways.length, tried.came, tried.needed, arrived], [17, ["refused"], needed, []]);
 
   const whole = await runs(t, withheld, [screensaverPrelude(pluginNames, { withholds: false }), { permissive: true }]);
   const allowed = split(await whole.report<Tried>(finished));
-  assert.deepEqual([allowed.ways.length, allowed.came, allowed.needed], [16, ["reached"], needed]);
+  assert.deepEqual([allowed.ways.length, allowed.came, allowed.needed], [17, ["reached"], needed]);
   assert.deepEqual([...whole.arrived].sort(), ["/constructor", "/face", "/own", "/writes"]);
 });
 
@@ -276,8 +280,16 @@ async function made(given) {
   await make(() => brush.getTransform());
   await make(() => createImageBitmap(brush.getImageData(0, 0, 1, 1)));
   await make(() => { brush.fillRect(0, 0, 1, 1); return small().transferToImageBitmap(); });
-  await make(() => { const canvas = small(); canvas.getContext("2d"); return canvas.convertToBlob(); });
-  await make(async () => { const canvas = small(); canvas.getContext("2d"); const blob = await canvas.convertToBlob(); return [blob.stream(), blob.stream().getReader(), blob.text(), blob.slice()]; });
+  // Whatever a canvas can do in this browser, and what comes of it, returned or told.
+  for (const name of Plain.getOwnPropertyNames(OffscreenCanvas.prototype)) {
+    await make(() => new Promise((resolve, reject) => {
+      const canvas = small();
+      if (name !== "getContext") canvas.getContext("2d");
+      const returned = canvas[name]((told) => resolve(told));
+      if (returned !== undefined) resolve(returned);
+      setTimeout(() => reject(new Error("silent")), 200);
+    }));
+  }
   await make(() => new Path2D());
   await make(() => new DOMMatrix());
   await make(() => DOMRect.fromRect({}));
@@ -307,7 +319,7 @@ export function start(given) {
 }`;
 type Walked = { found: string[]; objects: number; shadowed: number | null; finished?: true };
 
-test("a plugin that walks every object it can reach finds no Worker, postMessage, fetch, WebSocket, importScripts, BroadcastChannel, navigator, console, Blob or Function; the same walk finds each where none was taken away", { timeout: 120_000 }, async (t) => {
+test("a plugin that walks every object it can reach finds no Worker, postMessage, fetch, WebSocket, importScripts, BroadcastChannel, navigator, console, Blob or Function; the same walk finds each where none was taken away", { timeout: 180_000 }, async (t) => {
   const { report } = await runs(t, walking);
   const walked = await report<Walked>((report) => report.finished === true);
   t.diagnostic(`${walked.objects} objects walked`);
@@ -316,6 +328,10 @@ test("a plugin that walks every object it can reach finds no Worker, postMessage
 
   const whole = await runs(t, walking, [screensaverPrelude(everyName)]);
   assert.deepEqual((await whole.report<Walked>((report) => report.finished === true)).found, [...forbidden].sort());
+
+  // With the names alone taken away, what the canvas makes and the functions lead back to two of them.
+  const named = await runs(t, walking, [screensaverPrelude(pluginNames, { withholds: false })]);
+  assert.deepEqual((await named.report<Walked>((report) => report.finished === true)).found, ["Blob", "Function"]);
 });
 
 test("a plugin that declares functions named Set, Object and Reflect at the top of its file finds no more, and the prelude calls none of them", { timeout: 120_000 }, async (t) => {

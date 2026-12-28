@@ -3,10 +3,12 @@
 // that comes with OpenSkyframe, is written to it, and the idle module (idle-display.ts) runs it.
 //
 // A screensaver plugin, which a display runs in a sandbox (ADR-0029), has the language and what draws, and besides:
-// - A plugin with the word `import` anywhere in its text, in a comment too, is not started.
+// - It is one file. A plugin with the word `import` anywhere in its text is not started, nor one with the word `from`
+//   and then a quotation mark, with nothing but white space or comments between: also in a comment or a string.
 // - A promise that is left rejected ends the run, as an error does.
 // - The timers take only functions, never text, and `FontFace` only the bytes of a font, never an address.
-// - There is no `Function`, nor another way to make code of text, and no `convertToBlob`.
+// - There is no `Function`, nor another way to make code of text, and a canvas has no
+//   `convertToBlob` or `toBlob`.
 // Browser source (ADR-0013). Types alone.
 
 /** The width and height in CSS px, and how many of the screen's own pixels one of them is. */

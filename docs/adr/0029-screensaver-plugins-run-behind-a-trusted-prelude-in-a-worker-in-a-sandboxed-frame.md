@@ -10,7 +10,13 @@ Two isolations and a prelude hold it, each for what the others leave open:
 
 The prelude then loads the plugin with `import()`, as a second script from a blob address of its own. The two texts are never joined: in one script a plugin's `function Set() {…}` exists before the prelude's first line runs, and it defeated the prelude when tried. After that the prelude uses no method that the plugin could have replaced on a prototype.
 
-**What a policy refuses still costs the page time.** Firefox tells the page's own thread of each thing that it refuses in a worker, and a plugin that asked for such things in a loop held up the waking touch for 1 to 4 seconds. So the prelude also withholds the uses of what it leaves: no function is made from text (`constructor` of each kind of function throws, and there is no `Function`), timers take only functions, and `FontFace` takes only the bytes of a font. `import` is part of the language and cannot be taken away. A plugin whose text has the word `import`, in a comment too, is not started. Nothing in the worker makes code of text, so the word cannot come in later. `convertToBlob` is gone as well, since its result led back to `Blob`. This is stricter than ticket #368, whose list left a plugin `Function`, timers of text and all of `FontFace`.
+**What a policy refuses still costs the page time.** Firefox tells the page's own thread of things that it refuses in a worker, and a plugin that asked for such things in a loop held up the waking touch for 1 to 4 seconds. So the prelude also withholds uses of what it leaves: `constructor` of each kind of function throws and there is no `Function`, timers take only functions, and `FontFace` takes only the bytes of a font. We found no other way for a plugin to make code of text.
+
+`import` and `export … from "…"` are part of the language and cannot be taken away, and a file of many such lines did the same. So a plugin is not started when its text has the word `import`, or `from` with a string after it, with only white space and comments between. The text is not parsed, so a comment or a string that reads like that counts too. `Array.from(…)` does not.
+
+`convertToBlob` and `toBlob` of the canvas are gone as well, since what they give leads back to `Blob`. The walk over what a plugin can reach finds no `Blob` after that. No use for it had been found.
+
+All this is stricter than ticket #368, whose list left a plugin `Function`, timers of text and all of `FontFace`, and said nothing of the plugin's text.
 
 **The frame's policy is its own**, sent with its page and inherited by the worker:
 
@@ -60,16 +66,25 @@ The Firefox tests (`test/browser/screensaver-plugin*.test.ts`) run checks 1, 3 a
 
 ## What is not contained
 
-**A burst of rejected promises can hold up the page for seconds.** Firefox seems to report each promise that is left rejected on the page's thread, also those that are left when the worker is ended. No listener in the worker stopped that, and an `async` function that throws rejects without calling anything that could be replaced. Ending the run at the first such promise limits a plugin to one burst, but a burst fits in one call. So "a touch wakes the display at once whatever the plugin does" does not hold for a plugin made to do this:
+**Rejected promises can make the display unusable for tens of seconds, and again after each wake.** Firefox seems to report each promise that is left rejected on the page's thread, also those that are left when the worker is ended. No listener in the worker stopped that, and an `async` function that throws rejects without calling anything that could be replaced. The run ends at the first such promise that is told of, but a burst fits in one call, and `start` has 5 seconds. A touch also clears the failure, so the plugin is started again after the next 10 minutes without one: ending the run limits it to one burst for each idle period, not to one. "A touch wakes the display at once whatever the plugin does" does not hold for a plugin made to do this.
 
-| `Promise.reject(1)` in a loop | Firefox 153.0 (Playwright's) | Firefox 162.0.2 |
-| --- | --- | --- |
-| Touch during a burst: until the calendar shows | 5 ms | 8 ms |
-| The longest that the page then stands still, within 4 seconds | 4.3 s | 2.5 s |
-| Touch just after a burst of 0.6 seconds: until the calendar shows | 1.0 s (5.9 s without ending the run) | 0.06 s (0.6 s) |
-| The longest that the page then stands still | 2.6 s | 1.2 s |
+Measured with `Promise.reject(1)` in a loop, on a laptop. All are single runs, and the same case differed by several times between runs.
 
-These are single runs on a laptop, and repeated runs differed much. Preventing the event, waiting until all events were told, and handling each promise were tried and did no better. A shorter limit for a call does not help either: a burst of 0.1 seconds held up the touch for 1.1 seconds. The frame on another site than the wall page, which Firefox can give a process of its own, did help in 162.0.2: 8 ms to the calendar, and 6 ms at most after it. In Playwright's 153.0 it did not, and the ESR was not tried. No plugin can be installed yet. This has to be decided before one can.
+| Burst | Firefox | Touch until the calendar shows | The longest that the page then stands still |
+| --- | --- | --- | --- |
+| 1.5 s in each frame, touch during one | 153.0 (Playwright's) | 5 ms | 4.3 s |
+| | 162.0.2 | 8 ms | 2.5 s |
+| 0.6 s in one frame, touch just after it | 153.0 | 1.0 s, and 3.7 s in another run | 2.6 s, and 1.9 s |
+| | 162.0.2 | 0.06 s | 1.2 s |
+| 1.9 s in one frame, touch 0.4 s after it | 153.0 | 7.0 s | 4.8 s |
+| | 162.0.2 | 2.9 s | 3.4 s |
+| 4.5 s in `start`, touch 0.7 s after it | 153.0 | 14.5 s | 13.8 s |
+
+In the last case the display could not be used for about half a minute. In two idle periods one after the other the page stood still for up to 7.6 and 7.9 seconds.
+
+Preventing the event, waiting until all events were told, and handling each promise were tried and did no better. A shorter limit for a call does not help either: a burst of 0.1 seconds held up the touch for 1.1 seconds. The frame on another site than the wall page, which Firefox can give a process of its own, did help in 162.0.2: 8 ms to the calendar, and 6 ms at most after it. In Playwright's 153.0 it did not, and the ESR was not tried. Those are single runs by the author of this change, and nobody has checked them.
+
+No plugin can be installed yet. **This must be settled before any can be (#369).**
 
 ## Not verified
 

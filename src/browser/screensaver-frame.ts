@@ -30,6 +30,32 @@ export type FrameWindow = {
   addEventListener(type: "message", listener: (event: Sent) => void): void;
 };
 
+/**
+ * Whether the text of a plugin may ask for another script: it has the word `import`, or `from` with a string after it,
+ * as `export … from "…"` has, with nothing between the two but white space and comments. Neither word can be written in
+ * another way. A comment or a string that reads like that counts too, since the text is not parsed. It is read once,
+ * from its end, so that the time grows with the length alone: nobody has checked the text, and the page waits for this.
+ */
+export function asksForScripts(text: string) {
+  if (/\bimport\b/.test(text)) return true;
+  // For each place: whether a string is the first thing from there that is neither white space nor a comment.
+  const stringNext = new Uint8Array(text.length + 1);
+  let lineEnd = text.length;
+  let commentEnd = text.length;
+  for (let at = text.length - 1; at >= 0; at--) {
+    const letter = text[at];
+    if (/[\n\r\u2028\u2029]/.test(letter)) lineEnd = at;
+    // The nearest end of a comment that begins here: its first two letters are no part of that.
+    if (text[at + 2] === "*" && text[at + 3] === "/") commentEnd = at + 4;
+    if (letter === '"' || letter === "'") stringNext[at] = 1;
+    else if (/\s/.test(letter)) stringNext[at] = stringNext[at + 1];
+    else if (letter === "/" && text[at + 1] === "/") stringNext[at] = stringNext[lineEnd];
+    else if (letter === "/" && text[at + 1] === "*") stringNext[at] = stringNext[commentEnd];
+    else if (letter === "f" && stringNext[at + 4] && text.startsWith("from", at) && !/[\w$]/.test(text[at - 1] ?? "")) return true;
+  }
+  return false;
+}
+
 export function startScreensaverFrame(frame: FrameWindow, prelude: string) {
   const { document, parent } = frame;
   const addressOf = (script: string) => frame.URL.createObjectURL(new frame.Blob([script], { type: "text/javascript" }));
@@ -75,9 +101,8 @@ export function startScreensaverFrame(frame: FrameWindow, prelude: string) {
     }
     if (plugin !== undefined) return;
     plugin = addressOf(message.plugin);
-    // The browser asks the page's thread for each script that is imported, also for one that it then refuses. The word
-    // cannot be written in another way, and nothing in the worker makes code of text, so a plugin without it has none.
-    imports = /\bimport\b/.test(message.plugin);
+    // The browser asks the page's thread for each script that is asked for, also for one that it then refuses.
+    imports = asksForScripts(message.plugin);
     worker = new frame.Worker(addressOf(prelude));
     worker.onmessage = (event) => {
       const status = readPluginStatus(event.data);
