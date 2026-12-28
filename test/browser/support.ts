@@ -18,12 +18,16 @@ export { testCertificates };
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo" | "serviceWorkers"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo" | "serviceWorkers"> & {
+    textSize?: number;
+    /** How many frames a second Firefox draws, for a test of what happens between one frame and the next. */
+    frameRate?: number;
+  };
 
 /** Whether Playwright closes the browser, and at SIGINT ends the process, when the process is sent a signal, as it does unless told not to. */
 export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM" | "handleSIGHUP">;
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences & SignalHandling = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, frameRate, ...preferences }: BrowserPreferences & SignalHandling = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   // A profile started before, as a wall display's restarted by the soak test, already has its trust store.
@@ -31,6 +35,7 @@ export function launchTrustedFirefox(profile: string, caPath: string, { textSize
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  if (frameRate !== undefined) firefoxUserPrefs["layout.frame_rate"] = frameRate;
   return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
 }
 

@@ -152,9 +152,14 @@ function readFocus(page: Page, attribute: string) {
   }, attribute);
 }
 
-/** Scrolls the page and every box in it that scrolls to its start, as a page opened from the address bar is. */
-export function scrollToStart(page: Page) {
-  return page.evaluate(() => {
+/**
+ * Scrolls the page and every box in it that scrolls to its start, as a page opened from the address bar is. A scroll
+ * the check before asked for comes first: Firefox scrolls to what was typed or pasted into a field with its next
+ * frame, which would otherwise take the page back down to that field from its start.
+ */
+export async function scrollToStart(page: Page) {
+  await scrollingAtRest(page);
+  await page.evaluate(() => {
     scrollTo({ left: 0, top: 0, behavior: "instant" });
     for (const element of document.querySelectorAll("*")) {
       if (/auto|scroll/.test(getComputedStyle(element).overflowY)) element.scrollTo({ left: 0, top: 0, behavior: "instant" });

@@ -120,7 +120,7 @@ test("a form opened after a disconnection is revealed only once the old snapshot
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
+  showsDraft: true, showsCurrentEvent: true, error: "", fieldInError: undefined, subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
   ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -1556,7 +1556,7 @@ test("a change refused as stale after the offline signal shows the current event
   assert.deepEqual(form.shown, {
     message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
     showsDraft: true, showsCurrentEvent: true,
-    error: "Another wall display changed this event. Review it, then save again.", subjectReplacedBy: "",
+    error: "Another wall display changed this event. Review it, then save again.", fieldInError: undefined, subjectReplacedBy: "",
   });
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
   assert.equal(form.revision, "revision-2");

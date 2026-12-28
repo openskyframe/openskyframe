@@ -519,14 +519,27 @@ async function pressWith(button: Locator, fields: Record<string, string>) {
 /**
  * Has the browser post the form of `button` itself, as it does where the wall display has no disconnected calendar
  * page, and not the wall display's script, which sends the rename and item forms itself and shows a refusal on the
- * page it is on: so that the page the server answers a refused draft with is walked.
+ * page it is on: so that the page the server answers a refused draft with is walked. Returns once that page has loaded.
  */
 async function postedByTheBrowser(button: Locator) {
+  const loaded = button.page().waitForEvent("load");
   await button.evaluate((button: HTMLButtonElement) => {
     if (!button.form) throw new Error(`Expected ${button.textContent} to be in a form`);
     // The form's own submit() sends no submit event, which is what the script listens for.
     HTMLFormElement.prototype.submit.call(button.form);
   });
+  await loaded;
+}
+
+/**
+ * Presses the button of the rename or item form, which the wall display's script then sends itself, asking for JSON,
+ * and has its draft refused: the script shows the refusal on the page it is on (#412).
+ */
+async function refusedAsTheScriptSendsIt(button: Locator) {
+  const answered = button.page().waitForResponse((response) => response.request().method() === "POST");
+  await button.click();
+  const response = await answered;
+  assert.deepEqual([response.request().headers().accept, response.status()], ["application/json", 400]);
 }
 // A list and an item the household does not have, and a profile.
 const noSuchList = "00000000-0000-4000-8000-00000000a157";
@@ -1287,7 +1300,8 @@ const entries: Entry[] = [
   } },
   // Lists, from the navigation bar: the index with no list, the list's page with an item, then with unchecked and
   // checked ones, the confirmation that removes the checked items, the forms that rename the list and edit an item,
-  // each as opened and with a refused draft, the confirmation that deletes the list, as opened and with a refused
+  // each as opened, with a draft refused as the script sends it and with one refused as the browser posts it, the
+  // confirmation that deletes the list, as opened and with a refused
   // password, and the index with the list.
   { screen: "lists index without lists", address: "/wall/lists", async arrive({ wall }) {
     await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
@@ -1366,6 +1380,12 @@ const entries: Entry[] = [
     await wall.getByRole("heading", { name: "Rename list" }).waitFor();
     return wall;
   } },
+  { screen: "rename list form with a refused name, sent by the script", address: "/wall/lists/rename", fieldInError: listFormFields.name, async arrive({ wall }) {
+    await wall.getByLabel("List name").fill("n".repeat(listNameLength.max + 1));
+    await refusedAsTheScriptSendsIt(wall.getByRole("button", { name: "Save name" }));
+    await wall.getByRole("alert").filter({ hasText: `Enter a list name of ${listNameLength.min} to ${listNameLength.max} characters.` }).waitFor();
+    return wall;
+  } },
   { screen: "rename list form with a refused name", address: "/wall/lists/rename", fieldInError: listFormFields.name, async arrive({ wall }) {
     await wall.getByLabel("List name").fill("n".repeat(listNameLength.max + 1));
     await postedByTheBrowser(wall.getByRole("button", { name: "Save name" }));
@@ -1376,6 +1396,12 @@ const entries: Entry[] = [
     await cancelTo(wall, "Groceries");
     await wall.getByRole("link", { name: "Edit Milk" }).click();
     await wall.getByRole("heading", { name: "Edit item" }).waitFor();
+    return wall;
+  } },
+  { screen: "item form with a refused text, sent by the script", address: "/wall/lists/items/edit", fieldInError: listFormFields.text, async arrive({ wall }) {
+    await wall.getByLabel("Item").fill("x".repeat(itemTextLength.max + 1));
+    await refusedAsTheScriptSendsIt(wall.getByRole("button", { name: "Save item" }));
+    await wall.getByRole("alert").filter({ hasText: `Enter an item of ${itemTextLength.min} to ${itemTextLength.max} characters.` }).waitFor();
     return wall;
   } },
   { screen: "item form with a refused text", address: "/wall/lists/items/edit", fieldInError: listFormFields.text, async arrive({ wall }) {

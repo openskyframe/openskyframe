@@ -228,19 +228,19 @@ export function inMemoryIdleness({ covered = true } = {}) {
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" on a calendar view.
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "focus <field>", "put current",
+ * "put page" and "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" on a calendar view.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
 
 /**
- * A form as the server rendered it. Without `renderedError` it rendered no error line, and without `renderedCurrent`
- * an empty current panel. `currentEvent` is what that panel holds as rendered, and `pageContent` what the page
- * shows around the form as rendered, on the index or a list's page.
+ * A form as the server rendered it. Without `renderedError` it rendered no error line, without `renderedFieldInError`
+ * no field in error, and without `renderedCurrent` an empty current panel. `currentEvent` is what that panel holds as
+ * rendered, and `pageContent` what the page shows around the form as rendered, on the index or a list's page.
  */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
-  & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
+  & Partial<Pick<FormView, "renderedError" | "renderedFieldInError" | "renderedCurrent">>
   /** `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then. */
   & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string };
 
@@ -351,8 +351,10 @@ export function inMemoryPage(
     return {
       ...view,
       renderedError: view.renderedError ?? "",
+      renderedFieldInError: view.renderedFieldInError,
       renderedCurrent: view.renderedCurrent ?? false,
       show(state) { form.shown = state; tell("show form"); },
+      focusField(name) { tell("focus " + name); },
       revision() {
         form.reads.push("revision");
         return form.revision;
