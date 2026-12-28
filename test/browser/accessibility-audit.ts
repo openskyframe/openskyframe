@@ -8,6 +8,7 @@ import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, scrollToStart } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
+import { holdAttribute } from "./support.ts";
 
 const engine = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
@@ -71,13 +72,9 @@ export async function assertAuditedInEveryAppearance(page: Page, screen: string)
     await assertControlsAreNamed(page, shown);
   };
   await check(screen);
-  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceTheme);
-  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "dark"), wallHooks.appearanceTheme);
+  const release = await holdAttribute(page.locator(":root"), wallHooks.appearanceTheme, "dark");
   await check(`${screen} in the dark theme`);
-  await page.evaluate(({ hook, stated }) => {
-    if (stated === null) document.documentElement.removeAttribute(hook);
-    else document.documentElement.setAttribute(hook, stated);
-  }, { hook: wallHooks.appearanceTheme, stated });
+  await release();
   // The caller's reduced-motion setting is put back afterwards, whichever it was.
   const reducedBefore = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   await page.emulateMedia({ reducedMotion: "reduce" });

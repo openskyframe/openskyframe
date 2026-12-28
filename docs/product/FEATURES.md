@@ -21,7 +21,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | --- | --- | --- | --- | --- |
 | CAL-01 | Shared household calendar | Basic | MVP | Default monthly screen; one household. |
 | CAL-02 | Month, week, day and agenda views | Skylight | MVP | Monthly default confirmed; other views proposed. |
-| CAL-03 | Native event create, edit, delete | Basic | MVP | No external account required. |
+| CAL-03 | Native event create, edit, delete | Basic | MVP | No external account required. On the wall display each opens as a panel over the calendar. |
 | CAL-04 | All-day, timed, multi-day and recurring events | Skylight | MVP | Edit a single occurrence on a wall-editable calendar. Entire-series changes require administrator authorization. See [calendar semantics](../adr/0012-calendar-dates-recurrence-and-household-profiles.md). |
 | CAL-05 | Event details, location, notes, reminders | Skylight | MVP / Next | Details MVP; reminder delivery later. |
 | CAL-06 | Today, date navigation, event search | OSF | MVP / Next | Search may follow initial navigation. |

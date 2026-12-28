@@ -23,7 +23,7 @@ import {
   hidesAnything, profileFilterFields, profileFilterValues, showsEveryone, wallProfileFilterPath, type ProfileFilter,
 } from "./profile-filter.ts";
 import { profileLabel } from "./profiles-view.ts";
-import { wallFramePage, type WallFrame } from "./wall-frame.ts";
+import { wallFrameContents, wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
 import { weekView } from "./week-view.ts";
 
@@ -184,11 +184,13 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
 }
 
 /**
- * The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and
+ * A calendar view in the wall frame, arranged as the layout says, with the navigation bar and
  * the regions given. The month view's toolbar holds the meal overlay's control, which returns to `returnTo`, this
  * page's own address, and with `meals` the overlay is shown; the week, day and agenda views have neither (monthOnly).
+ * `calendarHook` is the hook that names the view on its calendar element.
  */
-export function calendarViewPage(
+function calendarViewFrame(
+  calendarHook: typeof wallHooks.pairedCalendar | typeof wallHooks.calendarBehindView,
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, { now: refreshedAt, householdTimezone }: { now: number; householdTimezone: string },
   receipt: ShownReceipt | undefined,
   { layout, navigation, regions, offersEditLayout = false, meals, returnTo }: {
@@ -205,7 +207,7 @@ export function calendarViewPage(
   const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, monthOnly(view, meals));
   const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
-  return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
+  return { title: heading, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>
       <div>
         ${toolbarHeading(heading, shorterHeadings(view.kind, period))}
@@ -222,7 +224,20 @@ export function calendarViewPage(
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
     </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone, Boolean(receipt?.savedIsHidden))}
-    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.householdTimezone}="${escapeHtml(householdTimezone)}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
+    <div class="calendar" ${calendarHook}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.householdTimezone}="${escapeHtml(householdTimezone)}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` };
+}
+
+/** What a calendar view is drawn from, by its page and by the calendar behind an event panel alike. */
+export type DrawnCalendarView = Parameters<typeof calendarViewFrame> extends [unknown, ...infer Drawn] ? Drawn : never;
+
+/** The live page of a calendar view. */
+export function calendarViewPage(...drawn: DrawnCalendarView) {
+  return wallFramePage({ ...calendarViewFrame(wallHooks.pairedCalendar, ...drawn), guardLiveView: true });
+}
+
+/** The same calendar view as the frame behind an event panel holds it (event-panel.ts). */
+export function calendarBehindPanel(...drawn: DrawnCalendarView) {
+  return wallFrameContents(calendarViewFrame(wallHooks.calendarBehindView, ...drawn));
 }
 
 /**

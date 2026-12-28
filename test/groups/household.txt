@@ -10,12 +10,15 @@ test/calendar-snapshot.test.ts
 test/calendar-views.test.ts
 test/change-reply.test.ts
 test/chore-assignees.test.ts
+test/chores-widget.test.ts
 test/chores.test.ts
 test/date-range.test.ts
 test/day-view.test.ts
 test/design-tokens.test.ts
 test/disconnected-calendar-worker.test.ts
+test/event-drafts.test.ts
 test/event-edit-repeated-hour.test.ts
+test/event-panel.test.ts
 test/event-profiles.test.ts
 test/event-timing.test.ts
 test/event-type-fields.test.ts
@@ -57,6 +60,7 @@ test/upcoming-widget.test.ts
 test/walk-event-hours.test.ts
 test/wall-clock.test.ts
 test/wall-connection-chores.test.ts
+test/wall-connection-event-panel.test.ts
 test/wall-connection-event.test.ts
 test/wall-connection-forms.test.ts
 test/wall-connection-idle.test.ts
