@@ -74,7 +74,7 @@ const rename = (title: string) => (dataDirectory: string) => {
 
 /** Where everything that scrolls on the page is scrolled to. */
 const places = (wall: Page) => wall.evaluate(() =>
-  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region, .meals-and-hours")].map((each) => each?.scrollTop));
+  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .meals-and-hours, .timed-region:not(.meals-and-hours *)")].map((each) => each?.scrollTop));
 
 /** The clock on the page tells the server's time: no minute is to begin between two pictures of it. */
 async function noMinuteBegins() {
@@ -119,12 +119,17 @@ test("in every view the calendar shown on wake and the page that replaces it are
     bottom: { on: true, size: "medium", placements: defaultRegions.right.placements.slice(1, 2) },
   }));
   const busyOnly = (directory: string) => withDatabase(directory, (database) => { database.exec("UPDATE native_calendar SET visibility = 'busy-only'"); });
+  const meals = (sql: string) => (directory: string) => withDatabase(directory, (database) => { database.exec(sql); });
   for (const [name, view, [width, height], scrolled, change, before] of [
     ["month", "month", [1920, 1080], 0, rename("Recorder")],
     ["month in a low window", "month", [1280, 420], 150, rename("Judo")],
     ["month in a narrow window", "month", [600, 1080], 100, rename("Chess")],
     ["week", "week", [1920, 1080], 120, rename("Football")],
     ["day", "day", [1920, 1080], 120, rename("Ballet")],
+    // With meals the day's hours scroll together with them, and without meals on their own.
+    ["day whose last meal goes", "day", [1920, 1080], 120, meals("DELETE FROM meal_slots")],
+    ["day whose first meal comes", "day", [1920, 1080], 120, meals(`INSERT INTO meal_slots (date, slot, entry, revision)
+      SELECT date(starts_at), 'dinner', 'Soup', '9a8b7c6d-0002-4e5f-8a9b-0c1d2e3f4a5b' FROM native_calendar_events WHERE id = 'trip'`)],
     ["agenda", "agenda", [1920, 1080], 60, rename("Drawing")],
     ["month with forced colours", "month", [1920, 1080], 0, rename("Violin"), () => wall.emulateMedia({ forcedColors: "active" })],
     ["dark month whose regions change", "month", [1920, 1080], 0, otherRegions, async () => {
@@ -140,7 +145,7 @@ test("in every view the calendar shown on wake and the page that replaces it are
     await wall.locator("[data-paired-calendar]").waitFor();
     await answered(wall);
     await wall.evaluate((top) => {
-      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region, .meals-and-hours")]) if (each && top) each.scrollTop = top;
+      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .meals-and-hours, .timed-region:not(.meals-and-hours *)")]) if (each && top) each.scrollTop = top;
     }, scrolled);
     const left = await places(wall);
     if (scrolled) assert.ok(left.some((top) => Number(top) > 0), `${name}: nothing scrolls`);
