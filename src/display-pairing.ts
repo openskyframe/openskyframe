@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isAppearanceEffects, isAppearanceTheme, type Appearance } from "./browser/appearance.ts";
+import { isIdleSettings, type IdleSettings } from "./browser/idle-settings.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable } from "./diagnostics-fields.ts";
 
@@ -9,7 +10,7 @@ export const pairingDurationMinutes = 5;
 /**
  * A wall display's credential and a pending pairing code grant access now: a backup archive holds neither, and every
  * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it, and
- * the display's appearance with it.
+ * the display's appearance and idle settings with it.
  */
 export const displayPairingTables: readonly TableDeclaration[] = [{
   table: "wall_display", holds: "secrets", onRestore: "kept", columns: {
@@ -19,6 +20,9 @@ export const displayPairingTables: readonly TableDeclaration[] = [{
     pairing_expires_at: { kind: "not-a-secret" },
     theme: { kind: "not-a-secret" },
     effects: { kind: "not-a-secret" },
+    when_idle: { kind: "not-a-secret" },
+    screensaver_after_minutes: { kind: "not-a-secret" },
+    dark_after_minutes: { kind: "not-a-secret" },
   },
 }];
 
@@ -42,15 +46,26 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     WHERE pairing_code = ? AND pairing_expires_at > ?
   `);
   const paired = database.prepare("SELECT id FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
-  const list = database.prepare("SELECT id, theme, effects FROM wall_display WHERE pairing_code IS NULL ORDER BY id");
+  const idleColumns = "when_idle, screensaver_after_minutes, dark_after_minutes";
+  const list = database.prepare(`SELECT id, theme, effects, ${idleColumns} FROM wall_display WHERE pairing_code IS NULL ORDER BY id`);
   const revoke = database.prepare("DELETE FROM wall_display WHERE id = ? AND pairing_code IS NULL");
   const appearanceOf = database.prepare("SELECT theme, effects FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
   const setAppearance = database.prepare("UPDATE wall_display SET theme = ?, effects = ? WHERE id = ? AND pairing_code IS NULL");
+  const idleSettingsOf = database.prepare(`SELECT ${idleColumns} FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL`);
+  const setIdleSettings = database.prepare(`
+    UPDATE wall_display SET when_idle = ?, screensaver_after_minutes = ?, dark_after_minutes = ? WHERE id = ? AND pairing_code IS NULL
+  `);
 
   function appearance(row: Record<string, unknown>): Appearance {
     const { theme, effects } = row;
     if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) throw new Error("A wall display's stored appearance is invalid.");
     return { theme, effects };
+  }
+
+  function idleSettings(row: Record<string, unknown>): IdleSettings {
+    const settings = { whenIdle: row.when_idle, screensaverAfterMinutes: row.screensaver_after_minutes, darkAfterMinutes: row.dark_after_minutes };
+    if (!isIdleSettings(settings)) throw new Error("A wall display's stored idle settings are invalid.");
+    return settings;
   }
 
   return {
@@ -78,9 +93,9 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
       return /^[A-F0-9]{12}$/.test(code) && approve.run(code, now()).changes === 1;
     },
-    /** Every paired wall display, with its appearance, in the order they were paired. */
+    /** Every paired wall display, with its appearance and its idle settings, in the order they were paired. */
     list() {
-      return list.all().map((row) => ({ id: Number(row.id), appearance: appearance(row) }));
+      return list.all().map((row) => ({ id: Number(row.id), appearance: appearance(row), idleSettings: idleSettings(row) }));
     },
     revoke(id: number) {
       revoke.run(id);
@@ -93,6 +108,15 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     /** Stores a paired wall display's appearance. False when no paired wall display has the id, and nothing is stored. */
     setAppearance(id: number, { theme, effects }: Appearance) {
       return setAppearance.run(theme, effects, id).changes === 1;
+    },
+    /** The idle settings of the paired wall display with this credential, or nothing when it is not paired. */
+    idleSettings(credentialHash: string) {
+      const row = idleSettingsOf.get(credentialHash);
+      return row ? idleSettings(row) : undefined;
+    },
+    /** Stores a paired wall display's idle settings. False when no paired wall display has the id, and nothing is stored. */
+    setIdleSettings(id: number, { whenIdle, screensaverAfterMinutes, darkAfterMinutes }: IdleSettings) {
+      return setIdleSettings.run(whenIdle, screensaverAfterMinutes, darkAfterMinutes, id).changes === 1;
     },
   };
 }

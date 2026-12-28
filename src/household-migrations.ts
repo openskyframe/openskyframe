@@ -564,6 +564,21 @@ function choreAssignees(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 26: each wall display's idle settings, beside its appearance: what it does when nobody touches it, and
+ * after how many minutes. A wall display shows a screensaver after 10 minutes and goes dark after 360 until the
+ * administrator changes that, the ones already paired when this arrives among them, and its settings go with its row
+ * when its pairing is revoked.
+ */
+function idleSettings(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE wall_display ADD COLUMN when_idle TEXT NOT NULL DEFAULT 'both' CHECK (when_idle IN ('both', 'screensaver', 'dark'));
+    ALTER TABLE wall_display ADD COLUMN screensaver_after_minutes INTEGER NOT NULL DEFAULT 10 CHECK (screensaver_after_minutes BETWEEN 1 AND 1440);
+    ALTER TABLE wall_display ADD COLUMN dark_after_minutes INTEGER NOT NULL DEFAULT 360
+      CHECK (dark_after_minutes BETWEEN 1 AND 1440 AND (when_idle <> 'both' OR dark_after_minutes > screensaver_after_minutes));
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -594,6 +609,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 23, name: "skipped chore occurrences", change: skippedChoreOccurrences },
   { number: 24, name: "recognized browsers", change: recognizedBrowsers },
   { number: 25, name: "chore assignees", change: choreAssignees },
+  { number: 26, name: "idle settings", change: idleSettings },
 ];
 
 /**

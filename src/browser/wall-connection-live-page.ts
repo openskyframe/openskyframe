@@ -381,6 +381,10 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       lastReply = { snapshot, requestedAt };
       if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
       idleness?.showCalendar(snapshot);
+      if (snapshot.idleSettings) {
+        page.applyIdleSettings(snapshot.idleSettings);
+        idleness?.idleSettingsChanged(snapshot);
+      }
       const lists = await askListsReply(isCurrent);
       if (lists === "not shown" || !isCurrent()) return undefined;
       const plan = await askMealPlanReply(isCurrent);

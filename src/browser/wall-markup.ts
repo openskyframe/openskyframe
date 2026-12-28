@@ -14,6 +14,11 @@ export const wallHooks = {
   // calendar page from the kept snapshot.
   appearanceTheme: "data-theme",
   appearanceEffects: "data-effects",
+  // Beside them, set again in the same way: the display's idle settings (idle-settings.ts), what it does when idle
+  // ("both", "screensaver" or "dark") and the two times, in minutes. A page without them has the default ones.
+  whenIdle: "data-when-idle",
+  screensaverAfter: "data-screensaver-after",
+  darkAfter: "data-dark-after",
 
   // A calendar view. The calendar element: its value names the view (calendarViewMark in wall-addresses.ts), which for
   // the month view is its month and for another view its kind and anchor date, and its content is the snapshot's calendar.

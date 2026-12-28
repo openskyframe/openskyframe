@@ -1,5 +1,6 @@
 import { applicationVersion } from "./application-version.ts";
 import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/appearance.ts";
+import { idleMinutes, type IdleChoice, type IdleSettings } from "./browser/idle-settings.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
@@ -117,8 +118,34 @@ export const appearanceSavedParameter = "appearance";
 const themeLabels: Record<AppearanceTheme, string> = { light: "Light", dark: "Dark" };
 const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced: "Reduced" };
 
+/** Where the administrator posts a paired wall display's idle settings. */
+export const displayIdlePath = "/admin/displays/idle";
+
+/** The fields of a wall display's idle settings form, beside its `displayId`. The two times are in minutes. */
+export const idleFields = { whenIdle: "whenIdle", screensaverAfter: "screensaverAfter", darkAfter: "darkAfter" } as const;
+
+/** The query parameter of Household administration that says whose idle settings were just saved: the display's id. */
+export const idleSavedParameter = "idle";
+
+const idleChoiceLabels: Record<IdleChoice, string> = { both: "Screensaver, then dark", screensaver: "Screensaver only", dark: "Dark only" };
+
+/** The idle settings as the status message says them. */
+function idleSettingsInWords({ whenIdle, screensaverAfterMinutes, darkAfterMinutes }: IdleSettings) {
+  const after = (minutes: number) => `after ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  return {
+    both: `screensaver ${after(screensaverAfterMinutes)}, then dark ${after(darkAfterMinutes)}`,
+    screensaver: `screensaver only, ${after(screensaverAfterMinutes)}`,
+    dark: `dark only, ${after(darkAfterMinutes)}`,
+  }[whenIdle];
+}
+
+/** The idle settings that were posted for a wall display and refused, as they were typed. */
+export type RefusedIdleSettings = { display: number } & Record<keyof typeof idleFields, string>;
+
 /** The field of Household administration that the page's error is about. */
-export type FieldInError = "visibility" | "code" | typeof wallPinField | { display: number; field: keyof typeof appearanceFields };
+export type FieldInError = "visibility" | "code" | typeof wallPinField | { display: number; field: keyof typeof appearanceFields | keyof typeof idleFields };
+
+type PairedDisplay = { id: number; appearance: Appearance; idleSettings: IdleSettings };
 
 function options<Value extends string>(labels: Record<Value, string>, chosen: Value) {
   return (Object.entries(labels) as [Value, string][]).map(([value, label]) =>
@@ -126,13 +153,19 @@ function options<Value extends string>(labels: Record<Value, string>, chosen: Va
 }
 
 /**
- * A paired wall display in Household administration: its appearance, which the administrator changes and saves, and
- * the way to revoke it. Each control's name says which wall display it belongs to.
+ * A paired wall display in Household administration: its appearance and its idle settings, which the administrator
+ * changes and saves, and the way to revoke it. Each control's name says which wall display it belongs to. After idle
+ * settings that were refused, their form holds what was typed.
  */
-function pairedDisplay({ id, appearance }: { id: number; appearance: Appearance }, inError?: FieldInError) {
+function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, inError?: FieldInError, refused?: RefusedIdleSettings) {
   const which = `wall display ${id}`;
-  const errorOn = (field: keyof typeof appearanceFields) =>
-    fieldErrorAttributes(typeof inError === "object" && inError.display === id && inError.field === field);
+  const errorOn = (field: keyof typeof appearanceFields | keyof typeof idleFields, help?: string) =>
+    fieldErrorAttributes(typeof inError === "object" && inError.display === id && inError.field === field, help);
+  const typed = refused?.display === id ? refused : undefined;
+  const chosen = typed && Object.hasOwn(idleChoiceLabels, typed.whenIdle) ? typed.whenIdle as IdleChoice : idleSettings.whenIdle;
+  const minutes = (field: "screensaverAfter" | "darkAfter", label: string, stored: number) => `
+          <label>${label} (minutes)<span class="visually-hidden"> of ${which}</span><input name="${idleFields[field]}" type="number" required min="${idleMinutes.min}" max="${idleMinutes.max}" step="1" inputmode="numeric" value="${escapeHtml(typed?.[field] ?? String(stored))}"${errorOn(field)}></label>`;
+  const idleHelp = `idle-help-${id}`;
   return `
       <li><span class="display-name">Wall display ${id}</span>
         <form class="appearance" method="post" action="${displayAppearancePath}">
@@ -140,6 +173,12 @@ function pairedDisplay({ id, appearance }: { id: number; appearance: Appearance 
           <label>Theme<span class="visually-hidden"> of ${which}</span><select name="${appearanceFields.theme}"${errorOn("theme")}>${options(themeLabels, appearance.theme)}</select></label>
           <label>Effects<span class="visually-hidden"> of ${which}</span><select name="${appearanceFields.effects}"${errorOn("effects")}>${options(effectsLabels, appearance.effects)}</select></label>
           <button type="submit" aria-label="Save appearance of ${which}">Save appearance</button>
+        </form>
+        <form class="idle" method="post" action="${displayIdlePath}">
+          <input type="hidden" name="displayId" value="${id}">
+          <label>When idle<span class="visually-hidden"> of ${which}</span><select name="${idleFields.whenIdle}"${errorOn("whenIdle", idleHelp)}>${options(idleChoiceLabels, chosen)}</select></label>
+          <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
+          <button type="submit" aria-label="Save idle settings of ${which}">Save idle settings</button>
         </form>
         <form method="post" action="/admin/displays/revoke">
           <input type="hidden" name="displayId" value="${id}">
@@ -150,17 +189,19 @@ function pairedDisplay({ id, appearance }: { id: number; appearance: Appearance 
 
 export function householdPage(
   timezone: string,
-  displays: { id: number; appearance: Appearance }[],
+  displays: PairedDisplay[],
   calendar: CalendarSettings,
   {
-    error, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
+    error, approved, calendarSaved, appearanceSaved, idleSaved, refusedIdleSettings, backups = "", backupFailure = "", updates = "", restored = "",
     wallLayout = "", version = applicationVersion,
   }: {
-    error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
+    error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+    refusedIdleSettings?: RefusedIdleSettings; backups?: string;
     backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
   const saved = displays.find(({ id }) => id === appearanceSaved);
+  const savedIdle = displays.find(({ id }) => id === idleSaved);
   const fieldInError = error?.field;
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
@@ -183,11 +224,12 @@ export function householdPage(
     <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     ${saved ? `<p role="status">Appearance of wall display ${saved.id} saved: ${themeLabels[saved.appearance.theme].toLowerCase()} theme, ${effectsLabels[saved.appearance.effects].toLowerCase()} effects.</p>` : ""}
+    ${savedIdle ? `<p role="status">Idle settings of wall display ${savedIdle.id} saved: ${idleSettingsInWords(savedIdle.idleSettings)}.</p>` : ""}
     <form method="post" action="/admin/displays">
       <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
-    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, fieldInError)).join("")}</ul>` : ""}
+    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, fieldInError, refusedIdleSettings)).join("")}</ul>` : ""}
     ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>

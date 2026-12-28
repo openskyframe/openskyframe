@@ -2,7 +2,9 @@
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
 import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage } from "./idle-display.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar } from "./still-calendar.ts";
 import type { WallClock } from "./wall-connection.ts";
@@ -45,6 +47,7 @@ const place: CalendarPlace = { rem: 18, calendar: { x: 24, y: 269, width: 1576, 
 export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], empty: "", place }, paired = true }: { calendar?: CalendarData | "none"; paired?: boolean } = {}) {
   let hidden = false;
   let lessMotion = false;
+  let idleSettings = defaultIdleSettings;
   let shown = calendar === "none" ? undefined : calendar;
   /** Where the calendar was when it was last shown. */
   let laidOutAt = shown?.place ?? place;
@@ -57,6 +60,7 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   const page: IdlePage = {
     hidden: () => hidden,
     paired: () => paired,
+    idleSettings: () => idleSettings,
     calendar: () => shown,
     // A snapshot whose calendar is written as the dates themselves, in JSON. A hidden page lays out a reply all the same.
     laidOut(snapshot) {
@@ -88,6 +92,8 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     hideCalendar() { shown = undefined; },
     /** The display is set to reduced effects, or to full ones again. */
     setLessMotion(less: boolean) { lessMotion = less; tell("appearance changed"); },
+    /** The page states these idle settings from now on, and the default ones for what is left out. */
+    setIdleSettings(settings: Partial<IdleSettings>) { idleSettings = { ...defaultIdleSettings, ...settings }; },
     setTheme(next: ScreensaverTheme) { theme = next; tell("appearance changed"); },
     /** A reply states the appearance the display has already: the browser tells of that too. */
     stateAppearanceAgain() { tell("appearance changed"); },

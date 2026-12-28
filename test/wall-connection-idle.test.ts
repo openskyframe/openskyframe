@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
 import { snapshotKey, snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
@@ -401,7 +402,11 @@ async function idleDisplay({ rendered = monthView, ...given }: { rendered?: Rend
     // A form is shown in its state anew with every reply.
     if (told !== "show form") seen.push(`${told} under ${layer.over()}`);
   });
-  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: idlePage, layer, screensaver });
+  const idleness = startIdleDisplay({
+    clock, storage, session: inMemoryStorage(), inputs, layer, screensaver,
+    // One page: what the connection module has it state is what the idle module reads.
+    page: { ...idlePage, idleSettings: () => page.idleSettings() ?? defaultIdleSettings },
+  });
   connectWallDisplay({ storage, clock, network, page, idleness });
   await settled();
   const answered = async (status: number, body?: unknown) => {
@@ -533,6 +538,30 @@ test("a dark display stays dark through hours of changed calendars, another appe
   assert.deepEqual(seen, ["show read-only June 2027 under black", "show read-only July 2027 under black"]);
   assert.equal(told.length, before);
   assert.deepEqual(await tap(), ["reload under clear layer"]);
+});
+
+test("idle settings saved for a dark display that leave it a picture have one start at its next check, with no touch and no page loaded, of the calendar as that reply has it", async () => {
+  const { layer, seen, told, checks, tap } = await darkDisplay();
+  told.length = 0;
+  await checks(1, reply({ calendarHtml: calendarWith("Swimming"), revision: "revision-2", idleSettings: { ...defaultIdleSettings, whenIdle: "screensaver" } }));
+  assert.equal(layer.over(), "picture");
+  assert.deepEqual([told[0].split(" ")[0], told.at(-1)], ["start", "update June 2027: Swimming"]);
+  assert.deepEqual(seen, ["show read-only June 2027 under picture"]);
+  assert.deepEqual(await tap(), ["reload under clear layer"]);
+});
+
+test("idle settings saved for a display under a picture that leave it neither show the calendar at its next check, with no touch, and a page that was held is loaded then", async () => {
+  for (const held of [false, true]) {
+    const { layer, seen, checks, page } = await idleDisplay();
+    if (held) await checks(1, reply({ calendarHtml: calendarWith("Swimming"), revision: "revision-2" }));
+    seen.length = 0;
+    await checks(1, reply({
+      calendarHtml: held ? calendarWith("Swimming") : "[]", revision: held ? "revision-2" : "revision-1", idleSettings: { ...defaultIdleSettings, whenIdle: "dark" },
+    }));
+    assert.equal(seen.filter((told) => told.startsWith("reload")).length, held ? 1 : 0, seen.join());
+    if (!held) assert.deepEqual([layer.over(), page.readOnly()], ["nothing", undefined]);
+    else assert.equal(page.readOnly()?.calendarHtml, calendarWith("Swimming"));
+  }
 });
 
 test("an unchanged calendar is on screen again as a dark display is touched, and is not loaded anew", async () => {

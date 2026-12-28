@@ -1,6 +1,8 @@
 // The one shell every page is sent in: the wall display's pages and the administrator's.
 import { createHash } from "node:crypto";
 import type { Appearance } from "./browser/appearance.ts";
+import type { IdleSettings } from "./browser/idle-settings.ts";
+import { idleSettingsAttributes } from "./browser/stated-idle-settings.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { stylesheetPath } from "./stylesheet.ts";
 
@@ -46,6 +48,12 @@ const rootElement = '<html lang="en">';
 export function statingAppearance(page: string, { theme, effects }: Appearance) {
   if (!page.includes(rootElement)) throw new Error("A page states an appearance only on the root element the page shell writes.");
   return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}">`);
+}
+
+/** Has a page that states a display's appearance state its idle settings beside that, the default ones among them. */
+export function statingIdleSettings(page: string, settings: IdleSettings) {
+  const attributes = idleSettingsAttributes(settings).map(([hook, value]) => ` ${hook}="${value}"`).join("");
+  return page.replace(/<html lang="en"[^>]*(?=>)/, (root) => root + attributes);
 }
 
 /**
