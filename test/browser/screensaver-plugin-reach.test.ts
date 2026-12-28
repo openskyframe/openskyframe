@@ -159,33 +159,40 @@ const importing = `import "SERVER/static-import";
 ${reporting}
 export function start({ canvas }) { return { frame() { drawReport(canvas, "ran"); }, stop() {} }; }`;
 
-test("a plugin with a static import from an address does not start, and the still calendar shows with nothing asked of that address; under a permissive policy the address is asked", { timeout: 120_000 }, async (t) => {
-  // As it is served, and by the policy alone.
-  for (const served of [undefined, [screensaverPrelude(pluginNames, { withholds: false })]] as const) {
+for (const [by, served] of [["the sandbox as it is served", undefined], ["the policy alone", [screensaverPrelude(pluginNames, { withholds: false })]]] as const) {
+  test(`a plugin with a static import from an address does not start by ${by}, and the still calendar shows with nothing asked of that address`, { timeout: 120_000 }, async (t) => {
     const { still, frame, arrived } = await runs(t, importing, served && [...served]);
     await still.waitFor();
     assert.equal(await frame.count(), 0);
     assert.deepEqual(arrived, []);
-  }
+  });
+}
 
-  const permitted = await runs(t, importing, [screensaverPrelude(pluginNames, { withholds: false }), { permissive: true }]);
-  assert.equal(await permitted.report(), "ran");
-  assert.deepEqual(permitted.arrived, ["/static-import"]);
+test("under a permissive policy the address of the same static import is asked", { timeout: 120_000 }, async (t) => {
+  const { report, arrived } = await runs(t, importing, [screensaverPrelude(pluginNames, { withholds: false }), { permissive: true }]);
+  assert.equal(await report(), "ran");
+  assert.deepEqual(arrived, ["/static-import"]);
 });
 
-test("a plugin that has the word import, also only in a comment, or that exports from an address is not started; one with a word like important or with Array.from runs", { timeout: 120_000 }, async (t) => {
-  const plugin = (comment: string, code = "") => `${reporting}
-    // ${comment}
-    ${code}
-    export function start({ canvas }) { return { frame() { drawReport(canvas, "ran"); }, stop() {} }; }`;
-  for (const text of [plugin("This has no import at all."), plugin("", `export { a as b } from /* the server */ "SERVER/export";`)]) {
-    const refused = await runs(t, text);
-    await refused.still.waitFor();
-    assert.deepEqual([await refused.frame.count(), refused.arrived], [0, []]);
-  }
+const commented = (comment: string, code = "") => `${reporting}
+  // ${comment}
+  ${code}
+  export function start({ canvas }) { return { frame() { drawReport(canvas, "ran"); }, stop() {} }; }`;
 
-  const allowed = await runs(t, plugin("An important plugin, of imported pictures.", `if (Array.from("abc").length !== 3) throw new Error("Not three");`));
-  assert.equal(await allowed.report(), "ran");
+for (const [has, text] of [
+  ["the word import only in a comment", commented("This has no import at all.")],
+  ["an export from an address, with a comment between", commented("", `export { a as b } from /* the server */ "SERVER/export";`)],
+]) {
+  test(`a plugin that has ${has} is not started`, { timeout: 120_000 }, async (t) => {
+    const { still, frame, arrived } = await runs(t, text);
+    await still.waitFor();
+    assert.deepEqual([await frame.count(), arrived], [0, []]);
+  });
+}
+
+test("a plugin with words like important, and with Array.from of a string, runs", { timeout: 120_000 }, async (t) => {
+  const { report } = await runs(t, commented("An important plugin, of imported pictures.", `if (Array.from("abc").length !== 3) throw new Error("Not three");`));
+  assert.equal(await report(), "ran");
 });
 
 /** Tries each use of what a plugin is left that takes text to compile or an address, and the uses of the same that it needs. */
@@ -319,7 +326,7 @@ export function start(given) {
 }`;
 type Walked = { found: string[]; objects: number; shadowed: number | null; finished?: true };
 
-test("a plugin that walks every object it can reach finds no Worker, postMessage, fetch, WebSocket, importScripts, BroadcastChannel, navigator, console, Blob or Function; the same walk finds each where none was taken away", { timeout: 180_000 }, async (t) => {
+test("a plugin that walks every object it can reach finds no Worker, postMessage, fetch, WebSocket, importScripts, BroadcastChannel, navigator, console, Blob or Function; the same walk finds each where none was taken away", { timeout: 120_000 }, async (t) => {
   const { report } = await runs(t, walking);
   const walked = await report<Walked>((report) => report.finished === true);
   t.diagnostic(`${walked.objects} objects walked`);
@@ -328,10 +335,11 @@ test("a plugin that walks every object it can reach finds no Worker, postMessage
 
   const whole = await runs(t, walking, [screensaverPrelude(everyName)]);
   assert.deepEqual((await whole.report<Walked>((report) => report.finished === true)).found, [...forbidden].sort());
+});
 
-  // With the names alone taken away, what the canvas makes and the functions lead back to two of them.
-  const named = await runs(t, walking, [screensaverPrelude(pluginNames, { withholds: false })]);
-  assert.deepEqual((await named.report<Walked>((report) => report.finished === true)).found, ["Blob", "Function"]);
+test("with the names alone taken away, the same walk finds Blob by what a canvas makes, and Function by any function", { timeout: 120_000 }, async (t) => {
+  const { report } = await runs(t, walking, [screensaverPrelude(pluginNames, { withholds: false })]);
+  assert.deepEqual((await report<Walked>((report) => report.finished === true)).found, ["Blob", "Function"]);
 });
 
 test("a plugin that declares functions named Set, Object and Reflect at the top of its file finds no more, and the prelude calls none of them", { timeout: 120_000 }, async (t) => {
