@@ -1,0 +1,1 @@
+test/browser/idle-picture-places.test.ts

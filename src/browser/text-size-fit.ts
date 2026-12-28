@@ -119,6 +119,32 @@ export type MonthDate = {
 };
 
 /**
+ * Has each date of a month draw as many of its first entries as its week holds, each week having an equal share of the
+ * room, and gives the height of a week. The page and the picture of it that a screensaver paints both go by this: `draw`
+ * has a date draw so many entries, and "+N more" for the rest, and `needs` says how tall a week it then needs. Undefined
+ * where a week cannot hold even what a date draws without any entry.
+ */
+export function fitWeeks({ room, weeks, counts, draw, needs }: {
+  room: number;
+  weeks: number;
+  /** How many entries each date has. */
+  counts: readonly number[];
+  draw(date: number, entries: number): void;
+  needs(date: number): number;
+}) {
+  const share = Math.floor(room / weeks * 100) / 100;
+  const drawn = [...counts];
+  drawn.forEach((entries, at) => draw(at, entries));
+  // Each round measures every date that draws too much at once, so that the page is laid out once a round, and
+  // takes one more entry from each of them.
+  for (let crowded = drawn.map((_, at) => at); crowded.length;) {
+    crowded = crowded.filter((at) => drawn[at] > 0 && needs(at) > share);
+    for (const at of crowded) draw(at, drawn[at] -= 1);
+  }
+  return drawn.some((_, at) => needs(at) > share) ? undefined : share;
+}
+
+/**
  * Fits the month view's weeks to the calendar, now and each time it changes size: each week is an equal share of the
  * room under the weekday headings, which `room` measures while every date shows its number alone, and each date
  * draws as many of its first entries as its share holds, then "+N more" for the rest, wherever the stylesheet puts it.
@@ -149,24 +175,14 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, property, whenResi
   function fit() {
     calendar.style.setProperty(property, "0px");
     for (const { lists } of dates) for (const list of lists) list.hidden = true;
-    const share = Math.floor(room() / weeks * 100) / 100;
+    const height = room();
     for (const { lists } of dates) for (const list of lists) list.hidden = false;
-    const drawn = dates.map((date) => {
-      draw(date, date.entries.length);
-      return date.entries.length;
+    const week = fitWeeks({
+      room: height, weeks, counts: dates.map(({ entries }) => entries.length),
+      draw: (at, drawn) => draw(dates[at], drawn), needs: (at) => needs(dates[at]),
     });
-    // Each round measures every date that draws too much at once, so that the page is laid out once a round, and
-    // takes one more entry from each of them.
-    for (let crowded = dates.map((_, at) => at); crowded.length;) {
-      crowded = crowded.filter((at) => drawn[at] > 0 && needs(dates[at]) > share);
-      for (const at of crowded) draw(dates[at], drawn[at] -= 1);
-    }
-    if (dates.some((date) => needs(date) > share)) {
-      drawMonthAsWritten(dates);
-      calendar.style.setProperty(property, "");
-      return;
-    }
-    calendar.style.setProperty(property, `${share}px`);
+    if (week === undefined) drawMonthAsWritten(dates);
+    calendar.style.setProperty(property, week === undefined ? "" : `${week}px`);
   }
   fit();
   whenResized(fit);

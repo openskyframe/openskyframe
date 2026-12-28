@@ -2,7 +2,7 @@
 // once and for reading only, until the page is replaced, which nobody is to see.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -347,6 +347,13 @@ test("a week whose date headings need more room is at its place from the moment 
   const scrolledTo = await wall.evaluate(() => (globalThis as unknown as { scrolledTo: number[] }).scrolledTo);
   assert.ok(scrolledTo.length > 0);
   assert.deepEqual(scrolledTo.filter((top) => Math.abs(top - 100) >= 1), []);
+  // Nor does it move later: Firefox may put off what it moves the week by until the hours are laid out again.
+  const laidOutAgain = await wall.evaluate(() => {
+    const [view, hours] = [document.querySelector(".week-view"), document.querySelector<HTMLElement>(".week-view > .hours")];
+    if (hours) hours.style.paddingBottom = "1px";
+    return view?.scrollTop ?? 0;
+  });
+  assert.ok(Math.abs(laidOutAgain - 100) < 1, `${laidOutAgain} px`);
 
   // The household scrolls it before the page has kept its calendar. It asks the server only once it has.
   await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 40; });
@@ -359,18 +366,42 @@ test("a week whose date headings need more room is at its place from the moment 
 
 /**
  * Has the server take its time over each calendar page that is asked for from here on: `until` says how long. The
- * browser's own routes do not see what a page with a service worker asks. Returns how many pages were asked for.
+ * browser's own routes do not see what a page with a service worker asks. The page's script, which is nearly all of it,
+ * comes as long as `untilScript` says after the rest. Returns how many pages were asked for.
  */
-function holdCalendarPages(t: TestContext, until: () => Promise<unknown>) {
+function holdCalendarPages(t: TestContext, until: () => Promise<unknown>, untilScript?: () => Promise<unknown>) {
   let asked = 0;
   const { emit } = Server.prototype;
   t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
     if (event !== "request" || (given[0] as IncomingMessage).url?.split("?")[0] !== wallCalendarPath) return Reflect.apply(emit, this, [event, ...given]);
     asked++;
-    void until().then(() => Reflect.apply(emit, this, [event, ...given]));
+    void until().then(() => {
+      if (untilScript) holdScript(given[1] as ServerResponse, untilScript);
+      Reflect.apply(emit, this, [event, ...given]);
+    });
     return true;
   });
   return () => asked;
+}
+
+function holdScript(response: ServerResponse, until: () => Promise<unknown>) {
+  const { write, end } = response;
+  let sent: Promise<unknown> = Promise.resolve();
+  Object.assign(response, {
+    write(body: Uint8Array, ...given: unknown[]) {
+      const page = Buffer.from(body);
+      const script = page.lastIndexOf("<script>");
+      const before = script < 0 ? page.length : script;
+      sent = sent.then(() => Reflect.apply(write, response, [page.subarray(0, before)]));
+      if (before < page.length) sent = sent.then(until).then(() => Reflect.apply(write, response, [page.subarray(before)]));
+      for (const each of given) if (typeof each === "function") each();
+      return true;
+    },
+    end(...given: unknown[]) {
+      void sent.then(() => Reflect.apply(end, response, given));
+      return response;
+    },
+  });
 }
 
 /**
@@ -438,8 +469,8 @@ for (const [what, then, server] of [
     fillHousehold(dataDirectory, Date.now());
     const reader = await admin.context().newPage();
 
-    // From each touch on the server, and the browser's storage lock, are slow, as on a slow computer. The page's own clock
-    // stands still.
+    // From each touch on the server, the network, and the browser's storage lock are slow, as on a slow computer. The page's
+    // own clock stands still.
     let slow = false;
     const wait = (time: number) => new Promise<void>((resolve) => { setTimeout(resolve, slow ? time : 0); });
     await display.exposeFunction("slowly", () => wait(400));
@@ -452,7 +483,7 @@ for (const [what, then, server] of [
         },
       });
     });
-    if (server === "answers") holdCalendarPages(t, () => wait(700));
+    if (server === "answers") holdCalendarPages(t, () => wait(700), () => wait(300));
 
     /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window was still black in the first two. */
     async function wake(wall: Page) {

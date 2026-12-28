@@ -21,7 +21,7 @@ import type {
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
-import { controlToFocus, forgetFocusLeft, leaveFocusOn } from "./focus-return.ts";
+import { controlToFocus, forgetFocusLeft, leaveFocusOn, rememberEntry } from "./focus-return.ts";
 import type { OpenedPanel } from "./event-panel-browser.ts";
 
 export type PageElement = {
@@ -69,7 +69,7 @@ export type BrowserWindow = {
     querySelectorAll(selector: string): Iterable<PageElement>;
     createElement(tag: string): PageElement;
     title: string;
-    addEventListener(type: string, listener: () => void): void;
+    addEventListener(type: string, listener: (event: { target: unknown }) => void): void;
   };
   FormData: new (form: unknown) => unknown;
   URLSearchParams: new (fields: unknown) => { toString(): string };
@@ -496,24 +496,94 @@ function monthDates(within: PageElement): MonthDate[] {
 export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
+  fitMonthNow(within, (sized, fitAgain) => {
+    monthWatches.set(within, resizeWatcher(browser)(sized)(() => {
+      const place = placeOf(browser);
+      fitAgain();
+      scrollToPlace(browser, place);
+    }));
+  });
+}
+
+/** Fits it once, and gives what it goes by and what fits it again. */
+function fitMonthNow(within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
   const table = within.querySelector(".calendar > table");
   const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
   const head = table?.querySelector("thead") as Placed | null | undefined;
   if (!table || !calendar || !head) return;
   const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
   // The room under the headings, inside the calendar's border, and its headings, the box it measures.
-  const watch = resizeWatcher(browser)([calendar, head]);
   fitMonthWeeks({
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
     room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
-    whenResized: (action) => {
-      monthWatches.set(within, watch(() => {
-        const place = placeOf(browser);
-        action();
-        scrollToPlace(browser, place);
-      }));
-    },
+    whenResized: (action) => watch([calendar, head], action),
   });
+}
+
+/**
+ * Keeps what is scrolled as long as it is, until all of `release` is called. A month is shorter while it is fitted, and the browser
+ * would pull what is scrolled up with it and tell the page of a scroll. What holds it lies outside the page's flow, so
+ * the month has no more room for it.
+ */
+function holdScrolled(browser: Scrolled, centre: PageElement | null, release: (() => void)[]) {
+  // A box's scroll height is told in whole px, so one px more keeps the rest of the last one.
+  const hold = (within: PageElement, height: number) => {
+    const holder = browser.document.createElement("div") as PageElement & { style: Record<string, string> };
+    Object.assign(holder.style, { position: "absolute", top: "0", left: "0", width: "1px", height: `${height + 1}px`, visibility: "hidden" });
+    release.push(() => holder.remove());
+    within.append(holder);
+  };
+  const body = browser.document.querySelector("body");
+  if (body && browser.scrollY > 0) hold(body, (browser.document.documentElement as unknown as { scrollHeight: number }).scrollHeight);
+  const main = centre as PageElement & Scrolling & { scrollHeight: number; style: { position: string } } | null;
+  if (main && main.scrollTop > 0) {
+    const styled = main.hasAttribute("style");
+    const { position } = main.style;
+    release.push(() => {
+      main.style.position = position;
+      if (!styled) main.removeAttribute("style");
+    });
+    main.style.position = "relative";
+    hold(main, main.scrollHeight);
+  }
+}
+
+/**
+ * Has the page lay out the month of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
+ * that; without a reply, the month it shows, fitted anew. The reply's calendar takes the place of the page's own for as
+ * long as this takes, in which the browser draws nothing: how many entries a date has room for depends on the text size,
+ * the display's fonts and the date's meals, which the page alone can measure.
+ */
+export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
+  const place = placeOf(browser);
+  const centre = calendar.closest("main");
+  const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
+  let reply: PageElement | undefined;
+  // Whatever goes wrong, nothing of this stays on the page.
+  const release: (() => void)[] = [];
+  try {
+    holdScrolled(browser, centre, release);
+    if (calendarHtml === undefined) {
+      fitMonthNow(centre ?? calendar);
+      return read(calendar);
+    }
+    reply = calendar.cloneNode(false);
+    reply.innerHTML = calendarHtml;
+    unwrapLinks(reply);
+    if (calendar.hasAttribute(wallHooks.pairedCalendar)) standInForLinks(browser, reply, calendar.querySelector(unlinkedTitle) === null);
+    calendar.after(reply);
+    calendar.hidden = true;
+    reply.hidden = false;
+    if (centre) centre.hidden = false;
+    fitMonthNow(reply);
+    return read(reply);
+  } finally {
+    reply?.remove();
+    calendar.hidden = hidden;
+    if (centre) centre.hidden = centreHidden;
+    for (const letGo of release) letGo();
+    scrollToPlace(browser, place);
+  }
 }
 
 type Focused = { target: unknown };
@@ -560,7 +630,7 @@ const linkedInRegions = ".widget-title > span, .entries-more, span.entry, span.c
  * Lays a snapshot's calendar out as the live view does, whose links have sizes, colours and edges of their own: each is
  * there again as a link without an address, which nothing can focus or follow and which is not announced as a link.
  */
-function standInForLinks(browser: BrowserWindow, calendar: PageElement, titlesAreLinks: boolean) {
+function standInForLinks(browser: Pick<BrowserWindow, "document">, calendar: PageElement, titlesAreLinks: boolean) {
   for (const element of Array.from(calendar.querySelectorAll(linkedInCalendar.elements))) {
     const link = browser.document.createElement("a");
     element.replaceWith(link);
@@ -719,11 +789,19 @@ function placeOf(browser: Scrolled): Place {
   return { top: browser.scrollY, within };
 }
 
-function scrollToPlace(browser: Scrolled, { top, within = [] }: Place) {
-  if (top > 0) browser.scrollTo({ top, behavior: "instant" });
+/**
+ * Scrolls the page to a place. `byWayOfTop` is for a page that opens: Firefox puts one that replaces another at the same
+ * address back where that one was scrolled to, before the page is fitted, and passes over a scroll to where a scroller
+ * is already. It would then still move the week by what its date headings grew, at some later layout. Elsewhere that way
+ * would only tell the page of a scroll that nobody made.
+ */
+function scrollToPlace(browser: Scrolled, { top, within = [] }: Place, { byWayOfTop = false } = {}) {
+  if (top > 0) for (const to of byWayOfTop ? [0, top] : [top]) browser.scrollTo({ top: to, behavior: "instant" });
   for (const [index, [left, top]] of within.entries()) {
     const scroller = browser.document.querySelector(scrollers[index]) as Scrolling | null;
-    if (scroller && (left > 0 || top > 0)) Object.assign(scroller, { scrollLeft: left, scrollTop: top });
+    if (!scroller || left <= 0 && top <= 0) continue;
+    if (byWayOfTop) Object.assign(scroller, { scrollLeft: 0, scrollTop: 0 });
+    Object.assign(scroller, { scrollLeft: left, scrollTop: top });
   }
 }
 
@@ -786,16 +864,15 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
-  // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
-  // calendar is hidden.
+  // A calendar view is served hidden as a whole. Of the disconnected calendar page only the calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor, the meal plan, the confirmations about a shared list and the chores page are served shown: each
-  // is hidden only as it leaves.
+  // Event details, the layout editor, the meal plan, the confirmations about a shared list and the chores page are served
+  // shown: each is hidden only as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
-  const returnToPlace = () => scrollToPlace(browser, placeLeft);
+  const returnToPlace = () => scrollToPlace(browser, placeLeft, { byWayOfTop: true });
   /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
   const fitCalendar = (centre: PageElement) => {
     fitRegions?.();
@@ -809,7 +886,14 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   }
   const session = browserSession(browser);
   const focusLeft = calendar ? controlToFocus(browser.document, session) : undefined;
-  forgetFocusLeft(session);
+  forgetFocusLeft(session, opened !== undefined);
+  // A link that is followed is pressed first, with a finger or with Enter. What is drawn on the page later has it too.
+  if (calendar) {
+    browser.document.addEventListener("click", ({ target }) => {
+      const link = (target as PageElement | null)?.closest?.("a[href]");
+      if (link) rememberEntry(browser.document, session, link as unknown as Parameters<typeof rememberEntry>[2]);
+    });
+  }
   // As far as the page reaches without its form, and all the way once that is revealed.
   returnToPlace();
   // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
@@ -839,12 +923,11 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       // The page opens at its top.
     }
   };
-  if (view?.kind === "form" && opened && behind) {
-    const { subject } = view;
+  // What the panel is about: the event that focus returns to.
+  const inPanel = view?.kind === "event details" ? view : view?.kind === "form" && view.subject.about === "event" ? view.subject : undefined;
+  if ((view?.kind === "form" || view?.kind === "event details") && inPanel && opened && behind) {
     let drawings = 0;
-    const leaveFocus = () => {
-      if (subject.about === "event") leaveFocusOn(session, { event: subject.event, occurrence: subject.occurrence, visible: opened.lastUsedKeys() });
-    };
+    const leaveFocus = () => leaveFocusOn(session, { event: inPanel.event, occurrence: inPanel.occurrence, visible: opened.lastUsedKeys() });
     const panel: EventPanel = {
       calendarRevision: calendarBehind?.dataset[hookDataKey(wallHooks.calendarRevision)],
       showCalendar(shown) {
@@ -904,6 +987,8 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         else opened?.focusHeading();
         returnToPlace();
       } else if (hidden) {
+        // Of what is served shown, an event's details alone are in a panel.
+        if (eventDetails) opened?.focusHeading();
         if (!hidden.hidden) return;
         hidden.hidden = false;
         if (!calendar) return;

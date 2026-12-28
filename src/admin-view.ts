@@ -7,6 +7,7 @@ import { profilesPaths } from "./household-profiles.ts";
 import { choresPaths } from "./chores.ts";
 import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
+import type { wallPinField } from "./wall-pin.ts";
 
 export { escapeHtml };
 
@@ -117,7 +118,7 @@ const themeLabels: Record<AppearanceTheme, string> = { light: "Light", dark: "Da
 const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced: "Reduced" };
 
 /** The field of Household administration that the page's error is about. */
-export type FieldInError = "visibility" | "code" | { display: number; field: keyof typeof appearanceFields };
+export type FieldInError = "visibility" | "code" | typeof wallPinField | { display: number; field: keyof typeof appearanceFields };
 
 function options<Value extends string>(labels: Record<Value, string>, chosen: Value) {
   return (Object.entries(labels) as [Value, string][]).map(([value, label]) =>

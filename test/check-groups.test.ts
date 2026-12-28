@@ -1,10 +1,12 @@
-// The application tests in groups of files (#384): each group is a script test:<group> of package.json, and a script
+// The application tests in groups of files (#384): each group is a list of test files, test/groups/<group>.txt, one to a
+// line (#427), a script test:<group> of package.json that runs the files of the list (scripts/test-group.sh), and a script
 // check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a CI job of its own, so that
-// no one run comes near that limit as tests arrive. npm run check runs every group's check, one after the other, each
-// under that group's own limit (#423).
+// no one run comes near that limit as tests arrive. npm run check runs every group's check side by side
+// (scripts/check.sh, #428), each under that group's own limit (#423).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { listedFiles } from "./group-lists.ts";
 
 const scripts: Record<string, string> = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -15,19 +17,21 @@ const suiteFiles = [
   ...testFiles(".agents/skills").filter((file) => file.split("/").length === 4),
 ];
 
-const testCommand = "node --test --experimental-test-isolation=none ";
-const limit = "timeout --signal=TERM --kill-after=10s 300s ";
+// npm hands a signal to the shell it starts, and exec puts the timeout in that shell's place, so that a check that is
+// stopped stops the tests: Debian's sh would end and leave them running.
+// --verbose has the timeout say when it has to kill the tests, which scripts/check.sh tells from another kill by that.
+const limit = "exec timeout --verbose --signal=TERM --kill-after=10s 300s ";
 const groups = Object.keys(scripts).filter((name) => /^check:[\w-]+$/.test(name)).map((name) => name.slice("check:".length));
 
-function filesOf(group: string) {
-  const script = scripts[`test:${group}`];
-  assert.ok(script?.startsWith(testCommand), `Expected test:${group} to run its files with node --test, got ${script}`);
-  return script.slice(testCommand.length).split(" ");
-}
+test("each group runs the files of its own list, and no list is without a group", () => {
+  for (const group of groups) assert.equal(scripts[`test:${group}`], `sh scripts/test-group.sh ${group}`);
+  const lists = readdirSync(new URL("groups/", import.meta.url), { withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
+  assert.deepEqual(lists.sort(), groups.map((group) => `${group}.txt`).sort());
+});
 
 test("every application test file is in exactly one group", () => {
   assert.ok(groups.length > 1, "Expected the application tests in more than one group");
-  const grouped = groups.flatMap(filesOf);
+  const grouped = groups.flatMap(listedFiles);
   assert.deepEqual(grouped.filter((file) => !suiteFiles.includes(file)), [], "Expected every grouped file to be an application test file");
   assert.deepEqual(suiteFiles.filter((file) => !grouped.includes(file)), [], "Expected every application test file in a group");
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
@@ -43,9 +47,9 @@ test("each group's check stops itself after 5 minutes, and exactly one of them r
   assert.equal(typechecked.length, 1, `Expected the typecheck in exactly one group, got ${typechecked.join(", ")}`);
 });
 
-test("npm run check runs every group's check one after the other, each under its own 5-minute limit, with none around them all", () => {
+test("npm run check runs every group's check side by side, each under its own 5-minute limit, with none around them all", () => {
   assert.equal(scripts.test, groups.map((group) => `npm run test:${group}`).join(" && "));
-  assert.equal(scripts.check, groups.map((group) => `npm run check:${group}`).join(" && "));
+  assert.equal(scripts.check, `sh scripts/check.sh ${groups.join(" ")}`);
 });
 
 test("CI runs each group as a job of its own, on every Node of the checks job and of the newer-node job", () => {
@@ -60,7 +64,14 @@ test("CI runs each group as a job of its own, on every Node of the checks job an
   }
 });
 
+test("what a wall display shows and does runs in a group of its own, apart from the household's events, lists, meals, chores and profiles and their views, so that each stays well under the limit", () => {
+  const inGroup = (group: string, file: string) => assert.ok(listedFiles(group).includes(file), `Expected ${file} in the group ${group}`);
+  for (const file of suiteFiles.filter((name) => /^test\/(wall|idle|falling|screensaver)-/.test(name))) inGroup("wall", file);
+  for (const file of ["still-calendar", "served-scripts", "stylesheet", "layout-editor", "chores-widget", "lists-widget"]) inGroup("wall", `test/${file}.test.ts`);
+  for (const file of ["native-calendar", "series-editing", "event-panel", "shared-lists", "meal-plan", "household-profiles", "day-view", "week-view", "agenda-view", "month-view"]) inGroup("household", `test/${file}.test.ts`);
+});
+
 test("the tests of chores assigned to household profiles run in the household group alone, beside the other chore tests", () => {
-  assert.deepEqual(groups.filter((group) => filesOf(group).includes("test/chore-assignees.test.ts")), ["household"]);
-  assert.ok(filesOf("household").includes("test/chores.test.ts"));
+  assert.deepEqual(groups.filter((group) => listedFiles(group).includes("test/chore-assignees.test.ts")), ["household"]);
+  assert.ok(listedFiles("household").includes("test/chores.test.ts"));
 });

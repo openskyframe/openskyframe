@@ -18,12 +18,13 @@ async function pageAt({ send, wall }: SeriesHousehold, address: string) {
   return response.text();
 }
 
-test("every page that adds, edits or deletes an event has the calendar view it leads back to behind it, at the revision the view's own snapshot has", async (t) => {
+test("every page that shows, adds, edits or deletes an event has the calendar view it leads back to behind it, at the revision the view's own snapshot has", async (t) => {
   const opened = await seriesHousehold(t);
   for (const [view, query] of [["2027-06", "month=2027-06"], ["agenda:2027-06-20", "month=2027-06&view=agenda&date=2027-06-20"]]) {
     const snapshot = await (await opened.send(`/wall/snapshot?${query}`, opened.wall)).json() as { revision: string };
     for (const address of [
       `/wall/events/new?${query}`,
+      `/wall/events/view?event=${lesson}&${query}&occurrence=2027-06-24`,
       ...["edit", "delete"].flatMap((path) => ["occurrence", "series"].map((scope) =>
         `/wall/events/${path}?event=${lesson}&${query}&occurrence=2027-06-24&scope=${scope}`)),
     ]) {
@@ -36,7 +37,6 @@ test("every page that adds, edits or deletes an event has the calendar view it l
       assert.doesNotMatch(drawn.markup, /data-paired-calendar|skip-link/, address);
     }
   }
-  assert.doesNotMatch(await pageAt(opened, `/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-24`), /<div [^>]*data-calendar-behind/);
 });
 
 test("a form that is refused, and the review of a series edit, are answered with the calendar behind them too", async (t) => {
@@ -61,4 +61,16 @@ test("a form that is refused, and the review of a series edit, are answered with
 test("a form that was opened and not posted yet says of no draft that it is open", async (t) => {
   const opened = await seriesHousehold(t);
   assert.doesNotMatch(await pageAt(opened, "/wall/events/new?month=2027-06"), /<form [^>]*data-draft-open/);
+});
+
+test("an event's details on a wall display that may not edit are over their calendar too, and offer the way back to it alone", async (t) => {
+  const opened = await seriesHousehold(t);
+  const address = `/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-24`;
+  const actionsOf = (page: string) => [...withoutCalendarBehind(page).matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map(([, name]) => name);
+  assert.deepEqual(actionsOf(await pageAt(opened, address)),
+    ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series", "Return to calendar"]);
+  await opened.setAccess("public", false);
+  const page = await pageAt(opened, address);
+  assert.deepEqual(actionsOf(page), ["Return to calendar"]);
+  assert.match(behind(page).markup, /Piano lesson/);
 });
