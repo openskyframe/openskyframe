@@ -22,13 +22,21 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 
 // Notes each call as "<command> <the sources it was given>". A download from Ubuntu hangs as often as the file hangs
 // says, and otherwise puts each package the cache lacks into apt's folder. The packages are the libnss3-tools and
-// openssl of the script and the libfirefox of the stand-in for Playwright.
+// openssl of the script and the libfirefox of the stand-in for Playwright. As on the runners, where command-not-found
+// configures it, apt also wants an index of commands from each source that does not say which indexes it is for, and the
+// cache has none.
 const aptGet = `#!/bin/sh
 for word in "$@"; do case "$word" in Dir::Etc::sourceparts=*) sources="\${word#*=}" ;; esac; done
 names="$(ls "$sources" | tr '\\n' ' ' | sed 's/ $//')"
 case " $* " in
   *" indextargets "*) echo "Packages noble main/binary-amd64/Packages $FAKE/lists/ubuntu_dists_noble_main_binary-amd64_Packages"; exit ;;
   *" update "*) echo "update $names" >>"$FAKE/calls"
+    for source in "$sources"/*; do
+      if ! grep -qx "Targets: Packages" "$source"; then
+        echo "index of commands from \${source##*/}" >>"$FAKE/calls"
+        case "$source" in *cache*) echo "E: Failed to fetch file:$CACHE/dists/noble/main/cnf/Commands-amd64  File not found" >&2; exit 100 ;; esac
+      fi
+    done
     case "$names" in *ubuntu*) ;; *) grep -q signed "$CACHE/dists/noble/InRelease"; exit ;; esac ;;
   *" --download-only "*) echo "download $names" >>"$FAKE/calls"
     for package in libfirefox libnss3-tools openssl; do
@@ -91,6 +99,17 @@ test("with a cache that has everything, nothing is asked of Ubuntu's mirror", ()
   assert.equal(status, 0, output);
   assert.deepEqual(fromUbuntu(calls), []);
   assert.deepEqual(installed, ["libfirefox", "libnss3-tools", "openssl"]);
+});
+
+test("no index is asked for but the lists of packages, whatever else the runner image configures apt to fetch, so a cache without the others is used", () => {
+  const hit = run("only-packages-cached", { cached: ["libfirefox", "libnss3-tools", "openssl"] });
+  assert.match(hit.output, /installing from the cache alone/);
+  assert.doesNotMatch(hit.output, /^::warning/m);
+  const miss = run("only-packages-downloaded", {});
+  for (const { status, output, calls } of [hit, miss]) {
+    assert.equal(status, 0, output);
+    assert.deepEqual(calls.filter((call) => call.startsWith("index of commands")), []);
+  }
 });
 
 test("without a cache the packages are downloaded, and a cache with all of them and their signed lists is there for the next run", () => {

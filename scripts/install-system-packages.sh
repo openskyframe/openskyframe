@@ -62,7 +62,7 @@ apt() {
   sources="$work/$2"
   shift 2
   sudo timeout --signal=TERM --kill-after=5s "${seconds}s" apt-get -y -o "Dir::Etc::sourcelist=/dev/null" \
-    -o "Dir::Etc::sourceparts=$sources" -o APT::Get::List-Cleanup=false -o Acquire::Languages=none "$@"
+    -o "Dir::Etc::sourceparts=$sources" -o APT::Get::List-Cleanup=false "$@"
 }
 # Lists that fail their check are an error, which by default is a warning.
 update() {
@@ -78,6 +78,10 @@ install_packages() {
   apt "$seconds" sources install --no-install-recommends $packages || fail "the packages could not be installed"
 }
 
+# Of each source apt is to fetch the package lists alone. The runner image configures it for others too, such as the index
+# of commands of command-not-found, which the signed list names: the cache has none, so apt would refuse the whole cache.
+only_packages="Targets: Packages"
+
 # The sources are read in the order of their names, so a package that both have comes from the cache.
 if [ "$cache_is" = restored ] && [ -d "$cache/dists" ]; then
   {
@@ -85,6 +89,7 @@ if [ "$cache_is" = restored ] && [ -d "$cache/dists" ]; then
     echo "URIs: file:$cache"
     echo "Suites: $(ls "$cache/dists" | tr '\n' ' ')"
     echo "Components: main universe"
+    echo "$only_packages"
     echo "Architectures: $(dpkg --print-architecture)"
     echo "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
   } >"$work/cache-only/1-cache.sources"
@@ -110,7 +115,7 @@ else
 fi
 
 # Only Ubuntu's own sources, and of them the two components with these packages.
-sed 's/^Components:.*/Components: main universe/' "$ubuntu_sources" >"$work/ubuntu-only/2-ubuntu.sources" || fail "$ubuntu_sources cannot be read"
+sed "s/^Components:.*/Components: main universe\\n$only_packages/" "$ubuntu_sources" >"$work/ubuntu-only/2-ubuntu.sources" || fail "$ubuntu_sources cannot be read"
 cp "$work/ubuntu-only/2-ubuntu.sources" "$work/sources"
 say "the downloads have $(($(left) - install_limit)) seconds"
 attempt=0
