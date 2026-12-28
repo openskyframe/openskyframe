@@ -17,6 +17,9 @@ test("the clock gives the time in the household timezone, corrected by the diffe
 
   assert.deepEqual(shown(serverClockAt(server, displayAtRefresh, displayAtRefresh, chicago)), { time: "12:05 PM", date: "Thursday, June 10" });
   assert.deepEqual(shown(serverClockAt(server, displayAtRefresh, displayAtRefresh + 40 * minute, chicago)), { time: "12:45 PM", date: "Thursday, June 10" });
+  // A household elsewhere has its own time, right after, and so has the first one again.
+  assert.deepEqual(shown(serverClockAt(server, displayAtRefresh, displayAtRefresh, "Asia/Tokyo")), { time: "2:05 AM", date: "Friday, June 11" });
+  assert.deepEqual(shown(serverClockAt(server, displayAtRefresh, displayAtRefresh, chicago)), { time: "12:05 PM", date: "Thursday, June 10" });
 });
 
 test("the clock moves to the next household date across a household midnight", () => {

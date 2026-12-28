@@ -347,6 +347,13 @@ test("a week whose date headings need more room is at its place from the moment 
   const scrolledTo = await wall.evaluate(() => (globalThis as unknown as { scrolledTo: number[] }).scrolledTo);
   assert.ok(scrolledTo.length > 0);
   assert.deepEqual(scrolledTo.filter((top) => Math.abs(top - 100) >= 1), []);
+  // Nor does it move later: Firefox may put off what it moves the week by until the hours are laid out again.
+  const laidOutAgain = await wall.evaluate(() => {
+    const [view, hours] = [document.querySelector(".week-view"), document.querySelector<HTMLElement>(".week-view > .hours")];
+    if (hours) hours.style.paddingBottom = "1px";
+    return view?.scrollTop ?? 0;
+  });
+  assert.ok(Math.abs(laidOutAgain - 100) < 1, `${laidOutAgain} px`);
 
   // The household scrolls it before the page has kept its calendar. It asks the server only once it has.
   await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 40; });

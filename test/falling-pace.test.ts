@@ -59,13 +59,16 @@ function fullestSecond({ counts, seconds }: Round, old?: Round & Pick<GivesWay, 
       sums[at + 1][cell] = sums[at][cell] + is * counts[at * cells ** 2 + cell] + was * (old?.counts[at * cells ** 2 + cell] ?? 0);
     }
   }
-  const upTo = (second: number, cell: number) => {
+  /** What each cell flashes up to a second. */
+  const upTo = (second: number) => {
     const at = Math.min(bins - 1, Math.floor(momentIn(seconds, second) / bin));
-    return sums[at][cell] + (sums[at + 1][cell] - sums[at][cell]) * (second - seconds[at]) / (seconds[at + 1] - seconds[at]);
+    const [before, after] = [sums[at], sums[at + 1]];
+    return before.map((sum, cell) => sum + (after[cell] - sum) * (second - seconds[at]) / (seconds[at + 1] - seconds[at]));
   };
   let most = 0;
   for (let second = 0; second + 1 <= seconds[bins]; second += 0.5) {
-    const inCell = Array.from({ length: cells ** 2 }, (_, cell) => upTo(second + 1, cell) - upTo(second, cell));
+    const [begins, inCell] = [upTo(second), upTo(second + 1)];
+    for (let cell = 0; cell < inCell.length; cell++) inCell[cell] -= begins[cell];
     for (let row = 0; row + 4 <= cells; row++) {
       for (let column = 0; column + 4 <= cells; column++) {
         let sum = 0;

@@ -49,7 +49,10 @@ test("a title that may no longer be shown leaves the screen with the next check 
     database.exec(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
       VALUES ('surprise', 'all-day', '2027-06-10', '2027-06-11', 'Surprise party', '', '', 'America/Chicago')`);
   });
-  const wall = await replaceWithNewPage(paired, origin + june);
+  const wall = await replaceWithNewPage(paired);
+  // In a lower window a date may have no room for an entry, by the display's fonts, and says "+1 more".
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + june);
   const title = wall.getByText("Surprise party");
   await title.waitFor();
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });

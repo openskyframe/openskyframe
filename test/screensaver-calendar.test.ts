@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monthCalendar } from "../src/browser/screensaver-calendar.ts";
+import { emptyMessage } from "../src/filtered-calendar.ts";
 import { hookSelector, wallHooks } from "../src/browser/wall-markup.ts";
 import { markupTree, type MarkupElement } from "./markup-tree.ts";
 import { recorded, recordedFiles } from "./wall-recording.ts";
@@ -100,6 +101,14 @@ test("a date tells only what it draws once the page has fitted its week: not the
   const tenth = monthCalendar(calendar, "").days.find(({ date }) => date === "2027-08-10");
   assert.deepEqual(tenth?.events.map(({ title }) => title), ["Grandparents visit"]);
   assert.equal(tenth?.more, 5);
+});
+
+test("a month with nothing in it is told with what the page says of that, and any other with nothing said", () => {
+  const says = emptyMessage({ inPeriod: [], occurrences: [] }, "this month");
+  const page = pages["month-view-with-profiles"];
+  assert.ok(says);
+  assert.equal(read("month-view-with-profiles").empty, "");
+  assert.equal(monthCalendar(calendarOf(page.replace("</table>", `</table>${says}`)), "").empty, "No events this month.");
 });
 
 test("each recorded month page gives every date, today, weekend, entry and +N more count that it shows", () => {
