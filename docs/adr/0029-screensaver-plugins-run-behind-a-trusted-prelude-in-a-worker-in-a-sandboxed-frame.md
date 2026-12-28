@@ -80,11 +80,11 @@ Measured with `Promise.reject(1)` in a loop, on a laptop. All are single runs, a
 | | 162.0.2 | 2.9 s | 3.4 s |
 | 4.5 s in `start`, touch 0.7 s after it | 153.0 | 14.5 s | 13.8 s |
 
-In the last case the display could not be used for about half a minute. In two idle periods one after the other the page stood still for up to 7.6 and 7.9 seconds.
+In the last case the display could not be used for about half a minute. In two idle periods one after the other, each with a burst of 0.6 seconds in a frame, the page stood still for up to 7.6 and 7.9 seconds.
 
-Preventing the event, waiting until all events were told, and handling each promise were tried and did no better. A shorter limit for a call does not help either: a burst of 0.1 seconds held up the touch for 1.1 seconds. The frame on another site than the wall page, which Firefox can give a process of its own, did help in 162.0.2: 8 ms to the calendar, and 6 ms at most after it. In Playwright's 153.0 it did not, and the ESR was not tried. Those are single runs by the author of this change, and nobody has checked them.
+Three things were tried in the prelude and did no better: preventing the event, waiting until all events were told, and handling each promise that an event told of. By then the promise has been left rejected. A plugin that catches its own rejections causes no such stall. A shorter limit for a call does not help either: a burst of 0.1 seconds held up the touch for 1.1 seconds. The frame on another site than the wall page, which Firefox can give a process of its own, did help in 162.0.2: 8 ms to the calendar, and 6 ms at most after it. In Playwright's 153.0 it did not, and the ESR was not tried. Those are single runs by the author of this change, and nobody has checked them.
 
-No plugin can be installed yet. **This must be settled before any can be (#369).**
+**No plugin may be installed until this is solved.** The owner decided so on 2026-12-28, and #369, which brings the upload, has it as an acceptance criterion: in the Firefox ESR of the packaged client, with a plugin that leaves promises rejected in a loop, a touch shows the calendar within 500 ms and the page answers touches after it.
 
 ## Not verified
 
