@@ -110,7 +110,7 @@ function daysShown(page: string) {
 function datesShown(kind: string, page: string) {
   const markup = {
     week: /<li data-day-of-week="\d"><h2[^>]*>.*?<time datetime="([^"]+)".*?<\/h2>(.*?)<ol class="blocks"/gs,
-    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="all-day-region">(.*?)<\/div>\s*<div class="timed-region"/gs,
+    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="all-day-region">(.*?)<div class="timed-region"/gs,
     agenda: /<li><h2>(?:<a [^>]*>)?<time datetime="([^"]+)".*?<\/h2>(.*?)<\/li>(?=\s*(?:<li><h2>|<\/ol>))/gs,
   }[kind];
   assert.ok(markup, kind);
@@ -516,7 +516,7 @@ test("with the overlay shown, the week view shows each date's filled slots in sl
   assert.doesNotMatch(await home.page(week), /class="meals"|Tacos/);
 });
 
-test("with the overlay shown, the day view shows its date's filled slots in slot order in its all-day region, after its all-day events or with none, and none with it hidden", async (t) => {
+test("with the overlay shown, the day view shows its date's filled slots in slot order after its all-day events or with none, in one scrolling part with its timed region, and none with it hidden", async (t) => {
   const home = await viewsHousehold(t);
   const day = (date: string) => `/wall/calendar?view=day&date=${date}`;
   assert.doesNotMatch(await home.page(day("2027-06-10")), /class="meals"|Tacos/);

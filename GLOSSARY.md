@@ -127,7 +127,7 @@ The **Calendar view** that lists **Occurrences** in order under date headings, e
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
 **All-day region**
-The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
 _Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
 
 **Timed region**

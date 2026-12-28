@@ -74,7 +74,7 @@ const rename = (title: string) => (dataDirectory: string) => {
 
 /** Where everything that scrolls on the page is scrolled to. */
 const places = (wall: Page) => wall.evaluate(() =>
-  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")].map((each) => each?.scrollTop));
+  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region, .meals-and-hours")].map((each) => each?.scrollTop));
 
 /** The clock on the page tells the server's time: no minute is to begin between two pictures of it. */
 async function noMinuteBegins() {
@@ -140,7 +140,7 @@ test("in every view the calendar shown on wake and the page that replaces it are
     await wall.locator("[data-paired-calendar]").waitFor();
     await answered(wall);
     await wall.evaluate((top) => {
-      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")]) if (each && top) each.scrollTop = top;
+      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region, .meals-and-hours")]) if (each && top) each.scrollTop = top;
     }, scrolled);
     const left = await places(wall);
     if (scrolled) assert.ok(left.some((top) => Number(top) > 0), `${name}: nothing scrolls`);

@@ -700,8 +700,8 @@ const placeKey = "openskyframe.wall.place";
 /** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
-/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
+/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day, with the day's meals above them. */
+const scrollers = [".wall-calendar main", ".week-view", ".timed-region", ".meals-and-hours"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 

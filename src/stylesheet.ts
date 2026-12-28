@@ -221,7 +221,7 @@ ${heldFrame} > main:has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${n
    pass beneath the bar, with the same room after the last. */
 ${heldFrame} > main:has(.week-view, .day-view) { padding-bottom: var(--frame-margin); }
 ${heldFrame} > main:has(.week-view, .day-view)::after { content: none; }
-${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .timed-region) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
+${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .timed-region, .meals-and-hours) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > main:has(~ .navigation-bar) .week-view > .hours { margin-bottom: calc(var(${navigationBarHeightProperty}) + var(--space-8)); }
 ${heldFrame} > main:has(~ .navigation-bar) .timed-region { padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > .navigation-bar { grid-area: top-bar; justify-self: center; margin-bottom: var(--frame-gap); }
@@ -640,9 +640,15 @@ td > .events { margin-top: var(--space-4); }
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
 /* In the agenda and the day view the meals stand beside each other under the date's events, in the events' columns. */
-.agenda .meals, .all-day-region .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
+.agenda .meals, .meals-and-hours > .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
 /* The rule parts them from the events they follow, and is not drawn where they follow none. */
-.agenda h2 + .meals, .all-day-region h3 + .meals { padding-top: 0; border-top: 0; }
+.agenda h2 + .meals { padding-top: 0; border-top: 0; }
+/* In the day view they scroll away with the timed region, for the reason the week's do (below), between the line under
+   the all-day events and one of their own. */
+.meals-and-hours { flex: 1; min-height: 0; overflow-y: auto; }
+.meals-and-hours > .meals { padding: var(--space-4) var(--space-24) var(--space-4) calc(var(--space-24) + var(--hour-axis) + var(--space-8)); border-top: 0;
+  border-bottom: 2px solid var(--color-border); }
+.meals-and-hours > .timed-region { overflow: visible; }
 /* In the week view each date's are the last of its all-day region, in the row under the lanes. That row scrolls away
    with the timed regions, since a date's meals have no limit and what stays in place takes its room from the hours. A
    line under it, as under the lanes, ends the all-day region, and each date has its column in it, with meals or none. */
@@ -685,7 +691,7 @@ td > .events { margin-top: var(--space-4); }
 .timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
 /* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
-.timed-region:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
+.timed-region:focus-visible, .meals-and-hours:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
 .timed-region > ol { display: contents; }
 .timed-region li { display: block; }
 /* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
