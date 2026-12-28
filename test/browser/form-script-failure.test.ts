@@ -121,8 +121,7 @@ function stopPostedAnswers(t: TestContext, stopAt: string, then: "close" | "hold
 
 test("the series review and the series deletion confirmation show their form and lead back when the wall script's address answers with an error, and when the script throws before it shows the form, and what they send is answered", { timeout: 150_000 }, async (t) => {
   const { wall, display, origin } = await wallWithCancelledLesson(t);
-  let refused = 0;
-  await display.route("**/wall/client.js", (route) => { refused += 1; return route.fulfill({ status: 500, body: "" }); });
+  await display.route("**/wall/client.js", (route) => route.fulfill({ status: 500, body: "" }));
   await sendEditToReview(wall);
   await assertReviewShown(wall, "script refused");
   await cancelReturnsToDraft(wall, "script refused");
@@ -132,7 +131,8 @@ test("the series review and the series deletion confirmation show their form and
   await openSeriesDeletion(deleting, "2027-06-08");
   await deleting.getByRole("button", { name: "Delete series" }).waitFor({ timeout: 5_000 });
   assert.equal(await deleting.getByRole("link", { name: "Cancel", exact: true }).isVisible(), true);
-  assert.ok(refused > 0, "no page asked for the wall script's address");
+  // The page of an event form carries the script itself and does not ask for this address.
+  assert.equal(await deleting.evaluate(async () => (await fetch("/wall/client.js")).status), 500);
   await display.unroute("**/wall/client.js");
 
   // From here on the script throws on every page of an event form, before it has begun to clear the snapshot.

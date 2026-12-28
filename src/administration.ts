@@ -557,9 +557,9 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, wallPinNotice, wallPinRefused, ...options }: {
+    { backupNotice, wallPinNotice, ...options }: {
       error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number;
-      backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice; wallPinRefused?: boolean;
+      backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
   ) {
@@ -572,7 +572,7 @@ export function openAdministration({
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
       wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly)
-        + wallPinSection(store.wallPin.read() !== undefined, { notice: wallPinNotice, refused: wallPinRefused }),
+        + wallPinSection(store.wallPin.read() !== undefined, { notice: wallPinNotice, error: options.error }),
     }), status);
   }
 
@@ -1728,15 +1728,15 @@ export function openAdministration({
     if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision, profiles }));
     const draft = choreDraftFrom(form);
     const revision = form.get(choreRevisionField) ?? "";
-    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error, profiles }) });
+    const paused = refusedWhilePaused({ page: (message) => choreEditPage(definition, { draft, revision, error: { message }, profiles }) });
     if (paused) return paused;
     const edited = store.chores.edit(id, revision, draft, today);
     switch (edited.status) {
       case "missing": return html(choreNotArchivablePage(), 404);
       case "archived": return archived(edited.title);
-      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage, profiles }), 409);
+      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: { message: changedChoreMessage }, profiles }), 409);
       case "refused": return html(choreEditPage(definition, {
-        draft, revision, error: choreRefusalMessage(edited.refusal, true), inError: edited.refusal, profiles: store.profiles.list(),
+        draft, revision, error: { message: choreRefusalMessage(edited.refusal, true), field: edited.refusal }, profiles: store.profiles.list(),
       }), 400);
       case "saved":
       case "unchanged": return redirect(choresPaths.page);
@@ -1968,10 +1968,10 @@ export function openAdministration({
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
     const draft = choreDraftFrom(form);
-    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error, profiles: store.profiles.list() }) });
+    const paused = refusedWhilePaused({ page: (message) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error: { message }, profiles: store.profiles.list() }) });
     if (paused) return paused;
     const created = store.chores.create(draft, today);
-    if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal), inError: created.refusal }, 400);
+    if (created.status === "refused") return showChoreDefinitions(today, { draft, error: { message: choreRefusalMessage(created.refusal), field: created.refusal } }, 400);
     return redirect(choresPaths.page);
   }
 
@@ -1984,10 +1984,10 @@ export function openAdministration({
   async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList, carried: CarriedCalendarView) {
     if (!form) return wallHtml(deleteListPage(list, { view: carried }));
     const revision = form.get(listFormFields.revision) ?? "";
-    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage, view: carried }), 409);
+    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: { message: staleListDeletionMessage }, view: carried }), 409);
     if (revision !== list.revision) return stale(list);
     // Nothing would be stored, so the password is neither checked nor counted.
-    const paused = refusedWhilePaused({ wall: true, page: (error) => deleteListPage(list, { error, view: carried }) });
+    const paused = refusedWhilePaused({ wall: true, page: (message) => deleteListPage(list, { error: { message }, view: carried }) });
     if (paused) return paused;
     const authorized = await authorizeAtWallDisplay(display, form.get(listFormFields.password) ?? "");
     if (authorized !== "authorized") {
@@ -1995,7 +1995,7 @@ export function openAdministration({
       const refusal = authorized.reason === "refusal-period"
         ? { reason: authorized.reason, minutes: Math.ceil(authorized.remaining / 60_000) }
         : authorized;
-      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true, view: carried }), status, headers);
+      return wallHtml(deleteListPage(list, { error: { message: listDeletionRefusalMessage(refusal), field: listFormFields.password }, view: carried }), status, headers);
     }
     const result = store.forPairedDisplay(display, (lists) => lists.delete(list.id, revision));
     switch (result.status) {
@@ -2422,9 +2422,9 @@ export function openAdministration({
     const { layout, revision, step, adding } = posted;
     if (step.kind !== "save") {
       const next = applyStep(layout, step, adding, widgetTypes);
-      return editorHtml(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
+      return editorHtml(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error ? { message: next.error } : undefined }), next.error ? 400 : 200);
     }
-    const paused = refusedWhilePaused({ page: (error) => layoutEditorPage(layout, revision, widgetTypes, { error }) });
+    const paused = refusedWhilePaused({ page: (message) => layoutEditorPage(layout, revision, widgetTypes, { error: { message } }) });
     if (paused) {
       paused.headers.set("Content-Security-Policy", editorPolicy);
       return paused;
@@ -2451,10 +2451,9 @@ export function openAdministration({
     if (!pin) return wallHtml(wallLayoutWithoutPinPage(), request.method === "GET" ? 200 : 403);
     const month = calendarDateFormat(timezone).format(now()).slice(0, 7);
     const stored = store.wallLayout.read();
-    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: string; pinRefused?: boolean } = {}) =>
+    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: PageError<typeof wallPinField> } = {}) =>
       layoutEditorPage(layout, revision, widgetTypes, {
-        notice: options.notice, error: options.error,
-        wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes), pinRefused: options.pinRefused },
+        notice: options.notice, error: options.error, wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes) },
       });
     if (request.method === "GET") {
       const notice: EditorNotice | undefined = url.searchParams.get("layout") === "unchanged" ? "unchanged" : undefined;
@@ -2471,9 +2470,9 @@ export function openAdministration({
     const { layout, revision, step, adding } = posted;
     if (step.kind !== "save") {
       const next = applyStep(layout, step, adding, widgetTypes);
-      return wallHtml(editor(next.layout, revision, { error: next.error }), next.error ? 400 : 200);
+      return wallHtml(editor(next.layout, revision, { error: next.error ? { message: next.error } : undefined }), next.error ? 400 : 200);
     }
-    const paused = refusedWhilePaused({ wall: true, page: (error) => editor(layout, revision, { error }) });
+    const paused = refusedWhilePaused({ wall: true, page: (message) => editor(layout, revision, { error: { message } }) });
     if (paused) return paused;
     /** The answer to a Save that stores nothing whatever its PIN: the draft is unchanged, stale or does not fit. */
     const answer = (saved: Exclude<LayoutSave, { outcome: "saved" }>) => {
@@ -2489,14 +2488,14 @@ export function openAdministration({
     if (foreseen.outcome !== "saved") return answer(foreseen);
     const authorized = await authorizeWallPin(display, typed[0] ?? "", pin);
     if (authorized !== "authorized") {
-      return wallHtml(editor(layout, revision, { error: authorized.refusal, pinRefused: true }), authorized.status, authorized.headers);
+      return wallHtml(editor(layout, revision, { error: { message: authorized.refusal, field: wallPinField } }), authorized.status, authorized.headers);
     }
     const saved = store.saveWallLayoutAtWall(display, pin, layout, revision, widgetTypes);
     switch (saved.outcome) {
       case "saved": return redirect(wallCalendarPath);
       case "unpaired": return redirect(wallPairingPath);
       case "pin-changed": return store.wallPin.read()
-        ? wallHtml(editor(layout, revision, { error: wallPinRefusals.changed.message, pinRefused: true }), wallPinRefusals.changed.status)
+        ? wallHtml(editor(layout, revision, { error: { message: wallPinRefusals.changed.message, field: wallPinField } }), wallPinRefusals.changed.status)
         : wallHtml(wallLayoutWithoutPinPage(), 403);
       default: return answer(saved);
     }
@@ -2519,10 +2518,10 @@ export function openAdministration({
     }
     const pins = form.getAll(wallPinField);
     if (pins.length !== 1 || !isWallPinShape(pins[0])) {
-      return administrationPage(household, { error: { message: wallPinRefusal }, wallPinRefused: true }, 400);
+      return administrationPage(household, { error: { message: wallPinRefusal, field: wallPinField } }, 400);
     }
     if (!passwordTurn.takeIfFree()) {
-      return administrationPage(household, { error: { message: "Another request is in progress. The wall PIN was not changed. Try again." }, wallPinRefused: true }, 429);
+      return administrationPage(household, { error: { message: "Another request is in progress. The wall PIN was not changed. Try again.", field: wallPinField } }, 429);
     }
     try {
       const salt = randomBytes(16);

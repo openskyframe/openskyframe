@@ -477,6 +477,8 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     /** Whether this browser can ever open the disconnected calendar page. */
     canWorkDisconnected,
     isLeaving: () => leaving,
+    /** Whether the page waits to be replaced, with nothing on screen that is out of date. It is never shown again as it was. */
+    isHeld: () => held !== undefined,
     /** Asks at once, for a press on this page: the household is still here, and what the server says is followed. */
     askServer() {
       pressArrivesUntil = undefined;

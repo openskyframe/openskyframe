@@ -1,5 +1,5 @@
-// The page that adds, edits or deletes an event: a panel over the calendar view it leads back to, which the server draws
-// behind it (ADR-0028). Every answer to such a form is one of these pages, a refused one and the review of a series edit
+// The page that shows, adds, edits or deletes an event: a panel over the calendar view it leads back to, which the server draws
+// behind it (ADR-0028). Every answer to an event form is one of these pages, a refused one and the review of a series edit
 // among them, so the calendar is behind each. In a browser without scripts the stylesheet draws the page as a sheet of
 // its own, with no calendar.
 import { calendarViewMark, calendarViewMarked, type CalendarViewAddress } from "./browser/wall-addresses.ts";
@@ -12,15 +12,16 @@ const opens = `<div class="wall-calendar" ${wallHooks.calendarBehind}="`;
 const closes = '" inert aria-hidden="true">';
 
 /**
- * The panel's page. `messages` stay under the heading and `form` holds what scrolls, in an element with the class
- * `panel-fields`, and then its buttons. The calendar's place is empty until `withCalendarBehind` fills it.
+ * The panel's page. `messages` stay under the heading. `content` is one element, the form or the event's details: it holds
+ * what scrolls, in an element with the class `panel-fields`, and then its buttons. The calendar's place is empty until
+ * `withCalendarBehind` fills it.
  */
-export function eventPanelPage(title: string, returnView: CalendarViewAddress, { messages, form }: { messages: string; form: string }) {
+export function eventPanelPage(title: string, returnView: CalendarViewAddress, { messages = "", content }: { messages?: string; content: string }) {
   return pageDocument({
     title, layout: "over-calendar",
     body: `<div class="sheet"><main ${wallHooks.eventPanel}><p class="brand">OpenSkyframe</p><section><h1>${title}</h1>
     ${messages}
-    ${form}</section></main></div>
+    ${content}</section></main></div>
 ${opens}${calendarViewMark(returnView)}${closes}</div>
   <script>${wallScript}</script>
 `,

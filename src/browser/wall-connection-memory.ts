@@ -5,7 +5,7 @@ import type { Appearance } from "./appearance.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal,
   ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -243,10 +243,13 @@ type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
   /** `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then. */
   & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string };
 
+/** Event details as the server rendered them, with `calendarBehind` as on a form. */
+type RenderedDetails = Omit<EventDetailsView, "panel"> & { calendarBehind?: string };
+
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
   | CalendarView
-  | EventDetailsView
+  | RenderedDetails
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
   | MealPlanView
@@ -284,7 +287,8 @@ export function inMemoryPage(
   /** What is on screen behind and in place of an event panel, and what became of the draft in it. */
   const panel = {
     /** The calendar behind it: the one the server rendered, the title of one it was given since, or none. */
-    calendar: (rendered?.kind === "form" && rendered.calendarBehind !== undefined ? "as rendered" : undefined) as string | undefined,
+    calendar: ((rendered?.kind === "form" || rendered?.kind === "event details") && rendered.calendarBehind !== undefined
+      ? "as rendered" : undefined) as string | undefined,
     closed: false,
     /** The draft kept for the next time the form opens. */
     keptDraft: undefined as Record<string, string> | undefined,
@@ -321,6 +325,26 @@ export function inMemoryPage(
      */
     reads: [] as string[],
   };
+
+  /** The panel a page is in, when the server rendered a calendar behind it. */
+  function inPanel(calendarRevision: string | undefined): { panel?: EventPanel } {
+    if (calendarRevision === undefined) return {};
+    return {
+      panel: {
+        calendarRevision,
+        showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
+        hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
+        keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
+        discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because === "gone" ? "every draft of what is gone" : because ? "every draft of the event" : "this draft" }); },
+        close() { revealed = false; panel.closed = true; tell("close panel"); },
+        onDismiss(listener) { dismissListeners.push(listener); },
+      },
+    };
+  }
+
+  function eventDetailsView({ calendarBehind, ...view }: RenderedDetails): EventDetailsView {
+    return { ...view, ...inPanel(calendarBehind) };
+  }
 
   function formView({ currentEvent: _current, pageContent: _content, calendarBehind, ...view }: RenderedForm): FormView {
     return {
@@ -368,17 +392,7 @@ export function inMemoryPage(
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
-      ...(calendarBehind === undefined ? {} : {
-        panel: {
-          calendarRevision: calendarBehind,
-          showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
-          hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
-          keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
-          discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because ? "every draft of what is gone" : "this draft" }); },
-          close() { revealed = false; panel.closed = true; tell("close panel"); },
-          onDismiss(listener) { dismissListeners.push(listener); },
-        },
-      }),
+      ...inPanel(calendarBehind),
     };
   }
 
@@ -403,6 +417,7 @@ export function inMemoryPage(
   }
 
   const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "event details" ? eventDetailsView(rendered)
     : rendered?.kind === "layout editor" ? layoutEditorView(rendered)
     : rendered?.kind === "disconnected" ? disconnectedView(rendered)
     : rendered;

@@ -790,8 +790,8 @@ section > :last-child { margin-bottom: 0; }
 .diagnostics-items { list-style: none; padding: 0; }
 .diagnostics-items li + li { padding-top: var(--space-16); border-top: 1px solid var(--color-border); }
 /* An event's details open with the calendar it is in and, larger, when it is. */
-.sheet ${eventDetails} > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
-.sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
+.sheet ${eventDetails} > .panel-fields > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.sheet ${eventDetails} > .panel-fields > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
 .notes { white-space: pre-wrap; }
 /* The event, occurrence or series as it is now, shown for review beside the change that is asked for. */
 ${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
@@ -893,8 +893,9 @@ textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]
 .sheet p:not(.event-actions, .actions) a:not(.cancel):hover { color: var(--accent-hover); text-decoration-thickness: 3px; }
 .sheet p:not(.event-actions, .actions) a:not(.cancel):active { color: var(--accent-pressed); background: var(--fill-accent-pressed); }
 .sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
+.sheet p.event-actions a { border-radius: var(--radius-pill); }
 
-/* The panel an event is added, edited or deleted in (event-panel.ts), over the calendar it was opened from. A browser
+/* The panel an event is shown, added, edited or deleted in (event-panel.ts), over the calendar it was opened from. A browser
    without scripts has no use for the calendar, which it could not close the panel to: the page is a sheet like the others. */
 .over-calendar > .sheet { min-height: calc(100dvh - 2 * var(--frame-margin)); }
 .over-calendar > .wall-calendar { display: none; }
@@ -927,15 +928,25 @@ ${panel} .panel-fields > :last-child { margin-bottom: 0; }
 ${panel} > form > :is(button, .cancel) { margin: var(--space-16) 0 var(--space-24); }
 ${panel} > form > .panel-fields + button { margin-left: ${panelInset}; }
 ${panel} > form > :focus-visible, ${panel} .panel-fields:focus-visible { outline-color: var(--color-text-primary); }
+/* An event's details, which have no form: what they say scrolls, and the ways on and out stay at the foot. */
+${panel} > ${eventDetails} { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; margin: 0; }
+${panel} > ${eventDetails} > .event-actions { flex: none; margin: var(--space-16) ${panelInset} 0; }
+${panel} > ${eventDetails} > .event-actions:last-child { margin-bottom: var(--space-24); }
+${panel} > ${eventDetails} a:focus-visible { outline-color: var(--color-text-primary); }
 /* Text on the glass itself is in the one colour that reads on it, and what has a colour of its own lies on a solid fill. */
-${panel} :is(.help, legend) { color: var(--color-text-primary); }
+${panel} :is(.help, legend, ${eventDetails} > .panel-fields > p:first-child) { color: var(--color-text-primary); }
 ${panel} fieldset { background: var(--color-surface-calendar); }
+${panel} ${eventDetails} .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
 /* Above an on-screen keyboard the panel takes all the height there is, and gives most of it to the fields. */
 @media (max-height: 38rem) {
   .over-calendar > .sheet { padding: var(--space-8); }
   ${panel} > h1 { margin-block: var(--space-12) var(--space-8); font-size: var(--type-heading); }
   ${panel} .panel-fields { padding-block: var(--space-16); }
   ${panel} > form > :is(button, .cancel) { margin-block: var(--space-8); }
+  /* Details may have three rows of ways on and out, and nothing in them brings up a keyboard: all of them scroll. */
+  ${panel}:has(> ${eventDetails}) { overflow-y: auto; }
+  ${panel} > ${eventDetails} { flex: none; }
+  ${panel} > ${eventDetails} > .panel-fields { overflow: visible; }
 }
 /* Too low for its text size to keep its heading in place, as with doubled text above a keyboard: all of it scrolls but the
    buttons, which stay at the foot on an opaque strip, and what takes focus is brought clear of them. */
