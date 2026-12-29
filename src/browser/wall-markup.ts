@@ -435,7 +435,8 @@ export const calendarNotShownParts = {
   centreId,
   openedByItself: "calendar opened again by itself",
   cover: ".idle-layer",
-  answers: [wallHooks.pairedCalendar, wallHooks.clearCalendarSnapshot],
+  calendar: wallHooks.pairedCalendar,
+  withoutAccess: wallHooks.clearCalendarSnapshot,
 } as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */

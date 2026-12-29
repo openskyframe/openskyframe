@@ -399,13 +399,41 @@ test("a display that says that the calendar is not shown goes dark six hours aft
     assert.deepEqual([await isMarkedPage(wall), await dark.count()], [true, 1], "nothing is loaded while it is dark");
   }
   await wall.mouse.click(960, 540);
-  await dark.waitFor({ state: "detached" });
-  assert.equal(await notShown(wall).isVisible(), true);
-  // The touch puts off the try that falls in the next half minute.
-  await wall.clock.fastForward(minute);
-  await wall.waitForTimeout(500);
-  if (await isMarkedPage(wall)) await wall.clock.fastForward(minute);
-  await dentist(wall).waitFor();
+  // The clock is not moved: the touch that wakes the display has it try at once.
+  await dentist(wall).waitFor({ timeout: 10_000 });
+  assert.equal(await isMarkedPage(wall), false);
+});
+
+test("a link that is pressed right after the touch that wakes a dark display opens its own page, while the try that the touch began is still answered and while it loads", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t);
+  await wall.clock.install();
+  let release = (): void => undefined;
+  let hold: "answer" | "load" | undefined;
+  await wall.route("**/wall/calendar*", async (route) => {
+    if (hold === (route.request().isNavigationRequest() ? "load" : "answer")) await new Promise<void>((resolve) => { release = resolve; });
+    await route.continue().catch(() => undefined);
+  });
+  for (const held of ["answer", "load"] as const) {
+    hold = undefined;
+    await setMark(other, refusesLockKey, true);
+    await wall.goto("about:blank");
+    // Without it the test sees the page being loaded.
+    await removeServiceWorker(other);
+    await wall.goto(origin + views.month);
+    await assertCalendarNotShown(wall, held);
+    // No try is answered before the display is dark.
+    await wall.clock.fastForward(360 * 60_000);
+    await wall.locator(".idle-dark").waitFor();
+    hold = held;
+    const begun = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/calendar" && request.isNavigationRequest() === (held === "load"));
+    await wall.mouse.click(960, 540);
+    await begun;
+    await wall.locator(".navigation-bar").getByRole("link", { name: "Lists" }).click({ noWaitAfter: true });
+    release();
+    await wall.getByRole("heading", { name: "Lists", exact: true }).waitFor();
+    await wall.waitForTimeout(1_000);
+    assert.equal(new URL(wall.url()).pathname, "/wall/lists", held);
+  }
 });
 
 test("the message of a calendar view whose script failed stays whole at 200% text, with every control touch sized", { timeout: 90_000 }, async (t) => {

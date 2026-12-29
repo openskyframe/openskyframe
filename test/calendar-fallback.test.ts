@@ -25,7 +25,7 @@ async function calendarPage(t: TestContext, address: string) {
   assert.equal(response.status, 200);
   const page = await response.text();
   return {
-    page, policy: response.headers.get("Content-Security-Policy") ?? "",
+    send, page, policy: response.headers.get("Content-Security-Policy") ?? "",
     message: page.match(/<template data-calendar-not-shown>([\s\S]*?)<\/template>/)?.[1] ?? "",
     fallback: page.match(/<script data-calendar-fallback>([\s\S]*?)<\/script>/)?.[1] ?? "",
   };
@@ -87,6 +87,7 @@ function failedPage(fallback: string, { state = null, centreHidden = true, sessi
   const listeners: Record<string, (() => void)[]> = {};
   const listen = (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); };
   const tell = (type: string) => { for (const listener of listeners[type] ?? []) listener(); };
+  let bodyChanged = (): void => undefined;
   let now = 0;
   let timers: { action: () => void; at: number }[] = [];
   const status = { announced: true, removeAttribute(name: string) { if (name === "role") this.announced = false; } };
@@ -102,11 +103,12 @@ function failedPage(fallback: string, { state = null, centreHidden = true, sessi
   runInNewContext(fallback, {
     history, addEventListener: listen, sessionStorage: session, Date: { now: displayTime },
     document: {
-      title: "", hidden, addEventListener: listen, querySelectorAll: () => [],
+      title: "", hidden, body: {}, addEventListener: listen, querySelectorAll: () => [],
       querySelector: (selector: string) => selector === ".idle-layer" ? covered() ? {} : null : elements[selector] ?? null,
     },
     location: { reload() { opened.push({ address: history.address, state: history.state }); } },
     AbortSignal: { timeout: (delay: number) => delay },
+    MutationObserver: class { constructor(listener: () => void) { bodyChanged = listener; } observe() {} },
     setTimeout(action: () => void, delay: number) { timers.push({ action, at: now + delay }); },
     fetch: (url: string, options: { cache: string; redirect: string; signal: unknown }) => new Promise((resolve, reject) => {
       requests.push({ url, options, reply: (status = 200, text = aCalendar) => resolve({ status, text: () => Promise.resolve(text) }), fail: () => reject(new TypeError("NetworkError")) });
@@ -115,6 +117,8 @@ function failedPage(fallback: string, { state = null, centreHidden = true, sessi
   tell("DOMContentLoaded");
   return {
     button, history, requests, opened, status, tell,
+    /** The idle display has laid something over the page or taken it away. */
+    coverChanged: () => bodyChanged(),
     drawn: () => drawn,
     async advance(delay: number) {
       const until = now + delay;
@@ -154,12 +158,17 @@ test("the fallback puts the message in place of the calendar and its regions onc
   assert.deepEqual(readPage(fallback, { centre: "shown" }), { shows: "the calendar", regionThere: true, title });
 });
 
-test("a page that says that the calendar is not shown asks for the address of its button once a minute, and opens it, without the receipt its own address carries, only when the server has answered with a calendar or has led to pairing", async (t) => {
-  const { fallback } = await calendarPage(t, views.month);
+test("a page that says that the calendar is not shown asks for the address of its button once a minute, and opens it, without the receipt its own address carries, only when the server has answered with a calendar or with a page for a display without access", async (t) => {
+  const { fallback, send } = await calendarPage(t, views.month);
+  const refused = await send(views.month);
+  assert.equal(refused.status, 403);
   for (const { answer, opens } of [
     { answer: [200, aCalendar], opens: true },
     // A display whose pairing was revoked is led to a page that has this, which every page for a display without access has.
     { answer: [200, "<p data-clear-calendar-snapshot>"], opens: true },
+    // One with no pairing, or that waits for approval, is refused with such a page.
+    { answer: [403, await refused.text()], opens: true },
+    { answer: [403, "Forbidden"], opens: false }, { answer: [403, aCalendar], opens: false }, { answer: [404, "<p data-clear-calendar-snapshot>"], opens: false },
     // A server that is starting, or what stands before a server that is not there, would leave a page that never tries again.
     { answer: [500, aCalendar], opens: false }, { answer: [502, "Bad gateway"], opens: false }, { answer: [404, "Not found"], opens: false },
     { answer: [429, "Too many requests"], opens: false }, { answer: [200, "<h1>Sign in to the network</h1>"], opens: false }, { answer: undefined, opens: false },
@@ -242,17 +251,32 @@ function failingDisplay(fallback: string) {
   return {
     sees: () => shown.layer.over(), says: () => shown.page !== undefined, loads: () => loads,
     repair() { repaired = true; },
-    tap() { shown.inputs.press().lift(); },
+    /** A touch that is over, and what comes within the second after it. A display that is not dark has the page told of it. */
+    async tap({ answered = true } = {}) {
+      const finger = shown.inputs.press();
+      if (finger.reachedPage()) shown.page?.tell("pointerdown");
+      finger.lift();
+      shown.page?.coverChanged();
+      clock.advance(1_000);
+      shown.page?.coverChanged();
+      await settled();
+      if (answered) await this.answer();
+    },
+    /** The server answers what the page has asked last. */
+    async answer() {
+      shown.page?.requests.at(-1)?.reply();
+      await settled();
+      const next = shown.page?.opened[0];
+      if (!next) return;
+      loads++;
+      shown = open(next.state);
+    },
     async wait(minutes: number) {
       for (let minute = 0; minute < minutes; minute++) {
         clock.advance(60_000);
+        shown.page?.coverChanged();
         await shown.page?.advance(60_000);
-        shown.page?.requests.at(-1)?.reply();
-        await settled();
-        const next = shown.page?.opened[0];
-        if (!next) continue;
-        loads++;
-        shown = open(next.state);
+        await this.answer();
       }
     },
   };
@@ -267,11 +291,11 @@ test("a page that opens itself again each minute does not count as a touch: the 
   assert.equal(display.sees(), "black");
   await display.wait(120);
   assert.deepEqual([display.sees(), display.loads()], ["black", 359]);
-  // Touched, it is awake and goes on trying.
-  display.tap();
+  // Touched, it is awake, tries at once and goes on trying.
+  await display.tap();
+  assert.deepEqual([display.sees(), display.says(), display.loads()], ["nothing", true, 360]);
   await display.wait(2);
-  assert.deepEqual([display.sees(), display.says()], ["nothing", true]);
-  assert.ok(display.loads() > 359);
+  assert.deepEqual([display.sees(), display.says(), display.loads()], ["nothing", true, 362]);
 });
 
 test("a calendar that comes back by itself does not count as a touch either, and does not light a dark display", async (t) => {
@@ -289,9 +313,25 @@ test("a calendar that comes back by itself does not count as a touch either, and
   dark.repair();
   await dark.wait(120);
   assert.deepEqual([dark.says(), dark.sees()], [true, "black"]);
-  dark.tap();
-  await dark.wait(2);
+  // The touch that wakes it has the calendar shown at once.
+  await dark.tap();
   assert.deepEqual([dark.says(), dark.sees()], [false, "nothing"]);
+});
+
+test("a press right after the touch that wakes a dark display is left alone by the try that this touch began, and a touch of a display that is lit begins none", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  const display = failingDisplay(fallback);
+  await display.wait(365);
+  const before = display.loads();
+  await display.tap({ answered: false });
+  // The second finds the page awake, and the answer to the try comes after it.
+  await display.tap();
+  assert.deepEqual([display.loads(), display.says()], [before, true]);
+
+  const lit = failingDisplay(fallback);
+  await lit.wait(5);
+  await lit.tap();
+  assert.equal(lit.loads(), 5);
 });
 
 test("a page that opens itself again while it is hidden leaves no mark, as the wall display's other pages leave none", async (t) => {

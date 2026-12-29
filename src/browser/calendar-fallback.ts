@@ -37,6 +37,7 @@ export type CalendarFallbackWindow = PageReadWindow & {
   Date: { now(): number };
   addEventListener(type: "beforeunload" | "pointerdown" | "keydown", listener: () => void): void;
   AbortSignal: { timeout(duration: number): unknown };
+  MutationObserver: new (listener: () => void) => { observe(target: unknown, options: { childList: true }): void };
   fetch(address: string, options: { cache: "no-store"; redirect: "follow"; signal: unknown }): Promise<{ status: number; text(): Promise<string> }>;
 };
 
@@ -50,8 +51,9 @@ export type CalendarFallbackPage = {
   centreId: string;
   /** What the idle display lays over the page. */
   cover: string;
-  /** What a page of this server has: a calendar view, and each page for a display without access. */
-  answers: readonly string[];
+  /** What a calendar view of this server has, and what each of its pages for a display without access has. */
+  calendar: string;
+  withoutAccess: string;
   /** How long the browser has to leave the page once it has begun to, or once something was pressed, in milliseconds. */
   longestDeparture: number;
   /** How long the page waits before each try, and how long the server then has to answer. */
@@ -89,10 +91,11 @@ export function putCalendarNotShown(browser: CalendarFallbackWindow, page: Omit<
 /**
  * Tries once a minute to open an address, for as long as the page is there. The browser would put a page of its own in
  * place of this one if the server could not be reached, and nothing tries again from there. So the page is asked for
- * first, and opened only when all of it has come and it is a calendar, or where a display goes whose pairing was revoked:
- * anything else may be from what stands before a server that is not there. Until then nothing on this page changes.
+ * first, and opened only when all of it has come and it is a calendar, or a page of this server for a display without
+ * access: anything else may be from what stands before a server that is not there. Until then nothing on this page changes.
  * Nobody touched the display for this. The page is marked as the wall display's other replacements are, so that the one
- * that comes does not count as opened, and none is made while the display is dark, which the next page would light.
+ * that comes does not count as opened, and none is made while the display is dark, which the next page would light. The
+ * touch that wakes the display begins one at once.
  */
 function openAgainByItself(browser: CalendarFallbackWindow, address: string, page: Omit<CalendarFallbackPage, "fallback">) {
   // What the household pressed is not overtaken: the browser may be leaving for it, or about to.
@@ -102,7 +105,8 @@ function openAgainByItself(browser: CalendarFallbackWindow, address: string, pag
     browser.setTimeout(() => { presses -= 1; }, page.longestDeparture);
   };
   for (const event of ["beforeunload", "pointerdown", "keydown"] as const) browser.addEventListener(event, leaveAlone);
-  const isFree = () => presses === 0 && !browser.document.querySelector(page.cover);
+  const isCovered = () => browser.document.querySelector(page.cover) !== null;
+  const isFree = () => presses === 0 && !isCovered();
   const { reload } = markReplacements({ goTo() {}, reload: () => browser.location.reload() }, () => browser.document.hidden, {
     clock: { now: () => browser.Date.now() },
     // Reading `sessionStorage` itself can throw, so it is read where the mark expects that.
@@ -116,20 +120,36 @@ function openAgainByItself(browser: CalendarFallbackWindow, address: string, pag
     try {
       const reply = await browser.fetch(address, { cache: "no-store", redirect: "follow", signal: browser.AbortSignal.timeout(page.answerTimeout) });
       const text = await reply.text();
-      return reply.status === 200 && page.answers.some((mark) => text.includes(mark));
+      // A display that was never paired, or waits for approval, is refused with such a page.
+      return reply.status === 200 && text.includes(page.calendar) || [200, 403].includes(reply.status) && text.includes(page.withoutAccess);
     } catch {
       return false;
     }
   };
+  let asking = false;
+  const tryOnce = async () => {
+    if (asking || !isFree()) return;
+    asking = true;
+    const answered = await isAnswered();
+    asking = false;
+    if (!answered || !isFree()) return;
+    // Loaded again, and not gone to, so that the browser keeps this for the page that comes.
+    browser.history.replaceState(page.openedByItself, "", address);
+    reload();
+  };
   const tryAgain = async () => {
-    if (isFree() && await isAnswered() && isFree()) {
-      // Loaded again, and not gone to, so that the browser keeps this for the page that comes.
-      browser.history.replaceState(page.openedByItself, "", address);
-      reload();
-    }
+    await tryOnce();
     browser.setTimeout(tryAgain, page.retryInterval);
   };
   browser.setTimeout(tryAgain, page.retryInterval);
+  // The idle display keeps the touch that wakes it from the page, and its cover there until that touch is over. So the
+  // touch is no press here, and whatever is pressed next is one.
+  let covered = isCovered();
+  new browser.MutationObserver(() => {
+    const wasCovered = covered;
+    covered = isCovered();
+    if (wasCovered && !covered) void tryOnce();
+  }).observe(browser.document.body, { childList: true });
 }
 
 /**
