@@ -1,17 +1,20 @@
 // The wall displays waiting to pair, as Household administration lists them, and the approval of one the administrator
 // chose there by the pairing code the wall shows, without typing it; and how many may wait from one address.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import { openAdministration } from "../src/administration.ts";
 import { openBackupArchive } from "../src/backup-archive.ts";
 import { addressPlaces } from "../src/display-pairing.ts";
 import { operationalLog } from "../src/operational-log.ts";
 import { startAdministrationServer } from "../src/server.ts";
-import { privateDataDirectory, recordedPasswordCost } from "./recorded-household.ts";
+import { privateDataDirectory, recordedPasswordCost, withDatabase } from "./recorded-household.ts";
 import { testCertificates } from "./test-certificates.ts";
 
 const origin = "https://192.168.50.20:8443";
@@ -375,9 +378,10 @@ test("of 8 wall displays that ask from one address at the same moment, 5 get a c
 test("an address is held only while a wall display waits from it: it goes when the last one is approved, and when the last code expires though nobody asks again", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2027-06-10T19:03:00Z") });
   const places = addressPlaces(Date.now);
-  places.take("first", wallAddress);
-  places.take("second", `::ffff:${wallAddress}`);
-  places.take("third", otherAddress);
+  const expiresAt = Date.now() + fiveMinutes;
+  places.take("first", wallAddress, expiresAt);
+  places.take("second", `::ffff:${wallAddress}`, expiresAt);
+  places.take("third", otherAddress, expiresAt);
   assert.equal(places.addressesHeld(), 2);
 
   places.free("third");
@@ -389,6 +393,39 @@ test("an address is held only while a wall display waits from it: it goes when t
   assert.equal(places.addressesHeld(), 1);
   t.mock.timers.tick(1);
   assert.equal(places.addressesHeld(), 0);
+});
+
+test("a place lasts as long as its pairing code when the clock is set back meanwhile, and no longer", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = Date.parse("2027-06-10T19:03:00Z");
+  const places = addressPlaces(() => clock);
+  for (const display of ["1", "2", "3", "4", "5"]) places.take(display, wallAddress, clock + fiveMinutes);
+  const pass = (milliseconds: number) => {
+    clock += milliseconds;
+    t.mock.timers.tick(milliseconds);
+  };
+
+  // An hour back: the codes now last an hour and five minutes.
+  clock -= 60 * 60_000;
+  for (let minutes = 0; minutes < 60; minutes += 5) {
+    pass(fiveMinutes);
+    assert.equal(places.hasFree(wallAddress), false, `${minutes + 5} minutes later`);
+  }
+  pass(fiveMinutes - 1);
+  assert.equal(places.addressesHeld(), 1);
+  pass(1);
+  assert.equal(places.addressesHeld(), 0);
+});
+
+test("a waiting wall display's place does not keep a server that is stopping alive", () => {
+  // Node names the timers that keep the process alive, and none that does not.
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const before = timers();
+  const places = addressPlaces(Date.now);
+  places.take("first", wallAddress, Date.now() + fiveMinutes);
+  const after = timers();
+  places.free("first");
+  assert.equal(after, before);
 });
 
 /** Every file below a directory, its bytes as text, by path. */
@@ -434,20 +471,20 @@ test("the address a wall display asks from is on no page, in no line of the oper
   holdNone("the operational log", lines.join("\n"));
 });
 
-test("the server counts wall displays by the address each connection comes from", async (t) => {
+/** A claimed household on an HTTPS listener of its own, and the ways a test's client asks it. */
+async function listeningHousehold(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-waiting-"));
   const certificates = testCertificates(directory);
   const ca = readFileSync(certificates.caPath);
-  const server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
+  const data = join(directory, "data");
+  const server = await startAdministrationServer({ directory: data, host: "127.0.0.1", port: 0, ...certificates });
   t.after(async () => {
     await server.close();
     rmSync(directory, { recursive: true, force: true });
   });
+  const headers = { Origin: server.origin, "Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "203.0.113.90" };
   const post = (path: string, fields: Record<string, string>, localAddress = "127.0.0.1") => new Promise<number | undefined>((resolve, reject) => {
-    const asked = httpsRequest(server.origin + path, {
-      method: "POST", ca, localAddress, agent: false,
-      headers: { Origin: server.origin, "Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "203.0.113.90" },
-    }, (reply) => {
+    const asked = httpsRequest(server.origin + path, { method: "POST", ca, localAddress, agent: false, headers }, (reply) => {
       reply.resume();
       resolve(reply.statusCode);
     });
@@ -455,10 +492,46 @@ test("the server counts wall displays by the address each connection comes from"
     asked.end(new URLSearchParams(fields).toString());
   });
   assert.equal(await post("/setup", { setupCode: server.setupCode ?? "", password, timezone: "America/Chicago" }), 303);
+  const body = new URLSearchParams({ serverUrl: server.origin }).toString();
+  const lines = Object.entries({ Host: new URL(server.origin).host, ...headers, "Content-Length": body.length }).map(([name, value]) => `${name}: ${value}`);
+  const resetRequest = ["POST /wall/connect HTTP/1.1", ...lines, "", body].join("\r\n");
+  return {
+    connect: (address = "127.0.0.1") => post("/wall/connect", { serverUrl: server.origin }, address),
+    /**
+     * Asks for a pairing code `times` times, each time resetting the connection as soon as the request is sent. The client
+     * is a process of its own: from the server's own process, no timing of the reset showed the server a missing address
+     * together with a whole request.
+     */
+    connectAndReset: (times: number) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      import { connect as connectTcp } from "node:net";
+      import { connect as connectTls } from "node:tls";
+      const [port, times, request] = process.argv.slice(1);
+      await Promise.all(Array.from({ length: Number(times) }, () => new Promise((resolve) => {
+        const socket = connectTcp(Number(port), "127.0.0.1").on("error", () => {});
+        const secured = connectTls({ socket, rejectUnauthorized: false }, () => secured.write(request, () => socket.resetAndDestroy()));
+        secured.on("error", () => {}).on("close", resolve);
+      })));
+    `, new URL(server.origin).port, String(times), resetRequest], { timeout: 20_000 }),
+    waiting: () => withDatabase(data, (database) => Number(database.prepare("SELECT COUNT(*) AS count FROM wall_display").get()?.count)),
+  };
+}
 
-  const connect = (address: string) => post("/wall/connect", { serverUrl: server.origin }, address);
-  const answers = await Promise.all(Array.from({ length: 7 }, () => connect("127.0.0.1")));
+test("the server counts wall displays by the address each connection comes from", async (t) => {
+  const { connect } = await listeningHousehold(t);
+  const answers = await Promise.all(Array.from({ length: 7 }, () => connect()));
   assert.deepEqual(answers.sort(), [303, 303, 303, 303, 303, 429, 429]);
   assert.equal(await connect("127.0.0.2"), 303);
-  assert.equal(await connect("127.0.0.1"), 429);
+  assert.equal(await connect(), 429);
+});
+
+test("a client that resets its connection as it asks, whose address the server can no longer tell, takes no place beyond the 5 of its address", async (t) => {
+  const { connect, connectAndReset, waiting } = await listeningHousehold(t);
+  for (let asked = 0; asked < 5; asked++) assert.equal(await connect(), 303);
+  assert.equal(await connect(), 429);
+
+  await connectAndReset(30);
+  // The server has read them all once it has answered what was asked after them, and a moment more.
+  assert.equal(await connect(), 429);
+  await wait(300);
+  assert.equal(waiting(), 5);
 });

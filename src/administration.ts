@@ -2176,7 +2176,7 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
-  async function handleWall(request: Request, url: URL, address: string) {
+  async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
@@ -2582,9 +2582,10 @@ export function openAdministration({
     get setupCode() { return setupCode; },
     /**
      * Answers a request. `address` is the one its connection comes from, by which waiting wall displays are counted. No
-     * forwarded-address header is read (ADR-0019). Requests given none, as a test's may be, count as from one address.
+     * forwarded-address header is read (ADR-0019). A connection that tells none is null, and gets no pairing code. Only a
+     * test, which has no connection, leaves it out: its requests count as from one address.
      */
-    async handle(request: Request, address = "") {
+    async handle(request: Request, address: string | null = "no connection") {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);

@@ -69,6 +69,19 @@ export function addressPlaces(now: () => number) {
     if (!taken?.size) places.delete(address);
   }
 
+  /**
+   * Frees a place once its pairing code has expired by the clock, though nobody asks again. The timer runs by the time
+   * that passes, so after the clock was set back it waits again, for five minutes at most at a time: a place has one
+   * timer, and one that was freed starts no other.
+   */
+  function freeWhenExpired(credentialHash: string) {
+    const expiresAt = places.get(addresses.get(credentialHash) ?? "")?.get(credentialHash);
+    if (expiresAt === undefined) return;
+    const left = expiresAt - now();
+    if (left <= 0) free(credentialHash);
+    else setTimeout(freeWhenExpired, Math.min(left, pairingDurationMinutes * 60_000), credentialHash).unref();
+  }
+
   return {
     free,
     /** Whether an address has a place left. A place whose pairing code expired is free, by the clock the code expires by. */
@@ -76,12 +89,12 @@ export function addressPlaces(now: () => number) {
       for (const [credentialHash, expiresAt] of places.get(counted(address)) ?? []) if (expiresAt <= now()) free(credentialHash);
       return (places.get(counted(address))?.size ?? 0) < waitingDisplaysPerAddress;
     },
-    /** Takes a place until it is freed or the pairing code expires, when the timer frees it even if nobody asks again. */
-    take(credentialHash: string, address: string) {
+    /** Takes a place until it is freed or the wall display's pairing code expires. */
+    take(credentialHash: string, address: string, expiresAt: number) {
       const from = counted(address);
       addresses.set(credentialHash, from);
-      places.set(from, (places.get(from) ?? new Map<string, number>()).set(credentialHash, now() + pairingDurationMinutes * 60_000));
-      setTimeout(free, pairingDurationMinutes * 60_000, credentialHash).unref();
+      places.set(from, (places.get(from) ?? new Map<string, number>()).set(credentialHash, expiresAt));
+      freeWhenExpired(credentialHash);
     },
     /** How many addresses are held, which nothing but a test asks. */
     addressesHeld: () => places.size,
@@ -127,18 +140,19 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
   return {
     /**
      * Gives the wall display with this credential a pairing code to wait with. False when as many as may already wait
-     * from its address, and nothing is stored. The place is looked for and taken in one go, with nothing awaited
+     * from its address, or when its connection told no address to count it under, and nothing is stored. The place is looked for and taken in one go, with nothing awaited
      * between, so that two requests at the same moment cannot both take the last one.
      */
-    request(credentialHash: string, address: string) {
-      if (!places.hasFree(address)) return false;
+    request(credentialHash: string, address: string | null) {
+      if (address === null || !places.hasFree(address)) return false;
       const requestedAt = now();
+      const expiresAt = requestedAt + pairingDurationMinutes * 60_000;
       prune.run(requestedAt);
       for (;;) {
         const code = randomBytes(6).toString("hex").toUpperCase();
-        if (insert.run(credentialHash, code, requestedAt + pairingDurationMinutes * 60_000).changes === 1) break;
+        if (insert.run(credentialHash, code, expiresAt).changes === 1) break;
       }
-      places.take(credentialHash, address);
+      places.take(credentialHash, address, expiresAt);
       return true;
     },
     pendingCode(credentialHash: string) {
