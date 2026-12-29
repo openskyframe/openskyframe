@@ -247,12 +247,48 @@ test("a power-up that fails is tried again until the screen has power, since the
   assert.deepEqual([...session.powered], ["off", "on", "on", "on", "show"]);
 });
 
-test("a power-up that never succeeds is given up after five tries", async (t) => {
-  const { session, says, pass, now } = await clientPages(t, { powerUpFails: Infinity });
+test("a power-up that fails for longer is tried again each minute, however long that takes, and the backstop starts again only once the screen has power", async (t) => {
+  const { session, says, pass, lines } = await clientPages(t, { powerUpFails: 65 });
   await says({ kind: "awake" });
+  await pass(8_000);
+  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on"]);
+  await pass(59_000);
+  assert.equal(session.powered.length, 5);
+  await pass(1_000);
+  assert.equal(session.powered.length, 6);
+  // An hour after the page's word the screen still has no power.
+  await pass(59 * 60_000);
+  assert.deepEqual([session.powered.length, session.powered.includes("show"), session.restartedAt], [65, false, undefined]);
   await pass(60_000);
-  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
-  assert.ok(session.restartedAt !== undefined && session.restartedAt < now() - 30_000, "Expected the backstop started again within seconds");
+  assert.deepEqual(session.powered.slice(64), ["on", "on", "show"]);
+  assert.ok(session.restartedAt !== undefined);
+  await pass(10 * 60_000);
+  assert.equal(session.powered.length, 67);
+  // The log has the quick tries, and one line for all that came after them.
+  assert.equal(lines.filter((line) => line.includes("could not be changed (on)")).length, 5, lines.join("\n"));
+  assert.equal(lines.filter((line) => line.includes("each minute")).length, 1, lines.join("\n"));
+  assert.match(lines.at(-1) ?? "", /powered up after 66 tries/);
+});
+
+test("a newer word of the page is followed at once between two of the tries made each minute: dark powers the screen off, and awake has it tried at once again", async (t) => {
+  const { session, says, pass, waiting } = await clientPages(t, { powerUpFails: 7 });
+  await says({ kind: "awake" });
+  await pass(30_000);
+  assert.equal(session.powered.length, 5);
+  await says({ kind: "dark" });
+  await pass(0);
+  assert.deepEqual([session.powered.slice(5), waiting()], [["off"], 0]);
+  assert.notEqual(session.darkAt, undefined);
+  await pass(10 * 60_000);
+  assert.deepEqual([session.powered.length, session.restartedAt], [6, undefined]);
+  await says({ kind: "awake" });
+  await pass(0);
+  assert.equal(session.powered.length, 7);
+  await says({ kind: "awake" });
+  await pass(1_000);
+  assert.deepEqual(session.powered.slice(7), ["on"]);
+  await pass(2_000);
+  assert.deepEqual(session.powered.slice(8), ["on", "show"]);
 });
 
 test("a page that goes dark while a power-up is tried again ends the tries, and the screen stays off", async (t) => {
@@ -284,6 +320,22 @@ test("a page server that closes ends the tries of a power-up and the wait betwee
     assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");
     await pass(60_000);
     assert.deepEqual([[...session.powered], session.restartedAt], [["on"], undefined]);
+  }
+});
+
+test("a page server that closes between two of the tries made each minute, or during one, leaves no wait behind and makes no further try", async (t) => {
+  for (const underWay of [false, true]) {
+    const { session, says, pass, close, waiting } = await clientPages(t, { powerUpFails: Infinity, powerTakes: underWay ? 500 : 0 });
+    await says({ kind: "awake" });
+    // The fifth try ends after 8 seconds, or 10.5 with the time each takes, and the sixth begins a minute later.
+    await pass(underWay ? 70_600 : 30_000);
+    assert.deepEqual([session.powered.length, waiting()], [underWay ? 6 : 5, 1]);
+    await close();
+    await pass(underWay ? 400 : 0);
+    assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");
+    const powered = session.powered.length;
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.length, session.restartedAt], [powered, undefined]);
   }
 });
 
