@@ -36,6 +36,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
   let offFails = false;
   let windowShown = true;
   let duringPower = () => {};
+  const held = new Map<string, () => Promise<void>>();
   let powerFails = false;
   const lines: string[] = [];
   /** A watcher has just started: with no input, it says within a second that nobody touches the display. */
@@ -57,6 +58,8 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     },
     /** Happens once, while the next change of the screen's power is under way. */
     duringPower(happens: () => void) { duringPower = happens; },
+    /** The next change of the kind given is made only once `until` is over. */
+    holdPower(command: "off" | "on" | "show", until: () => Promise<void>) { held.set(command, until); },
     lines,
     /** Whether display-power fails from here on. */
     powerFails(now: boolean) { powerFails = now; },
@@ -102,6 +105,9 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     const happens = duringPower;
     duringPower = () => {};
     happens();
+    const until = held.get(command);
+    held.delete(command);
+    await until?.();
     if (command === "off") windowShown = false;
     if (powerFails || offFails && command === "off") throw new Error("wlopm has no display");
     if (command !== "show") power = command;
@@ -421,6 +427,27 @@ test("a power-off that the client still tries again as the backstop ends the nig
       assert.ok(!kiosk.done.slice(kiosk.done.indexOf("on")).includes("off"));
     }
   }
+});
+
+test("a try of the client's that is under way as the backstop ends the night, and powers the screen off just after the backstop's power-up, is put right", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:10" });
+  await kiosk.pass(1 * minutes);
+  kiosk.offFails(true);
+  await kiosk.pagePosts("dark");
+  await kiosk.pass(18 * minutes);
+  kiosk.offFails(false);
+  let powersOff: (() => void) | undefined;
+  kiosk.holdPower("off", () => new Promise((resolve) => { powersOff = resolve; }));
+  // The backstop's power-up finds the screen on. The client's try ends before the backstop has shown the window.
+  let between = false;
+  kiosk.holdPower("show", async () => {
+    between = powersOff !== undefined;
+    powersOff?.();
+    for (let turns = 0; turns < 5; turns++) await new Promise(setImmediate);
+  });
+  await kiosk.pass(5 * minutes);
+  assert.ok(between, "no try was under way");
+  assert.deepEqual([kiosk.power(), kiosk.windowShown()], ["on", true]);
 });
 
 test("a power-off that the client tries again is tried no more once the backstop has lit the wall because nothing watched for a touch", async () => {
