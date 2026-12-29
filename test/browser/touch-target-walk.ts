@@ -16,7 +16,7 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -563,6 +563,21 @@ const entries: Entry[] = [
       admin.getByRole("button", { name: "Revoke wall display 1", exact: true }),
     ];
     assertTouchSized(...await Promise.all(controls.map(target)));
+    return admin;
+  } },
+
+  // The wall display's idle settings, refused first, and then saved as they are by default, so that no page of the walk
+  // is covered any sooner than it was.
+  { screen: "household administration with an error in idle settings", fieldInError: "darkAfter", async arrive({ admin }) {
+    const { screensaverAfter, save } = idleControls(admin, 1);
+    await screensaverAfter.fill("360");
+    await save.click();
+    await admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with saved idle settings", async arrive({ admin }) {
+    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360 });
+    assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
     return admin;
   } },
 
@@ -1653,7 +1668,8 @@ const administrationScreens = new Set([
   "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
   "household administration with a status message", "household administration with an error", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
-  "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
+  "household administration with a saved appearance", "household administration with an error in idle settings",
+  "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "profiles page", "profile deletion confirmation", "profile deletion confirmation refused by a check",
   "administrator chores page", "administrator chores page with an error", "administrator chores page with a chore",

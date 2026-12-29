@@ -2,6 +2,7 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
   calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
@@ -982,6 +983,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         if (value === undefined) root.removeAttribute(hook);
         else root.setAttribute(hook, value);
       }
+    },
+    idleSettings: () => statedIdleSettings(browser.document.documentElement),
+    applyIdleSettings(settings) {
+      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
     },
     undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
     reveal() {

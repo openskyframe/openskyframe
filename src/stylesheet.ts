@@ -1003,13 +1003,18 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+/* Each paired wall display: its name, its appearance and its idle settings, each with the control that saves it, and the control that revokes it. */
 .displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
 .displays .display-name { font-weight: 600; }
 .displays form { display: block; }
-.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
-.displays form.appearance > label { flex: 1 1 8em; }
-.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
+.displays :is(form.appearance, form.idle) { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays :is(form.appearance, form.idle) > label { flex: 1 1 8em; }
+.displays :is(form.appearance, form.idle) > button { flex: none; max-width: 100%; margin-top: 0; }
+/* The longest choice is read whole, and what is said of it stands under it, before the two times. */
+.displays form.idle > :is(label:first-of-type, .help, .error) { flex-basis: 100%; }
+.displays form.idle > .error { margin-block: 0; }
+.displays form.idle > label > select { text-overflow: ellipsis; }
+.displays form.idle > .help { margin-top: calc(-1 * var(--space-8)); }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
    tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */

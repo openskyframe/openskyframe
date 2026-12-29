@@ -575,7 +575,9 @@ for (const [what, then, server] of [
 
       const { frames, boxes, leftBlack, halfDrawn } = await framesOf(video, [shown, last], reader);
       const since = frames.slice(frames.lastIndexOf("black") + 1);
-      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in ${halfDrawn} frames after it`);
+      const furthest = Math.max(...since.map(Number));
+      const which = since.indexOf(furthest);
+      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest, frame ${which + 1}, differs in ${furthest} in the box ${boxes[frames.length - since.length + which]}, and ${leftBlack} of the window was still black in ${halfDrawn} frames after it`);
       // A month without its calendar differs in little more than a hundredth of the window. The agenda moves by more.
       const most = newDay ? 0.03 : 0.01;
       reportWrong(t, "the frames", { frames, boxes }, most);
