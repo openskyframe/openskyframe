@@ -155,7 +155,7 @@ Approve no display whose code the wall does not show: anyone who can reach the s
 
 The wall display opens the calendar by itself, and administration lists it by number, such as **Wall display 1**. If administration says **This request approved nothing. That wall display may already be approved, or its code expired.**, or of a typed code **That pairing code is invalid, expired, or already used.**, see what the wall shows now. If it shows the calendar, it is paired. If it shows a new code, approve that one.
 
-At most 5 displays wait at once from one address. One more gets no code, and its page says **Too many wall displays are waiting to pair. Try again in a few minutes.** Approve the ones that wait, or wait until their codes expire, and choose **Connect display** on it again. Behind a proxy or a tunnel, all displays can share one address.
+At most 5 displays wait at once from one address. One more gets no code, and its page says **Too many wall displays are waiting to pair. Try again in a few minutes.** Approve those of your own displays that wait, or let the codes expire, and choose **Connect display** on it again. Behind a proxy or a tunnel, all displays can share one address.
 
 The packaged client asks for the server's address and `ca.pem` on its own setup screen, and then shows its pairing code by itself. Approve it as in step 5.
 
