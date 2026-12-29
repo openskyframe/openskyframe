@@ -258,6 +258,9 @@ export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
  */
 export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
 
+/** What a block of the timed region says when its event began on the date before, and when it goes on into the next. */
+export const continuesWords = { before: "from the day before", after: "into the next day" } as const;
+
 function fromTo(first: number, last: number) {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }

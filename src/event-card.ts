@@ -4,6 +4,7 @@
 // once and appears in every view; the month view writes the one line of it that a date's cell has room for.
 import { escapeHtml } from "./admin-view.ts";
 import { wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
+import { continuesWords } from "./browser/wall-markup.ts";
 import { dateRangeText, dateWithWeekday } from "./calendar-date.ts";
 import { allDayLastDate, minutesInADay, type Occurrence } from "./event-timing.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
@@ -28,9 +29,9 @@ export interface Block {
 export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
   const before = startsBefore && start === 0;
   const after = endsAfter && end === minutesInADay;
-  if (before && after) return "Continues from the day before and into the next day";
-  if (before) return "Continues from the day before";
-  return after ? "Continues into the next day" : undefined;
+  if (before && after) return `Continues ${continuesWords.before} and ${continuesWords.after}`;
+  if (before) return `Continues ${continuesWords.before}`;
+  return after ? `Continues ${continuesWords.after}` : undefined;
 }
 
 function continues({ continues }: Block) {

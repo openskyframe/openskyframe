@@ -93,6 +93,7 @@ test("every page links the stylesheet, carries no style of its own but the two n
   pages["page unavailable"] = await send("/nowhere");
   pages["event no longer available"] = await send("/wall/events/view?event=00000000-0000-4000-8000-000000000000&month=2027-06", { Cookie: wall });
 
+  const wallPagesByName = new Set(["connect", "pairing code", "month view", "add form", "event no longer available", "display access required"]);
   const noscriptStyles = new Set<string>();
   for (const [name, response] of Object.entries(pages)) {
     const page = await response.text();
@@ -107,6 +108,10 @@ test("every page links the stylesheet, carries no style of its own but the two n
     assert.doesNotMatch(withoutNoscript, /<style/, name);
 
     const policy = response.headers.get("Content-Security-Policy") ?? "";
+    // A page of the wall display may reach the packaged client's page server beside its own (#405), whether or not the
+    // client shows it. No other page may reach that.
+    const reaches = /(?:^|; )connect-src ([^;]*)/.exec(policy)?.[1];
+    assert.equal(reaches, wallPagesByName.has(name) ? "'self' http://127.0.0.1:47380" : undefined, name);
     const styleSources = /(?:^|; )style-src ([^;]*)/.exec(policy)?.[1].split(" ") ?? [];
     assert.match(policy, /^default-src 'none'; /, name);
     assert.ok(!policy.includes("unsafe-inline"), name);

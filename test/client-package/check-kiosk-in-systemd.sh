@@ -14,10 +14,11 @@
 #   4. the client killed, the kiosk shows the wall display again with no manual start; and a client whose Firefox runs
 #      and loads its page with no window is ended by the session after 60 seconds and started again, with a line in the
 #      journal, and the wall display then has its window (#421);
-#   5. the kiosk session blanks the display after the idle time saved on its setup screen, 360 minutes when none is
-#      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
-#      never blanks it (#237, kiosk-blanking.ts); a client whose window the blank hides is not started again. Until then the kiosk account's idle time is 0, so the display is
-#      never blanked while parts 2 to 4 drive it;
+#   5. the kiosk session powers the display down when the wall page goes dark, wakes it on a touch that reaches no page,
+#      and shows the wall display current; it powers it down by itself when the page is silent, and by the idle time saved
+#      on its setup screen, 360 minutes when none is saved, while no wall display is paired (#237, #405,
+#      kiosk-blanking.ts); a client whose window the blank hides is not started again. Until then the kiosk account's
+#      idle time is 0, so the display is never blanked while parts 2 to 4 drive it;
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
@@ -28,6 +29,9 @@
 # built for this machine.
 #
 # Usage: test/client-package/check-kiosk-in-systemd.sh <client package directory> <server address> <certificate authority file> <Compose project>
+#
+# The server address is a private one of this machine, as a server's is on a household's network: what Firefox lets the
+# wall page send to the client's own page server is checked for such an address.
 #
 # The certificate authority file must be at a path the container can be given at the same path, as the client's
 # setup screen is handed the path.

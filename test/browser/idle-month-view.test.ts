@@ -7,6 +7,7 @@ import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { answered, idleWall, jump, minutes, readable, replaced, run, runningPicture, scrolledToFocus, showsReadOnly } from "./idle-wall.ts";
 import { fingersOn, replaceWithNewPage, setWallAppearance } from "./support.ts";
 
@@ -153,7 +154,7 @@ test("a wall display whose browser is in another timezone, with its widgets hidd
     prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
   });
   const wall = await replaceWithNewPage(opened);
-  const now = Date.now();
+  const now = householdNow();
   await wall.clock.install({ time: now });
   await wall.goto(origin + "/wall/calendar");
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();

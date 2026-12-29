@@ -5,7 +5,9 @@ import { ServerResponse } from "node:http";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { defaultIdleSettings } from "../../src/browser/idle-settings.ts";
 import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
+import { householdNow } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage, tabTo, type HouseholdOptions } from "./support.ts";
 import { assertEveryControlIsTouchSized } from "./touch-target-walk.ts";
 
@@ -279,6 +281,29 @@ test("a calendar view whose browser refuses the lock to keep the calendar says t
   await setMark(other, refusesLockKey, false);
   await openAgain(wall).click();
   await dentist(wall).waitFor();
+});
+
+test("no screensaver begins on a month, week, day or agenda view that says that its calendar is not shown, and one does once the calendar shows", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t, { now: householdNow });
+  const errors: string[] = [];
+  wall.on("pageerror", (error) => errors.push(error.message));
+  const pastTheScreensaver = (defaultIdleSettings.screensaverAfterMinutes + 1) * 60_000;
+  await setMark(other, refusesLockKey, true);
+  for (const [view, address] of Object.entries(views)) {
+    await wall.goto(origin + address);
+    // The wall script runs on, and with it the idle display.
+    await assertCalendarNotShown(wall, view);
+    await wall.clock.fastForward(pastTheScreensaver);
+    await wall.waitForTimeout(500);
+    assert.equal(await wall.locator(".idle-layer").count(), 0, view);
+    await assertCalendarNotShown(wall, view);
+  }
+  assert.deepEqual(errors, []);
+  await setMark(other, refusesLockKey, false);
+  await openAgain(wall).click();
+  await dentist(wall).waitFor();
+  await wall.clock.fastForward(pastTheScreensaver);
+  await wall.locator("canvas.idle-layer").waitFor();
 });
 
 test("the message of a calendar view whose script failed stays whole at 200% text, with every control touch sized", { timeout: 90_000 }, async (t) => {
