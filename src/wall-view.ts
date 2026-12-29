@@ -1,9 +1,12 @@
-import { adminPage, errorMessage, escapeHtml, fieldErrorAttributes, type PageError } from "./admin-view.ts";
+import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
-import type { FallbackSelectors } from "./browser/form-fallback.ts";
-import { hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
+import type { FormFallbackPage } from "./browser/form-fallback.ts";
+import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { longestDeparture } from "./browser/wall-connection-timing.ts";
 import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
+import { escapeHtml } from "./page-shell.ts";
 
 /** The page a wall display asks to be paired from. `serverUrl` is the address its person already entered, once it was checked. */
 export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>, serverUrl?: string) {
@@ -40,4 +43,32 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   status: hookSelector(wallHooks.mutationStatus),
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
-} satisfies FallbackSelectors)});\n`;
+  longestDeparture,
+} satisfies FormFallbackPage)});\n`;
+
+/**
+ * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
+ * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is.
+ */
+export const calendarFallbackScript = linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
+  fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, longestDeparture,
+} satisfies CalendarFallbackPage)});\n`;
+
+/**
+ * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the
+ * disconnected calendar page's header is, and the script that puts it there. In a template nothing of it is on the page
+ * until then. `address` is the page's own, which its button opens again.
+ */
+export function calendarFallback(address: string) {
+  return `<template ${wallHooks.calendarNotShown}>
+    <header>
+      <div>
+        <h1>Calendar not shown</h1>
+        <p class="connection" role="status">This page did not load completely.</p>
+      </div>
+      <div>
+        <a class="retry" href="${escapeHtml(address)}">Open the calendar again</a>
+      </div>
+    </header>
+  </template><script ${wallHooks.calendarFallback}>${calendarFallbackScript}</script>`;
+}

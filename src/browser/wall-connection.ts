@@ -410,10 +410,16 @@ export type WallPage = {
   /** Has the page state these from now on. The idleness adapter reads them there, and is told of it (`idleSettingsChanged`). */
   applyIdleSettings(settings: IdleSettings): void;
   /**
-   * Says that `reveal` will be called, however long that takes. A page whose script never says so, as one that threw
-   * before it did, shows its form by itself (form-fallback.ts).
+   * Says that `reveal` will be called, or the page replaced, however long that takes. A page whose script never says so,
+   * as one that threw before it did, shows its form by itself (form-fallback.ts), or says that its calendar is not shown
+   * (calendar-fallback.ts).
    */
   undertakeReveal(): void;
+  /**
+   * On a calendar view: says that its calendar is not shown and offers to open it again, with nothing of the calendar or
+   * the regions around it left on the page.
+   */
+  sayCalendarNotShown(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;

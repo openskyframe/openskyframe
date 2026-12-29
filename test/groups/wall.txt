@@ -1,5 +1,6 @@
 test/agenda-widget.test.ts
 test/browser-script.test.ts
+test/calendar-fallback.test.ts
 test/calendar-snapshot.test.ts
 test/chores-widget.test.ts
 test/design-tokens.test.ts
