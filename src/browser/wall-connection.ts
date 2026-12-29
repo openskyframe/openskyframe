@@ -405,8 +405,9 @@ export type WallPage = {
   /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
   applyAppearance(appearance: Appearance | undefined): void;
   /**
-   * Says that `reveal` will be called, however long that takes. A page whose script never says so, as one that threw
-   * before it did, shows its form by itself (form-fallback.ts).
+   * Says that `reveal` will be called, or the page replaced, however long that takes. A page whose script never says so,
+   * as one that threw before it did, shows its form by itself (form-fallback.ts), or says that its calendar is not shown
+   * (calendar-fallback.ts).
    */
   undertakeReveal(): void;
   /** Lets the household see the view. Pages are served hidden. */

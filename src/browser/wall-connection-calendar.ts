@@ -24,7 +24,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       // The calendar is on screen already, from the page before this one, and does not go away while this one waits for
       // the lock to keep it. A display that was disconnected since then waits for the answer below, as any does.
       if (page.followsReadOnly() && !snapshots.wasDisconnected()) page.reveal();
-      const retained = await snapshots.keep({
+      const kept = snapshots.keep({
         version: 1,
         title: view.title,
         ...parameters,
@@ -35,6 +35,8 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
         expiresAt: view.refreshedAt + snapshotLifetime,
         appearance: page.appearance(),
       }, view.requestedAt, true);
+      page.undertakeReveal();
+      const retained = await kept;
       // A page older than the disconnection is not the display's current authorization.
       if (!retained && snapshots.wasDisconnected()) {
         page.goTo(disconnectedCalendarViewUrl(dropsTo));

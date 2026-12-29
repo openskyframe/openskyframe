@@ -101,7 +101,8 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
-  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts"]);
+  // It has the room for a calendar view whose script fails (#468), which made the group of the event forms' one too long.
+  assert.deepEqual(filesOf(idleDark), ["test/browser/calendar-script-failure.test.ts", "test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);

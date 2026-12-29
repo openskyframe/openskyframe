@@ -16,6 +16,8 @@ export type WallFrame = {
   script?: string;
   /** Serves the centre hidden for the script to reveal, and reveals it without scripts. */
   guardLiveView?: boolean;
+  /** On a page whose centre is served hidden: what its head has for a script that fails to reveal it (`calendarFallback`). */
+  fallback?: string;
   /** The stylesheet's whole text, given only for the disconnected calendar page (see `pageDocument`). */
   styles?: string;
 };
@@ -41,11 +43,11 @@ export function wallFrameContents(
   return `${before}<main${centreAttributes}>${centre}</main>${after}`;
 }
 
-export function wallFramePage({ title, script = wallScript, styles, ...frame }: WallFrame) {
+export function wallFramePage({ title, script = wallScript, styles, fallback = "", ...frame }: WallFrame) {
   return pageDocument({
     title, layout: "wall-calendar", styles,
     // The disconnected calendar page carries its styles, and waits for no stylesheet.
-    head: frame.guardLiveView ? (styles === undefined ? `<script>${stylesheetFirst}</script>` : "") + revealedWithoutScripts("page") : "",
+    head: frame.guardLiveView ? (styles === undefined ? `<script>${stylesheetFirst}</script>` : "") + revealedWithoutScripts("page") + fallback : "",
     body: `
   <a class="skip-link" href="#${centreId}">Skip to main content</a>${wallFrameContents(frame)}
   <script>${script}</script>

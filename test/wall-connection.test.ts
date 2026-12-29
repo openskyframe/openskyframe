@@ -218,6 +218,32 @@ test("a month view older than the disconnection is never revealed and goes to th
   assert.equal(display.snapshots.wasDisconnected(), true);
 });
 
+test("a calendar view's page is told that it will be shown as soon as the module has asked to keep its calendar, also when it then leaves for the disconnected calendar, and never when the module throws before that", async () => {
+  const display = wallDisplay(noon - 60_000);
+  const { page } = display.openMonthView();
+  assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false]);
+  await settled();
+  assert.equal(page.revealed(), true);
+
+  display.clock.advance(60_000);
+  display.snapshots.markDisconnected();
+  const older = display.openMonthView({ requestedAt: noon - 45_000 });
+  assert.deepEqual([older.page.revealUndertaken(), older.page.revealed()], [true, false]);
+
+  const rendered: CalendarView = {
+    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: privateJune, householdTimezone: "America/Chicago",
+    refreshedAt: noon, revision: "revision-1", requestedAt: noon, perimeterHtml: "",
+  };
+  const { storage, clock } = display;
+  const thrown = (): never => { throw new Error("made to throw"); };
+  const inTheNetwork = inMemoryPage(rendered);
+  assert.throws(() => connectWallDisplay({ storage, clock, network: { ...inMemoryNetwork(clock), whenDisconnectedPageReady: thrown }, page: inTheNetwork }), /made to throw/);
+  const inTheLock = inMemoryPage(rendered);
+  connectWallDisplay({ storage: { ...storage, lock: thrown }, clock, network: inMemoryNetwork(clock), page: inTheLock });
+  await settled();
+  for (const failed of [inTheNetwork, inTheLock]) assert.deepEqual([failed.revealUndertaken(), failed.revealed()], [false, false]);
+});
+
 test("a month view starts asking only when the browser can open the disconnected calendar page without the server", async () => {
   const display = wallDisplay();
   const { network, page } = display.openMonthView({}, { disconnectedPage: "installing" });

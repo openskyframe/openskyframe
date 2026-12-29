@@ -208,15 +208,16 @@ test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet and one that says the calendar is not shown without the wall script, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
   // The script that shows the form should the wall script not get as far (#417).
   const withFormFallback = ["<script data-form-fallback>", "<script>"];
   const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
-  // The first does nothing: with it the page has no body until its stylesheet has arrived.
-  const calendarViewScripts = ["<script>", "<script>"];
+  // The first does nothing: with it the page has no body until its stylesheet has arrived. The second says that the
+  // calendar is not shown should the wall script not get as far as showing it (#468).
+  const calendarViewScripts = ["<script>", "<script data-calendar-fallback>", "<script>"];
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {

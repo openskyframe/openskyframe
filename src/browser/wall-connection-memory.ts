@@ -472,7 +472,7 @@ export function inMemoryPage(
     readOnly: () => readOnly,
     /** Whether the household can see the view. */
     revealed: () => revealed,
-    /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself. */
+    /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself, and a calendar view say that its calendar is not shown. */
     revealUndertaken: () => revealUndertaken,
     /**
      * The browser starts to leave the page: a link was pressed, a form sent, or the page told to load again. A test
