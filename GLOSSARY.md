@@ -48,7 +48,7 @@ The picture a **Wall display** draws over its page once nobody has touched it fo
 _Avoid_: Ambient mode, idle animation
 
 **Falling pieces**
-The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap under a large clock, and are dealt back in date order, each to its own date and, in the week and the day view, its own hour.
+The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap under a large clock, and are dealt back in date order, each to where it was. The calendar keeps the size and the place that it has on the page, and only what is in sight there falls.
 
 **Screensaver plugin**
 A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place.

@@ -14,6 +14,8 @@ const gravity = 340;
 const fastest = 130;
 /** How fast the ends of a piece may turn about each other as it falls, in px/s. */
 const quickestTurn = 600;
+/** How far a piece turns down at least as it hangs, as an angle, however little room is under it. */
+const leastDown = 0.35;
 /** How long a piece that has landed hops and rocks before it lies still. */
 const settlesIn = 2;
 /** How long a piece that is another size in its place takes to fold, before it swings, and to unfold, once it is home. A long bar that swung would sweep over half the screen. */
@@ -24,7 +26,7 @@ const manners = ["tumble", "leaves", "tumble", "people"] as const;
 
 export type Spot = { x: number; y: number };
 
-/** What the motion needs to know of a piece: its size, and its places in the calendar it leaves and in the one it is dealt back to. */
+/** What the motion needs to know of a piece: its size, and its place in the calendar. */
 export type FallingPiece = {
   /** The same for a piece that has not changed. */
   id: string;
@@ -35,9 +37,8 @@ export type FallingPiece = {
   height: number;
   /** Its size in its place, where that is another. It folds there, towards its upper left corner, by which it then hangs. */
   inPlace?: { width: number; height: number };
-  /** The middle of what it is once loose, where it leaves its place and where it comes back to it. */
-  from: Spot;
-  to: Spot;
+  /** The middle of what it is once loose, where it leaves its place and comes back to it. */
+  place: Spot;
   /** The place among the profiles of whom it is for first. Undefined when it is for nobody. */
   lane?: number;
 };
@@ -287,7 +288,7 @@ function traffic(screen: { width: number; height: number }) {
   };
 }
 
-/** What a piece does in one round. */
+/** What a piece does in one round. It comes back to where it came from, unless the calendar has changed meanwhile. */
 export type Fall = {
   id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
   leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; foldsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
@@ -300,9 +301,9 @@ export type Fall = {
 type UnderWay = { falls: readonly Fall[]; time: number };
 
 /** The same path for a piece that has another place in the month: all that is over, and what has begun, stay as they are. */
-function goesOn(old: Fall, { id, from: place, to, inPlace }: FallingPiece, index: number, time: number): Fall {
+function goesOn(old: Fall, { id, place, inPlace }: FallingPiece, index: number, time: number): Fall {
   const foldsFor = inPlace ? foldsIn : 0;
-  const kept: Fall = { ...old, id, index, to, foldsFor };
+  const kept: Fall = { ...old, id, index, to: place, foldsFor };
   const isLoose = time >= old.releasedAt;
   // One that takes the path of a piece that folded, or did not, has its own time to.
   if (isLoose && foldsFor === old.foldsFor) return kept;
@@ -348,10 +349,10 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
   const next = seeded(round * 101 + 17);
   const manner = manners[round % manners.length];
   const heap = growingHeap(screen);
-  const top = Math.min(...pieces.map(({ from }) => from.y));
-  const extent = Math.max(1, Math.max(...pieces.map(({ from }) => from.y)) - top);
+  const top = Math.min(...pieces.map(({ place }) => place.y));
+  const extent = Math.max(1, Math.max(...pieces.map(({ place }) => place.y)) - top);
   // The last weeks come loose first, as they have the least below them; near neighbours in no set order.
-  const order = pieces.map((piece, index) => ({ piece, index, turn: -(piece.from.y - top) / extent * 2.1 + next() * 0.5 }));
+  const order = pieces.map((piece, index) => ({ piece, index, turn: -(piece.place.y - top) / extent * 2.1 + next() * 0.5 }));
   order.sort((one, other) => one.turn - other.turn);
 
   const releases = order.map(({ piece, index }, turn) =>
@@ -375,27 +376,28 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
       heap.lay(goes.rest.x, piece.width, piece.height, goes.rest.angle);
       return goes;
     }
-    const { width, height, from, to } = piece;
+    const { width, height, place } = piece;
     // It hangs by its top left corner or its top right one.
     const either = next() < 0.5 ? -1 : 1;
     const side = piece.inPlace ? -1 : either;
     const pinned = { x: side * (width / 2 - 8), y: 8 - height / 2 };
+    // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
+    const straightDown = Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x);
     const swing: Swing = {
-      pinned, from,
-      // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
-      down: Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x),
+      pinned, from: place, down: straightDown,
       // A date of a month is small and swings quicker.
       rate: (piece.kind === "date" && width < 200 ? 4.4 : 2.9) * (0.9 + next() * 0.2),
       damping: 0.85 + next() * 0.3,
     };
-    const hangsAt = from.y + pinned.y + Math.hypot(pinned.x, pinned.y);
+    const [pin, reaches] = [place.y + pinned.y, Math.hypot(pinned.x, pinned.y)];
+    const hangsAt = pin + reaches;
 
     const within = (x: number) => limited(x, Math.min(screen.width / 2, width / 2 + 14), Math.max(screen.width / 2, screen.width - width / 2 - 14));
-    let aim = within(between(from.x, screen.width / 2, 0.12) + (next() + next() + next() - 1.5) * 420);
+    let aim = within(between(place.x, screen.width / 2, 0.12) + (next() + next() + next() - 1.5) * 420);
     if (manner === "people" && piece.kind === "entry") {
       // Near where it hangs, as far as the heap that it belongs to goes there.
       const [heapStarts, heapIsWide] = heaps[piece.lane ?? lanes];
-      aim = within((heapStarts + heapIsWide * limited(from.x / screen.width + (next() - 0.5) * 0.3, 0.06, 0.94)) * screen.width);
+      aim = within((heapStarts + heapIsWide * limited(place.x / screen.width + (next() - 0.5) * 0.3, 0.06, 0.94)) * screen.width);
     }
     // Like a card that slides, it finds a low place near where it falls, and none above where it hangs.
     let x = aim;
@@ -408,6 +410,10 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     }
     const angle = limited(heap.slopeUnder(x, width) * 0.85 + (next() - 0.5) * 0.3, -0.5, 0.5);
     const rest = { x, y: heap.lay(x, width, height, angle), angle };
+    // At the foot of the screen, or over a high heap, it hangs no lower than it will lie, with its free end on what is
+    // under it or past the screen's edge: from straight down it would have to rise as it lets go.
+    const slanted = Math.asin(limited((rest.y - pin) / reaches)) - Math.asin(limited(-pinned.y / reaches));
+    swing.down = Math.sign(straightDown) * limited(slanted, leastDown, Math.abs(straightDown));
 
     // Not much longer than another: pieces that let go together, and fall past one place, would flash.
     const hangsFor = 3.5 + next() * 0.3;
@@ -422,7 +428,7 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     const spin = turns ? -side * Math.PI * 2 : 0;
     const late = next();
     const fall: Fall = {
-      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, foldsFor, spin, late,
+      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from: place, to: place, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, foldsFor, spin, late,
       turnAt: at, releasedAt: at, rocksFrom: next() * Math.PI * 2, bow: inwards(rest.x, next() * 2 - 1), dealtAt: 0,
       // The dates take nearly the same time, so that they come home in their order.
       fliesFor: piece.kind === "date" ? 7.3 + late * 0.2 : 6.4 + late * 1.6,

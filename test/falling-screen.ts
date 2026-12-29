@@ -12,10 +12,10 @@ import { onStandInScreen, type StandInCanvas, type Words } from "./stand-in-canv
 export const noon: ScreensaverNow = { instant: Date.UTC(2027, 5, 10, 17, 20), time: "12:20 PM", date: "Thursday, June 10" };
 export const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 / 8 };
 /**
- * For where words are, with no pixels. A pixel of this screen is smaller than the space between two pieces. On a coarser
- * one the copy of a piece, which is of whole pixels, takes in words of its neighbour or wipes them out.
+ * For where words are, with no pixels. The screen has those of a wall display all the same: the calendar stands on whole
+ * ones, and on a coarser screen would be up to half of one of them away from its place on the page.
  */
-export const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 / 4 }, every: Infinity };
+export const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 }, every: Infinity };
 
 export function start({ size = wallScreen, every, theme = "light", data = june, replaces }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData; replaces?: boolean } = {}) {
   const screen = onStandInScreen(fallingPieces, { size, every, data, replaces, now: noon, theme: themeOf(theme) });
@@ -92,8 +92,8 @@ export const heapUp = heapFrom + roundParts.heap / 2;
 
 /** A wall display, 1920 by 1080 px in full detail, of which one pixel in 11 across and down is looked at. */
 export const inDetail = { size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 11 };
-/** The same for the opening, where so many small letters pass at once that one pixel in 11 may tell a sixth too much. */
-export const inFinerDetail = { ...inDetail, every: 5 };
+/** The same for the opening and what changes in it, where it is asked to come nearer to the limit: one pixel in 11 may tell a sixth too much, and one in 5 a tenth. */
+export const inFinerDetail = { ...inDetail, every: 3 };
 
 /** The light of a colour channel of a pixel, by its number from 0 to 255. */
 export const linear = Float32Array.from({ length: 256 }, (_, number) => {

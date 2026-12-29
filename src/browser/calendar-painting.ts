@@ -35,6 +35,30 @@ export type Piece = {
   draw(brush: Brush, look: EntryLook, loose: boolean): void;
 };
 
+/** From where to where a calendar shows on its page, or a piece in a painting, in px down from its top. */
+export type Sight = { top: number; bottom: number };
+
+/** What is in sight of a piece, cut off in its place as the page cuts it, and whole once it has come loose; or nothing. */
+export function cutPiece(piece: Piece, { top, bottom }: Sight): Piece[] {
+  const { x, y, width, height } = piece;
+  const [from, to] = [Math.max(y, top), Math.min(y + height, bottom)];
+  if (to - from < 1) return [];
+  if (to - from === height) return [piece];
+  return [{
+    ...piece, y: from, height: to - from, loose: looseSize(piece),
+    draw(brush, look, loose) {
+      if (loose) return piece.draw(brush, look, true);
+      brush.save();
+      brush.beginPath();
+      brush.rect(0, 0, width, to - from);
+      brush.clip();
+      brush.translate(0, y - from);
+      piece.draw(brush, look, false);
+      brush.restore();
+    },
+  }];
+}
+
 /** The size of a piece that has come loose. */
 export function looseSize({ width, height, loose }: Pick<Piece, "width" | "height" | "loose">) {
   return loose ?? { width, height };
@@ -205,14 +229,14 @@ export type LaidOut = {
   pieces: Piece[];
   /** How far below the calendar's top on the page the painting begins: more than nothing where the page has scrolled past what is left out. */
   below: number;
-  /** Where what the page scrolls with the hours begins, in the painting, and how far up it has that scrolled. */
-  hours?: { y: number; scrolled: number };
   drawGrid(brush: Brush): void;
 };
 export type PaintedCalendar = ReturnType<typeof paintingOf>;
 
-/** Gives what paints a calendar view that is laid out, whole or piece by piece. */
-export function paintingOf({ drawGrid, ...laid }: LaidOut, data: CalendarData, theme: ScreensaverTheme, { widthOf, fitted }: ReturnType<typeof lettering>) {
+/** Gives what paints a calendar view that is laid out, whole or piece by piece: all of it, or no more than is in sight on the page. */
+export function paintingOf(all: LaidOut, data: CalendarData, theme: ScreensaverTheme, { widthOf, fitted }: ReturnType<typeof lettering>, onPage?: Sight) {
+  const inSight = onPage && { top: onPage.top - all.below + all.titleRow, bottom: onPage.bottom - all.below + all.titleRow };
+  const laid = inSight ? { ...all, height: Math.max(all.titleRow + 1, Math.min(all.height, inSight.bottom)), pieces: all.pieces.flatMap((piece) => cutPiece(piece, inSight)) } : all;
   const { width, height, pieces } = laid;
   const { colours } = theme;
   const { rem } = data.place;
@@ -241,7 +265,16 @@ export function paintingOf({ drawGrid, ...laid }: LaidOut, data: CalendarData, t
     /** The grid with its weekdays and nothing on it, or on nothing every piece in its place, or both. */
     canvas(density: number, { grid, pieces: look }: { grid: boolean; pieces?: EntryLook }) {
       const { canvas, brush } = pictureCanvas(width, height, density);
-      if (grid) drawGrid(brush);
+      if (grid) {
+        brush.save();
+        if (inSight) {
+          brush.beginPath();
+          brush.rect(0, inSight.top, width, inSight.bottom - inSight.top);
+          brush.clip();
+        }
+        laid.drawGrid(brush);
+        brush.restore();
+      }
       if (look) {
         for (const piece of pieces) {
           brush.save();

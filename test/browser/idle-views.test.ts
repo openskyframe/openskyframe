@@ -8,7 +8,7 @@ import { dateOf, dayOf } from "../../src/browser/calendar-date.ts";
 import { calendarViewUrl } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
-import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, written } from "./idle-wall.ts";
+import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, throughOpening, written } from "./idle-wall.ts";
 import { replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 const views = ["week", "day", "agenda"] as const;
@@ -71,14 +71,15 @@ async function coveredBy(wall: Page) {
 /** Has the picture start over a view as it is, and compares the two: the calendar, and each entry on it that is whole in sight. */
 async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
   const page = await wall.screenshot();
-  const boxes = await wall.evaluate(() => {
+  const { boxes, entries } = await wall.evaluate(() => {
     const boxOf = (element: Element | null) => {
       const { x, y, width, height } = element?.getBoundingClientRect() ?? new DOMRect();
       return { x, y, width, height };
     };
     const calendar = boxOf(document.querySelector(".calendar"));
     const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(innerHeight - 130, calendar.y + calendar.height));
-    return { calendar: { ...calendar, height: Math.min(calendar.height, innerHeight - 120 - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+    const boxes = { calendar: { ...calendar, height: Math.min(calendar.height, innerHeight - 120 - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+    return { boxes, entries: Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf) };
   });
   assert.ok(Object.keys(boxes).length > 3, JSON.stringify(boxes));
   await coveredBy(wall);
@@ -90,6 +91,11 @@ async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
   const words = await written(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(words));
   for (const [name, [onPage, onPicture]] of Object.entries(words)) assert.ok(onPage > 0.005 && onPicture > 0.8 * onPage && onPicture < 1.25 * onPage, `${name}: ${onPage} of it is written on the page, and ${onPicture} in the picture`);
+  // The calendar neither moves nor gets another size as the picture opens: only its entries take on other colours.
+  await throughOpening(wall);
+  const { calendar: { differ } } = await differences(admin, [page, await wall.screenshot()], { calendar: boxes.calendar }, entries);
+  t.diagnostic(`${differ} of the calendar differs after the opening`);
+  assert.ok(differ < 0.01, `after the opening: ${differ}`);
 }
 
 for (const view of views) {

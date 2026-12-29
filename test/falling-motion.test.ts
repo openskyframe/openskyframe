@@ -12,7 +12,7 @@ type Shape = Pick<FallingPiece, "kind" | "width" | "height" | "inPlace">;
 function fallsOf(shape: Shape, round: number, underWay?: { falls: Fall[]; time: number }) {
   const pieces = Array.from({ length: 20 }, (_, at): FallingPiece => {
     const from = { x: 300 + at % 4 * 430, y: 120 + Math.floor(at / 4) * 150 };
-    return { id: `${shape.kind} ${shape.inPlace?.width} ${at}`, dayIndex: at, ...shape, from, to: { x: from.x + 20, y: from.y + 10 }, lane: at % 3 };
+    return { id: `${shape.kind} ${shape.inPlace?.width} ${at}`, dayIndex: at, ...shape, place: from, lane: at % 3 };
   });
   const work = planRound(pieces, { round, lanes: 3, screen, underWay });
   let step = work.next();
@@ -33,8 +33,7 @@ function widthsInPlace({ fall, piece }: ReturnType<typeof fallsOf>[number]) {
   return posesOf(fall, 60).flatMap((pose) => {
     const { width } = sizeAt(piece, pose.loose);
     if (width - piece.width < 0.5) return [];
-    const place = pose.state === "standing" || pose.state === "hanging" ? fall.from : piece.to;
-    assert.deepEqual([pose.x, pose.y, pose.angle], [place.x, place.y, 0], `${width} px wide`);
+    assert.deepEqual([pose.x, pose.y, pose.angle], [piece.place.x, piece.place.y, 0], `${width} px wide`);
     return [width];
   });
 }
@@ -69,7 +68,7 @@ test("a long piece that takes the path of a short one in the middle of a round, 
 
 test("a long piece hangs by its upper left corner, to which it folded", () => {
   for (const round of rounds) for (const { fall, piece } of fallsOf(bar, round)) {
-    const own = cornerOf({ ...piece.from, angle: 0, state: "standing", loose: 0 }, piece);
+    const own = cornerOf({ ...piece.place, angle: 0, state: "standing", loose: 0 }, piece);
     const hanging = posesOf(fall, 15).filter(({ state }) => state === "hanging");
     assert.ok(hanging.length > 40);
     for (const pose of hanging) {
@@ -102,4 +101,30 @@ test("a wide date swings as slowly as an entry as wide, and a month's small one 
   const least = Math.min(...entry);
   assert.ok(Math.min(...wide) > least * 0.95, `${Math.min(...wide)} and ${least}`);
   assert.ok(Math.max(...small) < least, `${Math.max(...small)} and ${least}`);
+});
+
+test("a piece at the foot of the screen dangles down from its corner, no lower than it will lie, and does not rise as it lets go", () => {
+  for (const [name, shape] of Object.entries<Shape>({ bar, wide: { kind: "entry", width: 420, height: 116 }, line: { kind: "entry", width: 208, height: 48 }, date: { kind: "date", width: 48, height: 48 } })) {
+    for (const round of rounds) {
+      // Alone, so that it has the floor under it and no others to lie on.
+      const work = planRound([{ id: "1", dayIndex: 0, ...shape, place: { x: 260 + round % 4 * 460, y: 965 - shape.height / 2 }, lane: 0 }], { round, lanes: 3, screen });
+      let step = work.next();
+      while (!step.done) step = work.next();
+      const [fall] = step.value;
+      const letsGo = fall.releasedAt + fall.hangsFor;
+      const { angle } = poseAt(fall, letsGo - 0.001);
+      // Its free end is lower than the corner by which it hangs.
+      const free = Math.sin(Math.abs(angle)) * (shape.width - 16);
+      assert.ok(Math.abs(angle) <= Math.PI / 2 + 0.3 && free > Math.min(60, shape.width / 3), `${name} hangs at an angle of ${angle} in round ${round}`);
+      let lowest = -Infinity;
+      for (let time = letsGo; time < letsGo + fall.fallsFor + 2; time += 1 / 30) {
+        const { y } = poseAt(fall, time);
+        lowest = Math.max(lowest, y);
+        // A leaf sways up and down by 9 px on its way.
+        assert.ok(y > lowest - 24, `${name} rises by ${lowest - y} px in round ${round}`);
+      }
+      assert.ok(fall.rest.y > poseAt(fall, letsGo).y - 12, `${name} comes to lie above where it let go in round ${round}`);
+      assert.ok(fall.rest.y < screen.height, `${name} lies out of sight in round ${round}`);
+    }
+  }
 });

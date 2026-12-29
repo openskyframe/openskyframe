@@ -245,15 +245,16 @@ export async function untilDark(wall: Page, { shortBy = 0 } = {}) {
 
 export type Box = { x: number; y: number; width: number; height: number };
 
-/** Of each box, the share of its pixels whose colour is another in the two pictures, by more than 24 of 255 in a channel, and the most that any differs. The page of `reader` reads them. */
-export async function differences(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>) {
-  return reader.evaluate(async ([taken, places]) => {
+/** Of each box, the share of its pixels whose colour is another in the two pictures, by more than 24 of 255 in a channel, and the most that any differs. What is in one of `leftOut` counts as the same in both. The page of `reader` reads them. */
+export async function differences(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>, leftOut: Box[] = []) {
+  return reader.evaluate(async ([taken, places, leftOut]) => {
     const drawn: OffscreenCanvasRenderingContext2D[] = [];
     for (const base64 of taken) {
       const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
       const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
       if (!context) throw new Error("no canvas");
       context.drawImage(image, 0, 0);
+      for (const { x, y, width, height } of leftOut) context.fillRect(Math.floor(x) - 1, Math.floor(y) - 1, Math.ceil(width) + 3, Math.ceil(height) + 3);
       drawn.push(context);
     }
     return Object.fromEntries(Object.entries(places).map(([name, { x, y, width, height }]) => {
@@ -266,8 +267,11 @@ export async function differences(reader: Page, pictures: [Buffer, Buffer], boxe
       }
       return [name, { differ: differ / (one.length / 4), most }];
     }));
-  }, [pictures.map((picture) => picture.toString("base64")), boxes] as const);
+  }, [pictures.map((picture) => picture.toString("base64")), boxes, leftOut] as const);
 }
+
+/** Lets the opening of Falling pieces pass, until all of the calendar is still in its place but in the colours of the picture. */
+export const throughOpening = (wall: Page) => run(wall, 12_000);
 
 /** Of each box, the share of its pixels that stand out from its most common colour, which its words do, in each of the two pictures. */
 export async function written(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>) {
