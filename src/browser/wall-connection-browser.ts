@@ -10,8 +10,8 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
-  monthWeekProperty, wallFormFields, wallHooks, weekHeadingProperty,
+  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, monthNeverScrollsIn,
+  monthTextAttribute, monthWeekProperty, moreOnDateName, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
@@ -458,19 +458,15 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
 /** What stops the watch on the month each holder last drew, as for the week headings. */
 const monthWatches = new WeakMap<PageElement, () => void>();
 
+/** What tells whether the window is a wall display's, in which a month never scrolls. */
+type Matching = { matchMedia?(query: string): { matches: boolean } };
 type Placed = PageElement & { getBoundingClientRect(): { top: number; bottom: number } };
 
-/** The dates of a month view, each with its entries and its "+N more", as fitMonthWeeks and drawMonthAsWritten take them. */
+/** The dates of a month view, each with its entries, its meals and its "+N more", as fitMonthWeeks and drawMonthAsWritten take them. */
 function monthDates(within: PageElement): MonthDate[] {
   return Array.from(within.querySelectorAll("tbody td:not(.outside)"), (cell) => {
     const more = cell.querySelector(hookSelector(wallHooks.moreOnDate)) as Placed | null;
-    const entries = Array.from(cell.querySelectorAll(".events > li"), (entry) => entry as Placed)
-      .filter((entry) => entry !== more)
-      .map((entry) => ({
-        get hidden() { return entry.hidden; },
-        set hidden(hidden: boolean) { entry.hidden = hidden; },
-        getBoundingClientRect: () => entry.getBoundingClientRect(),
-      }));
+    const lines = (selector: string) => Array.from(cell.querySelectorAll(selector), (line) => line as Placed).filter((line) => line !== more);
     // On a live page "+N more" is a link named by its count; in a snapshot its words alone.
     const words = more?.querySelector("span") ?? null;
     const link = more?.querySelector("a") ?? null;
@@ -478,12 +474,18 @@ function monthDates(within: PageElement): MonthDate[] {
       cell: cell as Placed,
       number: (cell.firstElementChild ?? cell) as Placed,
       lists: Array.from(cell.querySelectorAll(":scope > ul"), (list) => list as Placed),
-      entries,
+      entries: lines(".events > li"),
+      meals: lines(".meals > li"),
       more,
-      count(hidden: number) {
-        if (words) words.textContent = `+${hidden} more`;
+      count(entries: number, meals: number) {
+        if (words) words.textContent = `+${entries + meals} more`;
         const name = link?.getAttribute("aria-label");
-        if (link && name) link.setAttribute("aria-label", name.replace(/^\d+ more events?/, moreEventsName(hidden)));
+        // What it counts ends at the first comma, before the date.
+        if (link && name) link.setAttribute("aria-label", name.replace(/^[^,]*/, moreOnDateName(entries, meals)));
+      },
+      text(size) {
+        if (size === "usual") cell.removeAttribute(monthTextAttribute);
+        else cell.setAttribute(monthTextAttribute, size);
       },
     };
   });
@@ -494,10 +496,10 @@ function monthDates(within: PageElement): MonthDate[] {
  * calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is drawn. Fitted again, it
  * stays scrolled to where it was: while the weeks are measured there is nothing to scroll.
  */
-export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled, within: PageElement) {
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled & Matching, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
-  fitMonthNow(within, (sized, fitAgain) => {
+  fitMonthNow(browser, within, (sized, fitAgain) => {
     monthWatches.set(within, resizeWatcher(browser)(sized)(() => {
       const place = placeOf(browser);
       fitAgain();
@@ -507,7 +509,7 @@ export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scroll
 }
 
 /** Fits it once, and gives what it goes by and what fits it again. */
-function fitMonthNow(within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
+function fitMonthNow(browser: Matching, within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
   const table = within.querySelector(".calendar > table");
   const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
   const head = table?.querySelector("thead") as Placed | null | undefined;
@@ -516,6 +518,7 @@ function fitMonthNow(within: PageElement, watch: (sized: PageElement[], fitAgain
   // The room under the headings, inside the calendar's border, and its headings, the box it measures.
   fitMonthWeeks({
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
+    neverScrolls: () => browser.matchMedia?.(monthNeverScrollsIn).matches ?? false,
     room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
     whenResized: (action) => watch([calendar, head], action),
   });
@@ -555,7 +558,7 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null, release: ((
  * long as this takes, in which the browser draws nothing: how many entries a date has room for depends on the text size,
  * the display's fonts and the date's meals, which the page alone can measure.
  */
-export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
+export function monthLaidOut<Read>(browser: Scrolled & Matching, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
   const place = placeOf(browser);
   const centre = calendar.closest("main");
   const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
@@ -565,7 +568,7 @@ export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, cal
   try {
     holdScrolled(browser, centre, release);
     if (calendarHtml === undefined) {
-      fitMonthNow(centre ?? calendar);
+      fitMonthNow(browser, centre ?? calendar);
       return read(calendar);
     }
     reply = calendar.cloneNode(false);
@@ -576,7 +579,7 @@ export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, cal
     calendar.hidden = true;
     reply.hidden = false;
     if (centre) centre.hidden = false;
-    fitMonthNow(reply);
+    fitMonthNow(browser, reply);
     return read(reply);
   } finally {
     reply?.remove();

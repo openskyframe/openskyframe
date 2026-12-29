@@ -61,7 +61,7 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
-test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths and the month that never scrolls (#443), are another, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
@@ -69,7 +69,7 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
   const meals = groupOf("test/browser/meals-disconnected.test.ts");
   assert.ok(meals);
-  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts", "test/browser/month-never-scrolls.test.ts"]);
 });
 
 test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event is a group apart from the panel, so each stays well under the limit", () => {

@@ -232,7 +232,7 @@ The one line of text a **Meal slot** holds; a slot without one is empty.
 _Avoid_: Meal on its own for the stored text, recipe, dish
 
 **Meal overlay**
-The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**. In the month view, meals that do not fit on their date are counted in its "+N more", before any **Event** is.
 _Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**

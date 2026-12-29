@@ -5,7 +5,7 @@
 // a page for a paired wall display in the theme of the display's appearance.
 
 import {
-  endRegionProperty, frameLengthProperties, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks,
+  endRegionProperty, frameLengthProperties, labelPlaceProperties, monthRowProperty, monthSpaceProperty, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks,
   weekHeadingProperty,
 } from "./browser/wall-markup.ts";
 
@@ -598,6 +598,10 @@ export function tokenDeclarations() {
     // The height of each week of the month view: a day's least height until the wall page's script shares the room
     // among the weeks (#134), and less under the profile filter bar (stylesheet.ts).
     `${monthWeekProperty}: 132px;`,
+    // The room above and under what a date of the month draws, and the height of its number, until the script finds a
+    // week too low for them.
+    `${monthSpaceProperty}: 8px;`,
+    `${monthRowProperty}: ${sizes.touch}px;`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the

@@ -3,9 +3,11 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
+  endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthRoomAttribute, monthRowProperty, monthSpaceProperty, monthTextAttribute, monthWeekProperty,
+  navigationBarHeightProperty, timedRegion, timedRegionHookValues,
   toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
+import type { MonthSpacing } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -25,6 +27,19 @@ const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
+// A month whose dates lay out what they draw in one of the ways given (MonthSpacing), as the page's script says it.
+const monthLaid = (...spacings: MonthSpacing[]) => `.calendar:is(${spacings.map((spacing) => `[${monthRoomAttribute}="${spacing}"]`).join(", ")})`;
+// What stands "+N more" at the end of the row of a date's number.
+const moreBesideNumber = `position: absolute; top: var(${monthSpaceProperty}); right: var(--space-8); max-width: calc(100% - var(--touch) - 3 * var(--space-8));`;
+// The words of an empty month in the dates outside it, in a month that has what the selectors name.
+const besideTheDates = (dates: string, ...also: string[]) => [monthLaid("numbers"), `[${monthRoomAttribute}]:has(td .meals)`]
+  .map((calendar) => `${calendar}:has(${dates})${also.map((each) => each.startsWith(":") ? each : `:has(${each})`).join("")} > table ~ .empty`).join(", ");
+const inOutsideDates = `display: flex; align-items: center; justify-content: center; left: auto; width: calc(2 / 7 * 100%); max-width: none; height: var(${monthWeekProperty});
+  transform: none; padding: 0 var(--space-8); background: none; font-size: var(--type-label); line-height: 1.2; text-align: center;`;
+// The list of a date that draws "+N more" and no event. Beside the number that takes no room under it but the list's own.
+const withoutDrawnEntries = `td > .events:has(> li${moreOnDate}:not([hidden])):not(:has(> li:not([hidden], ${moreOnDate})))`;
+// An event of a month's date that is drawn.
+const drawnEntry = `.events > li:not([hidden], ${moreOnDate})`;
 const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
@@ -540,22 +555,22 @@ nav .add-event:active, .retry:active { background: var(--accent-pressed); }
    never shorter than what it holds: in a frame with regions, whose centre has a fixed height, an agenda taller than
    the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so
    that a month fits the centre's width. A month fits the centre's height too: the script shares the room under its
-   weekday headings among its weeks, and draws in each date as many entries as its week holds (text-size-fit.ts),
-   each one line, its details left to the event view. Where a week's share cannot hold a date's number and its "+N
-   more", as in a window much lower than the wall display's, the month is drawn as the server wrote it, with the
-   weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
+   weekday headings among its weeks, and draws in each date as many events and then meals as its week holds
+   (text-size-fit.ts), each event one line, its details left to the event view, and "+N more" for the rest. On a wall
+   display's screen the month never scrolls. In a much lower window or with much larger text, where a week's share cannot
+   hold a date's number and its "+N more", it is drawn as the server wrote it, with the weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-calendar); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
 th { height: var(--touch); padding: 0 var(--space-16); color: var(--color-text-secondary);
   font-size: var(--type-label); font-weight: 600; text-align: left; }
-td { height: var(${monthWeekProperty}); padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
+td { height: var(${monthWeekProperty}); padding: var(${monthSpaceProperty}) var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
 th + th, td + td { border-left: 1px solid var(--color-border); }
 /* A weekend is told by its place, its tint and its lighter figures; a date outside the month has no figure at all. */
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
 th:first-child, th:last-child { font-weight: 400; }
 td.outside { background: var(--color-background); }
-.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(--touch); padding: 0 var(--space-8);
+.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(${monthRowProperty}); padding: 0 var(--space-8);
   border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
 /* Today is told by a filled figure, heavier type and a bar across the top of its day. */
@@ -624,21 +639,39 @@ td .events :is(.event-timing, .event-title) { overflow: hidden; white-space: now
    opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
 .events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
   color: var(--color-text-primary); font-weight: 600; }
-.events > li${moreOnDate} > a, .events > li${moreOnDate} > span { display: flex; align-items: center; justify-content: center; min-height: var(--touch);
+.events > li${moreOnDate} > a, .events > li${moreOnDate} > span { display: flex; align-items: center; justify-content: center; min-height: var(${monthRowProperty});
   padding: 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
 .events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
 .events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
 .events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
 /* What a date's week has no room for, and "+N more" while it counts none, are not drawn. Where a date's cell is wide
-   enough at its text size, "+N more" stands at the end of the row of its number, so that every entry its week holds
+   enough at its text size, "+N more" stands at the end of the row of its number, so that every line its week holds
    has the room under the number; in a narrower one, it heads them, under the number. It is the first item of its
    list either way, so that it is read and reached where it is drawn. */
-td > ul[hidden], .events > li[hidden] { display: none; }
-td > .events { margin-top: var(--space-4); }
+td > ul:not(:has(> li:not([hidden]))) { display: none; }
+td > .events { margin-top: calc(var(${monthSpaceProperty}) / 2); }
 @container centre (width >= ${sizes.monthMoreBesideNumber}rem) {
   td:has(> .events) { position: relative; }
-  .events > li${moreOnDate} { position: absolute; top: var(--space-8); right: var(--space-8); max-width: calc(100% - var(--touch) - 3 * var(--space-8)); }
+  .events > li${moreOnDate} { ${moreBesideNumber} }
 }
+/* On a wall display's screen it stands there at any width where a row of its own would leave no room for one line
+   (monthSpacing in text-size-fit.ts). In a narrower date the number and the words then have less room round them, and
+   the words stay on one line, so that "+14 more" has room beside a number in a font as wide as DejaVu Sans. */
+${monthLaid("beside", "close", "numbers")} td:has(> .events) { position: relative; }
+/* Where no line fits, the list holds "+N more" alone, on the number's row, and takes no room under it. */
+${monthLaid("numbers")} td > .events { margin-top: 0; }
+${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { ${moreBesideNumber} }
+@container centre (width < ${sizes.monthMoreBesideNumber}rem) {
+  ${monthLaid("beside", "close", "numbers")} td > :first-child { margin-left: calc(-1 * var(--space-4)); }
+  ${monthLaid("beside", "close", "numbers")} .day-number { padding: 0; }
+  ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { right: var(--space-4); max-width: calc(100% - var(--touch) - 3 * var(--space-4)); white-space: nowrap; }
+  ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} > :is(a, span) { padding: 0 var(--space-8); }
+  ${monthLaid("beside", "close", "numbers")} td a:focus-visible { outline-offset: -3px; }
+}
+/* Where the lines are that close, a focus outline lies inside its link, where nothing cuts it off. Today's number is
+   filled, so it takes the colour of the figure there. */
+${monthLaid("close", "numbers")} td a:focus-visible { outline-offset: -3px; }
+${monthLaid("beside", "close", "numbers")} td > a:has(.day-number[aria-current]):focus-visible { outline-offset: -5px; outline-color: var(--color-surface-calendar); }
 /* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
    its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
    meal is told from an event by its words and its place and never taken for one. */
@@ -651,6 +684,17 @@ td > .events { margin-top: var(--space-4); }
 .meals a:hover { background: var(--fill-accent); }
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
+/* In the month a date's meals follow its events at the month's spacing. The rule parts them from the events, and is not
+   drawn where no event is. On a date with meals that is too full (MonthText), events and meals have the least size they
+   may have before any is left to "+N more". */
+td > .meals { grid-template-columns: minmax(0, 1fr); gap: calc(var(${monthSpaceProperty}) / 2); margin-top: var(${monthSpaceProperty}); padding-top: calc(var(${monthSpaceProperty}) / 2); }
+td:not(:has(> ${drawnEntry})) > .meals { margin-top: calc(var(${monthSpaceProperty}) / 2); padding-top: 0; border-top: 0; }
+${withoutDrawnEntries} ~ .meals { margin-top: calc(var(${monthSpaceProperty}) / 2); }
+@container centre (width >= ${sizes.monthMoreBesideNumber}rem) { ${withoutDrawnEntries} ~ .meals { margin-top: 0; } }
+${monthLaid("beside", "close", "numbers")} ${withoutDrawnEntries} ~ .meals { margin-top: 0; }
+td > .meals > li { justify-content: center; min-height: var(--touch); }
+td[${monthTextAttribute}] :is(.event-title, .meal-slot-name, .meal-entry) { font-size: var(--type-secondary); }
+td[${monthTextAttribute}] > .meals > li:not(:has(> a)), td[${monthTextAttribute}] > .meals a { padding-block: 2px; }
 /* In the agenda and the day view the meals stand beside each other under the date's events, in the events' columns. */
 .agenda .meals, .meals-and-hours > .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
 /* The rule parts them from the events they follow, and is not drawn where they follow none. */
@@ -676,6 +720,16 @@ td > .events { margin-top: var(--space-4); }
 /* Its last week is never too low to hold its numbers, whose figures outgrow their touch-sized boxes at a large text
    size, with the line under them; a week's share of the room is taller than that at the default size. */
 .calendar:has(> table ~ .empty) tbody > tr:last-child > td { height: max(var(${monthWeekProperty}), calc(max(var(--space-8) + var(--touch), var(--space-8) + var(--touch) / 2 + 0.875rem) + 2rem + var(--space-8))); }
+/* On a wall display's screen the script says how low the weeks are, and this one is as low as the others. Where no line
+   fits under a number, or a date draws meals, the words stand in the dates outside the month, two or more side by side
+   at the end of the last week or, of five weeks, at the start of the first. */
+${monthLaid("close", "numbers")}:has(> table ~ .empty) tbody > tr:last-child > td { height: var(${monthWeekProperty}); }
+${monthLaid("close", "numbers")} > table ~ .empty { bottom: var(${monthSpaceProperty}); }
+${besideTheDates("tr:last-child > td.outside:nth-last-child(2)")} { ${inOutsideDates} right: 0; bottom: 0; }
+${besideTheDates("tr:nth-child(5):last-child", "tr:first-child > td.outside:nth-child(2)", ":not(:has(tr:last-child > td.outside:nth-last-child(2)))")} { ${inOutsideDates} left: 0; bottom: calc(4 * var(${monthWeekProperty})); }
+/* A month of four weeks may have no date outside it. Its weeks are higher, and hold the words under the numbers. */
+${monthLaid("numbers")}:has(> table ~ .empty):not(:has(td.outside)) td { padding-top: 0; }
+${monthLaid("numbers")}:not(:has(td.outside)) > table ~ .empty { bottom: 0; padding: 0 var(--space-16); font-size: var(--type-label); line-height: 1.15; }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
    down its side, and says so in words when nothing is on it. */
@@ -1161,6 +1215,9 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
+  /* Where a week holds a number and no more, the number's edge is its own, inside its height. */
+  ${monthLaid("close", "numbers")} td > a { border: 0; }
+  ${monthLaid("close", "numbers")} td > a .day-number { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
