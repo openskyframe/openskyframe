@@ -259,12 +259,11 @@ test("at 1920 by 1080 the month never scrolls, crowded or empty, with five weeks
       storeRegions(dataDirectory, regions);
       wall = await newMonth(wall);
       for (const [month, weeks] of [["2027-05", 6], ["2027-06", 5], ["2027-10", 6], ["2027-07", 5]] as const) {
-        // The one layout too low for a row of 46 px, which is to do: it scrolls (#443).
-        if (layout === largest && weeks === 6 && filter === "a profile hidden") continue;
         await openMonth(wall, origin, month);
         assert.equal(await wall.locator("tbody > tr").count(), weeks);
+        const least = layout === largest && weeks === 6 && filter === "a profile hidden" ? 46 : 48;
         const label = `${layout}, ${weeks} weeks, ${filter}`;
-        const look = await wrongWithMonth(wall, { ...both, least: 48, month });
+        const look = await wrongWithMonth(wall, { ...both, least, month });
         problems.push(...look.problems.map((problem) => `${label}: ${problem}`));
         if (!(month in crowded)) continue;
         const dates = crowded[month as keyof typeof crowded];

@@ -231,6 +231,10 @@ ${heldFrame}:has(> ${region("bottom")}) > main { margin-bottom: calc(-1 * var(--
    above the bar. */
 ${heldFrame} > main::after { content: ""; height: var(--space-8); }
 ${heldFrame} > main:has(~ .navigation-bar)::after { height: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
+/* Over a bottom region the centre ends where the region begins, and not at the edge of the frame: what follows the
+   calendar there is the bar and the gap under it, and the calendar ends one gap above them. */
+${heldFrame}:has(> ${region("bottom")}) > main::after { height: 0; }
+${heldFrame}:has(> ${region("bottom")}) > main:has(~ .navigation-bar)::after { height: calc(var(${navigationBarHeightProperty}) + var(--frame-gap)); }
 ${heldFrame} > main:has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + 2 * var(--frame-margin)); }
 /* The week and day views scroll their hours inside the calendar, which so reaches to the foot of the frame; their hours
    pass beneath the bar, with the same room after the last. */
