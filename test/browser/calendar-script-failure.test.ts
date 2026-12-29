@@ -366,6 +366,48 @@ test("a link that is pressed while a calendar view tries to open its calendar ag
   assert.deepEqual(opened, []);
 });
 
+test("a display that says that the calendar is not shown goes dark six hours after the last touch although it opens its calendar again each minute, stays dark while the calendar could show again, and shows it after a touch", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t);
+  const minute = 60_000;
+  const dark = wall.locator(".idle-dark");
+  await wall.clock.install();
+  // The idle display runs on such a page: it is the lock that the browser refuses.
+  await setMark(other, refusesLockKey, true);
+  await wall.goto(origin + views.month);
+  await assertCalendarNotShown(wall, "at first");
+  // Two pages that the display opened by itself, the second a minute before it is dark.
+  for (const wait of [minute, 358 * minute]) {
+    await markPage(wall);
+    await wall.clock.fastForward(wait);
+    await anotherPage(wall);
+    await notShown(wall).waitFor();
+    assert.equal(await dark.count(), 0);
+  }
+  await markPage(wall);
+  await wall.clock.fastForward(minute - 1_000);
+  await wall.clock.fastForward(1_000);
+  // The minute is that of the next try too: a page that it opened goes dark as it starts.
+  await dark.waitFor();
+  await wall.waitForTimeout(1_000);
+  await dark.waitFor();
+
+  await markPage(wall);
+  await setMark(other, refusesLockKey, false);
+  for (const _ of [1, 2, 3]) {
+    await wall.clock.fastForward(minute);
+    await wall.waitForTimeout(500);
+    assert.deepEqual([await isMarkedPage(wall), await dark.count()], [true, 1], "nothing is loaded while it is dark");
+  }
+  await wall.mouse.click(960, 540);
+  await dark.waitFor({ state: "detached" });
+  assert.equal(await notShown(wall).isVisible(), true);
+  // The touch puts off the try that falls in the next half minute.
+  await wall.clock.fastForward(minute);
+  await wall.waitForTimeout(500);
+  if (await isMarkedPage(wall)) await wall.clock.fastForward(minute);
+  await dentist(wall).waitFor();
+});
+
 test("the message of a calendar view whose script failed stays whole at 200% text, with every control touch sized", { timeout: 90_000 }, async (t) => {
   const { wall, other, origin } = await wallWithDentist(t, { textSize: 200 });
   await setMark(other, throwsKey, true);

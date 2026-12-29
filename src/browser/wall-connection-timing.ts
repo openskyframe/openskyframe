@@ -31,8 +31,5 @@ export const calendarRetryInterval = 60_000;
 /** How long the server has to answer such a try in full. It is a whole page, so longer than any other request has. */
 export const calendarRetryAnswerTimeout = 30_000;
 
-/** How long after a finger or a key has come down such a try leaves the page alone, for what was pressed. */
-export const longestPress = 3000;
-
 /** These, as the page that says that the calendar is not shown is given them. */
-export const calendarRetryTimes = { longestDeparture, longestPress, retryInterval: calendarRetryInterval, answerTimeout: calendarRetryAnswerTimeout };
+export const calendarRetryTimes = { longestDeparture, retryInterval: calendarRetryInterval, answerTimeout: calendarRetryAnswerTimeout };

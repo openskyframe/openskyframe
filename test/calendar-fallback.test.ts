@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
-import { runInNewContext } from "node:vm";
-import { calendarRetryAnswerTimeout, calendarRetryInterval, longestDeparture, longestPress } from "../src/browser/wall-connection-timing.ts";
+import { runInNewContext, Script } from "node:vm";
+import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { startIdleDisplay } from "../src/browser/idle-display.ts";
+import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+import { calendarRetryAnswerTimeout, calendarRetryInterval, longestDeparture } from "../src/browser/wall-connection-timing.ts";
 import { formFallbackScript } from "../src/wall-view.ts";
 import { seriesHousehold } from "./series-fixture.ts";
 
@@ -70,11 +73,16 @@ function readPage(fallback: string, { centre, wallScriptUndertook = false, leave
   return { shows: shown?.hidden === false ? shown.holds : "nothing", regionThere: !region.removed, title: document.title };
 }
 
+const aCalendar = '<div class="calendar" data-paired-calendar="2027-06"></div>';
+
 /**
  * A page on which the fallback says that the calendar is not shown, on a clock that the test moves. Its address carries a
- * receipt, which that of its button does not. `state` is what the browser keeps for the page as it is opened.
+ * receipt, which that of its button does not. `state` is what the browser keeps for the page as it is opened,
+ * and `session` what it keeps for the window. `covered` is whether the idle display has something laid over the page.
  */
-function failedPage(fallback: string, { state = null, centreHidden = true }: { state?: unknown; centreHidden?: boolean } = {}) {
+function failedPage(fallback: string, { state = null, centreHidden = true, session = inMemoryStorage(), displayTime = () => 0, covered = () => false, hidden = false }: {
+  state?: unknown; centreHidden?: boolean; session?: Pick<ReturnType<typeof inMemoryStorage>, "getItem" | "setItem" | "removeItem">; displayTime?: () => number; covered?: () => boolean; hidden?: boolean;
+} = {}) {
   const button = "https://192.0.2.1/wall/calendar?month=2027-06";
   const listeners: Record<string, (() => void)[]> = {};
   const listen = (type: string, listener: () => void) => { (listeners[type] ??= []).push(listener); };
@@ -89,16 +97,19 @@ function failedPage(fallback: string, { state = null, centreHidden = true }: { s
     "[data-calendar-fallback]": {}, "[data-calendar-not-shown]": { content: { querySelector: (selector: string) => parts[selector] ?? null } }, main,
   };
   const history = { state, address: button + "&saved=0123", replaceState(next: unknown, _title: string, address?: string) { this.state = next; if (address) this.address = address; } };
-  const requests: { url: string; options: { cache: string; redirect: string; signal: unknown }; reply(status: number, type?: string): void; fail(): void }[] = [];
+  const requests: { url: string; options: { cache: string; redirect: string; signal: unknown }; reply(status?: number, text?: string): void; fail(): void }[] = [];
   const opened: { address: string; state: unknown }[] = [];
   runInNewContext(fallback, {
-    history, addEventListener: listen,
-    document: { title: "", addEventListener: listen, querySelector: (selector: string) => elements[selector] ?? null, querySelectorAll: () => [] },
+    history, addEventListener: listen, sessionStorage: session, Date: { now: displayTime },
+    document: {
+      title: "", hidden, addEventListener: listen, querySelectorAll: () => [],
+      querySelector: (selector: string) => selector === ".idle-layer" ? covered() ? {} : null : elements[selector] ?? null,
+    },
     location: { reload() { opened.push({ address: history.address, state: history.state }); } },
     AbortSignal: { timeout: (delay: number) => delay },
     setTimeout(action: () => void, delay: number) { timers.push({ action, at: now + delay }); },
     fetch: (url: string, options: { cache: string; redirect: string; signal: unknown }) => new Promise((resolve, reject) => {
-      requests.push({ url, options, reply: (status, type = "basic") => resolve({ status, type, text: () => Promise.resolve("") }), fail: () => reject(new TypeError("NetworkError")) });
+      requests.push({ url, options, reply: (status = 200, text = aCalendar) => resolve({ status, text: () => Promise.resolve(text) }), fail: () => reject(new TypeError("NetworkError")) });
     }),
   });
   tell("DOMContentLoaded");
@@ -143,19 +154,22 @@ test("the fallback puts the message in place of the calendar and its regions onc
   assert.deepEqual(readPage(fallback, { centre: "shown" }), { shows: "the calendar", regionThere: true, title });
 });
 
-test("a page that says that the calendar is not shown asks for the address of its button once a minute, and opens it, without the receipt its own address carries, only when the server has answered with a page, whatever page that is", async (t) => {
+test("a page that says that the calendar is not shown asks for the address of its button once a minute, and opens it, without the receipt its own address carries, only when the server has answered with a calendar or has led to pairing", async (t) => {
   const { fallback } = await calendarPage(t, views.month);
   for (const { answer, opens } of [
-    { answer: [200], opens: true }, { answer: [403], opens: true }, { answer: [0, "opaqueredirect"], opens: true },
+    { answer: [200, aCalendar], opens: true },
+    // A display whose pairing was revoked is led to a page that has this, which every page for a display without access has.
+    { answer: [200, "<p data-clear-calendar-snapshot>"], opens: true },
     // A server that is starting, or what stands before a server that is not there, would leave a page that never tries again.
-    { answer: [500], opens: false }, { answer: [502], opens: false }, { answer: [503], opens: false }, { answer: undefined, opens: false },
+    { answer: [500, aCalendar], opens: false }, { answer: [502, "Bad gateway"], opens: false }, { answer: [404, "Not found"], opens: false },
+    { answer: [429, "Too many requests"], opens: false }, { answer: [200, "<h1>Sign in to the network</h1>"], opens: false }, { answer: undefined, opens: false },
   ] as { answer?: [number, string?]; opens: boolean }[]) {
     const page = failedPage(fallback);
     const what = String(answer);
     await page.advance(calendarRetryInterval - 1);
     assert.equal(page.requests.length, 0, what);
     await page.advance(1);
-    assert.deepEqual(page.requests.map(({ url, options }) => ({ url, ...options })), [{ url: page.button, cache: "no-store", redirect: "manual", signal: calendarRetryAnswerTimeout }], what);
+    assert.deepEqual(page.requests.map(({ url, options }) => ({ url, ...options })), [{ url: page.button, cache: "no-store", redirect: "follow", signal: calendarRetryAnswerTimeout }], what);
     assert.deepEqual(page.opened, [], "not before the server answers");
     if (answer) page.requests[0].reply(...answer);
     else page.requests[0].fail();
@@ -170,20 +184,22 @@ test("a page that says that the calendar is not shown asks for the address of it
   }
 });
 
-test("a page that says that the calendar is not shown leaves the household's own press alone: it opens nothing while the browser leaves for another page or a finger has just come down, and tries again a minute later", async (t) => {
+test("a page that says that the calendar is not shown leaves the household's own press alone: it opens nothing while the browser leaves for another page or a finger or a key has come down in the last half minute, and tries again a minute later", async (t) => {
   const { fallback } = await calendarPage(t, views.month);
-  for (const [happened, lasts] of [["beforeunload", longestDeparture], ["pointerdown", longestPress], ["keydown", longestPress]] as const) {
+  assert.ok(longestDeparture < calendarRetryInterval);
+  for (const happened of ["beforeunload", "pointerdown", "keydown"]) {
     for (const during of [true, false]) {
       const page = failedPage(fallback);
-      await page.advance(calendarRetryInterval - (during ? 0 : 1));
+      await page.advance(calendarRetryInterval - (during ? 0 : longestDeparture - 1));
       page.tell(happened);
-      await page.advance(during ? 0 : 1);
-      page.requests[0].reply(200);
+      await page.advance(during ? 0 : longestDeparture - 1);
+      // A press before the try has the server not asked at all.
+      assert.equal(page.requests.length, during ? 1 : 0, happened);
+      page.requests[0]?.reply();
       await settled();
       assert.deepEqual(page.opened, [], `${happened}, during the try: ${during}`);
-      assert.ok(lasts < calendarRetryInterval);
       await page.advance(calendarRetryInterval);
-      page.requests[1].reply(200);
+      page.requests.at(-1)?.reply();
       await settled();
       assert.equal(page.opened.length, 1, `${happened}: the browser did not leave`);
     }
@@ -195,16 +211,100 @@ test("only the first page that says that the calendar is not shown tells a scree
   const first = failedPage(fallback);
   assert.equal(first.status.announced, true);
   await first.advance(calendarRetryInterval);
-  first.requests[0].reply(200);
+  first.requests[0].reply();
   await settled();
   const second = failedPage(fallback, { state: first.opened[0].state });
   assert.deepEqual([second.drawn(), second.status.announced], [1, false]);
   // What the page was opened by is not kept for a page that the browser loads again for another reason.
   assert.equal(second.history.state, null);
   await second.advance(calendarRetryInterval);
-  second.requests[0].reply(200);
+  second.requests[0].reply();
   await settled();
   assert.equal(second.opened.length, 1, "it goes on trying");
+});
+
+/**
+ * A wall display whose calendar page says that the calendar is not shown while its idle module runs, as it does when the
+ * browser refuses the lock. It is opened by a person, and whatever comes after it by the page before.
+ */
+function failingDisplay(fallback: string) {
+  const [clock, storage, session] = [inMemoryClock(Date.UTC(2027, 5, 10, 17)), inMemoryStorage(), inMemoryStorage()];
+  let repaired = false;
+  const open = (state: unknown = null) => {
+    const layer = inMemoryLayer();
+    const inputs = inMemoryInputs();
+    const page = repaired ? undefined : failedPage(fallback, { state, session, displayTime: () => clock.now(), covered: () => layer.over() !== "nothing" });
+    startIdleDisplay({ clock, storage, session, inputs, layer, screensaver: inMemoryScreensaver(), page: inMemoryPage(repaired ? {} : { calendar: "none" }) });
+    return { layer, inputs, page };
+  };
+  let shown = open();
+  let loads = 0;
+  return {
+    sees: () => shown.layer.over(), says: () => shown.page !== undefined, loads: () => loads,
+    repair() { repaired = true; },
+    tap() { shown.inputs.press().lift(); },
+    async wait(minutes: number) {
+      for (let minute = 0; minute < minutes; minute++) {
+        clock.advance(60_000);
+        await shown.page?.advance(60_000);
+        shown.page?.requests.at(-1)?.reply();
+        await settled();
+        const next = shown.page?.opened[0];
+        if (!next) continue;
+        loads++;
+        shown = open(next.state);
+      }
+    },
+  };
+}
+
+test("a page that opens itself again each minute does not count as a touch: the display goes dark six hours after the last one, and nothing is loaded while it is dark", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  const display = failingDisplay(fallback);
+  await display.wait(359);
+  assert.deepEqual([display.sees(), display.loads()], ["nothing", 359]);
+  await display.wait(1);
+  assert.equal(display.sees(), "black");
+  await display.wait(120);
+  assert.deepEqual([display.sees(), display.loads()], ["black", 359]);
+  // Touched, it is awake and goes on trying.
+  display.tap();
+  await display.wait(2);
+  assert.deepEqual([display.sees(), display.says()], ["nothing", true]);
+  assert.ok(display.loads() > 359);
+});
+
+test("a calendar that comes back by itself does not count as a touch either, and does not light a dark display", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  const idle = failingDisplay(fallback);
+  await idle.wait(100);
+  idle.repair();
+  await idle.wait(1);
+  assert.deepEqual([idle.says(), idle.sees()], [false, "picture"], "as untouched as it was");
+  await idle.wait(259);
+  assert.equal(idle.sees(), "black");
+
+  const dark = failingDisplay(fallback);
+  await dark.wait(365);
+  dark.repair();
+  await dark.wait(120);
+  assert.deepEqual([dark.says(), dark.sees()], [true, "black"]);
+  dark.tap();
+  await dark.wait(2);
+  assert.deepEqual([dark.says(), dark.sees()], [false, "nothing"]);
+});
+
+test("a page that opens itself again while it is hidden leaves no mark, as the wall display's other pages leave none", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  for (const hidden of [true, false]) {
+    const session = inMemoryStorage();
+    const page = failedPage(fallback, { session, hidden, displayTime: () => 5 });
+    await page.advance(calendarRetryInterval);
+    page.requests[0].reply();
+    await settled();
+    assert.equal(page.opened.length, 1);
+    assert.equal(session.getItem("openskyframe.wall.replacedAt"), hidden ? null : "5");
+  }
 });
 
 test("a page whose calendar is on screen never opens itself again because of the fallback", async (t) => {
@@ -218,8 +318,8 @@ test("the policy of a calendar view's page names each of its inline scripts by h
   const { page, policy } = await calendarPage(t, views.week);
   const own = Array.from(page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g), ([, text]) => text);
   assert.equal(own.length, 3);
-  // The wall script has the functions of the fallback too, in one scope with it. A second constant of one name would stop it.
-  assert.doesNotMatch(own[1], /^(?:const|let|class)\b/m);
+  // The wall script has the functions and constants of the fallback too. A second constant of one name in one scope would stop it.
+  assert.doesNotThrow(() => new Script(own[1] + "\n" + own[2]));
   const hashes = [...own, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
   const sources = /(?:^|; )script-src ([^;]*)/.exec(policy)?.[1].split(" ") ?? [];
   assert.deepEqual(sources.sort(), ["'self'", ...hashes].sort());

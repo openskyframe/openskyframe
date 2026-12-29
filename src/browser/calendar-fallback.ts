@@ -3,9 +3,11 @@
 // failed never asks the server again, and has not found whether the page is older than a disconnection, so its calendar
 // is taken off the page instead, with the regions around it. The wall script says so itself when it cannot keep the
 // calendar. Such a page opens its calendar again by itself about once a minute (#497).
-// Browser source (ADR-0013). A script of its own, in the page's head: it shares one scope with the wall script, which has
-// the same functions, and must run whatever became of that one. So what it imports declares functions alone.
+// Browser source (ADR-0013). A script of its own, in the page's head, which must run whatever became of the wall script.
+// It is given a scope of its own (wall-view.ts), since the wall script declares the same names.
+import { markReplacements } from "./last-touch.ts";
 import { whenPageRead, type PageReadWindow } from "./page-read.ts";
+import type { ReplacementMark } from "./last-touch.ts";
 
 type CalendarFallbackElement = {
   hidden: boolean;
@@ -19,6 +21,7 @@ type CalendarFallbackElement = {
 
 type CalendarFallbackDocument = {
   title: string;
+  hidden: boolean;
   body: { append(element: CalendarFallbackElement): void };
   createElement(name: "main"): CalendarFallbackElement;
   querySelector(selector: string): CalendarFallbackElement | null;
@@ -30,9 +33,11 @@ export type CalendarFallbackWindow = PageReadWindow & {
   document: CalendarFallbackDocument;
   history: { state: unknown; replaceState(state: unknown, unused: "", address?: string): void };
   location: { reload(): void };
+  sessionStorage: ReplacementMark["session"];
+  Date: { now(): number };
   addEventListener(type: "beforeunload" | "pointerdown" | "keydown", listener: () => void): void;
   AbortSignal: { timeout(duration: number): unknown };
-  fetch(address: string, options: { cache: "no-store"; redirect: "manual"; signal: unknown }): Promise<{ status: number; type: string; text(): Promise<string> }>;
+  fetch(address: string, options: { cache: "no-store"; redirect: "follow"; signal: unknown }): Promise<{ status: number; text(): Promise<string> }>;
 };
 
 /** What the fallback looks for: selectors from the declared hooks, and the id of the page's centre. */
@@ -43,10 +48,12 @@ export type CalendarFallbackPage = {
   message: string;
   regions: string;
   centreId: string;
-  /** How long the browser has to leave the page once it has begun to, in milliseconds. */
+  /** What the idle display lays over the page. */
+  cover: string;
+  /** What a page of this server has: a calendar view, and each page for a display without access. */
+  answers: readonly string[];
+  /** How long the browser has to leave the page once it has begun to, or once something was pressed, in milliseconds. */
   longestDeparture: number;
-  /** How long a try to open the calendar again is put off after a finger or a key has come down. */
-  longestPress: number;
   /** How long the page waits before each try, and how long the server then has to answer. */
   retryInterval: number;
   answerTimeout: number;
@@ -82,34 +89,43 @@ export function putCalendarNotShown(browser: CalendarFallbackWindow, page: Omit<
 /**
  * Tries once a minute to open an address, for as long as the page is there. The browser would put a page of its own in
  * place of this one if the server could not be reached, and nothing tries again from there. So the page is asked for
- * first, and opened only when all of it has come. An answer with an error of the server is none: it may be from what
- * stands before a server that is not there. Until then nothing on this page changes.
+ * first, and opened only when all of it has come and it is a calendar, or where a display goes whose pairing was revoked:
+ * anything else may be from what stands before a server that is not there. Until then nothing on this page changes.
+ * Nobody touched the display for this. The page is marked as the wall display's other replacements are, so that the one
+ * that comes does not count as opened, and none is made while the display is dark, which the next page would light.
  */
 function openAgainByItself(browser: CalendarFallbackWindow, address: string, page: Omit<CalendarFallbackPage, "fallback">) {
   // What the household pressed is not overtaken: the browser may be leaving for it, or about to.
   let presses = 0;
-  const leaveAlone = (duration: number) => () => {
+  const leaveAlone = () => {
     presses += 1;
-    browser.setTimeout(() => { presses -= 1; }, duration);
+    browser.setTimeout(() => { presses -= 1; }, page.longestDeparture);
   };
-  browser.addEventListener("beforeunload", leaveAlone(page.longestDeparture));
-  browser.addEventListener("pointerdown", leaveAlone(page.longestPress));
-  browser.addEventListener("keydown", leaveAlone(page.longestPress));
+  for (const event of ["beforeunload", "pointerdown", "keydown"] as const) browser.addEventListener(event, leaveAlone);
+  const isFree = () => presses === 0 && !browser.document.querySelector(page.cover);
+  const { reload } = markReplacements({ goTo() {}, reload: () => browser.location.reload() }, () => browser.document.hidden, {
+    clock: { now: () => browser.Date.now() },
+    // Reading `sessionStorage` itself can throw, so it is read where the mark expects that.
+    session: {
+      getItem: (key) => browser.sessionStorage.getItem(key),
+      setItem: (key, value) => browser.sessionStorage.setItem(key, value),
+      removeItem: (key) => browser.sessionStorage.removeItem(key),
+    },
+  });
   const isAnswered = async () => {
     try {
-      // A redirect is not followed: it is the server's answer, and is for the page that is opened.
-      const reply = await browser.fetch(address, { cache: "no-store", redirect: "manual", signal: browser.AbortSignal.timeout(page.answerTimeout) });
-      await reply.text();
-      return reply.status < 500;
+      const reply = await browser.fetch(address, { cache: "no-store", redirect: "follow", signal: browser.AbortSignal.timeout(page.answerTimeout) });
+      const text = await reply.text();
+      return reply.status === 200 && page.answers.some((mark) => text.includes(mark));
     } catch {
       return false;
     }
   };
   const tryAgain = async () => {
-    if (await isAnswered() && presses === 0) {
+    if (isFree() && await isAnswered() && isFree()) {
       // Loaded again, and not gone to, so that the browser keeps this for the page that comes.
       browser.history.replaceState(page.openedByItself, "", address);
-      browser.location.reload();
+      reload();
     }
     browser.setTimeout(tryAgain, page.retryInterval);
   };

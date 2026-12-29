@@ -48,11 +48,16 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
 
 /**
  * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
- * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is.
+ * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is,
+ * and in a scope of its own, since the wall script declares the same names.
  */
-export const calendarFallbackScript = linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
+export const calendarFallbackScript = `(() => {
+${linkBrowserScript("calendar-fallback.ts")}
+sayCalendarNotShown(globalThis, ${JSON.stringify({
   fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, ...calendarRetryTimes,
-} satisfies CalendarFallbackPage)});\n`;
+} satisfies CalendarFallbackPage)});
+})();
+`;
 
 /**
  * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the
