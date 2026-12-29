@@ -190,9 +190,9 @@ const notTheBrowsers: Record<string, string[]> = {
 };
 const allowedNames: Record<string, string[]> = {
   ...notTheBrowsers,
-  // The browser's: the script that stands in for a wall script that failed, and so can be handed nothing by it. It waits
-  // for a browser that began to leave the page and may not leave it after all (#468).
-  "browser/calendar-fallback.ts": ["setTimeout"],
+  // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
+  // browser that began to leave the page and may not leave it after all (#468, #498).
+  "browser/page-read.ts": ["setTimeout"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
