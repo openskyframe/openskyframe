@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import { idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
 import { kioskIdleSettings, kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { saveClientConfiguration } from "../src/client/client-configuration.ts";
+import { idleLinkOf } from "../src/client/idle-session.ts";
 import { startSetupScreen } from "../src/client/setup-screen.ts";
 
 const server = "https://192.168.1.20:8443";
@@ -28,7 +29,11 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
-  const wait = (time: number) => new Promise<void>((done) => { waits.push({ until: now + time, done }); });
+  const wait = (time: number, ended?: AbortSignal) => new Promise<void>((done) => {
+    const one = { until: now + time, done };
+    waits.push(one);
+    ended?.addEventListener("abort", () => { waits = waits.filter((other) => other !== one); done(); });
+  });
   const pages = await startSetupScreen({
     configuration: directory, profile: join(directory, "profile"),
     idle: {
@@ -74,6 +79,9 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     session, send, lines, watcher,
     says: (message: unknown) => send({ body: JSON.stringify(message) }),
     now: () => now,
+    close: () => pages.close(),
+    /** How many waits are under way, each of which would keep the client's process from ending. */
+    waiting: () => waits.length,
     /** The clock moves on, and what waited for that goes on. */
     async pass(time: number) {
       const until = now + time;
@@ -256,6 +264,40 @@ test("a page that goes dark while a power-up is tried again ends the tries, and 
   await pass(60_000);
   assert.deepEqual([...session.powered], ["on", "off"]);
   assert.equal(session.restartedAt, undefined);
+  // Said while a try is under way, it is followed as soon as that try has failed.
+  const during = await clientPages(t, { powerUpFails: Infinity, powerTakes: 500 });
+  await during.says({ kind: "awake" });
+  await during.says({ kind: "dark" });
+  await during.pass(1_100);
+  assert.deepEqual([...during.session.powered], ["on", "off"]);
+});
+
+test("a page server that closes ends the tries of a power-up and the wait between them, so that the client can start again at once", async (t) => {
+  for (const underWay of [false, true]) {
+    const { session, says, pass, close, waiting } = await clientPages(t, { powerUpFails: Infinity, powerTakes: underWay ? 500 : 0 });
+    await says({ kind: "awake" });
+    await pass(100);
+    assert.equal(waiting(), 1);
+    await close();
+    // A try that is under way may finish.
+    await pass(underWay ? 400 : 0);
+    assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");
+    await pass(60_000);
+    assert.deepEqual([[...session.powered], session.restartedAt], [["on"], undefined]);
+  }
+});
+
+test("the session's own clock leaves no timer behind for a wait that is ended", async () => {
+  const { clock } = idleLinkOf({ HOME: "/nonexistent" });
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const before = timers();
+  const ending = new AbortController();
+  const waited = clock.wait(2_000, ending.signal);
+  assert.equal(timers(), before + 1);
+  ending.abort();
+  assert.equal(timers(), before);
+  await waited;
+  await clock.wait(2_000, ending.signal);
 });
 
 test("a disk or a runtime directory that takes nothing keeps the screen neither from going off nor from coming on, and is said", async (t) => {

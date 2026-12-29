@@ -26,7 +26,8 @@ export interface IdleLinkAdapters {
     /** Whether a touch is known to be seen now, and so to wake a screen that is off. */
     watched(): boolean;
   };
-  clock: { now(): number; wait(milliseconds: number): Promise<void> };
+  /** A wait is over at once when `ended` is aborted, and leaves no timer that would keep the program from ending. */
+  clock: { now(): number; wait(milliseconds: number, ended?: AbortSignal): Promise<void> };
   report?: (line: string) => void;
 }
 
@@ -107,6 +108,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   let wanted: "dark" | "awake" | "client started" | undefined;
   let changing = false;
   let changedAt = -Infinity;
+  const closing = new AbortController();
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
 
@@ -123,14 +125,14 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
 
   /**
    * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again a few times,
-   * for as long as the page says nothing newer. Returns false when it did, and the newer word is to be followed instead.
+   * for as long as the page says nothing newer and the page server is open. Returns false when the tries ended by either.
    */
   async function powerUp() {
     for (let tries = 1; !await power("on"); tries++) {
-      if (wanted) return false;
+      if (wanted || closing.signal.aborted) return false;
       if (tries === powerUpTries) break;
-      await clock.wait(betweenTries);
-      if (wanted) return false;
+      await clock.wait(betweenTries, closing.signal);
+      if (wanted || closing.signal.aborted) return false;
     }
     return true;
   }
@@ -224,6 +226,10 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
      */
     clientStarted() {
       return change("client started");
+    },
+    /** Ends the tries of a power-up: the client ends with its page server, and the next one powers the screen up as it starts. */
+    close() {
+      closing.abort();
     },
   };
 }

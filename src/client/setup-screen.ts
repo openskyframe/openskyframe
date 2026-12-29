@@ -243,6 +243,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     /** Tells the kiosk session that the client starts, which counts as a touch. */
     clientStarted: async () => { await link?.clientStarted(); },
     close: () => new Promise<void>((resolve) => {
+      link?.close();
       server.close(() => resolve());
       server.closeAllConnections();
     }),

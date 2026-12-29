@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { writeWholeSync } from "../part-written-file.ts";
@@ -108,7 +109,7 @@ export const runDisplayPower: IdleLinkAdapters["displayPower"] = async (command)
  */
 export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower = runDisplayPower): IdleLinkAdapters {
   const remembered = rememberedSettings(clientDirectories(environment).configuration);
-  const clock = { now: machineUptime, wait: (milliseconds: number) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds); }) };
+  const clock = { now: machineUptime, wait: (milliseconds: number, ended?: AbortSignal) => setTimeout(milliseconds, undefined, { signal: ended }).catch(() => undefined) };
   const runtime = environment.XDG_RUNTIME_DIR;
   if (environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION !== "1" || !runtime) {
     return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, watched: () => true } };
