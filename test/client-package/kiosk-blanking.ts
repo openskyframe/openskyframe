@@ -103,9 +103,16 @@ async function inSession(args: string[]) {
   return stdout;
 }
 
+/**
+ * wlopm, run while display-power changes nothing. labwc lets one program at a time have an output's power, and wlopm 0.1.0
+ * exits with 0 when it is refused: a reading at the moment of a change almost certainly made the change fail (CI run 52599879703), and a
+ * reading that is refused calls the display off, whatever it is.
+ */
+const wlopm = 'flock --wait 30 "$XDG_RUNTIME_DIR/openskyframe-display-power.lock" wlopm';
+
 /** What labwc reports the display's power to be: "on", "off", or each output's when they differ. */
 async function displayPower() {
-  const modes = (await inSession(["wlopm"])).trim().split("\n").map((line) => line.trim().split(/\s+/).at(-1));
+  const modes = (await inSession(["sh", "-c", wlopm])).trim().split("\n").map((line) => line.trim().split(/\s+/).at(-1));
   if (modes.length === 0 || modes.some((mode) => !mode)) throw new Error("labwc reported no output");
   return modes.every((mode) => mode === modes[0]) ? modes[0] as string : modes.join(", ");
 }
@@ -472,7 +479,7 @@ async function replacedUntouchedFor(wall: Page, time: number) {
  */
 async function goDark(wall: Page) {
   const soon = 15_000;
-  const poweredDown = inSession(["sh", "-c", `end=$(($(date +%s) + 50)); until wlopm | grep -q " off$"; do [ "$(date +%s)" -lt "$end" ] || exit 1; sleep 0.05; done; date +%s%3N`])
+  const poweredDown = inSession(["sh", "-c", `end=$(($(date +%s) + 50)); until ${wlopm} | grep -q " off$"; do [ "$(date +%s)" -lt "$end" ] || exit 1; sleep 0.05; done; date +%s%3N`])
     .then((at) => Number(at.trim()), (error: unknown) => commandFailure("waiting for the display to be reported powered down", error));
   await replacedUntouchedFor(wall, 360 * 60_000 - soon);
   const page = await inPage<{ at?: number; lastTouch: number; now: number; visibility: string }>(wall, "waiting for the page to go dark", `new Promise((resolve) => {
@@ -800,7 +807,7 @@ try {
   report(`::notice title=The morning after Firefox hung (#367)::${seen}`);
 
   // A Firefox that the session starts again is a touch: the display has power, and its idle time starts.
-  await inSession(["wlopm", "--off", "*"]);
+  await inSession(["sh", "-c", `${wlopm} --off "*"`]);
   if (await displayPower() !== "off") throw new Error("the display was not powered down for the client that is to be started again");
   const before = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
   const killedSince = Math.floor(Date.now() / 1_000) - 1;
