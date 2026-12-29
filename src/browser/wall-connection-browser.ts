@@ -104,6 +104,8 @@ export type BrowserWindow = {
     // `persisted` is that of a page show, `key` and `newValue` those of a storage event.
     listener: (event: { persisted?: boolean; key?: string | null; newValue?: string | null }) => void,
   ): void;
+  /** Used only where the page's sizes are followed. */
+  removeEventListener?(type: string, listener: () => void): void;
 };
 
 export function browserStorage(browser: BrowserWindow): WallStorage {
@@ -461,6 +463,7 @@ const monthWatches = new WeakMap<PageElement, () => void>();
 /** What tells whether the window is a wall display's, in which a month never scrolls. */
 type Matching = { matchMedia?(query: string): { matches: boolean } };
 type Placed = PageElement & { getBoundingClientRect(): { top: number; bottom: number } };
+type Measured = PageElement & { getBoundingClientRect(): { width: number; height: number } };
 
 /** The dates of a month view, each with its entries, its meals and its "+N more", as fitMonthWeeks and drawMonthAsWritten take them. */
 function monthDates(within: PageElement): MonthDate[] {
@@ -496,25 +499,40 @@ function monthDates(within: PageElement): MonthDate[] {
  * calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is drawn. Fitted again, it
  * stays scrolled to where it was: while the weeks are measured there is nothing to scroll.
  */
-export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled & Matching, within: PageElement) {
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver" | "addEventListener" | "removeEventListener"> & Scrolled & Matching, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
   fitMonthNow(browser, within, (sized, fitAgain) => {
-    monthWatches.set(within, resizeWatcher(browser)(sized)(() => {
+    if (!browser.ResizeObserver) return;
+    const sizes = () => sized.map((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return `${width} ${height}`;
+    }).join();
+    let fitted = sizes();
+    const fit = () => {
       const place = placeOf(browser);
       fitAgain();
       scrollToPlace(browser, place);
-    }));
+      fitted = sizes();
+    };
+    // The browser also tells of the size that a fit itself has given the calendar, for which it fits already.
+    const stop = resizeWatcher(browser)(sized)(() => { if (sizes() !== fitted) fit(); });
+    // Without a region the centre is as tall as what it holds, so only the window tells that it got lower.
+    browser.addEventListener("resize", fit);
+    monthWatches.set(within, () => {
+      stop();
+      browser.removeEventListener?.("resize", fit);
+    });
   });
 }
 
 /** Fits it once, and gives what it goes by and what fits it again. */
-function fitMonthNow(browser: Matching, within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
+function fitMonthNow(browser: Matching, within: PageElement, watch: (sized: Measured[], fitAgain: () => void) => void = () => {}) {
   const table = within.querySelector(".calendar > table");
   const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number }) | null;
   const head = table?.querySelector("thead") as Placed | null | undefined;
   if (!table || !calendar || !head) return;
-  const centre = calendar.closest("main");
+  const centre = calendar.closest("main") as Measured | null;
   const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
   // The room under the headings, inside the calendar's border. Its foot is where it is and not at its height in whole px,
   // which is up to half a px too low on a screen with a fraction of a device pixel to each CSS px. A lower window leaves
@@ -523,7 +541,7 @@ function fitMonthNow(browser: Matching, within: PageElement, watch: (sized: Page
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
     neverScrolls: () => browser.matchMedia?.(monthNeverScrollsIn).matches ?? false,
     room: () => calendar.getBoundingClientRect().bottom - calendar.clientTop - head.getBoundingClientRect().bottom,
-    whenResized: (action) => watch([calendar, head, ...centre ? [centre] : []], action),
+    whenResized: (action) => watch([calendar, head, ...centre ? [centre] : []] as Measured[], action),
   });
 }
 

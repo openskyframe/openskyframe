@@ -372,32 +372,76 @@ test("\"+N more\" opens a date's day view with every event and meal it counted, 
   t.diagnostic(`four meals on a week of ${tall.week} px at ${size} px`);
 });
 
-/** How far the centre of the wall page can be scrolled, in CSS px, once the script has had time to fit the month. */
+/** How far the wall page can be scrolled, its centre and its window together, in CSS px, once the script has had time to fit the month. */
 const scrollsBy = (wall: Page) => wall.evaluate(async () => {
   for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
-  const centre = document.querySelector("main")!;
-  centre.scrollTop = 9999;
-  const by = centre.scrollTop;
-  centre.scrollTop = 0;
+  let by = 0;
+  for (const scroller of [document.querySelector("main")!, document.documentElement]) {
+    scroller.scrollTop = 9999;
+    by += scroller.scrollTop;
+    scroller.scrollTop = 0;
+  }
   return by;
 });
 
 // The weeks hold the calendar as tall as they are, so a window that gets lower changes the centre and not the calendar.
+// Without a region it does not even change the centre, which then is as tall as what it holds.
 for (const pixels of [1, 1.25, 1.5]) test(`the month still does not scroll as its window gets lower and higher again, at ${pixels} device pixels to one of CSS`, { timeout: 90_000 }, async (t) => {
   const { origin, dataDirectory, wall: paired } = await pairedEditingWall(t, { firefoxSettings: { "layout.css.devPixelsPerPx": String(pixels) } });
   crowd(dataDirectory);
-  const wall = await newMonth(paired, { width: 1920, height: 1099 });
+  let wall = paired;
   const problems: string[] = [];
-  for (const month of ["2027-05", "2027-06", "2027-07"]) {
-    await wall.setViewportSize({ width: 1920, height: 1099 });
-    await openMonth(wall, origin, month);
-    for (const height of [1099, 1095, 1090, 1087, 1086, 1083, 1080, 1200, 1081]) {
-      await wall.setViewportSize({ width: 1920, height });
-      const by = await scrollsBy(wall);
-      if (by > 0) problems.push(`${month}, ${height} px high: by ${by} px`);
+  for (const [layout, regions] of Object.entries({ "the default layout": defaultRegions, "no region": { top: off, right: off, bottom: off, left: off } })) {
+    storeRegions(dataDirectory, regions);
+    wall = await newMonth(wall, { width: 1920, height: 1099 });
+    for (const month of ["2027-05", "2027-06", "2027-07"]) {
+      await wall.setViewportSize({ width: 1920, height: 1099 });
+      await openMonth(wall, origin, month);
+      for (const height of [1099, 1095, 1090, 1087, 1086, 1083, 1080, 1200, 1081]) {
+        await wall.setViewportSize({ width: 1920, height });
+        const by = await scrollsBy(wall);
+        if (by > 0) problems.push(`${layout}, ${month}, ${height} px high: by ${by} px`);
+      }
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test("while the centre changes size, the month is fitted once a frame, and not at all once it stays", { timeout: 60_000 }, async (t) => {
+  const { origin, dataDirectory, wall: paired } = await pairedEditingWall(t);
+  crowd(dataDirectory);
+  storeRegions(dataDirectory, layouts["both side regions at their widest"]);
+  const wall = await newMonth(paired, { width: 1920, height: 1200 });
+  await openMonth(wall, origin, "2027-05");
+  const { resized, still, weeks } = await wall.evaluate(async () => {
+    const calendar = document.querySelector<HTMLElement>(".calendar:has(> table)")!;
+    const centre = document.querySelector("main")!;
+    const frame = () => new Promise(requestAnimationFrame);
+    const setProperty = calendar.style.setProperty.bind(calendar.style);
+    // Each fit begins with weeks of no height.
+    let fits = 0;
+    calendar.style.setProperty = (name, value) => {
+      if (name === "--month-week-height" && value === "0px") fits++;
+      setProperty(name, value);
+    };
+    centre.style.flex = "none";
+    for (let count = 0; count < 5; count++) await frame();
+    const weeks = new Set<string>();
+    const before = fits;
+    for (let step = 0; step < 20; step++) {
+      centre.style.height = `${1000 - 5 * step}px`;
+      await frame();
+      weeks.add(calendar.style.getPropertyValue("--month-week-height"));
+    }
+    const resized = fits - before;
+    await frame();
+    const settled = fits;
+    for (let count = 0; count < 10; count++) await frame();
+    return { resized, still: fits - settled, weeks: weeks.size };
+  });
+  t.diagnostic(`${resized} fits in 20 frames, ${still} after them, ${weeks} heights of a week`);
+  assert.ok(resized <= 20 && weeks >= 19, `${resized} fits, ${weeks} heights`);
+  assert.equal(still, 0);
 });
 
 /** For each date, whether every event and meal it holds is drawn or counted, and whether what it draws can be scrolled to, clear of the bars. */
