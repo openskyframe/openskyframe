@@ -37,6 +37,8 @@ async function countAsked(display: BrowserContext) {
     Object.assign(globalThis, {
       asked,
       fetch: async (...what: Parameters<typeof fetch>) => {
+        // What the page tells the packaged client is no question to the server.
+        if (new URL(String(what[0]), location.href).origin !== location.origin) return fetch(...what);
         asked.times++;
         asked.waiting++;
         asked.snapshotLast = false;

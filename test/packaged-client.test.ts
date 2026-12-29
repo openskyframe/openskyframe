@@ -92,7 +92,7 @@ function clientAccount() {
  * connects without the address being entered again (#305).
  */
 function handedOver(origin: string) {
-  return `${origin}/wall#connect=${encodeURIComponent(origin)}`;
+  return `${origin}/wall#connect=${encodeURIComponent(origin)}&client=packaged`;
 }
 
 /** Where the client's start page sends Firefox. */
@@ -194,6 +194,13 @@ test("in the kiosk session, the client's Firefox keeps its --kiosk lockdown insi
   assert.equal(preference(), "false");
 });
 
+test("the client's Firefox lets a page reach the client's own page server without asking the person at the screen, and leaves its check of every other local address on", async () => {
+  const client = clientAccount();
+  await client.launch(["--headless"]);
+  const local = readFileSync(join(client.directories.profile, "user.js"), "utf8").split("\n").filter((line) => line.includes("network.lna"));
+  assert.deepEqual(local, ['user_pref("network.lna.skip-domains", "127.0.0.1");']);
+});
+
 test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
   const { origin } = await householdServer(t);
   const client = clientAccount();
@@ -253,7 +260,7 @@ test("an address saved on the setup screen is opened on later launches, and the 
   await client.launch([], async (start) => {
     const saved = await submitSetup(new URL("/setup", start).href, first.origin, first.caPath);
     assert.equal(saved.status, 200);
-    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(first.origin)}">`));
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(first.origin).replace("&", "&amp;")}">`));
   });
   const savedAuthority = join(client.directories.configuration, "certificate-authority.pem");
   assert.ok(client.certificateTool.some((args) => args[0] === "-A" && args.at(-1) === savedAuthority));
@@ -310,7 +317,7 @@ test("a setup request left in the client's configuration opens the setup screen 
     assert.equal(new URL(screen).pathname, "/setup");
     const saved = await submitSetup(screen, second.origin, second.caPath);
     assert.equal(saved.status, 200);
-    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(second.origin)}">`));
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(second.origin).replace("&", "&amp;")}">`));
   });
   assert.equal(reopened.status, 0);
   assert.match(reopened.reported[0] ?? "", /opening the setup screen/);

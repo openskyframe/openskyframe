@@ -1,7 +1,7 @@
 // In-memory adapters for the idle module: a wall display that exists only in a test. With the clock and the storage of
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
-import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage, PluginRun, PluginSays } from "./idle-display.ts";
+import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage, IdleScreen, PluginRun, PluginSays } from "./idle-display.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import type { IdleSettings } from "./idle-settings.ts";
@@ -158,6 +158,17 @@ export function inMemoryLayer({ fails = false, plugin }: { fails?: boolean; plug
     isDrawing: () => drawing.size > 0,
     resizeTo(next: ScreenSize) { size = next; },
   };
+}
+
+/** What powers the screen behind the page, and notes what it is told. With `fails`, it throws each time. */
+export function inMemoryScreen({ fails = false } = {}) {
+  const told: string[] = [];
+  const note = (what: string) => () => {
+    told.push(what);
+    if (fails) throw new Error("This screen fails");
+  };
+  const screen: IdleScreen = { dark: note("dark"), awake: note("awake"), revoked: note("revoked") };
+  return { ...screen, told };
 }
 
 /** A screensaver that draws nothing and notes what it is told. */

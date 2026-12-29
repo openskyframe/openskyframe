@@ -14,7 +14,7 @@ import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-m
 import { wallScript } from "../src/wall-view.ts";
 import { views } from "./view-calendars.ts";
 
-const { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreensaver } = inMemoryAdapters;
+const { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreen, inMemoryScreensaver } = inMemoryAdapters;
 const second = 1000;
 const minute = 60 * second;
 const noon = Date.UTC(2027, 5, 10, 17);
@@ -31,14 +31,14 @@ function replaceByItself(display: Display, { hidden = false } = {}) {
 }
 
 /** Opens a page of a wall display, a new display unless it is given one. A person does, or with `byItself` the page before it. */
-function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inMemoryScreensaver(), layer = inMemoryLayer(), byItself = false } = {}) {
+function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inMemoryScreensaver(), layer = inMemoryLayer(), screen = inMemoryScreen(), byItself = false } = {}) {
   if (byItself) replaceByItself(display);
   const inputs = inMemoryInputs();
   page.follow(display.clock);
-  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver });
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver, screen });
   let released = 0;
   idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
-  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, sees: () => ({ picture: "screensaver", plugin: "screensaver", "still calendar": "still calendar", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()] };
+  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, screenTold: screen.told, sees: () => ({ picture: "screensaver", plugin: "screensaver", "still calendar": "still calendar", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()] };
 }
 
 /** A page of a display that has gone dark. */
@@ -1486,10 +1486,92 @@ test("nights of picture, dark, wake and changed calendars leave no timer behind"
   }
 });
 
+test("the screen behind the page is told once that the page goes dark, and once that a touch or a key ended that, before anything else is done, and nothing of a screensaver", () => {
+  for (const wakes of ["a finger", "a key", "a wheel"]) {
+    const wall = open();
+    wall.clock.advance(360 * minute - 1);
+    assert.deepEqual(wall.screenTold, []);
+    wall.clock.advance(1);
+    assert.deepEqual(wall.screenTold, ["dark"]);
+    wall.clock.advance(600 * minute);
+    assert.deepEqual(wall.screenTold, ["dark"]);
+    if (wakes === "a finger") wall.inputs.press().lift();
+    else if (wakes === "a key") wall.inputs.key("Space");
+    else wall.inputs.does({ kind: "wheel" });
+    assert.deepEqual(wall.screenTold, ["dark", "awake"], wakes);
+    wall.clock.advance(10 * minute);
+    assert.equal(wall.sees(), "screensaver");
+    wall.inputs.press().lift();
+    assert.deepEqual(wall.screenTold, ["dark", "awake"], wakes);
+  }
+});
+
+test("a page whose screen is powered off is hidden, and shown again by a touch it is not told of: it says awake for neither, and is dark again at its time", () => {
+  const wall = dark();
+  wall.page.hide();
+  wall.page.show();
+  wall.page.hide();
+  wall.clock.advance(8 * 60 * minute);
+  wall.page.show();
+  assert.equal(wall.sees(), "calendar");
+  assert.deepEqual(wall.screenTold, ["dark"]);
+  wall.clock.advance(360 * minute);
+  assert.deepEqual(wall.screenTold, ["dark", "dark"]);
+});
+
+test("a page that comes by itself to a display that has been idle for six hours says dark again, and not awake", () => {
+  const first = dark();
+  const next = open({ display: first.display, byItself: true });
+  assert.equal(next.sees(), "dark");
+  assert.deepEqual(next.screenTold, ["dark"]);
+});
+
+test("a screensaver or a page that fails, and a screen that fails, keep neither the display from going dark and waking nor the screen from being told", () => {
+  for (const fails of ["frame", "stop"] as const) {
+    const wall = dark({ screensaver: inMemoryScreensaver({ fails }) });
+    wall.inputs.press().lift();
+    assert.equal(wall.sees(), "calendar");
+    assert.deepEqual(wall.screenTold, ["dark", "awake"], fails);
+  }
+  const page = inMemoryPage();
+  const failing = open({ page: { ...page, releaseField: () => { throw new Error("This page fails"); } }, screen: inMemoryScreen({ fails: true }), screensaver: inMemoryScreensaver() });
+  failing.page.hideCalendar();
+  assert.throws(() => failing.clock.advance(360 * minute), /This page fails/);
+  assert.deepEqual(failing.screenTold, ["dark"]);
+
+  const layer = inMemoryLayer();
+  let broken = false;
+  const turnClear = () => { if (broken) throw new Error("This layer fails"); layer.turnClear(); };
+  const waking = dark({ layer: { ...layer, turnClear } });
+  broken = true;
+  assert.throws(() => waking.inputs.press(), /This layer fails/);
+  assert.deepEqual(waking.screenTold, ["dark", "awake"]);
+
+  const unscreened = dark({ screen: inMemoryScreen({ fails: true }) });
+  unscreened.inputs.press().lift();
+  assert.equal(unscreened.sees(), "calendar");
+  unscreened.idleness.end();
+  assert.deepEqual(unscreened.screenTold, ["dark", "awake", "revoked"]);
+});
+
+test("a pairing revoked while the page is dark powers the screen up first, and then says that there are no settings; revoked at any other time it says that alone", () => {
+  const black = dark();
+  black.idleness.end();
+  assert.deepEqual(black.screenTold, ["dark", "awake", "revoked"]);
+  for (const wall of [open(), idle()]) {
+    wall.idleness.end();
+    assert.deepEqual(wall.screenTold, ["revoked"]);
+  }
+  const off = dark();
+  off.page.hide();
+  off.idleness.end();
+  assert.deepEqual(off.screenTold, ["dark", "revoked"], "Expected a screen that is off to stay so");
+});
+
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);
   const names = Object.keys(inMemoryAdapters);
-  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryScreensaver"]);
+  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryScreen", "inMemoryScreensaver"]);
   assert.deepEqual(names.filter((name) => wallScript.includes(name)), []);
   assert.doesNotThrow(() => linkBrowserScript("idle-display.ts"));
 });
@@ -1543,4 +1625,110 @@ test("a key that is held as the wall display replaces its page does nothing on t
   assert.equal(replaced.inputs.does(held("Enter")), true);
 
   assert.equal(open().inputs.does(held("Enter")), true);
+});
+
+const heard = (wall: ReturnType<typeof open>) => wall.screenTold.splice(0);
+
+test("other idle settings on a page that is awake tell the screen nothing, but dark once that is due by them", () => {
+  const wall = open();
+  wall.clock.advance(4 * minute);
+  administratorSaves(wall, { whenIdle: "screensaver" });
+  administratorSaves(wall, { darkAfterMinutes: 30 });
+  assert.deepEqual(heard(wall), []);
+  administratorSaves(wall, { whenIdle: "dark", darkAfterMinutes: 4 });
+  assert.deepEqual(heard(wall), ["dark"]);
+});
+
+for (const [name, settings] of [["Screensaver only", { whenIdle: "screensaver" }], ["a longer time", { darkAfterMinutes: 1440 }], ["Dark only and a longer time", { whenIdle: "dark", darkAfterMinutes: 1440 }]] as const) {
+  test(`idle settings by which dark is not due any more have the screen told that the page is awake, with no touch, whether the page is shown or hidden: ${name}`, () => {
+    const shown = dark();
+    heard(shown);
+    administratorSaves(shown, settings);
+    assert.deepEqual(heard(shown), ["awake"]);
+    assert.notEqual(shown.sees(), "dark");
+
+    // The screen's power went with dark, which hid the page.
+    const wall = dark();
+    wall.page.hide();
+    heard(wall);
+    wall.clock.advance(60 * minute);
+    administratorSaves(wall, { darkAfterMinutes: 30 });
+    assert.deepEqual(heard(wall), []);
+    administratorSaves(wall, settings);
+    administratorSaves(wall, { ...settings, screensaverAfterMinutes: 5 });
+    assert.deepEqual(heard(wall), ["awake"]);
+    // The screen has its power back, and the page starts its times.
+    wall.page.show();
+    assert.equal(wall.sees(), "calendar");
+    wall.clock.advance(5 * minute - 1);
+    assert.equal(wall.sees(), "calendar");
+    assert.deepEqual(heard(wall), []);
+  });
+}
+
+test("a page that a touch has shown again, or that was hidden while it was not dark, tells the screen nothing of other settings as it is hidden", () => {
+  const touched = dark();
+  touched.page.hide();
+  touched.page.show();
+  touched.page.hide();
+  const neverDark = open();
+  neverDark.page.hide();
+  neverDark.clock.advance(400 * minute);
+  for (const wall of [touched, neverDark]) {
+    heard(wall);
+    administratorSaves(wall, { whenIdle: "screensaver" });
+    assert.deepEqual(heard(wall), []);
+  }
+});
+
+test("a page that replaces another behind a screen that dark powered off knows of it: settings by which dark is not due any more give the screen its power, whether it is told of them or comes with them", () => {
+  for (const comesWithThem of [false, true]) {
+    const before = dark();
+    before.page.hide();
+    before.clock.advance(60 * minute);
+    const { display } = before;
+    const page = inMemoryPage();
+    page.hide();
+    // With the server lost, the disconnected calendar page comes between, which has no word with the client.
+    startIdleDisplay({ ...display, inputs: inMemoryInputs(), page, layer: inMemoryLayer(), screensaver: inMemoryScreensaver() });
+    if (comesWithThem) page.setIdleSettings({ whenIdle: "screensaver" });
+    const wall = open({ display, page });
+    if (!comesWithThem) {
+      assert.deepEqual(heard(wall), []);
+      administratorSaves(wall, { whenIdle: "screensaver" });
+    }
+    assert.deepEqual(heard(wall), ["awake"], String(comesWithThem));
+  }
+  // One that comes as the display is shown has nothing to tell, nor has it later.
+  const before = dark();
+  before.page.hide();
+  const wall = open({ display: before.display });
+  wall.page.hide();
+  administratorSaves(wall, { whenIdle: "screensaver" });
+  assert.deepEqual(heard(wall), []);
+});
+
+test("a page that is not paired knows no settings by which dark could be over: opened hidden behind a dark screen it leaves the screen off, and what it knew of that dark is forgotten", () => {
+  const page = inMemoryPage();
+  page.setIdleSettings({ screensaverAfterMinutes: 3, darkAfterMinutes: 5 });
+  const before = open({ page });
+  before.clock.advance(5 * minute);
+  assert.equal(before.sees(), "dark");
+  before.page.hide();
+  const { display } = before;
+  for (const paired of [false, true]) {
+    const next = inMemoryPage({ paired });
+    next.hide();
+    assert.ok(!heard(open({ display, page: next })).includes("awake"), paired ? "paired again" : "not paired");
+  }
+});
+
+test("a pairing that is revoked behind a dark screen ends what is known of that dark: a page paired later has nothing to say of it", () => {
+  const before = dark();
+  before.page.hide();
+  before.idleness.end();
+  const page = inMemoryPage();
+  page.hide();
+  page.setIdleSettings({ whenIdle: "screensaver" });
+  assert.deepEqual(heard(open({ display: before.display, page })), []);
 });

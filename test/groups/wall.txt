@@ -7,8 +7,10 @@ test/disconnected-calendar-worker.test.ts
 test/form-fallback.test.ts
 test/glass-painting.test.ts
 test/idle-display.test.ts
+test/idle-link.test.ts
 test/idle-plugin.test.ts
 test/idle-timing.test.ts
+test/kiosk-link.test.ts
 test/layout-editor.test.ts
 test/lists-widget.test.ts
 test/meals-widget.test.ts
