@@ -14,6 +14,7 @@ import { sizes } from "../../src/design-tokens.ts";
 import { stylesheetPath } from "../../src/stylesheet.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow, stopHouseholdClock } from "./household-clock.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
@@ -75,11 +76,11 @@ const rename = (title: string) => (dataDirectory: string) => {
 
 /** Where everything that scrolls on the page is scrolled to. */
 const places = (wall: Page) => wall.evaluate(() =>
-  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")].map((each) => each?.scrollTop));
+  [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .meals-and-hours, .timed-region:not(.meals-and-hours *)")].map((each) => each?.scrollTop));
 
 /** The clock on the page tells the server's time: no minute is to begin between two pictures of it. */
 async function noMinuteBegins() {
-  const untilNextMinute = minutes - Date.now() % minutes;
+  const untilNextMinute = minutes - householdNow() % minutes;
   if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
 }
 
@@ -114,18 +115,23 @@ const headingShown = (wall: Page) => wall.locator("main h1").evaluate((heading) 
 
 test("in every view the calendar shown on wake and the page that replaces it are one picture, at the same place, whatever changed", { timeout: 180_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
-  fillHousehold(dataDirectory, Date.now());
+  fillHousehold(dataDirectory, householdNow());
   const otherRegions = (directory: string) => withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({
     ...defaultRegions, right: { ...defaultRegions.right, placements: defaultRegions.right.placements.slice(0, 1) },
     bottom: { on: true, size: "medium", placements: defaultRegions.right.placements.slice(1, 2) },
   }));
   const busyOnly = (directory: string) => withDatabase(directory, (database) => { database.exec("UPDATE native_calendar SET visibility = 'busy-only'"); });
+  const meals = (sql: string) => (directory: string) => withDatabase(directory, (database) => { database.exec(sql); });
   for (const [name, view, [width, height], scrolled, change, before] of [
     ["month", "month", [1920, 1080], 0, rename("Recorder")],
     ["month in a low window", "month", [1280, 420], 150, rename("Judo")],
     ["month in a narrow window", "month", [600, 1080], 100, rename("Chess")],
     ["week", "week", [1920, 1080], 120, rename("Football")],
     ["day", "day", [1920, 1080], 120, rename("Ballet")],
+    // With meals the day's hours scroll together with them, and without meals on their own.
+    ["day whose last meal goes", "day", [1920, 1080], 120, meals("DELETE FROM meal_slots")],
+    ["day whose first meal comes", "day", [1920, 1080], 120, meals(`INSERT INTO meal_slots (date, slot, entry, revision)
+      SELECT date(starts_at), 'dinner', 'Soup', '9a8b7c6d-0002-4e5f-8a9b-0c1d2e3f4a5b' FROM native_calendar_events WHERE id = 'trip'`)],
     ["agenda", "agenda", [1920, 1080], 60, rename("Drawing")],
     ["month with forced colours", "month", [1920, 1080], 0, rename("Violin"), () => wall.emulateMedia({ forcedColors: "active" })],
     ["dark month whose regions change", "month", [1920, 1080], 0, otherRegions, async () => {
@@ -141,7 +147,7 @@ test("in every view the calendar shown on wake and the page that replaces it are
     await wall.locator("[data-paired-calendar]").waitFor();
     await answered(wall);
     await wall.evaluate((top) => {
-      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")]) if (each && top) each.scrollTop = top;
+      for (const each of [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .meals-and-hours, .timed-region:not(.meals-and-hours *)")]) if (each && top) each.scrollTop = top;
     }, scrolled);
     const left = await places(wall);
     if (scrolled) assert.ok(left.some((top) => Number(top) > 0), `${name}: nothing scrolls`);
@@ -164,10 +170,10 @@ const drawnOn = (wall: Page) => wall.evaluate(() => [...document.querySelectorAl
 
 test("a busy month shown on wake draws as many entries of each date as the page that replaces it, wide and tall, after a later change and after the window changed its size", { timeout: 150_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
-  fillHousehold(dataDirectory, Date.now());
+  fillHousehold(dataDirectory, householdNow());
   // On the first six days of the month, so that they are there whatever the day: one entry on the first, six on the sixth.
   const add = (count: number, title: string) => withDatabase(dataDirectory, (database) => {
-    const month = new Date(Date.now() - 6 * 60 * minutes).toISOString().slice(0, 7);
+    const month = new Date(householdNow() - 6 * 60 * minutes).toISOString().slice(0, 7);
     for (let day = 1; day <= 6; day++) for (let index = 0; index < Math.min(day, count); index++) {
       database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
         VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')`).run(`${title}-${day}-${index}`, `${month}-0${day}T${15 + index}:00:00.000Z`, `${month}-0${day}T${16 + index}:00:00.000Z`, `${title} ${index + 1}`);
@@ -209,30 +215,29 @@ test("as a new day begins, the heading shown on wake is that of the page that re
   // The server's clock alone: a Saturday that ends a month, and a day from which four weeks reach into the next year.
   for (const [day, views] of [["2026-10-31", ["month", "week", "day", "agenda"]], ["2026-12-04", ["day", "agenda"]]] as const) {
     const morning = Date.parse(`${day}T15:00:00Z`);
-    t.mock.timers.enable({ apis: ["Date"], now: morning });
-    if (day === "2026-10-31") fillHousehold(dataDirectory, Date.now());
+    stopHouseholdClock(morning);
+    if (day === "2026-10-31") fillHousehold(dataDirectory, householdNow());
     for (const view of views) for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
       const name = `${view}, ${width} by ${height}, after ${day}`;
-      t.mock.timers.setTime(morning);
+      stopHouseholdClock(morning);
       await wall.setViewportSize({ width, height });
       await wall.goto(`${origin}${wallCalendarPath}?view=${view}`);
       await wall.locator("[data-paired-calendar] a").first().waitFor();
       await answered(wall);
       const [before, at] = [await headingShown(wall), await places(wall)];
       await goesDark(wall);
-      const { heading, differs } = await wakesToOnePicture(wall, admin, () => t.mock.timers.setTime(morning + 24 * 60 * minutes), at);
+      const { heading, differs } = await wakesToOnePicture(wall, admin, () => stopHouseholdClock(morning + 24 * 60 * minutes), at);
       assert.notEqual(heading.name, before.name, name);
       assert.deepEqual([heading, differs], [await headingShown(wall), { sameSize: true, pixels: 0, box: "" }], name);
       forms.add(heading.form === heading.name ? "full" : /^\d/.test(heading.form) ? "in figures" : "short");
     }
-    t.mock.timers.reset();
   }
   assert.deepEqual([...forms].sort(), ["full", "in figures", "short"]);
 });
 
 test("a receipt, a week whose date headings need more room, regions that do not fit, and a widget that the reply says nothing of are shown on wake as on the page that replaces it", { timeout: 120_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
-  fillHousehold(dataDirectory, Date.now());
+  fillHousehold(dataDirectory, householdNow());
   const same = { sameSize: true, pixels: 0, box: "" };
   const off = { on: false, size: "wide", placements: [] } as const;
   const store = (regions: Partial<Parameters<ReturnType<typeof prepareWallLayout>["storeRegions"]>[0]>) =>
@@ -295,7 +300,7 @@ test("a receipt, a week whose date headings need more room, regions that do not 
 
 test("a week whose date headings need more room is at its place from the moment the page that replaces it is seen, and one that is scrolled while that page still waits to keep its calendar stays there", { timeout: 60_000 }, async (t) => {
   const { wall, display, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
-  fillHousehold(dataDirectory, Date.now());
+  fillHousehold(dataDirectory, householdNow());
   // The page keeps its calendar under the browser's lock, which is not to be had from the touch until the test lets go of
   // it. A page notes every place its week is scrolled to.
   let lock = Promise.resolve();
@@ -504,9 +509,9 @@ for (const [what, then, server] of [
     const { wall: first, admin, display, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
     await first.evaluate(async () => { await navigator.serviceWorker.ready; });
     // Four weeks from the next day reach into the next year, and their heading has room for its shorter form alone.
-    const [newDay, morning, started] = [what !== "the changed calendar", Date.parse("2026-12-04T15:00:00Z"), Date.now()];
-    if (newDay) t.mock.timers.enable({ apis: ["Date"], now: morning });
-    fillHousehold(dataDirectory, Date.now());
+    const [newDay, morning, started] = [what !== "the changed calendar", Date.parse("2026-12-04T15:00:00Z"), householdNow()];
+    if (newDay) stopHouseholdClock(morning);
+    fillHousehold(dataDirectory, householdNow());
     const reader = await admin.context().newPage();
 
     // From each touch on the server, the network, and the browser's storage lock are slow, as on a slow computer. The page's
@@ -540,7 +545,7 @@ for (const [what, then, server] of [
       await goesDark(wall);
       await noMinuteBegins();
       rename("Orthodontist")(dataDirectory);
-      if (newDay) t.mock.timers.setTime(morning + 24 * 60 * minutes);
+      if (newDay) stopHouseholdClock(morning + 24 * 60 * minutes);
       await jump(wall, 16_000);
       await showsReadOnly(wall);
       await answered(wall);
@@ -599,7 +604,7 @@ for (const [what, then, server] of [
     let leftBlack = await wake(first);
     for (let time = 1; time < wakes && leftBlack > whole; time++) {
       if (server === "is gone") await restartServer();
-      if (newDay) t.mock.timers.setTime(morning);
+      if (newDay) stopHouseholdClock(morning);
       rename("Dentist")(dataDirectory);
       const wall = await display.newPage();
       // Later than the last touch of the page before it.

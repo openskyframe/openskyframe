@@ -31,6 +31,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       refreshedAt: view.refreshedAt,
       expiresAt: view.refreshedAt + snapshotLifetime,
       appearance: page.appearance(),
+      idleSettings: page.idleSettings(),
     }, view.requestedAt, true);
     page.undertakeReveal();
     const retained = await kept;

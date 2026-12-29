@@ -14,6 +14,11 @@ export const wallHooks = {
   // calendar page from the kept snapshot.
   appearanceTheme: "data-theme",
   appearanceEffects: "data-effects",
+  // Beside them, set again in the same way: the display's idle settings (idle-settings.ts), what it does when idle
+  // ("both", "screensaver" or "dark") and the two times, in minutes. A page without them has the default ones.
+  whenIdle: "data-when-idle",
+  screensaverAfter: "data-screensaver-after",
+  darkAfter: "data-dark-after",
   // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
   screensaverPlugin: "data-screensaver-plugin",
 
@@ -253,6 +258,9 @@ export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
  */
 export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
 
+/** What a block of the timed region says when its event began on the date before, and when it goes on into the next. */
+export const continuesWords = { before: "from the day before", after: "into the next day" } as const;
+
 function fromTo(first: number, last: number) {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
 }
@@ -299,6 +307,9 @@ export const monthWeekProperty = "--month-week-height";
 
 /** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
 export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
+
+/** The class of each year in the figures of a week's or an agenda's heading, which is not drawn beside a receipt. */
+export const headingYearClass = "heading-year";
 
 /** The widest a calendar view's heading form is taken to need, in half ems: wider than any toolbar's row. */
 export const mostHeadingNeeds = 80;

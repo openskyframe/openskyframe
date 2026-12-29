@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { adminPage, errorMessage, escapeHtml } from "../admin-view.ts";
+import { kioskLinkOrigin, kioskLinkPath } from "../browser/kiosk-link.ts";
 import { wallHandoverUrl } from "../browser/wall-addresses.ts";
 import { stylesheet, stylesheetPath } from "../stylesheet.ts";
 import {
@@ -15,6 +16,7 @@ import {
   savedIdleMinutes,
 } from "./client-configuration.ts";
 import { certutil, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
+import { idleLink, type IdleLinkAdapters } from "./idle-link.ts";
 import { serverOrigin, testServerAddress, type AddressTestOutcome } from "./server-address-test.ts";
 
 /**
@@ -24,8 +26,8 @@ import { serverOrigin, testServerAddress, type AddressTestOutcome } from "./serv
  */
 export const clientPages = { start: "/", setup: "/setup" } as const;
 
-/** The loopback port the client's local pages are served on, unless the environment names another. */
-export const clientPort = 47380;
+/** The loopback port the client's local pages are served on, which the wall pages' policy names. */
+export const clientPort = Number(new URL(kioskLinkOrigin).port);
 
 export const setupScreenFields = { serverAddress: "serverAddress", certificateAuthority: "certificateAuthority", idleMinutes: "idleMinutes" } as const;
 
@@ -73,7 +75,7 @@ function setupPage({ address = "", error = "", needsCertificateAuthority = false
       <label>Certificate authority file<input name="${certificateAuthority}" type="file" accept=".pem,.crt,.cer"${needsCertificateAuthority ? " required" : ""} aria-describedby="certificate-authority-help"></label>
       <div id="certificate-authority-help" class="help">The household's certificate authority, ca.pem, which the server's setup named. Needed once, when the server's certificate is issued by it.</div>
       <label>Blank the display after this many idle minutes<input name="${setupScreenFields.idleMinutes}" type="number" required min="0" max="${longestIdleMinutes}" step="1" inputmode="numeric" value="${escapeHtml(idleMinutes)}" aria-describedby="idle-minutes-help"></label>
-      <div id="idle-minutes-help" class="help">In the kiosk session, the display turns off after this many minutes without a touch, and the next touch turns it on. 360 minutes, 6 hours, unless another is saved; 0 keeps it on. A change takes effect when the kiosk session next starts.</div>
+      <div id="idle-minutes-help" class="help">In the kiosk session, the display turns off after this many minutes without a touch, and the next touch turns it on. 360 minutes, 6 hours, unless another is saved; 0 keeps it on. A change takes effect when the kiosk session next starts. Once this wall display is paired, it goes dark at its own time instead.</div>
       <button type="submit">Test and save</button>
     </form>${leave}`);
 }
@@ -114,6 +116,8 @@ export interface SetupScreenOptions {
   /** The loopback port to listen on; 0 picks a free one. */
   port?: number;
   certificateTool?: CertificateTool;
+  /** What the wall page's word about its idleness reaches. Left out, the page server does not take it. */
+  idle?: IdleLinkAdapters;
 }
 
 /** Reads a request's body, refusing one larger than the setup screen's largest form. */
@@ -132,8 +136,9 @@ async function readBody(request: IncomingMessage) {
  * Starts the client's local pages on 127.0.0.1. Resolves with their origin and a function that stops them. Rejects
  * with the listener's error when the port is taken, as it is while the client is running already.
  */
-export async function startSetupScreen({ configuration, profile, port = 0, certificateTool = certutil }: SetupScreenOptions) {
+export async function startSetupScreen({ configuration, profile, port = 0, certificateTool = certutil, idle }: SetupScreenOptions) {
   let origin = "";
+  const link = idle && idleLink(idle);
 
   /** The setup screen, offering the way back to the wall display while an address is saved. */
   function screen(options: Omit<SetupPageOptions, "saved"> = {}) {
@@ -198,12 +203,18 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
   }
 
   const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", origin);
+    // Any program on this machine can send a path that is no address, such as //[ (#482).
+    const url = URL.parse(request.url ?? "/", origin);
+    if (!url) return send(response, 400, adminPage("Bad request", ""));
     // Only this screen, opened at its own address, may use it: not a page of another site, and not another name for
     // the loopback address.
     if (request.headers.host !== new URL(origin).host) return send(response, 403, adminPage("Request denied", ""));
     if (request.method === "GET" && url.pathname === stylesheetPath) return send(response, 200, stylesheet, "text/css; charset=utf-8");
     const saved = readClientConfiguration(configuration, damagedReportedByLauncher)?.serverAddress;
+    if (link && url.pathname === kioskLinkPath) {
+      link.answer(request, response, saved).catch(() => { response.destroy(); });
+      return;
+    }
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {
       response.writeHead(303, { ...headers, Location: wallHandoverUrl(saved) });
       response.end();
@@ -231,7 +242,10 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,
+    /** Tells the kiosk session that the client starts, which counts as a touch. */
+    clientStarted: async () => { await link?.clientStarted(); },
     close: () => new Promise<void>((resolve) => {
+      link?.close();
       server.close(() => resolve());
       server.closeAllConnections();
     }),

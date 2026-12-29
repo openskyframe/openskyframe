@@ -35,7 +35,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "perimeterHtml"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "idleSettings", "perimeterHtml"]);
   // A display whose profile filter hides something is answered with the same keys and the same version.
   assert.deepEqual(Object.keys(JSON.parse(replies["filtered-display"])), Object.keys(JSON.parse(replies["no-event"])));
   assert.equal(JSON.parse(replies["filtered-display"]).version, JSON.parse(replies["no-event"]).version);
@@ -172,22 +172,27 @@ test("no markup, request-handling or browser source spells a wall display addres
 
 // The names by which a script reaches the browser's storage, timers, network and connectivity signals.
 const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setInterval|clearTimeout|clearInterval|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|navigator|onLine)\b|["'`](?:online|offline|storage)["'`]/g;
-// The only source that may use them: the connection module's browser adapters, the service worker, and the
+// The only source that may use them: the connection module's browser adapters, the kiosk link's, the service worker, and the
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
-const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
-// Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
-// display's password check waits its turn, the health command's pause before it asks the server again, and the
-// backup scheduler's wait for its next check.
-const allowedNames: Record<string, string[]> = {
-  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
+const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts"];
+// Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
+// display's password check waits its turn, the health command's pause before it asks the server again, the
+// backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen, and the
+// name of the Sec-Fetch-Site header, by which administration tells a request sent by a page of another origin.
+const notTheBrowsers: Record<string, string[]> = {
+  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
-  // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
-  // browser that began to leave the page and may not leave it after all (#468, #498).
-  "browser/page-read.ts": ["setTimeout"],
+  "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // Of the worker of a screensaver plugin, which it keeps to functions.
   "browser/screensaver-prelude.worker.ts": ["setTimeout", "setInterval"],
+};
+const allowedNames: Record<string, string[]> = {
+  ...notTheBrowsers,
+  // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
+  // browser that began to leave the page and may not leave it after all (#468, #498).
+  "browser/page-read.ts": ["setTimeout"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
@@ -233,11 +238,13 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "add-form-with-profiles": withFormFallback,
     "agenda-view": calendarViewScripts,
     "agenda-view-busy-only": calendarViewScripts,
+    "agenda-view-with-meals": calendarViewScripts,
     "agenda-view-with-profiles": calendarViewScripts,
     "changed-occurrence-details": ["<script>"],
     "connect": wallScriptAtItsAddress,
     "day-view": calendarViewScripts,
     "day-view-busy-only": calendarViewScripts,
+    "day-view-with-meals": calendarViewScripts,
     "day-view-with-profiles": calendarViewScripts,
     "delete-confirmation": withFormFallback,
     "delete-confirmation-after-stale-delete": withFormFallback,
@@ -314,6 +321,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "series-review-with-profiles": withFormFallback,
     "week-view": calendarViewScripts,
     "week-view-busy-only": calendarViewScripts,
+    "week-view-with-meals": calendarViewScripts,
     "week-view-with-profile-hidden": calendarViewScripts,
     "week-view-with-profiles": calendarViewScripts,
     "wall-layout-editor": bothAtTheirAddresses,

@@ -4,6 +4,7 @@
 // replaced: the kept snapshot is brought up to date under the picture until the display is touched.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { defaultAppearance } from "./appearance.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import {
   calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, carriedSnapshotParameters, disconnectedCalendarViewUrl, wallCalendarPath,
@@ -45,9 +46,13 @@ export function connectDisconnectedView(
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
-  /** Draws the page as the live pages are drawn: a snapshot kept before it carried an appearance is light with full effects. */
+  /**
+   * Draws the page as the live pages are drawn, and has it state the display's idle settings as they do: a snapshot kept
+   * before it carried an appearance is light with full effects, and one kept before it carried idle settings has the default ones.
+   */
   function drawAs(snapshot: CalendarSnapshot) {
     page.applyAppearance(snapshot.appearance ?? defaultAppearance);
+    page.applyIdleSettings(snapshot.idleSettings ?? defaultIdleSettings);
   }
 
   /** Whether a press of "Try again" starts an attempt. Every screen shows the link as this says. */
@@ -77,6 +82,8 @@ export function connectDisconnectedView(
       },
     });
     shownRefresh = snapshot.refreshedAt;
+    // The page has its calendar by now, which a picture that begins by this draws.
+    idleness?.idleSettingsChanged();
   }
 
   function showConnectionLoss() {
@@ -88,7 +95,8 @@ export function connectDisconnectedView(
       message: "The local server is unreachable." + afterMessage,
       calendar: undefined,
     });
-    // With no snapshot the page follows the browser's preference.
+    // With no snapshot the page follows the browser's preference. The display's idle settings, which tell nothing of the
+    // calendar, stay, so that it goes on being dark at its own time.
     page.applyAppearance(undefined);
     idleness?.endPicture();
   }
