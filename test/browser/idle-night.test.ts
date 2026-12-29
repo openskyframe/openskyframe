@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { wallHandoverUrl, wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, idleWall, jump, lit, minutes, run, turn } from "./idle-wall.ts";
 import { standInClient } from "./stand-in-client.ts";
 import { idleControls, pairedEditingWall, setWallIdleSettings, type HouseholdOptions } from "./support.ts";
@@ -89,6 +90,42 @@ test("a night at a wall display: Falling pieces runs in the evening, the window 
   await link.tap();
   await wall.waitForURL((url) => url.href !== address);
 });
+
+for (const view of ["week", "day", "agenda"]) {
+  test(`the picture that runs on the ${view} view of today is black at the time the night starts, and at the end that view is there with no touch, of the new day`, { timeout: 120_000 }, async (t) => {
+    const { wall, admin, canvas, dataDirectory, origin, pass, runs, until, together } = await nightWall(t);
+    withDatabase(dataDirectory, (database) => {
+      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES ('new', 'timed', ?, ?, 'Swimming', '', '', 'America/Chicago')")
+        .run(new Date(chicago("11T09:00")).toISOString(), new Date(chicago("11T10:00")).toISOString());
+    });
+    await setWallIdleSettings(admin, 1, { nightHours });
+    const address = `${origin}/wall/calendar?view=${view}`;
+    await wall.goto(address);
+    await wall.getByRole("link", { name: /^Dentist/ }).first().waitFor();
+    // The day view of the evening has only what is on that day.
+    assert.equal(await wall.getByRole("link", { name: /^Swimming/ }).count() > 0, view !== "day");
+    await together();
+    await pass(10 * minutes);
+    await canvas.waitFor();
+    await runs(2000);
+    await until(chicago("10T22:00") - 1000);
+    assert.deepEqual(await shows(wall), picture);
+    await until(chicago("10T22:00"));
+    await wall.locator(dark).waitFor();
+    assert.deepEqual(await shows(wall), black);
+    assert.equal((await lit(wall, admin)).pixels, 0);
+
+    await until(chicago("11T06:00") - 1000);
+    assert.deepEqual(await shows(wall), black);
+    await pass(1000);
+    await wall.locator(dark).waitFor({ state: "detached" });
+    await wall.locator("main:not([hidden]) .calendar").getByRole("link", { name: /^Swimming/ }).first().waitFor();
+    assert.deepEqual(await shows(wall), calendar);
+    assert.equal(wall.url(), address);
+    // Yesterday's is gone from the views that begin with today, and still in the week.
+    assert.equal(await wall.getByRole("link", { name: /^Dentist/ }).count() > 0, view === "week");
+  });
+}
 
 test("a wall display whose own clock is an hour slow goes dark and comes back at the household's times, told of its night hours while its calendar is open, and the next night on a page without a calendar", { timeout: 150_000 }, async (t) => {
   const { wall, admin, origin, pass, until, together } = await nightWall(t, { slow: hours });

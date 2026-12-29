@@ -8,6 +8,7 @@ import type { IdleSettings } from "./idle-settings.ts";
 import type { PluginCall, PluginTakes } from "./screensaver-plugin.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar } from "./still-calendar.ts";
+import { calendarViewNamed } from "./wall-addresses.ts";
 import type { WallClock } from "./wall-connection.ts";
 
 /** What is done at the display. A thing done is answered with whether the page is told of it. */
@@ -66,8 +67,10 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     // A snapshot whose calendar is written as the dates themselves, in JSON. The rest is as it was shown. A hidden page lays out a reply all the same.
     laidOut(snapshot) {
       if (!snapshot) return shown;
-      if (snapshot.month === undefined) return undefined;
-      return { view: "month", title: snapshot.title, weekdays: shown?.weekdays ?? [], days: JSON.parse(snapshot.calendarHtml), profiles: shown?.profiles ?? [], empty: shown?.empty ?? "", place: laidOutAt };
+      // As the real page has it: a reply of another kind of view than the one on the page is not laid out.
+      const view = calendarViewNamed(snapshot)?.kind;
+      if (view === undefined || view !== (shown?.view ?? "month")) return undefined;
+      return { view, title: snapshot.title, weekdays: shown?.weekdays ?? [], days: JSON.parse(snapshot.calendarHtml), profiles: shown?.profiles ?? [], empty: shown?.empty ?? "", place: laidOutAt };
     },
     time: () => time(),
     theme: ({ profiles }) => ({ ...theme, colours: { ...theme.colours, ...Object.fromEntries(profiles.map(({ colour }) => [colour, `the display's ${colour}`])) } }),

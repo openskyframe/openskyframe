@@ -246,3 +246,51 @@ export const turn = (wall: Page, hidden: boolean) => wall.evaluate((now) => {
 export async function untilDark(wall: Page, { shortBy = 0 } = {}) {
   await jump(wall, 360 * minutes - shortBy - await wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch"))));
 }
+
+export type Box = { x: number; y: number; width: number; height: number };
+
+/** Of each box, the share of its pixels whose colour is another in the two pictures, by more than 24 of 255 in a channel, and the most that any differs. The page of `reader` reads them. */
+export async function differences(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>) {
+  return reader.evaluate(async ([taken, places]) => {
+    const drawn: OffscreenCanvasRenderingContext2D[] = [];
+    for (const base64 of taken) {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      if (!context) throw new Error("no canvas");
+      context.drawImage(image, 0, 0);
+      drawn.push(context);
+    }
+    return Object.fromEntries(Object.entries(places).map(([name, { x, y, width, height }]) => {
+      const [one, other] = drawn.map((context) => context.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)).data);
+      let [differ, most] = [0, 0];
+      for (let index = 0; index < one.length; index += 4) {
+        const by = Math.max(...[0, 1, 2].map((channel) => Math.abs(one[index + channel] - other[index + channel])));
+        if (by > 24) differ++;
+        most = Math.max(most, by);
+      }
+      return [name, { differ: differ / (one.length / 4), most }];
+    }));
+  }, [pictures.map((picture) => picture.toString("base64")), boxes] as const);
+}
+
+/** Of each box, the share of its pixels that stand out from its most common colour, which its words do, in each of the two pictures. */
+export async function written(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>) {
+  return reader.evaluate(async ([taken, places]) => {
+    const drawn: OffscreenCanvasRenderingContext2D[] = [];
+    for (const base64 of taken) {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      if (!context) throw new Error("no canvas");
+      context.drawImage(image, 0, 0);
+      drawn.push(context);
+    }
+    return Object.fromEntries(Object.entries(places).map(([name, { x, y, width, height }]) => [name, drawn.map((context) => {
+      const { data } = context.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height));
+      const lights = Array.from({ length: data.length / 4 }, (_, index) => Math.round((data[index * 4] + data[index * 4 + 1] + data[index * 4 + 2]) / 3));
+      const counts = new Array<number>(256).fill(0);
+      for (const light of lights) counts[light]++;
+      const ground = counts.indexOf(Math.max(...counts));
+      return lights.filter((light) => Math.abs(light - ground) > 60).length / lights.length;
+    })]));
+  }, [pictures.map((picture) => picture.toString("base64")), boxes] as const);
+}
