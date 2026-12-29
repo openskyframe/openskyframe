@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { backupPaths } from "../src/backup-view.ts";
 import { idleMinutes, defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { applicationVersion } from "../src/application-version.ts";
 import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
@@ -198,6 +199,17 @@ test("a sign-in ends when the guide says it does: so many hours after the last r
   assert.ok(!await signedIn(used), "Expected the sign-in to end after the guide's last day");
 });
 
+test("a restart of the server signs every browser out, as the guide says", async (t) => {
+  const directory = privateDataDirectory(t);
+  const before = opened(t, directory);
+  await before.post("/setup", { setupCode: before.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const signedIn = await before.signIn();
+  assert.equal((await before.send("/admin", signedIn)).status, 200);
+  before.close();
+  assert.notEqual((await opened(t, directory).send("/admin", signedIn)).status, 200, "Expected the sign-in to end with the restart");
+  says("Sign in", "Restarting the server signs every browser out.");
+});
+
 test("a refusal period begins and lengthens as the guide says", () => {
   let time = 0;
   const limit = wrongPasswordLimit(() => time);
@@ -260,8 +272,13 @@ test("the steps that claim a household, pair a wall display and set up backups a
     names.forEach((name, index) => assert.ok(steps[index].includes(name), `Expected step ${index + 1} of “${heading}” to name “${name}”`));
   }
 
-  // Nothing is stored before the recovery key is typed back, as the guide warns.
   const home = await seriesHousehold(t);
+  // The pairing code is entered under the heading the step names.
+  const beforeCode = (await (await home.send("/admin", home.admin)).text()).split("<label>Pairing code<")[0];
+  const heading = Array.from(beforeCode.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, words]) => words).at(-1);
+  assert.ok(stepsOf("Pair a wall display")[4].startsWith(`Under **${heading}**, enter the **Pairing code**`), `Expected the pairing code entered under “${heading}”`);
+
+  // Nothing is stored before the recovery key is typed back, as the guide warns.
   const administration = async () => textOf(await (await home.send("/admin", home.admin)).text());
   const recoveryKey = (await (await home.post("/admin/backups/recovery-key", {}, home.admin)).text()).match(/<code class="recovery-key">([^<]+)</)?.[1] ?? "";
   assert.match(await administration(), /Backups are not set up\./);
@@ -272,7 +289,8 @@ test("the steps that claim a household, pair a wall display and set up backups a
 
 test("a restore undoes what the guide says it undoes, and keeps the administrator password", async (t) => {
   const from = privateDataDirectory(t);
-  const before = opened(t, from);
+  const asked: LogEntry[] = [];
+  const before = opened(t, from, { log: (entry) => asked.push(entry) });
   await before.post("/setup", { setupCode: before.app.setupCode ?? "", password, timezone: "America/Chicago" });
   const recoveryKey = await setUpBackups(before);
   const admin = await before.signIn();
@@ -301,6 +319,10 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   await before.post("/wall/profile-filter", { month: "2027-06", [hide[1]]: hide[2] }, display);
   assert.notEqual(await filter(before, display), showingAll);
   assert.equal((await before.post("/admin/backups", {}, admin)).status, 303);
+  await before.post(backupPaths.checkRecoveryKey, { recoveryKey }, admin);
+  await before.post(backupPaths.useDestination, {}, admin);
+  assert.deepEqual(["backup", "recovery-key-check", "destination-confirmation"].filter((step) => !asked.some((entry) => entry.step === step)), []);
+  says("Diagnostics, logs and the version", "It holds the outcome of each recovery key check and of each time you confirm the backup destination too");
   before.close();
 
   const to = privateDataDirectory(t);

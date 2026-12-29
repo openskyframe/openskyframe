@@ -166,9 +166,18 @@ installed_events=$(events)
 grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
 
 log "everyone but one device kept from the server, as the administrator guide shows it, and let in again"
+# This machine reaches the published port from the container network's gateway, so that is the device named. The first
+# block names another device, as a mistyped address does, and the second corrects it.
+this_machine=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$name")
+test -n "$this_machine" || fail "the container's network names no gateway"
 documented native block-others device=192.0.2.1 "port=$port"
 if answering_version 2; then fail "a device that is kept out still reaches the server"; fi
+if documented native block-others device= "port=$port"; then fail "the block was accepted without a device"; fi
+documented native block-others "device=$this_machine" "port=$port"
 inside systemctl restart openskyframe.service
+test "$(answering_version 30)" = "$first" || fail "the device the block names does not reach the server"
+documented native block-others device=192.0.2.1 "port=$port"
+if answering_version 2; then fail "a device that is kept out again still reaches the server"; fi
 documented native unblock-others
 test "$(answering_version 30)" = "$first"
 

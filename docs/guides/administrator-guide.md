@@ -81,12 +81,21 @@ If the wrong passwords come through a tunnel or a port your router forwards, clo
 
 <!-- run by: native block-others -->
 ```sh
-nft add table inet openskyframe_block
-nft add chain inet openskyframe_block incoming '{ type filter hook prerouting priority raw; }'
-nft add rule inet openskyframe_block incoming iif lo accept
-nft add rule inet openskyframe_block incoming ip saddr "$device" tcp dport "$port" accept
-nft add rule inet openskyframe_block incoming tcp dport "$port" drop
+nft -f - <<EOF
+add table inet openskyframe_block
+delete table inet openskyframe_block
+table inet openskyframe_block {
+  chain incoming {
+    type filter hook prerouting priority raw;
+    iif lo accept
+    ip saddr $device tcp dport $port accept
+    tcp dport $port drop
+  }
+}
+EOF
 ```
+
+If `nft` reports an error, nothing was changed. If your own device cannot reach the server afterwards, correct `device` and run the commands again: they replace the earlier block.
 
 Restart the server, with `docker compose restart openskyframe` in the installation directory on the Compose path, or `systemctl restart openskyframe` on the native server path. Sign in, which makes your browser one that keeps its own count. Then let everyone in again:
 
@@ -96,6 +105,8 @@ nft delete table inet openskyframe_block
 ```
 
 While the block is there, the wall displays cannot reach the server either.
+
+A reboot of the server's machine removes the block and lets everyone reach the server again. If that happens before you have signed in, set `device` and `port` again, run the blocking commands again, and restart the server once more.
 
 ## Add household profiles
 
@@ -261,7 +272,7 @@ On the native server path, as root:
 journalctl --unit openskyframe.service
 ```
 
-The server's log holds the time, in UTC, and the outcome of each start, stop and migration, and of each backup the server writes by itself or when you ask for one in administration, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
+The server's log holds the time, in UTC, and the outcome of each start, stop and migration, and of each backup the server writes by itself or when you ask for one in administration, with a reason when something failed. It holds the outcome of each recovery key check and of each time you confirm the backup destination too, and it notes a widget that could not be shown and a browser the server could not remember as one you signed in from. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
 
 Two things are not in it:
 
