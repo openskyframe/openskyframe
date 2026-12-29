@@ -146,9 +146,9 @@ function wrongWithMonth(wall: Page, look: Look) {
           if (links && name !== `+${hidden} more: ${counted.join(" and ")}, ${named}`) off(`"${words}" is named "${name}"`);
         }
         if (hiddenEvents && shownMeals.length) off("a meal is drawn while an event is hidden");
+        const holds = events.length + meals.length;
         // The line between two weeks takes 1 px of a week, and the browser's rounding a little. A number and one line are 48 px each.
-        // A meal may take more than one, and is then counted where it does not fit.
-        if (events.length && cellBox.height - 1 >= 96.1 && !lines.length) off("no line where one fits under the number");
+        if (holds && cellBox.height - 1 >= 96.1 && !lines.length) off("no line where one fits under the number");
         if (cellBox.height - 1 < 96 - 0.05 && lines.length) off("a line where none fits");
         if (more && !lines.length && Math.abs(more.getBoundingClientRect().top - numbers.at(-1)!.top) > 1) off(`"${more.textContent}" is not on the number's row`);
 

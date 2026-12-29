@@ -183,7 +183,7 @@ export function monthSpacing(week: number): { spacing: MonthSpacing; space: numb
  * Fits the month view's weeks to the calendar, now and each time it changes size: each week is an equal share of the
  * room under the weekday headings, which `room` measures while every date shows its number alone, and each date
  * draws as many of its entries and then of its meals as its share holds, and "+N more" for the rest. A date with meals
- * that does not hold them all is drawn with smaller text before it hides a meal,
+ * that does not hold them all is drawn with smaller text first, then with each meal on one line, before it hides a meal,
  * and every meal before an entry; its entries and meals are drawn in full or not at all.
  *
  * Where `neverScrolls` says so, on a wall display's screen, the dates lay out what they draw as closely as the share
@@ -200,14 +200,14 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, neverScrolls, prop
   property: string;
   whenResized: (action: () => void) => void;
 }) {
-  /** How many steps a date has from its number alone to all it holds: each entry and meal, then the usual size. */
-  const stepsOf = ({ entries, meals, more }: MonthDate) => !more ? 0 : entries.length + meals.length + (meals.length ? 1 : 0);
+  /** How many steps a date has from its number alone to all it holds: each entry and meal, then a meal's whole words, then the usual size. */
+  const stepsOf = ({ entries, meals, more }: MonthDate) => !more ? 0 : entries.length + meals.length + (meals.length ? 2 : 0);
   function draw(date: MonthDate, steps: number) {
     const { entries, meals, more, count, text } = date;
     if (!more) return;
     const all = entries.length + meals.length;
     [...entries, ...meals].forEach((line, index) => { line.hidden = index >= steps; });
-    text(!meals.length || steps > all ? "usual" : "small");
+    text(!meals.length || steps === all + 2 ? "usual" : steps === all + 1 ? "small" : "one-line");
     const drawn = Math.min(steps, all);
     more.hidden = drawn === all;
     count(entries.length - Math.min(drawn, entries.length), meals.length - Math.max(0, drawn - entries.length));

@@ -316,10 +316,10 @@ export const monthSpaceProperty = "--month-space";
 export const monthRowProperty = "--month-row";
 /**
  * On a date of the month with meals that is too full for text of the usual size, set by the script alone: "small", its
- * events and its meals at the least size they may have.
+ * events and its meals at the least size they may have, or "one-line", each meal's entry on one line as well.
  */
 export const monthTextAttribute = "data-month-text";
-export type MonthText = "usual" | "small";
+export type MonthText = "usual" | "small" | "one-line";
 /**
  * The windows in which the month never scrolls: 1920 x 1080 and larger at the default text size. In rem, the browser's
  * text size in a media query, so that larger text asks for a larger window.

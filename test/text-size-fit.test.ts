@@ -158,14 +158,14 @@ function monthCalendar() {
 /**
  * A date of the month laid out as the stylesheet lays it out: its number 48 px tall under the month's spacing, 8 px,
  * then its entries and its meals half of that apart, and its "+N more" 48 px tall over them, or beside the number where
- * the calendar says so. A meal is as tall as given for text of the usual size and for small text.
+ * the calendar says so. A meal is as tall as given for text of the usual size, small text, and an entry of one line.
  * Every position is worked out from what is hidden when it is asked for.
  */
-function laidOutDate(heights: number[], { meals = [], weekTop = 0, written = new Map() }: { meals?: [number, number][]; weekTop?: number; written?: Map<string, string> } = {}) {
+function laidOutDate(heights: number[], { meals = [], weekTop = 0, written = new Map() }: { meals?: [number, number, number][]; weekTop?: number; written?: Map<string, string> } = {}) {
   let size: MonthText = "usual";
   const line = (height: () => number) => ({ hidden: false, height, getBoundingClientRect: () => ({ top: 0, bottom: 0 }) });
   const entries = heights.map((height) => line(() => height));
-  const mealLines = meals.map(([usual, small]) => line(() => ({ usual, small })[size]));
+  const mealLines = meals.map(([usual, small, oneLine]) => line(() => ({ usual, small, "one-line": oneLine })[size]));
   const more = line(() => 48);
   const [list, mealList] = [line(() => 0), line(() => 0)];
   const counted: [entries: number, meals: number][] = [];
@@ -229,9 +229,9 @@ test("a month's weeks share the room under its headings, and each date draws as 
   assert.deepEqual([one.counted.at(-1), two.counted.at(-1), six.counted.at(-1)], [[0, 0], [0, 0], [5, 0]]);
 });
 
-test("a date with meals has smaller text before it hides a line, and hides its meals before any entry, while a date with entries alone keeps its text", () => {
-  // A meal of 56 px, and 50 with small text.
-  const meal: [number, number] = [56, 50];
+test("a date with meals has smaller text before it hides a line, then each meal on one line, and hides its meals before any entry, while a date with entries alone keeps its text", () => {
+  // A meal of 56 px, 50 with small text, and 48 on one line.
+  const meal: [number, number, number] = [56, 50, 48];
   const fitted = (week: number, entries: number, meals: number) => {
     const { calendar, written } = monthCalendar();
     const date = laidOutDate(Array(entries).fill(48), { meals: Array(meals).fill(meal), written });
@@ -239,16 +239,18 @@ test("a date with meals has smaller text before it hides a line, and hides its m
     assert.equal(written.get("--month-week-height"), `${week}px`);
     return [date.drawn(), date.drawnMeals(), date.size(), date.more.hidden ? null : date.counted.at(-1)];
   };
-  // 64 px of number and padding, 52 an entry, and 60 or 54 a meal.
+  // 64 px of number and padding, 52 an entry, and 60, 54 or 52 a meal.
   assert.deepEqual(fitted(288, 2, 2), [2, 2, "usual", null]);
   assert.deepEqual(fitted(287, 2, 2), [2, 2, "small", null]);
   assert.deepEqual(fitted(276, 2, 2), [2, 2, "small", null]);
+  assert.deepEqual(fitted(275, 2, 2), [2, 2, "one-line", null]);
+  assert.deepEqual(fitted(272, 2, 2), [2, 2, "one-line", null]);
   // "+1 more" takes the row of a line in a narrow calendar, and stands beside the number in weeks too low for that.
-  assert.deepEqual(fitted(275, 2, 2), [2, 1, "small", [0, 1]]);
-  assert.deepEqual(fitted(167, 2, 2), [1, 0, "small", [1, 2]]);
-  assert.deepEqual(fitted(117, 2, 2), [1, 0, "small", [1, 2]]);
-  assert.deepEqual(fitted(119, 0, 4), [0, 1, "small", [0, 3]]);
-  assert.deepEqual(fitted(80, 2, 2), [0, 0, "small", [2, 2]]);
+  assert.deepEqual(fitted(271, 2, 2), [2, 0, "one-line", [0, 2]]);
+  assert.deepEqual(fitted(167, 2, 2), [1, 0, "one-line", [1, 2]]);
+  assert.deepEqual(fitted(117, 2, 2), [1, 0, "one-line", [1, 2]]);
+  assert.deepEqual(fitted(117, 0, 4), [0, 1, "one-line", [0, 3]]);
+  assert.deepEqual(fitted(80, 2, 2), [0, 0, "one-line", [2, 2]]);
   assert.deepEqual(fitted(117, 3, 0), [1, 0, "usual", [2, 0]]);
 });
 
@@ -275,12 +277,12 @@ test("on a wall display the dates of a month are laid out as closely as the heig
 test("the least a number may be is told only to a wall display: elsewhere a month whose weeks are too low scrolls, laid out as the stylesheet has it", () => {
   for (const [neverScrolls, week] of [[true, 80], [false, undefined]] as const) {
     const { calendar, written } = monthCalendar();
-    const date = laidOutDate([48, 48, 48, 48], { meals: [[56, 50]], written });
+    const date = laidOutDate([48, 48, 48, 48], { meals: [[56, 50, 48]], written });
     fitMonthWeeks({ calendar, weeks: 5, dates: [date.date], room: () => 400, neverScrolls: () => neverScrolls, property: "--month-week-height", whenResized: () => {} });
     assert.equal(written.get("--month-week-height"), week && `${week}px`);
     assert.equal(written.get("data-month-room"), neverScrolls ? "numbers" : undefined);
     // As the server wrote it: two of four entries, and every meal.
-    assert.deepEqual([date.drawn(), date.drawnMeals(), date.size(), date.counted.at(-1)], neverScrolls ? [0, 0, "small", [4, 1]] : [2, 1, "usual", [2, 0]]);
+    assert.deepEqual([date.drawn(), date.drawnMeals(), date.size(), date.counted.at(-1)], neverScrolls ? [0, 0, "one-line", [4, 1]] : [2, 1, "usual", [2, 0]]);
   }
 });
 

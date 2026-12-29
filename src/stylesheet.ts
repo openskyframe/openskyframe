@@ -686,7 +686,7 @@ ${monthLaid("beside", "close", "numbers")} td > a:has(.day-number[aria-current])
 .meals a:focus-visible { outline-offset: 2px; }
 /* In the month a date's meals follow its events at the month's spacing. The rule parts them from the events, and is not
    drawn where no event is. On a date with meals that is too full (MonthText), events and meals have the least size they
-   may have before any is left to "+N more". */
+   may have, and then each meal is one line, its entry cut short with an ellipsis, before any is left to "+N more". */
 td > .meals { grid-template-columns: minmax(0, 1fr); gap: calc(var(${monthSpaceProperty}) / 2); margin-top: var(${monthSpaceProperty}); padding-top: calc(var(${monthSpaceProperty}) / 2); }
 td:not(:has(> ${drawnEntry})) > .meals { margin-top: calc(var(${monthSpaceProperty}) / 2); padding-top: 0; border-top: 0; }
 ${withoutDrawnEntries} ~ .meals { margin-top: calc(var(${monthSpaceProperty}) / 2); }
@@ -695,6 +695,7 @@ ${monthLaid("beside", "close", "numbers")} ${withoutDrawnEntries} ~ .meals { mar
 td > .meals > li { justify-content: center; min-height: var(--touch); }
 td[${monthTextAttribute}] :is(.event-title, .meal-slot-name, .meal-entry) { font-size: var(--type-secondary); }
 td[${monthTextAttribute}] > .meals > li:not(:has(> a)), td[${monthTextAttribute}] > .meals a { padding-block: 2px; }
+td[${monthTextAttribute}="one-line"] .meal-entry { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* In the agenda and the day view the meals stand beside each other under the date's events, in the events' columns. */
 .agenda .meals, .meals-and-hours > .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
 /* The rule parts them from the events they follow, and is not drawn where they follow none. */
