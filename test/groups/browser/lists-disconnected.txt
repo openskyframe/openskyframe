@@ -1,4 +1,2 @@
-test/browser/chores-disconnected.test.ts
 test/browser/lists-disconnected.test.ts
 test/browser/lists-wall-pin.test.ts
-test/browser/meals-disconnected.test.ts

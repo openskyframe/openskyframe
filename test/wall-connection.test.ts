@@ -1936,6 +1936,56 @@ for (const [later, happen] of [
   });
 }
 
+// Firefox freezes a page it keeps in its back-forward cache, right after telling it that it was put away and that its
+// visibility changed. A lock given to the page then stays taken, and the next live page waits for it, hidden.
+/** Counts how often a page of the display asks for a lock from now on. */
+function locksAskedFor({ storage }: ReturnType<typeof wallDisplay>) {
+  const asked = { times: 0 };
+  const { lock } = storage;
+  storage.lock = (name, action) => {
+    asked.times++;
+    return lock(name, action);
+  };
+  return asked;
+}
+
+test("a disconnected calendar page asks for no lock from when it is put away until it is restored, whatever happens meanwhile", async () => {
+  const display = await displayWithSnapshot();
+  const asked = locksAskedFor(display);
+  const { page } = display.openDisconnectedPage();
+  await settled();
+  page.changeVisibility();
+  await settled();
+  assert.ok(asked.times > 0, "it asks for the lock while it is shown");
+
+  page.putAway();
+  asked.times = 0;
+  page.changeVisibility();
+  display.storage.changedElsewhere(invalidationKey);
+  await settled();
+  assert.equal(asked.times, 0);
+
+  page.restore();
+  page.changeVisibility();
+  await settled();
+  assert.ok(asked.times > 0, "it asks again once it is restored");
+});
+
+test("a live page asks for no lock when the reply to its snapshot request arrives once it is put away", async () => {
+  const display = wallDisplay();
+  const asked = locksAskedFor(display);
+  const { page, network } = display.openMonthView();
+  await settled();
+  assert.equal(network.requests.length, 1);
+
+  page.putAway();
+  asked.times = 0;
+  network.requests[0].reply(200, snapshotReply(june, display.clock.now()));
+  await settled();
+
+  assert.equal(asked.times, 0);
+});
+
 // #58: a page that was put away stops looking for the server.
 
 test("a disconnected calendar page that was put away sends no pairing-status request and leaves no retry waiting, at that moment and 3 seconds later, whatever happens meanwhile", async () => {
