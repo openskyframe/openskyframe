@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { IdleSettings } from "../src/browser/kiosk-link.ts";
+import type { KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { idleLinkOf, linkState, rememberedSettings, watchNote, type LinkState } from "../src/client/idle-session.ts";
 import { kioskBackstop } from "../src/client/kiosk-idle.ts";
@@ -16,7 +16,7 @@ const minutes = 60_000;
 const overnight = { from: "22:00", to: "06:30" };
 
 /** A kiosk session that has just started, at the time of day given, with nobody touching it. */
-function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { settings?: IdleSettings; savedIdleMinutes?: number; time?: string } = {}) {
+function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { settings?: KioskIdleSettings; savedIdleMinutes?: number; time?: string } = {}) {
   let now = 5 * 24 * 60 * minutes;
   const [hour, minute] = time.split(":").map(Number) as [number, number];
   let midnight = now - (hour * 60 + minute) * minutes;

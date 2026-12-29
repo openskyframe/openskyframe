@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import type { IdleSettings } from "../browser/kiosk-link.ts";
+import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { systemClock } from "../system-clock.ts";
 import { clientDirectories, savedIdleMinutes } from "./client-configuration.ts";
 import { backstopDecides, isNight } from "./display-backstop.ts";
@@ -28,7 +28,7 @@ type Watched = "input" | "idle" | "gone";
 export interface KioskBackstopAdapters {
   /** The idle time saved on the setup screen, as it was when the session started. */
   savedIdleMinutes: number;
-  remembered(): IdleSettings | undefined;
+  remembered(): KioskIdleSettings | undefined;
   /** What the page server was told, in the times of `clock.now`. */
   link(): LinkState;
   /** Calls the listener with what happens to the input. Returns what ends it. */

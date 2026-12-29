@@ -6,13 +6,13 @@
 // for them. So nothing a request says of itself is trusted: the page server refuses every other Host, and this route
 // every Origin but the saved server's, before the body is read.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { IdleSettings, KioskMessage } from "../browser/kiosk-link.ts";
+import type { KioskIdleSettings, KioskMessage } from "../browser/kiosk-link.ts";
 import { longestIdleMinutes } from "./client-configuration.ts";
 
 /** What the route can change, each an adapter, so that a test can read what a post did. Times are of a clock nobody sets. */
 export interface IdleLinkAdapters {
   /** The idle settings the page sent last, kept in the client's configuration directory. */
-  remembered: { read(): IdleSettings | undefined; save(settings: IdleSettings): void; forget(): void };
+  remembered: { read(): KioskIdleSettings | undefined; save(settings: KioskIdleSettings): void; forget(): void };
   /** Runs the kiosk session's display-power. */
   displayPower(command: "off" | "on" | "show"): Promise<void>;
   /** What the session's backstop (kiosk-idle.ts) is told. */
@@ -45,9 +45,9 @@ const watchedWithin = 15_000;
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 /** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Otherwise why they are none, in words of the client's own. */
-function idleSettingsOrRefusal(given: unknown): IdleSettings | string {
+function idleSettingsOrRefusal(given: unknown): KioskIdleSettings | string {
   if (typeof given !== "object" || given === null) return "they are no JSON object";
-  const { darkAfterMinutes, nightHours } = given as Partial<Record<keyof IdleSettings, unknown>>;
+  const { darkAfterMinutes, nightHours } = given as Partial<Record<keyof KioskIdleSettings, unknown>>;
   if (darkAfterMinutes !== null
     && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return `darkAfterMinutes is neither null nor a whole number from 1 to ${longestIdleMinutes}`;
   if (nightHours === null) return { darkAfterMinutes, nightHours };
@@ -59,7 +59,7 @@ function idleSettingsOrRefusal(given: unknown): IdleSettings | string {
 }
 
 /** Idle settings as they were kept. Undefined when they are none. */
-export function readIdleSettings(given: unknown): IdleSettings | undefined {
+export function readIdleSettings(given: unknown): KioskIdleSettings | undefined {
   const read = idleSettingsOrRefusal(given);
   return typeof read === "string" ? undefined : read;
 }
@@ -168,7 +168,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     if (message.kind === "heartbeat") {
       // Each page that opens sends them: they are written only when they are others.
       if (message.settings) refusals.clear();
-      if (message.settings && JSON.stringify(remembered.read()) !== JSON.stringify(message.settings)) keep(() => remembered.save(message.settings as IdleSettings));
+      if (message.settings && JSON.stringify(remembered.read()) !== JSON.stringify(message.settings)) keep(() => remembered.save(message.settings as KioskIdleSettings));
       return;
     }
     void change(message.kind);

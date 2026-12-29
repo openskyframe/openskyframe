@@ -16,6 +16,8 @@ import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
+import { wallScreensaverPluginPath } from "./wall-addresses.ts";
+import { serverAnswerTimeout } from "./wall-connection-timing.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
 import {
   browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
@@ -220,6 +222,11 @@ export function startWallPage(browser: WallPageWindow) {
     }),
     displayTimeAtRefresh,
     whenResized: (elements) => whenResized(elements as PageElement[]),
+    // Its text is asked for each time it runs, so that none of it is kept on the display.
+    ...page.dataset[hookDataKey(wallHooks.screensaverPlugin)] !== undefined && {
+      pluginText: () => browser.fetch(wallScreensaverPluginPath, { cache: "no-store", signal: browser.AbortSignal.timeout(serverAnswerTimeout) })
+        .then((reply) => reply.status === 200 ? reply.text() : undefined).catch(() => undefined),
+    },
   }, fallingPieces);
 
   connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());

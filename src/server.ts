@@ -33,6 +33,8 @@ interface ServerOptions {
   version?: string;
   /** The checks asked before a household profile is deleted. A test brings its own to stand in for a component that refuses. */
   profileDeletionChecks?: readonly ProfileDeletionCheck[];
+  /** The text of the screensaver plugin that the wall displays run. A test brings its own. */
+  screensaverPlugin?: string;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -156,7 +158,7 @@ export async function startAdministrationServer(options: ServerOptions) {
   const listener = await startHttpsListener(options, (origin) => application = openAdministration({
     directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
     version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
-    log: options.log, profileDeletionChecks: options.profileDeletionChecks,
+    log: options.log, profileDeletionChecks: options.profileDeletionChecks, screensaverPlugin: options.screensaverPlugin,
   }));
   return {
     origin: listener.origin,

@@ -23,6 +23,7 @@ test/publishing.test.ts
 test/release-tree.test.ts
 test/server-package-update-script.test.ts
 test/server-package.test.ts
+test/system-packages.test.ts
 test/test-group.test.ts
 test/update-command.test.ts
 test/update-ending.test.ts

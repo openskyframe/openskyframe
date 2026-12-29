@@ -3,7 +3,7 @@
 // processes from its crash helper's (#421). The check itself runs only in CI (check-kiosk-in-systemd.sh).
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -49,6 +49,33 @@ test("the wait for a window ends once labwc lists one, and fails saying that lab
   const later: KioskProgram = async () => Buffer.from((asked += 1) < 3 ? "" : `${wallWindow}\n`);
   assert.deepEqual(await windowListed(later, 30, async () => undefined), [wallWindow]);
   await assert.rejects(windowListed(session({ "wlrctl toplevel list": "" }), 0, async () => undefined), /no window for 0 seconds: labwc lists none/);
+});
+
+test("a wait for a window tells once, while Firefox still runs without one, what the session shows then, and again when it fails, and says nothing of a window that comes in time", async () => {
+  const waits = async (seconds: number, listed: number, tellAfter: number) => {
+    let now = 0;
+    const told: number[] = [];
+    const run: KioskProgram = async () => Buffer.from(now >= listed ? `${wallWindow}\n` : "");
+    const failed = await windowListed(run, seconds, async () => { now += 1; }, { after: tellAfter, tell: async () => { told.push(now); } }, () => now * 1_000)
+      .then(() => undefined, (error: Error) => error.message);
+    return { told, failed };
+  };
+  assert.deepEqual(await waits(120, 2, 20), { told: [], failed: undefined });
+  assert.deepEqual(await waits(120, 65, 20), { told: [20], failed: undefined });
+  assert.deepEqual(await waits(120, 500, 20), { told: [20, 120], failed: "the wall display had no window for 120 seconds: labwc lists none" });
+});
+
+test("what is told of the session's processes names the window state Firefox saved, as a saved maximized window is suspected of never being shown", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const profile = join(home, ".local", "share", "openskyframe-client", "profile");
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(home, "getent"), `#!/bin/sh\necho "openskyframe-kiosk:x:100:100::${home}:/bin/sh"\n`);
+  chmodSync(join(home, "getent"), 0o755);
+  const told = () => spawnSync("sh", ["-c", sessionProcessesScript("openskyframe-kiosk")], { env: { PATH: `${home}:${process.env.PATH}` }, encoding: "utf8", timeout: 30_000 }).stdout;
+  assert.match(told(), /^window state saved by Firefox: none$/m);
+  writeFileSync(join(profile, "xulstore.json"), `{"main-window":{"sizemode":"maximized"}}`);
+  assert.match(told(), /^window state saved by Firefox: \{"main-window":\{"sizemode":"maximized"\}\}$/m);
 });
 
 test("the processes named on a failure are Firefox's own children, not those of its crash helper, whose command line names firefox-esr too", (t) => {

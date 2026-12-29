@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { IdleSettings } from "../browser/kiosk-link.ts";
+import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { writeWholeSync } from "../part-written-file.ts";
 import { clientDirectories } from "./client-configuration.ts";
 import { readIdleSettings, type IdleLinkAdapters } from "./idle-link.ts";
@@ -32,7 +32,7 @@ function writeJson(directory: string, file: string, contents: unknown) {
 export function rememberedSettings(configuration: string): IdleLinkAdapters["remembered"] {
   return {
     read: () => readIdleSettings(readJson(join(configuration, settingsFile))),
-    save: (settings: IdleSettings) => writeJson(configuration, settingsFile, settings),
+    save: (settings: KioskIdleSettings) => writeJson(configuration, settingsFile, settings),
     forget: () => rmSync(join(configuration, settingsFile), { force: true }),
   };
 }

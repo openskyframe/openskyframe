@@ -2,7 +2,7 @@
 // each rule is one row of a table (display-backstop.test.ts). The wall page is the only clock while it is alive, and
 // tells the session when it goes dark (idle-link.ts). This is what happens when it does not: Firefox hangs, the page
 // has no idle module, or it is the disconnected calendar page, which may not reach the client's page server.
-import type { IdleSettings } from "../browser/kiosk-link.ts";
+import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -22,7 +22,7 @@ export interface BackstopMoment {
   /** Milliseconds since midnight, by the machine's clock. */
   timeOfDay: number;
   /** What the page sent last. Undefined when nothing is remembered. */
-  settings: IdleSettings | undefined;
+  settings: KioskIdleSettings | undefined;
   /** The idle time saved on the setup screen, which holds while nothing is remembered. 0 is never. */
   savedIdleMinutes: number;
   /** Whether the screen is on, or who powered it off: "off" is the backstop, and "off in the night" once night hours were seen since. */
@@ -41,7 +41,7 @@ function since(from: number, to: number) {
 }
 
 /** Whether it is within the night hours of the settings, if they have any. */
-export function isNight(settings: IdleSettings | undefined, timeOfDay: number) {
+export function isNight(settings: KioskIdleSettings | undefined, timeOfDay: number) {
   if (!settings?.nightHours) return false;
   const from = timeOf(settings.nightHours.from);
   return since(from, timeOfDay) < since(from, timeOf(settings.nightHours.to));

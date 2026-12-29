@@ -182,6 +182,10 @@ const notTheBrowsers: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
   "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
+  // The names of the timers that a screensaver plugin is left.
+  "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  // Of the worker of a screensaver plugin, which it keeps to functions.
+  "browser/screensaver-prelude.worker.ts": ["setTimeout", "setInterval"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
@@ -277,6 +281,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "month-view-with-wall-pin": calendarViewScripts,
     "month-view-with-lists-widgets": calendarViewScripts,
     "month-view-with-recurrence-exceptions": calendarViewScripts,
+    "month-view-with-screensaver-plugin": calendarViewScripts,
     "month-view-with-series": calendarViewScripts,
     "occurrence-cancellation": withFormFallback,
     "occurrence-cancellation-after-stale-cancellation": withFormFallback,

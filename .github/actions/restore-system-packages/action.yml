@@ -1,0 +1,50 @@
+name: Restore the operating system packages from the cache
+description: >-
+  Restores what install-system-packages keeps, when there is a cache that fits. The step that uses this action has
+  timeout-minutes of 1 and continue-on-error: a cache server that never answers holds actions/cache/restore for many
+  minutes, which no setting of it limits. Needs the repository checked out and its Node dependencies installed.
+outputs:
+  began:
+    description: When the restore began, in seconds since 1970, also when it was stopped.
+    value: ${{ steps.name.outputs.began }}
+  key:
+    description: The key of the cache that fits.
+    value: ${{ steps.name.outputs.key }}
+  cache:
+    description: >-
+      "restored"; "make" when there is none, for the install step to make and the save step to save; empty when the
+      restore was stopped or failed, and then nothing is made or saved.
+    value: ${{ steps.result.outputs.cache }}
+
+runs:
+  using: composite
+  steps:
+    # What decides which packages fit: the system's release and architecture, the runner image, which has some of the
+    # packages already, the Playwright version, which names Firefox's packages, and the scripts, which name the others.
+    # GitHub publishes a new runner image every week or two, and a new image starts a new cache, so none grows old.
+    - name: Name the cache of the operating system packages
+      id: name
+      shell: bash
+      run: |
+        echo "began=$(date +%s)" >> "$GITHUB_OUTPUT"
+        system=$(. /etc/os-release && echo "$ID-$VERSION_ID-$(dpkg --print-architecture)")
+        playwright=$(node -p 'require("playwright-core/package.json").version')
+        script=$(cat scripts/install-system-packages.sh scripts/make-system-packages-cache.sh | sha256sum | cut -c1-16)
+        echo "key=system-packages-$system-image-${ImageVersion:-unknown}-playwright-$playwright-script-$script" >> "$GITHUB_OUTPUT"
+    # The caches of main serve every run, those of forks included; what a pull request saves, it alone can read. There
+    # are no restore-keys: a cache of another image or version is not used. The folder is outside the home folder, where
+    # apt's own user cannot read. Restoring extracts an archive as the runner's user, wherever its paths point: what apt
+    # checks afterwards is the lists and the packages, not the archive, so the job that publishes the image restores none.
+    - name: Restore the cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /var/tmp/openskyframe-system-packages
+        key: ${{ steps.name.outputs.key }}
+    # Not reached when the step is stopped at its limit.
+    - name: Say whether there was a cache
+      id: result
+      shell: bash
+      env:
+        HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: if [ "$HIT" = true ]; then echo "cache=restored"; else echo "cache=make"; fi | tee -a "$GITHUB_OUTPUT"

@@ -69,11 +69,12 @@ jobs:
             echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
           done
           exit 1
+      # Straight from Ubuntu: this job may publish the image, so it extracts no cache that another run made (#471).
       - name: Install what Firefox and the install check need from the operating system
         timeout-minutes: 5
-        run: |
-          npx --no-install playwright-core install-deps firefox
-          sudo apt-get install -y --no-install-recommends libnss3-tools
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: none
       - name: Build the image
         timeout-minutes: 15
         run: |

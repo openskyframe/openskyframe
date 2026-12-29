@@ -9,6 +9,7 @@ import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
+import { pluginWall } from "./plugin-wall.ts";
 import { replaceWithNewPage } from "./support.ts";
 
 type Sent = { method?: string; host?: string; origin?: string; type?: string; cookie?: string; body: string };
@@ -33,7 +34,7 @@ async function standInClient(t: TestContext, answer = (_request: IncomingMessage
   return {
     close,
     sent,
-    aboutConfig: { "network.socket.forcePort": `47380=${(server.address() as AddressInfo).port}` },
+    firefoxSettings: { "network.socket.forcePort": `47380=${(server.address() as AddressInfo).port}` },
     async until(count: number) {
       for (const deadline = Date.now() + 10_000; sent.length < count;) {
         if (Date.now() > deadline) assert.fail(`The page sent ${sent.length} of ${count} messages: ${JSON.stringify(sent)}`);
@@ -59,9 +60,49 @@ async function handedOver(household: Awaited<ReturnType<typeof idleWall>>) {
 
 const settings = { darkAfterMinutes: 360, nightHours: null };
 
+for (const [does, plugin, fails] of [
+  ["hangs in its first frame", "export function start() { return { frame() { for (;;); }, stop() {} }; }", false],
+  ["hangs as it starts", "export function start() { for (;;); }", false],
+  ["throws in a frame", "export function start() { return { frame() { throw new Error('Broken'); }, stop() {} }; }", true],
+] as const) {
+  test(`with a screensaver plugin that ${does}, the client is told within a second that the page goes dark and that it is awake again (#368)`, { timeout: 90_000 }, async (t) => {
+    const client = await standInClient(t);
+    const household = await pluginWall(t, plugin, { firefoxSettings: client.firefoxSettings });
+    const { wall, errors } = await handedOver(household);
+    const frame = wall.locator("iframe.idle-plugin");
+    /** Whether the client is told of it, and how long that takes in real milliseconds, from the moment the act begins. */
+    const tells = async (kind: string, act: () => Promise<unknown>) => {
+      const before = client.sent.length;
+      const began = performance.now();
+      const told = () => client.sent.slice(before).some(({ body }) => (JSON.parse(body) as { kind: string }).kind === kind);
+      const acting = act();
+      while (!told() && performance.now() - began < 10_000) await new Promise((resolve) => setTimeout(resolve, 5));
+      const took = performance.now() - began;
+      await acting;
+      assert.ok(told(), `the client was not told ${kind}`);
+      t.diagnostic(`${kind}: ${Math.round(took)} ms`);
+      assert.ok(took < 1000, `${kind} took ${took} ms`);
+    };
+    // The plugin has 5 seconds for its first frame by the display's clock, which stands still but for the last second.
+    await untilDark(wall, { shortBy: 1000 });
+    if (fails) await wall.locator("canvas.idle-layer").waitFor();
+    else {
+      await frame.waitFor({ state: "attached" });
+      await wall.waitForTimeout(1500);
+      assert.equal(await frame.count(), 1);
+    }
+    await tells("dark", () => jump(wall, 1000));
+    await wall.locator(dark).waitFor();
+    assert.equal(await frame.count(), 0);
+    await tells("awake", () => wall.touchscreen.tap(960, 540));
+    assert.equal(await wall.locator(dark).count(), 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test("a page that the packaged client opened tells it of its idle settings, that it is alive, that it goes dark and that it is awake, in simple requests without a credential; before that, the same display's page sends it nothing", { timeout: 90_000 }, async (t) => {
   const client = await standInClient(t);
-  const household = await idleWall(t, { aboutConfig: client.aboutConfig });
+  const household = await idleWall(t, { firefoxSettings: client.firefoxSettings });
   await jump(household.wall, 5 * minutes);
   await untilDark(household.wall);
   await household.wall.locator(dark).waitFor();
@@ -89,7 +130,7 @@ test("a page that the packaged client opened tells it of its idle settings, that
 
 test("a client that never answers, or whose page server is gone, keeps the page neither from going dark nor from waking, and leaves no error on it", { timeout: 90_000 }, async (t) => {
   const client = await standInClient(t, () => {});
-  const household = await idleWall(t, { aboutConfig: client.aboutConfig });
+  const household = await idleWall(t, { firefoxSettings: client.firefoxSettings });
   const { wall, errors } = await handedOver(household);
   await client.until(1);
   for (const round of ["never answers", "gone"]) {
@@ -105,7 +146,7 @@ test("a client that never answers, or whose page server is gone, keeps the page 
 
 test("a calendar that changes while the display is blank has the hidden page load itself again: the page that comes is lit and says that it is alive, not that it is awake; the kiosk check's record tells that from a press, one that a cover takes too (CI run 52386518722)", { timeout: 90_000 }, async (t) => {
   const client = await standInClient(t);
-  const household = await idleWall(t, { aboutConfig: client.aboutConfig });
+  const household = await idleWall(t, { firefoxSettings: client.firefoxSettings });
   const { wall, record } = await handedOver(household);
   const kinds = () => client.sent.map(({ body }) => (JSON.parse(body) as { kind: string }).kind);
   await untilDark(wall);

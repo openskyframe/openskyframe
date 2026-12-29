@@ -6,12 +6,12 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { kioskLinkPath, type IdleSettings } from "../src/browser/kiosk-link.ts";
+import { kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { saveClientConfiguration } from "../src/client/client-configuration.ts";
 import { startSetupScreen } from "../src/client/setup-screen.ts";
 
 const server = "https://192.168.1.20:8443";
-const settings: IdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
+const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
 async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true } = {}) {
@@ -19,7 +19,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
   const session = {
-    remembered: undefined as IdleSettings | undefined, saves: 0, powered: [] as string[], heardAt: undefined as number | undefined, darkAt: undefined as number | undefined,
+    remembered: undefined as KioskIdleSettings | undefined, saves: 0, powered: [] as string[], heardAt: undefined as number | undefined, darkAt: undefined as number | undefined,
     restartedAt: undefined as number | undefined,
   };
   const lines: string[] = [];
@@ -266,7 +266,7 @@ test("a page that goes dark in the seconds in which the watching starts again ha
 
 test("Screensaver only with night hours is taken, and kept as it was sent", async (t) => {
   const { session, says } = await clientPages(t);
-  const nightOnly: IdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30" } };
+  const nightOnly: KioskIdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30" } };
   assert.equal((await says({ kind: "heartbeat", settings: nightOnly })).status, 204);
   assert.deepEqual(session.remembered, nightOnly);
 });

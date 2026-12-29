@@ -15,7 +15,7 @@ export const kioskLinkOrigin = "http://127.0.0.1:47380";
 export const kioskLinkPath = "/idle";
 
 /** What of a wall display's idle settings the kiosk session needs to go on without the page. */
-export type IdleSettings = {
+export type KioskIdleSettings = {
   /** Minutes after the last touch. Null for a display that shows its screensaver only. */
   darkAfterMinutes: number | null;
   /** Clock times such as 22:00, which differ and may cross midnight. */
@@ -25,7 +25,7 @@ export type IdleSettings = {
 /** What the wall page says to the kiosk session. */
 export type KioskMessage =
   /** The page is alive. The first one of a page, and the one after a change, say the display's idle settings. */
-  | { kind: "heartbeat"; settings?: IdleSettings }
+  | { kind: "heartbeat"; settings?: KioskIdleSettings }
   /** The page has gone dark. */
   | { kind: "dark" }
   /** The page has left dark. */
@@ -34,7 +34,7 @@ export type KioskMessage =
   | { kind: "no settings" };
 
 /** The display's idle settings, as the page follows them. The one place the kiosk session's are taken from. */
-export function idleSettings(): IdleSettings {
+export function idleSettings(): KioskIdleSettings {
   return { darkAfterMinutes: darkAfter / 60_000, nightHours: null };
 }
 
