@@ -35,6 +35,8 @@ interface ServerOptions {
   profileDeletionChecks?: readonly ProfileDeletionCheck[];
   /** The text of the screensaver plugin that the wall displays run. A test brings its own. */
   screensaverPlugin?: string;
+  /** The clock, in milliseconds, in place of the system's. A test brings its own. */
+  now?: () => number;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -158,7 +160,7 @@ export async function startAdministrationServer(options: ServerOptions) {
   const listener = await startHttpsListener(options, (origin) => application = openAdministration({
     directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
     version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
-    log: options.log, profileDeletionChecks: options.profileDeletionChecks, screensaverPlugin: options.screensaverPlugin,
+    log: options.log, profileDeletionChecks: options.profileDeletionChecks, screensaverPlugin: options.screensaverPlugin, now: options.now,
   }));
   return {
     origin: listener.origin,

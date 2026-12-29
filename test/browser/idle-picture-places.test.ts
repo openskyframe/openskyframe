@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { answered, holdClock, idleWall, jump, minutes, run, runningPicture, showsReadOnly } from "./idle-wall.ts";
 import { replaceWithNewPage } from "./support.ts";
 
@@ -60,7 +61,7 @@ const drawnOf = (dates: DrawnDate[]) => dates.map(({ day, entries, more }) => `$
 for (const textSize of [100, 150, 200]) {
   test(`at a text size of ${textSize}%${textSize === 100 ? ", with meals under the events" : ""}, wide and upright, the picture has every date, its entries and its count where the page has them; one with a new event draws as many as the page would, and a reply that says nothing new changes nothing`, { timeout: 170_000 }, async (t) => {
     const { wall: first, display, origin, dataDirectory } = await idleWall(t, { hasTouch: true, textSize });
-    const now = new Date();
+    const now = new Date(householdNow());
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const add = (day: number, which: number | string) => withDatabase(dataDirectory, (database) => {
       // All day, so that no time of day it is run at puts one on another date.
@@ -98,7 +99,7 @@ for (const textSize of [100, 150, 200]) {
       const screen = `${width} by ${height}`;
       wall = await replaceWithNewPage(wall);
       await wall.setViewportSize({ width, height });
-      await wall.clock.install({ time: Date.now() });
+      await wall.clock.install({ time: householdNow() });
       await wall.goto(origin + "/wall/calendar");
       // An entry or a "+N more": how many entries a week has room for depends on the font, and at large text it can be none.
       await wall.locator("td .events > li:not([hidden])").first().waitFor();
