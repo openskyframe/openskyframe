@@ -22,8 +22,8 @@ import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import type { Exception, PageAddress } from "./page-coverage.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, testAdministratorPassword,
-  unclaimedHousehold, type BrowserPreferences,
+  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
+  testAdministratorPassword, unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -660,6 +660,22 @@ const entries: Entry[] = [
     await admin.getByRole("alert").waitFor();
     return admin;
   } },
+  // A wall display waiting to pair, which asked from a page of the administrator's browser. Its cookie is dropped, so
+  // that the entries of an unpaired browser at the end of the walk still open on one.
+  { screen: "household administration with a wall display waiting to pair", address: "/admin", async arrive({ admin, origin }) {
+    const waiting = await admin.context().newPage();
+    await waiting.goto(origin + "/wall");
+    await waiting.getByLabel("Server URL").fill(origin);
+    await waiting.getByRole("button", { name: "Connect display" }).click();
+    await waiting.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    const code = (await waiting.locator("output code").innerText()).trim();
+    await waiting.close();
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await admin.goto(origin + "/admin");
+    await admin.getByRole("listitem").filter({ hasText: code }).waitFor();
+    assertTouchSized(await target(admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true })));
+    return admin;
+  } },
   // The layout editor, as opened, and with a draft whose every region is on and offers a widget to add. Nothing is
   // stored until Save, so the wall pages after it keep the default layout.
   { screen: "layout editor", address: "/admin/layout", sizes: { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 }, async arrive({ admin, origin }) {
@@ -711,8 +727,18 @@ const entries: Entry[] = [
     await admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." }).waitFor();
     return admin;
   } },
+  // Night hours are never saved in the walk: a walk that runs in the evening would find its pages dark.
+  { screen: "household administration with an error in night hours", address: "/admin/displays/idle", fieldInError: "nightTo", async arrive({ admin }) {
+    const { screensaverAfter, nightStarts, save } = idleControls(admin, 1);
+    await screensaverAfter.fill("10");
+    await nightStarts.fill("22:00");
+    await save.click();
+    await admin.getByRole("alert").filter({ hasText: "Enter the time the night ends, or leave both empty for no night hours." }).waitFor();
+    assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
+    return admin;
+  } },
   { screen: "household administration with saved idle settings", address: "/admin", async arrive({ admin }) {
-    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360 });
+    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360, nightHours: { from: "", to: "" } });
     assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
     return admin;
   } },
@@ -1938,6 +1964,19 @@ const entries: Entry[] = [
     await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
     return unpaired;
   } },
+  // The connect page again for a wall display that is refused a code, as many as may wait from its address already.
+  { screen: "connect refused while too many wall displays wait", address: "/wall/connect", async arrive({ admin, unpaired, origin }) {
+    assert.ok(unpaired);
+    // Away from the pairing code page first, which would leave by itself once its cookie is gone.
+    await unpaired.goto("about:blank");
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await unpaired.goto(origin + "/wall");
+    await takeEveryWaitingPlace(unpaired, origin);
+    await unpaired.getByLabel("Server URL").fill(origin);
+    await unpaired.getByRole("button", { name: "Connect display" }).click();
+    await unpaired.getByRole("alert").filter({ hasText: "Too many wall displays are waiting to pair." }).waitFor();
+    return unpaired;
+  } },
 ];
 
 /**
@@ -1963,9 +2002,11 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
   "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
-  "household administration with a status message", "household administration with an error", "layout editor",
+  "household administration with a status message", "household administration with an error",
+  "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
   "household administration with a saved appearance", "household administration with an error in idle settings",
+  "household administration with an error in night hours",
   "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "invalid wall display, from an appearance", "calendar-only mode not changed in administration",
@@ -2007,13 +2048,12 @@ export const walkedPages: ReadonlyMap<PageAddress, string> = new Map(entries.toR
 /**
  * The walk runs in three parts, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split, and in two halves the first half took 326 to 359 s in CI (#409).
- * The second part starts at the wall layout editor in a refusal period and the third at the confirmation that removes
- * checked items, after the refusals of the lists pages (#379), so that the parts take about as long as each other: the
- * entries they check take about 217 s, 226 s and 206 s on a development machine, with the end of the third, from the
- * lists index, as measured for #409. Every part after the first also opens the earlier parts' entries, which takes
- * about 20 s in the second and 35 s in the third.
+ * The second part starts at the wall layout editor in a refusal period and the third at the item form, after the
+ * refusals of the lists pages (#379) and the rename form, so that the parts take about as long as each other: with the
+ * third at the confirmation before the rename form, it took about 40 s more than the second. Every part after the first
+ * also opens the earlier parts' entries, which takes about 20 s in the second and 35 s in the third.
  */
-const partsStartAt = ["wall layout editor in a refusal period", "remove checked items confirmation"];
+const partsStartAt = ["wall layout editor in a refusal period", "item form"];
 export const walkParts = ["first", "second", "third"] as const;
 export type WalkPart = typeof walkParts[number];
 

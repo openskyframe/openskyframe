@@ -1,7 +1,7 @@
 // The kiosk session's backstop (#405, ADR-0017), which packaging/client/kiosk-idle runs for as long as the session lasts.
 // The wall page is the clock: it says when it goes dark, and the client's page server powers the screen off (idle-link.ts).
 // This program powers it off when the page does not, by the settings the page sent last, and up again as remembered night
-// hours end. When, is one function of times (display-backstop.ts).
+// hours end if the page does not. When, is one function of times (display-backstop.ts).
 //
 // swayidle tells it of input, and powers the screen up by itself on the first input after a pause, and shows the window
 // once input stops, whoever powered the screen off (display-power): the touch that wakes a display waits for no more than that.
@@ -12,7 +12,7 @@ import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { errorName, ownWords, reportCrashes } from "../error-name.ts";
 import { systemClock } from "../system-clock.ts";
 import { clientDirectories, savedIdleMinutes } from "./client-configuration.ts";
-import { backstopDecides, isNight } from "./display-backstop.ts";
+import { backstopDecides, isKioskNight } from "./display-backstop.ts";
 import type { IdleLinkAdapters } from "./idle-link.ts";
 import { displayPowerProgram, linkState, machineUptime, rememberedSettings, runDisplayPower, runs, watchNote, type LinkState } from "./idle-session.ts";
 
@@ -37,8 +37,8 @@ export interface KioskBackstopAdapters {
   /** Tells the page server whether a touch would be seen now. */
   noteWatched(watched: boolean): void;
   displayPower: IdleLinkAdapters["displayPower"];
-  /** `now` is a clock nobody sets. `timeOfDay` is the machine's clock, in milliseconds since midnight. */
-  clock: { now(): number; timeOfDay(): number };
+  /** `now` is a clock nobody sets. `time` is the machine's clock. */
+  clock: { now(): number; time(): number };
   report(line: string): void;
 }
 
@@ -47,7 +47,9 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   /** Someone is touching the display, or something keeps the compositor from calling it idle. */
   let inputGoesOn = false;
   /** The backstop powered the screen off, and it has had no power since. */
-  let off: "off" | "off in the night" | undefined;
+  let off = false;
+  /** Night hours were seen since the screen was powered off, by whomever. */
+  let nightSince = false;
   /** A touch would be seen now: the compositor has called the input idle, and says so when that ends. */
   let watched = false;
   /** Since when nothing watches the input. */
@@ -61,7 +63,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
     endWatching();
     lastInput = clock.now();
     inputGoesOn = true;
-    off = undefined;
+    off = false;
     setWatched(false);
     endWatching = watchInput((happened) => {
       setWatched(happened === "idle");
@@ -73,7 +75,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
       saidGone = false;
       inputGoesOn = happened === "input";
       lastInput = clock.now() - (inputGoesOn ? 0 : pauseSeconds * 1_000);
-      if (inputGoesOn) off = undefined;
+      if (inputGoesOn) off = false;
     });
   }
 
@@ -106,7 +108,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
             await powerUp();
             // A watcher that is there again by now has said so.
             if (goneSince !== undefined) goneSince = Infinity;
-            off = undefined;
+            off = false;
           } catch (error) {
             // Tried again in another 30 seconds, and said once.
             if (goneSince !== undefined) goneSince = clock.now();
@@ -118,23 +120,23 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
       setWatched(watched);
       if (inputGoesOn) lastInput = now;
       const settings = remembered();
-      const timeOfDay = clock.timeOfDay();
-      if (off && isNight(settings, timeOfDay)) off = "off in the night";
+      const time = clock.time();
+      const screen = off ? "off" : (said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on";
+      nightSince = screen !== "on" && (nightSince || isKioskNight(settings, time));
+      const heard = said.heardAt === undefined ? "was never heard" : `was last heard ${Math.round((now - said.heardAt) / 1_000)} seconds ago`;
       const decided = backstopDecides({
-        sinceInput: now - lastInput, sinceHeard: said.heardAt === undefined ? undefined : now - said.heardAt, timeOfDay, settings, savedIdleMinutes,
-        screen: off ?? ((said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on"),
+        sinceInput: now - lastInput, sinceHeard: said.heardAt === undefined ? undefined : now - said.heardAt, now: time, settings, savedIdleMinutes, screen, nightSince,
       });
       if (decided === "power off") {
         // The input goes on, or its watching has only just started: the next look is soon enough.
         if (!watched) return;
-        const heard = said.heardAt === undefined ? "was never heard" : `was last heard ${Math.round((now - said.heardAt) / 1_000)} seconds ago`;
         report(`no input for ${Math.round((now - lastInput) / 1_000)} seconds, and the wall page, which ${heard}, has not gone dark: the display is powered off.`);
-        off = isNight(settings, timeOfDay) ? "off in the night" : "off";
+        off = true;
         await displayPower("off");
         // Input that came while the screen was being powered off has powered it up already, or was too early to.
-        if (off === undefined) await powerUp();
+        if (!off) await powerUp();
       } else if (decided === "power up") {
-        report("the night hours are over: the display is powered up with no input.");
+        report(`the night hours are over, and the wall page, which ${heard}, has not had the display powered up: it is powered up with no input.`);
         await powerUp();
         startAgain();
       }
@@ -205,10 +207,7 @@ async function runKioskBackstop(environment: Readonly<Record<string, string | un
     displayPower: (command) => runDisplayPower(command), report: (line) => console.log(`kiosk-idle: ${line}`),
     clock: {
       now: machineUptime,
-      timeOfDay() {
-        const time = new Date(systemClock());
-        return ((time.getHours() * 60 + time.getMinutes()) * 60 + time.getSeconds()) * 1_000;
-      },
+      time: systemClock,
     },
   });
   while (compositorRuns(environment)) {

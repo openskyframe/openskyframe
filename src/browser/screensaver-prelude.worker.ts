@@ -108,7 +108,7 @@ export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[
           },
         });
         const has = (call: keyof RunningScreensaver) => typeof begun[call] === "function";
-        if (!has("frame") || !has("stop")) return fail();
+        if (!has("frame")) return fail();
         const takes = { update: has("update"), clock: has("clock"), resize: has("resize"), theme: has("theme") };
         if (over) return;
         running = begun;
@@ -130,7 +130,7 @@ export function runScreensaverPlugin(scope: WorkerScope, names: readonly string[
         case "clock": running?.clock?.(asked.now); break;
         case "resize": running?.resize?.(asked.size, asked.place); break;
         case "theme": running?.theme?.(asked.theme); break;
-        case "stop": running?.stop();
+        case "stop": running?.stop?.();
       }
     } catch {
       return fail();

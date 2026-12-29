@@ -12,9 +12,11 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { approvalFields, displayIdlePath, idleFields } from "../src/admin-view.ts";
 import { readClientConfiguration } from "../src/client/client-configuration.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { runDisplayPower } from "../src/client/idle-session.ts";
+import { waitingDisplaysPerAddress } from "../src/display-pairing.ts";
 import { errorName, ownWords } from "../src/error-name.ts";
 import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { prepareIntegrationSecretStore } from "../src/integration-secret-store.ts";
@@ -169,7 +171,7 @@ test("a failed request is logged once: with a form it has not sent whole, and wh
   ]);
 });
 
-test("requests that fail one after another fill no log: after twenty lines in a minute, one says that no more are logged, until the minute is over", { timeout: 10_000 }, async (t) => {
+test("requests that fail one after another fill no log: after twenty lines in a counted minute, one says that no more are logged, until that minute is over", { timeout: 10_000 }, async (t) => {
   let time = 1_000_000;
   const { lines, ask } = await listening(t, failing, () => time);
   for (let count = 0; count < 25; count++) await ask("/wall/calendar");
@@ -277,15 +279,18 @@ test("the kiosk session's backstop writes nothing of a client configuration that
 test("what the client's page server reports of a display that takes no power and of a disk that takes nothing names the kind of error, not its text", async () => {
   const lines: string[] = [];
   const full = () => { throw Object.assign(new Error("ENOSPC: MARKER"), { code: "ENOSPC" }); };
+  let tries = 0;
   const link = idleLink({
     remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, watched: () => true },
-    displayPower: async () => { throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
+    // The screen has power at the seventh try, as it is tried until it has.
+    displayPower: async () => { if (++tries !== 7) throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
     clock: { now: () => 0, wait: async () => undefined }, report: (line) => lines.push(line),
   });
 
   await link.clientStarted();
 
   assert.ok(lines.includes("The display's power could not be changed (on): exit-status-124"), lines.join("\n"));
+  assert.ok(lines.includes("The display is powered up after 7 tries."), lines.join("\n"));
   assert.ok(lines.includes("What the wall page says could not be kept: ENOSPC"), lines.join("\n"));
   assert.doesNotMatch(lines.join("\n"), /MARKER/);
 });
@@ -350,6 +355,8 @@ async function runningServer(t: { after(done: () => void): void }) {
     });
   });
   const origin = `https://127.0.0.1:${port}`;
+  // Another address of this machine's own than the server's, which its log names.
+  const browserAddress = "127.0.0.2";
   const server = spawn(process.execPath, [source("server.ts")], {
     env: {
       PATH: process.env.PATH, OPENSKYFRAME_DATA_DIR: directory, OPENSKYFRAME_PORT: String(port),
@@ -371,7 +378,7 @@ async function runningServer(t: { after(done: () => void): void }) {
   });
   const ask = (path: string, cookie: string, fields?: Record<string, string> | Fields) => new Promise<{ status: number; page: string; cookie: string }>((resolve, reject) => {
     const asked = httpsRequest(origin + path, {
-      ca, agent: false, method: fields ? "POST" : "GET",
+      ca, agent: false, localAddress: browserAddress, method: fields ? "POST" : "GET",
       headers: { Cookie: cookie, ...fields && { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" } },
     }, (reply) => {
       let page = "";
@@ -382,7 +389,7 @@ async function runningServer(t: { after(done: () => void): void }) {
     asked.end(fields && new URLSearchParams(fields).toString());
   });
   return {
-    directory, origin, ask,
+    directory, origin, browserAddress, ask,
     async stopped() {
       server.kill("SIGTERM");
       await ended;
@@ -392,8 +399,8 @@ async function runningServer(t: { after(done: () => void): void }) {
 }
 
 // The integration failure of the ticket waits for the integrations (#189, #207, #89), which are not built yet.
-test("a server taken from its setup through a day of use, with wrong passwords and codes, a refused form and failed requests, writes nothing of the household, no credential and no key", { timeout: 30_000, ...skippedWhereNodeIsUnsupported }, async (t) => {
-  const { directory, origin, ask, stopped } = await runningServer(t);
+test("a server taken from its setup through a day of use, with wrong passwords and codes, too many waiting wall displays, refused forms and failed requests, writes nothing of the household, no credential, no key and no address of a browser", { timeout: 30_000, ...skippedWhereNodeIsUnsupported }, async (t) => {
+  const { directory, origin, browserAddress, ask, stopped } = await runningServer(t);
   const secrets: Record<string, string> = {};
   const marked = (name: string) => (secrets[name] = `MARKER-${name}-3f9a`);
   const kept = (name: string, value: string | undefined) => {
@@ -418,7 +425,16 @@ test("a server taken from its setup through a day of use, with wrong passwords a
   const wall = (await answers(303, ask("/wall/connect", "", { serverUrl: origin }), "connecting a wall display")).cookie;
   kept("display credential", credential(wall));
   const code = kept("pairing code", /<code>([A-F0-9-]+)<\/code>/.exec((await ask("/wall", wall)).page)?.[1]);
-  await answers(303, ask("/admin/displays", admin, { code }), "approving the wall display");
+  for (let waiting = 2; waiting <= waitingDisplaysPerAddress; waiting++) {
+    kept(`credential of waiting display ${waiting}`, credential((await answers(303, ask("/wall/connect", "", { serverUrl: origin }), "connecting another wall display")).cookie));
+  }
+  await answers(429, ask("/wall/connect", "", { serverUrl: origin }), "one wall display too many from one address");
+  kept("address of the browser", browserAddress);
+  await answers(400, ask("/admin/displays", admin, { [approvalFields.typed]: marked("wrong-pairing-code") }), "a wrong pairing code");
+  await answers(303, ask("/admin/displays", admin, { [approvalFields.chosen]: code }), "approving the wall display");
+  const idle = { displayId: "1", [idleFields.whenIdle]: "dark", [idleFields.screensaverAfter]: "5", [idleFields.darkAfter]: "30" };
+  await answers(400, ask(displayIdlePath, admin, { ...idle, [idleFields.nightFrom]: marked("night"), [idleFields.nightTo]: "06:13" }), "refused night hours");
+  await answers(303, ask(displayIdlePath, admin, { ...idle, [idleFields.nightFrom]: kept("start of the night", "21:47"), [idleFields.nightTo]: "06:13" }), "night hours");
   await answers(303, ask("/admin/calendar", admin, { visibility: "public", wallEditing: "on" }), "allowing wall editing");
   await answers(303, ask("/admin/profiles", admin, { name: marked("profile"), colour: "teal" }), "adding a profile");
   await answers(303, ask("/admin/wall-pin", admin, { [wallPinField]: kept("wall PIN", "739164") }), "setting the wall PIN");

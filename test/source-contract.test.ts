@@ -354,7 +354,7 @@ const writesOutput = new RegExp([
   String.raw`\b(?:debuglog|emitWarning|dump)\b`,
   // Standard output and error by their numbers.
   String.raw`\b\w*(?:[wW]rite|[aA]ppend)\w*(?=\(\s*[12]\s*,)`, String.raw`\bfd:\s*[12]\b`,
-  String.raw`\breport(?=\()`, String.raw`\b(?:standardOutputLog|log)(?:\?\.)?(?=\()`, String.raw`\b(?:new )?Error(?=\()`,
+  String.raw`\breport(?:\?\.)?(?=\()`, String.raw`\b(?:standardOutputLog|log)(?:\?\.)?(?=\()`, String.raw`\b(?:new )?Error(?=\()`,
 ].join("|"), "g");
 
 /** The text of a call from its opening parenthesis to the one that closes it, of a source with its strings blanked. */
@@ -377,7 +377,7 @@ function outputs(text: string) {
   }).map(({ line, wrote }) => ({
     // A field of the log whose value is written out in full, such as its step, carries nothing.
     line, wrote: /^(?:standardOutputLog|log)\b/.test(wrote) ? wrote.replace(/\w+: ?(?=[,}])/g, "").replace(/(?:[{,] ?)+(?=[,}])/g, (at) => at[0] as string).replace(/\{ ?,? ?/, "{ ") : wrote,
-  })).filter(({ wrote }) => !/^(?:report|(?:new )?Error) \((?: ?[+] ?)*\)$/.test(wrote) && !/^console\.\w+ \(\)$/.test(wrote) && !/^(?:standardOutputLog|log)(?:\?\.)? \(\{ \}\)$/.test(wrote));
+  })).filter(({ wrote }) => !/^(?:report(?:\?\.)?|(?:new )?Error) \((?: ?[+] ?)*\)$/.test(wrote) && !/^console\.\w+ \(\)$/.test(wrote) && !/^(?:standardOutputLog|log)(?:\?\.)? \(\{ \}\)$/.test(wrote));
 }
 
 test("the look for what a line of output carries finds each way to write one, and leaves out text without a value", () => {
@@ -385,12 +385,12 @@ test("the look for what a line of output carries finds each way to write one, an
     "console.log(`Started ${version}.`); // console.log(comment)", 'console.error("console.log(text)");', "const { log } = console;",
     "report = console.warn", "process.stdout.write(line + `\\n`)", "report(`Kept (${kind(error)}).`)", 'report("Fixed " + "text")', "throw new Error(`No ${title}`)",
     "const { stdout } = process;", "stdout.write(title);", "writeSync(1, title); writeSync(marker, title);", "process[`stdout`]", 'log({ step: "widget", outcome: "failed", type: title });',
-    'log({ step: "stop", outcome: "stopped" });', "options.log?.({ title });", "process.exitCode = 1;", "Error(title)",
+    'log({ step: "stop", outcome: "stopped" });', "options.log?.({ title });", "process.exitCode = 1;", "Error(title)", "adapters.report?.(title);", 'report?.("Fixed");',
   ].join("\n");
 
   assert.deepEqual(outputs(sample).map(({ line, wrote }) => `${line}: ${wrote}`), [
     "1: console.log (${version})", "3: console", "4: console.warn", "5: process.stdout.write (line +)", "6: report (${kind(error)})", "8: new Error (${title})",
-    "9: process", "11: writeSync (1, title)", "12: process", "13: log ({ type: title })", "15: log?. ({ title })", "17: Error (title)",
+    "9: process", "11: writeSync (1, title)", "12: process", "13: log ({ type: title })", "15: log?. ({ title })", "17: Error (title)", "18: report?. (title)",
   ]);
 });
 
@@ -412,17 +412,17 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
   "browser-script.ts": { why: "a file of the source and what is wrong with it, told to whoever changes the source", values: ["new Error (${file})", "new Error (${file} ${problem})"] },
   "client/client-configuration.ts": { why: "the configuration file's path, with nothing the file holds", values: ["report (${file})", "console.error (line)"] },
   "client/idle-link.ts": {
-    why: "off, on or show; the kind of an error; and why idle settings were refused, in the client's own words without the settings",
-    values: ["report (${command} ${errorName(error)})", "report (${errorName(error)})", "report (${message.refused})"],
+    why: "off, on or show; the kind of an error; how many tries a power-up took, a count of the client's own; and why idle settings were refused, in the client's own words without the settings",
+    values: ["report (${command} ${errorName(error)})", "report (${tries})", "report (${errorName(error)})", "report (${message.refused})"],
   },
   "client/idle-session.ts": {
     why: "the lines of display-power, whose script is checked below, and those of idle-link.ts, listed above",
     values: ["process.stdout.write (text)", "process.stderr.write (text)", "console.log (${line})"],
   },
   "client/kiosk-idle.ts": {
-    why: "the kind of an error, times, and the lines of display-power, which swayidle runs",
+    why: "the kind of an error, how many seconds ago there was input and the page was heard (`heard`), without the night hours themselves, and the lines of display-power, which swayidle runs",
     values: [
-      "report (line: string)", "report (${errorName(error)})", "report (${errorName(error)})", "report (${Math.round((now - lastInput) / 1_000)} ${heard})",
+      "report (line: string)", "report (${errorName(error)})", "report (${errorName(error)})", "report (${Math.round((now - lastInput) / 1_000)} ${heard})", "report (${heard})",
       "console.log (line)", "console.error (${why})", "console.log (saved === 0 ? : ${saved})", "console.error (${errorName(error)})", "console.log (${line})",
       "console.error (${errorName(error)})", "console.error (${ownWords(error) ?? errorName(error)})",
     ],
@@ -435,7 +435,7 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
     ],
   },
   "command.ts": {
-    why: "the prompt for the recovery key, which never shows what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal and to no log. In the log, words from fixed lists, numbers and versions",
+    why: "the prompt for the recovery key, which never shows what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal. Only the health command's goes to a log, the journal of the server package's unit (ExecStartPost) and the health log of the image: a working server's versions, or what is wrong in the source's own words, numbers and versions. In the operational log, words from fixed lists, numbers and versions",
     values: [
       "log ({ archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion })", "log ({ reason: restored.reason })",
       "log ({ version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion })", "log ({ reason: prepared.reason, backupReason: prepared.backupFailureReason })",
@@ -462,7 +462,7 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
   "server.ts": {
     why: "the setting that names a file, a path the server serves, a status and the kind of an error, the version, the server's address, and the command that shows the setup code, never the code",
     values: [
-      "new Error (${setting} , { cause: error })", "log ({ outcome, path: loggedPath(address), status, error })", "new Error (refusal)", "console.log (${applicationVersion})",
+      "new Error (${setting} , { cause: error })", "log ({ outcome, path: loggedPath(requested), status, error })", "new Error (refusal)", "console.log (${applicationVersion})",
       "console.log (${applicationVersion} ${running.origin})", "console.log (${commandLine})", "console.error (error instanceof DataDirectoryInUse ? dataDirectoryInUseText : ownWords(error) ?? ${errorName(error)})",
     ],
   },
@@ -531,6 +531,18 @@ test("every path the source spells is among those the log knows by name", () => 
   // Each is compared whole: a route for every path that begins or looks a certain way would be served and not known here. This one only leads to the wall's own.
   assert.deepEqual(matches("administration.ts", ["comment"], /\b(?:path|pathname)\.(?:startsWith|endsWith|includes|match|split|slice|replace)\(.*?\)|\.(?:test|exec)\((?:url\.)?path(?:name)?\)/g).map((match) => match.replace(/^.*?: /, "")),
     ['pathname.startsWith(wallRootPath + "/")']);
+});
+
+// What a command answers is for whoever ran it, and some of it is secret, such as the setup code. A service manager and a
+// container runtime keep what they run in a log.
+test("the only command that a unit or the image runs by itself is health, whose answer holds versions and the source's own words", () => {
+  const packaging = new URL("../packaging/", import.meta.url);
+  const units = (readdirSync(packaging, { recursive: true, encoding: "utf8" })).filter((file) => /\.(?:service|timer|socket|path)$/.test(file)).sort();
+  assert.deepEqual(units, ["client/openskyframe-client-kiosk.service", "server/openskyframe.service"]);
+  const run = [...units.map((file) => new URL(file, packaging)), new URL("../Dockerfile", import.meta.url)]
+    .flatMap((file) => readFileSync(file, "utf8").split("\n").filter((line) => !line.startsWith("#") && line.includes("command.ts")));
+
+  assert.deepEqual(run.map((line) => /command\.ts\W+(\S+?)[",]*(?: |$)/.exec(line)?.[1]), ["health", "health"], run.join("\n"));
 });
 
 /** What the scripts of the two packages and the Compose path write: for each, the variables its output commands carry. */

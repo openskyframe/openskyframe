@@ -35,7 +35,7 @@ export async function todayOf(wall: Page) {
   return today;
 }
 
-/** What a run may turn on and add in Household administration: whether wall editing is allowed, and the paired wall displays. */
+/** What a run finds in Household administration, and may add to: whether wall editing is allowed, and the paired wall displays. */
 export async function administered(admin: Page, origin: string) {
   await admin.goto(origin + "/admin");
   const signIn = admin.getByRole("heading", { name: "Administrator sign-in" });
@@ -50,9 +50,9 @@ export async function administered(admin: Page, origin: string) {
 /**
  * A household whose today holds more events than the month view draws, among them those an earlier run of the soak test
  * left there, and which holds another of them on another date of the month, with events whose titles hold the words of
- * the controls and fields the soak test uses. Its wall displays may not edit events.
+ * the controls and fields the soak test uses. Its wall displays may edit events, unless `wallEditing` is false.
  */
-export async function householdWithEvents(t: TestContext) {
+export async function householdWithEvents(t: TestContext, { wallEditing = true } = {}) {
   const household = await pairedEditingWall(t);
   const { admin, origin, dataDirectory } = household;
   let page = household.wall;
@@ -62,9 +62,11 @@ export async function householdWithEvents(t: TestContext) {
     ["Title deeds", another], ["Add event invitations", another]]) {
     page = await addEvent(page, origin, title, date);
   }
-  await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
-  await admin.getByRole("button", { name: "Save calendar settings" }).click();
-  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  if (!wallEditing) {
+    await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
+    await admin.getByRole("button", { name: "Save calendar settings" }).click();
+    await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  }
   const read = async () => {
     const calendar = await eventsHeld(page, origin);
     page = calendar.page;
@@ -73,7 +75,7 @@ export async function householdWithEvents(t: TestContext) {
   const before = await read();
   assert.deepEqual(before, {
     held: { [another]: ["Add event invitations", "Soak event 1", "Title deeds"], [today]: ["Dentist", "Soak event 1", "Soak event 2", "Soak event 2, moved"] },
-    wallEditing: false, displays: ["Revoke wall display 1"],
+    wallEditing, displays: ["Revoke wall display 1"],
   });
   return { ...household, certificateAuthority: join(dataDirectory, "..", "ca.pem"), before, after: read };
 }

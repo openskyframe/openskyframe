@@ -361,7 +361,7 @@ test("without JavaScript an event's details open on a page of their own, with no
   await wall.getByRole("button", { name: "Connect display" }).click();
   await admin.getByLabel("Pairing code").fill((await wall.locator("code").innerText()).trim());
   await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await allowWallEditing(admin);
   await wall.goto(origin + june);
   await addEvent(wall, "Dentist", "2027-06-09");

@@ -162,7 +162,7 @@ export async function loadBenchmarkHousehold(
     store.nativeCalendar.saveSettings({ visibility: "public", wallEditing: true });
     // A credential no browser holds, for a wall display that is revoked once every event is stored.
     const display = randomBytes(32).toString("hex");
-    store.displays.request(display);
+    store.displays.request(display, "no connection");
     const code = store.displays.pendingCode(display);
     if (!code || !store.displays.approve(code)) throw new Error("The benchmark household's wall display could not be paired.");
 

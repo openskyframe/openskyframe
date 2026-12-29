@@ -69,7 +69,7 @@ export type LogEntry =
    * (`loggedPath`), never with its query, and its error the kind of error (`errorName`), never the error's message.
    */
   | { step: "request"; outcome: "failed" | "cut-short"; path: string; status: number; error?: string }
-  /** So many requests failed within a minute that those after them are not logged until it is over. */
+  /** So many requests failed within a counted minute that those after them are not logged until it is over. */
   | { step: "request"; outcome: "more-not-logged" }
   /** A widget whose rendering failed, by its registered type, and nothing of its content. */
   | { step: "widget"; outcome: "failed"; type: string };

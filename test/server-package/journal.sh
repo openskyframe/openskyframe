@@ -6,7 +6,7 @@
 # says the server is available, proves nothing and fails too.
 journal_lacks() {
   local journal
-  journal=$(inside journalctl --unit openskyframe.service --no-pager) || fail "the server's journal could not be read"
+  journal=$(inside journalctl --unit openskyframe.service --all --no-pager) || fail "the server's journal could not be read"
   grep -F "is available at" <<<"$journal" >/dev/null || fail "the server's journal holds no line of the server"
   if grep -F -- "$1" <<<"$journal" >/dev/null; then fail "$2"; fi
 }

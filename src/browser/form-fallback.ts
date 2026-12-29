@@ -1,21 +1,17 @@
 // Shows an event form whose wall script did not get as far as showing it (#417). Such a form is served hidden, for the
 // wall script to show once it has cleared what a disconnection left behind. The script may throw before that, or not
 // arrive whole.
-// Browser source (ADR-0013). A script of its own, in the page before the form, which imports nothing: it shares one scope
-// with the wall script, and must run whatever became of that one.
+// Browser source (ADR-0013). A script of its own, in the page before the form: it shares one scope with the wall script,
+// and must run whatever became of that one. So what it imports declares functions alone.
+import { whenPageRead, type PageReadWindow } from "./page-read.ts";
 
 type FallbackElement = { hidden: boolean; textContent: string | null };
 
 /** The parts of a browser window the fallback uses. A page passes its own global object. */
-export type FallbackWindow = {
-  document: {
-    querySelector(selector: string): FallbackElement | null;
-    addEventListener(type: "DOMContentLoaded", listener: () => void): void;
-  };
-};
+export type FallbackWindow = PageReadWindow & { document: { querySelector(selector: string): FallbackElement | null } };
 
-/** Selectors of what the fallback looks for, which the server writes into the page from the declared hooks. */
-export type FallbackSelectors = {
+/** What the server writes into the page for the fallback: selectors of what it looks for, from the declared hooks. */
+export type FormFallbackPage = {
   /** This script, which the wall script takes off the page as it undertakes to show the form itself. */
   fallback: string;
   form: string;
@@ -25,23 +21,22 @@ export type FallbackSelectors = {
   status: string;
   statusText: string;
   returnToCalendar: string;
+  /** How long the browser has to leave the page once it has begun to, in milliseconds. */
+  longestDeparture: number;
 };
 
-/**
- * Waits for the browser to have read the page to its end, however long that takes: by then the wall script has run, or
- * never will. So nothing here goes by time, and a slow script is never overtaken. It sends nothing.
- */
-export function showFormWithoutWallScript({ document }: FallbackWindow, selectors: FallbackSelectors) {
-  document.addEventListener("DOMContentLoaded", () => {
-    const find = (selector: string) => document.querySelector(selector);
-    if (!find(selectors.fallback)) return;
-    const form = find(selectors.form);
-    if (form && find(selectors.afterForm)) {
+/** Shows it once the page is read (`whenPageRead`), when the wall script has not undertaken to by then. It sends nothing. */
+export function showFormWithoutWallScript(browser: FallbackWindow, page: FormFallbackPage) {
+  whenPageRead(browser, page.longestDeparture, () => {
+    const find = (selector: string) => browser.document.querySelector(selector);
+    if (!find(page.fallback)) return;
+    const form = find(page.form);
+    if (form && find(page.afterForm)) {
       form.hidden = false;
       return;
     }
     // Of a form that arrived in part, fields may be missing that it would then be sent without.
-    const [status, text, link] = [selectors.status, selectors.statusText, selectors.returnToCalendar].map(find);
+    const [status, text, link] = [page.status, page.statusText, page.returnToCalendar].map(find);
     if (text) text.textContent = "This page did not load completely.";
     if (link) link.hidden = false;
     if (status) status.hidden = false;

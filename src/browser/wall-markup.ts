@@ -19,6 +19,12 @@ export const wallHooks = {
   whenIdle: "data-when-idle",
   screensaverAfter: "data-screensaver-after",
   darkAfter: "data-dark-after",
+  // Beside them while the display has night hours: their start and end ("22:00") and the household timezone they are in.
+  // And on a page as the server sends it, the server's clock then, for a page with no calendar element to say it.
+  nightFrom: "data-night-from",
+  nightTo: "data-night-to",
+  nightTimezone: "data-night-timezone",
+  servedAt: "data-served-at",
   // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
   screensaverPlugin: "data-screensaver-plugin",
 
@@ -31,6 +37,12 @@ export const wallHooks = {
   householdTimezone: "data-household-timezone",
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
+
+  // In the head of a calendar view's page: the script that says the calendar is not shown should the wall script not get
+  // as far as showing it (calendar-fallback.ts), which the wall script takes off the page as it undertakes to show the
+  // calendar itself, and the template of what it says.
+  calendarFallback: "data-calendar-fallback",
+  calendarNotShown: "data-calendar-not-shown",
 
   // On the page of an event form or an event's details: the frame of the calendar view the page leads back to, which the
   // server draws behind the panel that holds them. Its value names the view as `pairedCalendar` does, and so does that of the same hook
@@ -435,6 +447,16 @@ export const choreFormFields = {
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
 }
+
+/** The id of a main screen's centre, which the skip link leads to. */
+export const centreId = "centre";
+
+/** What says that a calendar view's calendar is not shown finds the parts of the page by (calendar-fallback.ts). */
+export const calendarNotShownParts = {
+  message: hookSelector(wallHooks.calendarNotShown),
+  regions: "body > " + hookSelector(wallHooks.region),
+  centreId,
+} as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */
 export function hookDataKey(hook: WallHook) {

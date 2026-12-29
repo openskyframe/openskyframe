@@ -346,16 +346,16 @@ test("what the run changed besides its events is put back before the result is l
     const done: string[] = [];
     const log: string[] = [];
     const run = runSoak({ ...model.options, schedule: fastSchedule(), log: (line) => log.push(line), putBackWithin: 50, puttingBack: [
-      { what: "turn wall editing off again", async does() { assert.equal(model.held.length, 0, "Expected the run's events to be removed first"); done.push("editing"); return "turned wall editing off again"; } },
+      { what: "unpair the run's own wall display", async does() { assert.equal(model.held.length, 0, "Expected the run's events to be removed first"); done.push("pairing"); return "unpaired the run's own wall display"; } },
       { what: "unpair a wall display", does: () => new Promise(() => undefined) },
       { what: "remove the run's own files", async does() { done.push("files"); throw new Error("ENOTEMPTY: directory not empty\nrmdir"); } },
     ] });
     if (last) await run;
     else await assert.rejects(run, /^Error: the page did not say Event saved\.$/);
-    assert.deepEqual(done, ["editing", "files"]);
+    assert.deepEqual(done, ["pairing", "files"]);
     const said = log.map((line) => line.replace(/^\S+ \S+ /, ""));
-    const from = said.indexOf("put back: turned wall editing off again");
-    assert.deepEqual(said.slice(from, from + 3), ["put back: turned wall editing off again", "could not unpair a wall display: it was not done in time",
+    const from = said.indexOf("put back: unpaired the run's own wall display");
+    assert.deepEqual(said.slice(from, from + 3), ["put back: unpaired the run's own wall display", "could not unpair a wall display: it was not done in time",
       "could not remove the run's own files: ENOTEMPTY: directory not empty"]);
     if (last) assert.match(log.at(-1)!, last);
     assert.equal(log.length, from + 3 + (last ? 1 : 0));
@@ -372,11 +372,11 @@ test("the verdict is logged as it is reached, before the run removes its events 
   for (const { model, verdict } of runs) {
     const log: string[] = [];
     await runSoak({ ...model.options, schedule: fastSchedule(), log: (line) => log.push(line.replace(/^\S+ \S+ /, "")),
-      puttingBack: [{ what: "turn wall editing off again", async does() { return "turned wall editing off again"; } }] }).catch(() => undefined);
+      puttingBack: [{ what: "unpair the run's own wall display", async does() { return "unpaired the run's own wall display"; } }] }).catch(() => undefined);
     const at = log.findIndex((line) => line.startsWith(`verdict: ${verdict}`));
     assert.ok(at >= 0, log.join("\n"));
     const after = log.slice(at + 1);
-    assert.ok(after.includes("put back: turned wall editing off again") && log.slice(0, at).every((line) => !/at the end of the run|put back:/.test(line)), log.join("\n"));
+    assert.ok(after.includes("put back: unpaired the run's own wall display") && log.slice(0, at).every((line) => !/at the end of the run|put back:/.test(line)), log.join("\n"));
     if (model !== broken) assert.ok(log.at(-1)!.startsWith(`result: ${verdict}`), log.at(-1));
   }
 });

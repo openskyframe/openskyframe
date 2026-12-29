@@ -63,7 +63,8 @@ function reject(response: ServerResponse, status: number, message: string) {
 
 /** What answers the listener's requests: one handler, opened once the listener knows its origin. */
 export interface RequestHandler {
-  handle(request: Request): Promise<Response>;
+  /** `address` is the one the request's connection comes from, or null when the client was gone before it could be read. */
+  handle(request: Request, address: string | null): Promise<Response>;
   close(): void;
 }
 
@@ -98,15 +99,18 @@ function readTlsFile(path: string, setting: "OPENSKYFRAME_TLS_CERT" | "OPENSKYFR
   }
 }
 
-/** How many lines of failed requests are logged in a minute, so that a browser that asks for a failing page again and again fills no log. */
+/** How many lines of failed requests are logged in each counted minute, so that a browser that asks for a failing page again and again fills no log. */
 const failedRequestLines = 20;
 const minute = 60_000;
 
-/** Logs failed requests, each by its path as the log may show it, and only so many of them in a minute. */
+/**
+ * Logs failed requests, each by its path as the log may show it, and only so many of them in each counted minute: one is
+ * counted from its first failed request, and the next from the first after it is over.
+ */
 function failedRequestLog(log: OperationalLog, now: () => number) {
   let since = -Infinity;
   let lines = 0;
-  return (address: string | undefined, outcome: "failed" | "cut-short", status: number, error?: string) => {
+  return (requested: string | undefined, outcome: "failed" | "cut-short", status: number, error?: string) => {
     const at = now();
     // A clock that was set back begins a new minute, too.
     if (at - since >= minute || at < since) {
@@ -114,7 +118,7 @@ function failedRequestLog(log: OperationalLog, now: () => number) {
       lines = 0;
     }
     lines += 1;
-    if (lines <= failedRequestLines) log({ step: "request", outcome, path: loggedPath(address), status, error });
+    if (lines <= failedRequestLines) log({ step: "request", outcome, path: loggedPath(requested), status, error });
     else if (lines === failedRequestLines + 1) log({ step: "request", outcome: "more-not-logged" });
   };
 }
@@ -158,6 +162,9 @@ export async function startHttpsListener(
     const handler = open(origin);
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
+      // Read before anything is awaited: a connection that has closed no longer tells it. One that its client reset as it
+      // asked tells none even here, nor when its TLS handshake ended (seen with Node 22 and 24).
+      const address = request.socket.remoteAddress ?? null;
       if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {
         return reject(response, 400, "Open the configured OpenSkyframe server address.");
       }
@@ -178,7 +185,7 @@ export async function startHttpsListener(
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
       }
-      const reply = await handler.handle(new Request(origin + request.url, { method: request.method, headers, body }));
+      const reply = await handler.handle(new Request(origin + request.url, { method: request.method, headers, body }), address);
       if (reply.status === 500) logFailedRequest(request.url, "failed", 500);
       try {
         await sendReply(reply, response);
