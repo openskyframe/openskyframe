@@ -10,7 +10,7 @@ Behind a proxy, a tunnel or address translation, every display can reach the ser
 
 - A household that pairs more than 5 displays there at once approves some first.
 - A stranger who comes the same way can fill the 5 places and keep the household's display from getting a code for as long as they go on asking. Typing the code is no way out, since that display has none. The way out is to block the stranger at the proxy, as for sign-in.
-- On the Compose path, with Docker's default settings, a connection over IPv6, or from the server's own machine to a loopback address, passes through Docker's userland proxy and reaches the server from the Compose network's gateway address, so all of these share 5 places. Over IPv4 the server is expected to see each display's own address. That is inferred, not shown: connections from containers on one machine arrived with their own addresses but never completed, and no two displays on a LAN were tried (#483).
+- On the Compose path, with Docker's default settings, a connection from the server's own machine, to a loopback address or over IPv6, passes through Docker's userland proxy and reaches the server from the Compose network's gateway address, so all of these share 5 places. For other displays it is inferred, not shown, as no two displays on a LAN were tried (#483): over IPv6 they are expected to arrive from the gateway's address too, and share the 5 places, and over IPv4 from their own. Connections from containers on one machine arrived over IPv4 with their own addresses but never completed.
 
 The optional wall PIN unlocks local layout changes. Resolving a sync conflict and changing calendar permissions require an administrator session authenticated with the administrator password.
 

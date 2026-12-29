@@ -50,6 +50,30 @@ export function cameByItself({ clock, session }: ReplacementMark) {
   }
 }
 
+const darkSaidKey = "openskyframe.wall.darkSaid";
+
+/**
+ * That dark was the last thing the screen behind the page was told, so that its power is off, and when the display had
+ * been touched last by then. It is kept for the window: a page that is hidden by that is replaced as its calendar changes,
+ * and the one that comes counts as a touch of its own.
+ */
+export function keptDarkSaid(session: ReplacementMark["session"]) {
+  let touchedLast: number | undefined;
+  try { touchedLast = Number(session.getItem(darkSaidKey)) || undefined; } catch { /* This page knows of its own dark alone. */ }
+  return {
+    /** When the display had been touched last as dark was said, or undefined with that not the last word. */
+    read: () => touchedLast,
+    said(lastTouch: number) {
+      touchedLast = lastTouch;
+      try { session.setItem(darkSaidKey, String(lastTouch)); } catch { /* As above. */ }
+    },
+    over() {
+      touchedLast = undefined;
+      try { session.removeItem(darkSaidKey); } catch { /* As above. */ }
+    },
+  };
+}
+
 const lastTouchKey = "openskyframe.lastTouch";
 
 /** The least time between two writes of the last touch: a moving mouse is told of many times a second. */

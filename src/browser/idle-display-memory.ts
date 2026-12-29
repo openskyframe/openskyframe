@@ -1,11 +1,14 @@
 // In-memory adapters for the idle module: a wall display that exists only in a test. With the clock and the storage of
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
-import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage, PluginRun, PluginSays } from "./idle-display.ts";
+import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage, IdleScreen, PluginRun, PluginSays } from "./idle-display.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { PluginCall, PluginTakes } from "./screensaver-plugin.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { StillCalendar } from "./still-calendar.ts";
+import { calendarViewNamed } from "./wall-addresses.ts";
 import type { WallClock } from "./wall-connection.ts";
 
 /** What is done at the display. A thing done is answered with whether the page is told of it. */
@@ -46,6 +49,7 @@ const place: CalendarPlace = { rem: 18, calendar: { x: 24, y: 269, width: 1576, 
 export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], empty: "", place }, paired = true }: { calendar?: CalendarData | "none"; paired?: boolean } = {}) {
   let hidden = false;
   let lessMotion = false;
+  let idleSettings = defaultIdleSettings;
   let shown = calendar === "none" ? undefined : calendar;
   /** Where the calendar was when it was last shown. */
   let laidOutAt = shown?.place ?? place;
@@ -58,12 +62,15 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   const page: IdlePage = {
     hidden: () => hidden,
     paired: () => paired,
+    idleSettings: () => idleSettings,
     calendar: () => shown,
     // A snapshot whose calendar is written as the dates themselves, in JSON. The rest is as it was shown. A hidden page lays out a reply all the same.
     laidOut(snapshot) {
       if (!snapshot) return shown;
-      if (snapshot.month === undefined) return undefined;
-      return { view: "month", title: snapshot.title, weekdays: shown?.weekdays ?? [], days: JSON.parse(snapshot.calendarHtml), profiles: shown?.profiles ?? [], empty: shown?.empty ?? "", place: laidOutAt };
+      // As the real page has it: a reply of another kind of view than the one on the page is not laid out.
+      const view = calendarViewNamed(snapshot)?.kind;
+      if (view === undefined || view !== (shown?.view ?? "month")) return undefined;
+      return { view, title: snapshot.title, weekdays: shown?.weekdays ?? [], days: JSON.parse(snapshot.calendarHtml), profiles: shown?.profiles ?? [], empty: shown?.empty ?? "", place: laidOutAt };
     },
     time: () => time(),
     theme: ({ profiles }) => ({ ...theme, colours: { ...theme.colours, ...Object.fromEntries(profiles.map(({ colour }) => [colour, `the display's ${colour}`])) } }),
@@ -89,6 +96,8 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     hideCalendar() { shown = undefined; },
     /** The display is set to reduced effects, or to full ones again. */
     setLessMotion(less: boolean) { lessMotion = less; tell("appearance changed"); },
+    /** The page states these idle settings from now on, and the default ones for what is left out. */
+    setIdleSettings(settings: Partial<IdleSettings>) { idleSettings = { ...defaultIdleSettings, ...settings }; },
     setTheme(next: ScreensaverTheme) { theme = next; tell("appearance changed"); },
     /** A reply states the appearance the display has already: the browser tells of that too. */
     stateAppearanceAgain() { tell("appearance changed"); },
@@ -149,6 +158,17 @@ export function inMemoryLayer({ fails = false, plugin }: { fails?: boolean; plug
     isDrawing: () => drawing.size > 0,
     resizeTo(next: ScreenSize) { size = next; },
   };
+}
+
+/** What powers the screen behind the page, and notes what it is told. With `fails`, it throws each time. */
+export function inMemoryScreen({ fails = false } = {}) {
+  const told: string[] = [];
+  const note = (what: string) => () => {
+    told.push(what);
+    if (fails) throw new Error("This screen fails");
+  };
+  const screen: IdleScreen = { dark: note("dark"), awake: note("awake"), revoked: note("revoked") };
+  return { ...screen, told };
 }
 
 /** A screensaver that draws nothing and notes what it is told. */

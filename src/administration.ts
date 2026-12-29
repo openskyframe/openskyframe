@@ -2,13 +2,16 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
-  wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, displayIdlePath, errorMessage,
+  escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
+import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
@@ -59,7 +62,7 @@ import {
 } from "./calendar-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
 import { withCalendarBehind } from "./event-panel.ts";
-import { pageStyleSources, statingAppearance, stylesheetFirst } from "./page-shell.ts";
+import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFirst } from "./page-shell.ts";
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
@@ -166,9 +169,10 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
 
 const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
+/** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self'; worker-src 'self'; frame-src 'self'`,
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self' ${kioskLinkOrigin}; worker-src 'self'; frame-src 'self'`,
     ...pageHeaders,
   });
 }
@@ -238,6 +242,16 @@ function credentialHash(request: Request, name: string) {
 
 function cookie(name: string, token: string, maxAge: number) {
   return `${name}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+}
+
+/**
+ * Whether the browser says that a page of another origin sent a request. SameSite=Strict does not tell: another port of
+ * this host and a sibling subdomain are the same site. "none" is a typed address or a bookmark. A request without the
+ * header, as from a browser that does not send it, is not taken for one from another origin.
+ */
+function sentByAnotherOrigin(request: Request) {
+  const from = request.headers.get("sec-fetch-site");
+  return from !== null && from !== "same-origin" && from !== "none";
 }
 
 function matchesServerAddress(value: string, origin: string) {
@@ -472,25 +486,62 @@ export function openAdministration({
   const wrongPasswords = wrongPasswordLimit(now);
   const sharedSignInCount = "sign-in:shared";
   const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
-  const sessions = new Map<string, number>();
+  /**
+   * When each administrator session ends unless a request extends it, and its cap, which no request moves, under the
+   * hash of its token.
+   */
+  const sessions = new Map<string, { ends: number; cap: number }>();
+  /** The administrator session that a request extended, whose cookie the reply extends with it. */
+  const extendedBy = new WeakMap<Request, string>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
   // display's profile filter hides it.
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const recognizedBrowserCookie = "__Host-openskyframe-browser";
-  const sessionDuration = 8 * 60 * 60;
+  /** How long an administrator session lasts without a request, in seconds (ADR-0018). */
+  const sessionIdleLimit = 24 * 60 * 60;
+  /** How long after its sign-in an administrator session ends whatever its activity, in seconds (ADR-0018). */
+  const sessionCap = 7 * 24 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
   const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
-  /** The administrator session a request carries, when it is one that has not expired. */
+  /**
+   * The administrator session a request carries, when it is one that has not ended. The request extends it, unless the
+   * browser says that a page of another origin sent it. Only what needs the session asks for it, so a wall display's
+   * own requests in the same browser do not keep a session open.
+   */
   function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > now() ? id : undefined;
+    const session = id === undefined ? undefined : sessions.get(id);
+    if (id === undefined || session === undefined || session.ends <= now()) return undefined;
+    if (!sentByAnotherOrigin(request)) {
+      session.ends = Math.min(now() + sessionIdleLimit * 1000, session.cap);
+      extendedBy.set(request, id);
+    }
+    return id;
   }
 
   function activeSession(request: Request) {
     return sessionOf(request) !== undefined;
+  }
+
+  /**
+   * Answers requests, and sends the session cookie again with the lifetime its session now has when the request
+   * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
+   * nothing: the browser may hold the cookie of a newer session by then.
+   */
+  function extendingSession(answer: (request: Request, address: string | null) => Promise<Response>) {
+    return async (request: Request, address: string | null = "no connection") => {
+      const reply = await answer(request, address);
+      const id = extendedBy.get(request);
+      const session = id === undefined ? undefined : sessions.get(id);
+      const token = cookieValue(request, sessionCookie);
+      if (session !== undefined && token !== undefined) {
+        reply.headers.append("Set-Cookie", cookie(sessionCookie, token, Math.ceil((session.ends - now()) / 1000)));
+      }
+      return reply;
+    };
   }
 
   /**
@@ -562,8 +613,8 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
-      error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number;
-      backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
+      error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+      refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
   ) {
@@ -818,14 +869,14 @@ export function openAdministration({
       }
     }
     const signedInAt = now();
-    for (const [id, expiry] of sessions) {
-      if (expiry <= signedInAt) sessions.delete(id);
+    for (const [id, session] of sessions) {
+      if (session.ends <= signedInAt) sessions.delete(id);
     }
     const previousSession = credentialHash(request, sessionCookie);
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
-    return redirect("/admin", cookie(sessionCookie, token, sessionDuration), ...cookies);
+    sessions.set(digest(token).toString("hex"), { ends: signedInAt + sessionIdleLimit * 1000, cap: signedInAt + sessionCap * 1000 });
+    return redirect("/admin", cookie(sessionCookie, token, sessionIdleLimit), ...cookies);
   }
 
   /**
@@ -2062,7 +2113,7 @@ export function openAdministration({
     const read = readCalendarView(display, timezone, refreshedAt, requestedCalendarView(url.search, today), carriedCalendarView(url.search),
       refreshingSnapshot ? { event: url.searchParams.get("event"), occurrenceDate } : undefined);
     if (!read) return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-    const { calendarView, period, view, appearance, widgetPage, regions, offersEditLayout } = read;
+    const { calendarView, period, view, appearance, idleSettings, widgetPage, regions, offersEditLayout } = read;
     const { calendar, layout } = view;
     if (refreshingSnapshot) {
       // A page about an entire series says so, and is told about the series: the occurrence it was reached from
@@ -2081,7 +2132,7 @@ export function openAdministration({
       const reply: SnapshotReply = {
         version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime, householdTimezone: timezone,
         canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-        revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, eventState,
+        revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, idleSettings, eventState,
         perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
       };
       return Response.json(reply, { headers });
@@ -2116,7 +2167,8 @@ export function openAdministration({
     const view = store.readWallCalendar(display, period, asked?.event ?? null, asked?.occurrenceDate ?? null,
       (layout) => widgetPeriods(layout, widgetTypes, clockReading));
     const appearance = store.displays.appearance(display);
-    if (!view || !appearance) return undefined;
+    const idleSettings = store.displays.idleSettings(display);
+    if (!view || !appearance || !idleSettings) return undefined;
     const { calendar, layout, widgetCalendars } = view;
     // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
     const widgetPage: WidgetPage = {
@@ -2126,7 +2178,7 @@ export function openAdministration({
     const regions = wallRegions(layout, widgetTypes, widgetPage, log);
     // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
     const offersEditLayout = store.wallPin.read() !== undefined;
-    return { calendarView, addressed, period, clockReading, view, appearance, widgetPage, regions, offersEditLayout };
+    return { calendarView, addressed, period, clockReading, view, appearance, idleSettings, widgetPage, regions, offersEditLayout };
   }
 
   /** What a calendar view that was read is drawn from. Its controls return to `here`, the calendar's address. */
@@ -2160,13 +2212,15 @@ export function openAdministration({
   }
 
   /**
-   * A page answered to a paired wall display, with its root element stating the display's appearance, which is read
-   * as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
+   * A page answered to a paired wall display, with its root element stating the display's appearance and its idle
+   * settings, which are read as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
    */
   async function inDisplayAppearance(display: string, response: Response) {
     const appearance = store.displays.appearance(display);
-    if (!appearance || !response.headers.get("content-type")?.startsWith("text/html")) return response;
-    return new Response(statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined), { status: response.status, headers: response.headers });
+    const idleSettings = store.displays.idleSettings(display);
+    if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+    const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
+    return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
   }
 
   /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
@@ -2309,8 +2363,31 @@ export function openAdministration({
       }
       return redirect(`/admin?${appearanceSavedParameter}=${id}`);
     }
+    if (path === displayIdlePath) return saveIdleSettings(household, id, form);
     store.displays.revoke(id);
     return redirect("/admin");
+  }
+
+  /** Stores a wall display's idle settings as the administrator posted them, or shows them again with what is wrong. */
+  function saveIdleSettings(household: { timezone: string }, id: number, form: URLSearchParams) {
+    const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
+    // Its form is not on the page, and so an error about a field of it would be about nothing.
+    if (!store.displays.list().some((display) => display.id === id)) return notPaired();
+    const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
+    const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
+      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
+    }, 400);
+    const { min, max } = idleMinutes;
+    // Digits alone: Number would take "1e2" and "0x10" too, which no one means as minutes.
+    const minutesIn = (typed: string) => /^\d{1,4}$/.test(typed) ? Number(typed) : undefined;
+    const [screensaverAfterMinutes, darkAfterMinutes] = [minutesIn(screensaverAfter), minutesIn(darkAfter)];
+    if (!isIdleChoice(whenIdle)) return refused("whenIdle", "Choose what the wall display does when idle.");
+    if (!isIdleTime(screensaverAfterMinutes)) return refused("screensaverAfter", `Enter the minutes until the screensaver as a whole number from ${min} to ${max}.`);
+    if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
+    const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
+    if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
+    if (!store.displays.setIdleSettings(id, settings)) return notPaired();
+    return redirect(`/admin?${idleSavedParameter}=${id}`);
   }
 
   /** The profiles page with the household's profiles as they are now, read once. */
@@ -2585,7 +2662,7 @@ export function openAdministration({
      * forwarded-address header is read (ADR-0019). A connection that tells none is null, and gets no pairing code. Only a
      * test, which has no connection, leaves it out: its requests count as from one address.
      */
-    async handle(request: Request, address: string | null = "no connection") {
+    handle: extendingSession(async (request, address) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2610,7 +2687,7 @@ export function openAdministration({
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
-      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath)) {
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath || url.pathname === displayIdlePath)) {
         return manageDisplay(request, url.pathname);
       }
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
@@ -2657,6 +2734,7 @@ export function openAdministration({
             approved: Number(url.searchParams.get(approvedParameter)) || undefined,
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
+            idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,
             backupNotice,
             wallPinNotice: wallPinNoticeOf(url.searchParams.get("wallPin")),
           })
@@ -2671,7 +2749,7 @@ export function openAdministration({
         return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);
-    },
+    }),
     close() {
       closed = true;
       scheduler?.stop();

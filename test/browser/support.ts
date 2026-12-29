@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
+import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -19,7 +20,7 @@ export { testCertificates };
  */
 export type BrowserPreferences =
   Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo">
-  & { textSize?: number; firefoxSettings?: Record<string, number | boolean> };
+  & { textSize?: number; firefoxSettings?: Record<string, string | number | boolean> };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, firefoxSettings, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -28,7 +29,10 @@ export function launchTrustedFirefox(profile: string, caPath: string, { textSize
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs = { ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 }, ...firefoxSettings };
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
+  // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
+  // household's display, it does not.
+  const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences, ...unlabelled });
 }
 
 /**
@@ -183,21 +187,22 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
 
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
- * household profile is deleted, the text of the screensaver plugin the wall displays run, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * household profile is deleted, the text of the screensaver plugin the wall displays run, the clock that the server has and
+ * that the wall displays' browsers start at, in place of the real one, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
-export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin">
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
   & { prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -212,6 +217,8 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     if (role === "wall") await prepareWallProfile?.(join(directory, role));
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
+  // Before any page of it opens: a wall page keeps when it was last touched.
+  if (now) await contexts[1].clock.install({ time: now() });
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
@@ -222,6 +229,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
+      if (now) await context.clock.install({ time: now() });
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
@@ -244,6 +252,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async restartWallBrowser() {
       await contexts[1].close();
       contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
+      if (now) await contexts[1].clock.install({ time: now() });
       return contexts[1].newPage();
     },
     async restartServer() {
@@ -273,6 +282,30 @@ export async function setWallAppearance(admin: Page, display: number, appearance
   // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
   const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
   await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
+/** The idle controls of a paired wall display in Household administration, by its number. */
+export function idleControls(admin: Page, display: number) {
+  const which = `of wall display ${display}`;
+  return {
+    whenIdle: admin.getByRole("combobox", { name: `When idle ${which}`, exact: true }),
+    screensaverAfter: admin.getByRole("spinbutton", { name: `Screensaver after (minutes) ${which}`, exact: true }),
+    darkAfter: admin.getByRole("spinbutton", { name: `Dark after (minutes) ${which}`, exact: true }),
+    save: admin.getByRole("button", { name: `Save idle settings ${which}`, exact: true }),
+  };
+}
+
+/** Saves the idle settings of a paired wall display as an administrator does who is signed in: what `settings` leaves out stays as it is. */
+export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<IdleSettings>) {
+  const { whenIdle, screensaverAfter, darkAfter, save } = idleControls(admin, display);
+  if (settings.whenIdle) await whenIdle.selectOption(settings.whenIdle);
+  if (settings.screensaverAfterMinutes) await screensaverAfter.fill(String(settings.screensaverAfterMinutes));
+  if (settings.darkAfterMinutes) await darkAfter.fill(String(settings.darkAfterMinutes));
+  // The page it is saved from may show the status message of an earlier save, which may say the same.
+  const answered = admin.waitForResponse((reply) => new URL(reply.url()).pathname === "/admin" && reply.status() === 200);
+  await save.click();
+  await (await answered).finished();
+  await admin.getByRole("status").filter({ hasText: `Idle settings of wall display ${display} saved: ` }).waitFor();
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { effectsShown, movingParts } from "./touch-target-walk.ts";
 import { allowWallEditing, claimHousehold, pairedEditingWall, replaceWithNewPage, setWallAppearance, unclaimedHousehold } from "./support.ts";
 
@@ -79,6 +80,51 @@ test("a tap on an event in each calendar view opens its details over that view, 
     assert.equal(wall.url(), origin + address);
     assert.deepEqual(await placeOf(wall), place, `${address}, once closed`);
     await wall.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.includes("Dentist"));
+  }
+});
+
+// The meal overlay (#179): the day view's meals scroll together with its hours, in a part of the view that is there with
+// meals alone, and the week view's, the month's and the agenda's take room above what is scrolled to.
+test("with meals on the calendar, an event's details open over each calendar view with its meals where they were, and closing them comes back to the same view and scroll position", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const addMeals = (...meals: [date: string, slot: string, entry: string][]) => withDatabase(dataDirectory, (database) => {
+    const insert = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+    for (const meal of meals) insert.run(...meal, crypto.randomUUID());
+  });
+  withDatabase(dataDirectory, (database) => { database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)"); });
+  let wall = await replaceWithNewPage(paired, origin + june);
+  await addEvent(wall, "Dentist", "2027-06-09", { hour: "18" });
+  // In the month a date's meals leave its events less room, so there the event's own date has none.
+  addMeals(["2027-06-10", "dinner", "Soup"]);
+  for (const [address, close, meals] of [
+    [june, () => wall.keyboard.press("Escape"), 1], ["/wall/calendar?view=week&date=2027-06-09", () => wall.mouse.click(20, 540), 10],
+    ["/wall/calendar?view=day&date=2027-06-09", () => back(wall).click(), 4], ["/wall/calendar?view=agenda&date=2027-05-31", () => wall.keyboard.press("Escape"), 30],
+  ] as const) {
+    if (address.includes("week")) {
+      addMeals(["2027-06-09", "breakfast", "Pancakes"], ["2027-06-09", "lunch", "Leftover soup"], ["2027-06-09", "snack", "Apples"], ["2027-06-09", "dinner", "Tacos, rice and salad"],
+        ...Array.from({ length: 30 }, (_, index) => index + 1).filter((day) => day !== 9 && day !== 10).map((day): [string, string, string] => [`2027-06-${String(day).padStart(2, "0")}`, "dinner", `Dinner of day ${day}`]));
+    }
+    wall = await replaceWithNewPage(wall, origin + address);
+    await calendarShown(wall);
+    await entry(wall, "Dentist").evaluate((link) => link.scrollIntoView({ block: "center" }));
+    // The event and every meal: what it says and where it is, in sight or not.
+    const drawn = (within: Locator) => within.evaluate((frame) => [...frame.querySelectorAll('.calendar a[aria-label*="Dentist"], .calendar .meals > li')].map((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return `${element.textContent!.trim().replace(/\s+/g, " ")} at ${Math.round(left)}, ${Math.round(top)}`;
+    }));
+    const live = wall.locator("body");
+    const before = await drawn(live);
+    const scrolled = await wall.evaluate(() => Math.max(scrollY, ...[...document.querySelectorAll("main, main *")].map((element) => element.scrollTop)));
+    t.diagnostic(`${address}: ${before.length - 1} meals, scrolled to ${scrolled}`);
+    // The month fits the screen: it has nothing to scroll.
+    if (address !== june) assert.ok(scrolled > 0, `${address} scrolls`);
+    assert.equal(before.length, meals + 1, address);
+    await openDetails(wall, "Dentist");
+    assert.deepEqual(await drawn(behind(wall)), before, `${address}, behind the details`);
+    await close();
+    await calendarShown(wall);
+    assert.equal(wall.url(), origin + address);
+    assert.deepEqual(await drawn(live), before, `${address}, once closed`);
   }
 });
 

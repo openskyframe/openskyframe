@@ -141,15 +141,20 @@ test("a download that never finishes ends with an error that names it, before th
   assert.deepEqual(installed, []);
 });
 
-test("a server that answers with an error is told from one that is slow, and the rule about running a job again names only the slow one", () => {
+test("a server that answers with an error is told from one that is slow, and the rules about running a job again name the message of each", () => {
   const { status, output, installed } = run("forbidden", { forbidden: true, seconds: 6 });
   assert.equal(status, 1, output);
   assert.match(output, /the download of the operating system packages failed: in the last of \d+ attempts apt reported an error, shown above/);
   assert.doesNotMatch(output, /ran out of time/);
   assert.deepEqual(installed, []);
-  const rule = readFileSync(join(root, "docs/agents/ticket-flow.md"), "utf8").match(/^- A Firefox download or OS package install that timed out.*$/m)?.[0] ?? "";
-  assert.ok(rule.includes("`the download of the operating system packages ran out of time`"));
+  const rules = readFileSync(join(root, "docs/agents/ticket-flow.md"), "utf8");
+  const slow = rules.match(/^- A Firefox download or OS package install that timed out.*$/m)?.[0] ?? "";
+  assert.ok(slow.includes("`the download of the operating system packages ran out of time`"));
   assert.ok(script.includes("the download of the operating system packages ran out of time"));
+  // Of the errors that apt reports, only a connection that could not be made.
+  const unconnected = rules.match(/^- An OS package install that could not connect.*$/m)?.[0] ?? "";
+  assert.ok(unconnected.includes("`the download of the operating system packages failed`"));
+  assert.ok(unconnected.includes("`Could not connect to <server>`"));
 });
 
 test("what a failed restore left is not used, and the cache made in its place is whole", () => {

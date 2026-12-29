@@ -1,3 +1,2 @@
 test/browser/appearance.test.ts
 test/browser/calendar-view-sizes.test.ts
-test/browser/on-screen-keyboard.test.ts
