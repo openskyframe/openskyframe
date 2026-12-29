@@ -15,7 +15,8 @@
 // harness pairs its wall display, unless the packaged client kept its display pairing, and unpairs it at the end. It
 // changes nothing else, and refuses an installation that holds another household than the benchmark household of the
 // seed. The packaged client runs on folders of the harness's own, as a client that is new, so that the account's own
-// client is left as it is; with --as-set-up it runs on the account's own, and one that has no server address is refused.
+// client is left as it is; with --as-set-up it runs on the account's own, and one that is not set up for the server
+// measured is refused before it is started.
 //
 // The record is written as each sample is taken. A run begins nothing after --minutes, 165 unless given, and ends with
 // the samples it has; one that is stopped, as with Ctrl-C, ends at once with those, and unpairs its wall display too.
@@ -34,17 +35,18 @@ import {
   calendarViewMark, calendarViewUrl, disconnectedCalendarMark, wallEventDetailsPath, wallRootPath, wallSnapshotPath,
 } from "../src/browser/wall-addresses.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
+import { clientDirectories, readClientConfiguration, setupRequestFile } from "../src/client/client-configuration.ts";
 import { diagnosticsPaths } from "../src/diagnostics-fields.ts";
 import { writeWholeSync } from "../src/part-written-file.ts";
 import { replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
 import { failureReason, firefoxWallDisplayWith, packagedClientWallDisplay, readHealth, runStep, type WallDisplayBrowser } from "./install-check.ts";
 import { markMeasurements, type PageMeasurement, type ViewReady, type ViewShown } from "./measurement-page.ts";
 import {
-  answersAtOnce, describeRecord, measurementMarks, samplesOfLaunch, samplesOfTap, samplesOfViewPair,
+  answersAtOnce, describeRecord, lackingWarning, measurementMarks, samplesOfLaunch, samplesOfTap, samplesOfViewPair,
   type MeasuredView, type MeasurementConfiguration, type MeasurementRecord, type RunEnd, type TapInteraction,
 } from "./measurement-record.ts";
 import {
-  leftEachTime, MeasurementFailure, noSamples, openedToStay, PageLeft, recordOf, takeSamples, type MeasuredWall, type ShownAndAnswers, type Standing,
+  leftEachTime, MeasurementFailure, noSamples, openedToStay, openStep, ownPairing, PageLeft, recordOf, takeSamples, type MeasuredWall, type ShownAndAnswers, type Standing,
 } from "./measurement-run.ts";
 
 /**
@@ -274,11 +276,11 @@ async function pressed(page: Page, control: Locator, completesWithin: number) {
   }
 }
 
-/** Rejects when an action, which may be waiting for a page that is gone, has not ended in time. */
+/** Rejects when an action, which may be waiting for a page that is gone, has not ended in time. It holds no process that is otherwise done, as after a run that was stopped. */
 async function bounded<T>(action: Promise<T>, within: number): Promise<T> {
   const ended = new AbortController();
   try {
-    return await Promise.race([action, sleep(within, undefined, { signal: ended.signal }).then(() => { throw new Error(`it did not complete within ${within / 1000} s`); })]);
+    return await Promise.race([action, sleep(within, undefined, { signal: ended.signal, ref: false }).then(() => { throw new Error(`it did not complete within ${within / 1000} s`); })]);
   } finally {
     ended.abort();
   }
@@ -306,6 +308,10 @@ export interface MeasurementOptions {
   lasts?: number;
   /** Whether the packaged client runs as the account has it set up, and is refused when it has no server address. */
   asSetUp?: boolean;
+  /** Whether the client is the one a kiosk session runs, as it is set up. */
+  kiosk?: boolean;
+  /** The environment the client that is measured as it is set up is started with: another only in the harness's own test. */
+  clientEnvironment?: Readonly<Record<string, string | undefined>>;
   /** Ends the run at once with the samples it has. */
   stop?: AbortSignal;
   /** Given the record so far as each sample is taken, and as it is in the end, also of a run that fails or is stopped. */
@@ -317,16 +323,26 @@ export interface MeasurementOptions {
   report?: (line: string) => void;
 }
 
+/** Reads how the client is set up, and refuses one whose next start would not open the wall display of the server measured. */
+function refuseUnlessSetUp(configuration: string, origin: string) {
+  const saved = readClientConfiguration(configuration, "refused");
+  if (!saved) throw new Error("this machine's client has no server address yet: start it, set it up on its setup screen for the installation measured, and run the harness again");
+  if (saved.serverAddress !== origin) throw new Error("this machine's client is set up for another server than the one measured");
+  if (existsSync(join(configuration, setupRequestFile))) throw new Error("this machine's client is to open its setup screen at its next start: start it and finish there first, and run the harness again");
+}
+
 /** Whether Playwright ends the browser and the process at a signal: not when the harness is to end the run itself. */
 const outlivesStop = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } as const;
 
 /** Runs the harness. Resolves with the measurement record, whole unless it says how it ended; rejects with a MeasurementFailure naming what did not complete. */
 export async function measure({
   address, certificateAuthority, seed = benchmarkSeed, wallDisplay = measuredFirefox, drawn = "headless", samples = samplesOfViewPair, tapSamples = samplesOfTap, launches = samplesOfLaunch, lasts = defaultLasts,
-  completesWithin = defaultCompletesWithin, administratorPassword = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword, asSetUp = false, stop, keep = () => undefined, report = console.log,
+  completesWithin = defaultCompletesWithin, administratorPassword = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword, asSetUp = false, kiosk = false, clientEnvironment = process.env, stop, keep = () => undefined, report = console.log,
 }: MeasurementOptions): Promise<MeasurementRecord> {
   const startedAt = Date.now();
   const origin = new URL(address).origin;
+  // Before the client is started, which makes its profile and takes up a request to open its setup screen.
+  if (asSetUp) await step("find the client as it is set up", async () => refuseUnlessSetUp(clientDirectories(clientEnvironment).configuration, origin));
   const health = await step("the installation answers its health check", () => readHealth(origin, certificateAuthority));
   const administrator = await step("sign in to the benchmark household",
     () => signedInAdministrator(origin, certificateAuthority, administratorPassword));
@@ -336,11 +352,15 @@ export async function measure({
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-measurement-"));
   let context: BrowserContext | undefined;
   let page!: Page;
-  let ownDisplay: string | undefined;
+  const pairingOfOwn = ownPairing(administrator);
   let configuration: MeasurementConfiguration | undefined;
   /** Set once the run is over, however it ended: what it had begun may still be going on, and must begin nothing more. */
   let over = false;
-  let underWay = "connect the wall display";
+  let underWay = "";
+  const at = <T>(name: string, action: () => Promise<T>) => {
+    underWay = name;
+    return step(name, action);
+  };
   const taken = noSamples();
   const recordNow = (ended: RunEnd, failure?: string) => recordOf(taken, { configuration: configuration!, samplesAsked: samples, ended, failure });
 
@@ -429,9 +449,10 @@ export async function measure({
   };
 
   async function run(): Promise<MeasurementRecord> {
-    const events = await step("generate the benchmark household to compare with", () => benchmarkEvents(seed, directory));
+    const events = await at("generate the benchmark household to compare with", () => benchmarkEvents(seed, directory));
 
-    await step("connect the wall display", async () => {
+    let paired = false;
+    await at("connect the wall display", async () => {
       await launch();
       const calendar = page.locator(`[${wallHooks.pairedCalendar}]`);
       const pairing = page.getByRole("heading", { name: "Pair this wall display" });
@@ -443,7 +464,7 @@ export async function measure({
       };
       await shown(calendar.or(pairing).or(addressAsked));
       if (await addressAsked.count()) {
-        if (asSetUp) throw new Error("this machine's client has no server address yet: set it up on its setup screen, for the installation measured, and run the harness again");
+        if (asSetUp || kiosk) throw new Error("this machine's client opened its setup screen: finish there, for the installation measured, and run the harness again");
         await addressAsked.fill(origin);
         if (wallDisplay.packagedClient) await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
         await page.getByRole("button", { name: wallDisplay.packagedClient ? "Test and save" : "Connect display" }).click();
@@ -451,23 +472,22 @@ export async function measure({
       }
       if (new URL(page.url()).origin !== origin) throw new Error("the client's saved server is another than the one measured");
       if (await pairing.count()) {
-        const before = await administrator.displays();
-        await administrator.approve((await page.locator("code").innerText()).trim());
-        const paired = (await administrator.displays()).filter((id) => !before.includes(id));
-        if (paired.length !== 1) throw new Error(`the harness cannot tell which wall display it paired: ${paired.join(", ") || "none"} are new`);
-        ownDisplay = paired[0];
+        await pairingOfOwn.pair((await page.locator("code").innerText()).trim());
+        paired = true;
         await shown(calendar);
       }
     });
-    await step("find the benchmark household of the seed", async () => {
+    await at(openStep("month"), async () => {
       if (!await openedToStay(wall, "month", taken)) throw new Error(leftEachTime("month"));
+    });
+    await at("find the benchmark household of the seed", async () => {
       const shown = new Set(await page.locator(`[${wallHooks.pairedCalendar}] a[href^="${wallEventDetailsPath}"]`)
         .evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).searchParams.get("event") ?? "")));
       if (!events.daily.every((id) => shown.has(id)) || ![...shown].every((id) => events.all.has(id))) {
         throw new Error(`the events of the month of ${measuredDate} are not those of the benchmark household generated from seed ${seed}`);
       }
     });
-    report(ownDisplay ? "Paired a wall display, to be unpaired at the end." : "The client kept its display pairing.");
+    report(paired ? "Paired a wall display, to be unpaired at the end." : "The client kept its display pairing.");
 
     const screen = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, ratio: devicePixelRatio, agent: navigator.userAgent }));
     configuration = {
@@ -511,8 +531,7 @@ export async function measure({
     over = true;
     timer.abort();
     // Unpaired while the browser closes: a run that is stopped may be given only seconds.
-    await Promise.all([context?.close().catch(() => undefined), ownDisplay && administrator.revoke(ownDisplay).then(() => report("Unpaired the harness's wall display."),
-      (error) => report(`Wall display ${ownDisplay} is the harness's and is still paired: ${failureReason(error)}. Revoke it in Household administration.`))]);
+    await Promise.all([context?.close().catch(() => undefined), pairingOfOwn.unpair(report)]);
     try {
       rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (error) {
@@ -531,7 +550,9 @@ export function readMeasurementArguments(args: readonly string[]) {
   const [address, ...rest] = args;
   const headless = rest.includes("--headless");
   const asSetUp = rest.includes("--as-set-up");
-  const pairs = rest.filter((arg) => arg !== "--headless" && arg !== "--as-set-up");
+  // Asked by client-package/measure-kiosk.sh alone: the client is the kiosk account's, which that script looks at first.
+  const kiosk = rest.includes("--kiosk");
+  const pairs = rest.filter((arg) => !["--headless", "--as-set-up", "--kiosk"].includes(arg));
   if (!address || pairs.length % 2 !== 0) return undefined;
   const flags = new Map<string, string>();
   for (let index = 0; index < pairs.length; index += 2) {
@@ -543,10 +564,10 @@ export function readMeasurementArguments(args: readonly string[]) {
   const seed = flags.get("--seed") ?? String(benchmarkSeed);
   const minutes = flags.get("--minutes");
   const launcher = flags.get("--packaged-client");
-  if (url?.protocol !== "https:" || !certificateAuthority || !/^\d{1,9}$/.test(seed) || (minutes !== undefined && !/^[1-9]\d{0,3}$/.test(minutes)) || ((headless || asSetUp) && !launcher)) return undefined;
+  if (url?.protocol !== "https:" || !certificateAuthority || !/^\d{1,9}$/.test(seed) || (minutes !== undefined && !/^[1-9]\d{0,3}$/.test(minutes)) || ((headless || asSetUp || kiosk) && !launcher)) return undefined;
   return {
-    address: url.origin, certificateAuthority, seed: Number(seed), lasts: minutes ? Number(minutes) * 60_000 : defaultLasts, asSetUp, record: flags.get("--record"), report: flags.get("--report"),
-    wallDisplay: launcher ? packagedClientWallDisplay(launcher, headless ? { headless, viewport } : { headless, viewport: null }, asSetUp ? undefined : ownClientFolders) : measuredFirefox,
+    address: url.origin, certificateAuthority, seed: Number(seed), lasts: minutes ? Number(minutes) * 60_000 : defaultLasts, asSetUp, kiosk, record: flags.get("--record"), report: flags.get("--report"),
+    wallDisplay: launcher ? packagedClientWallDisplay(launcher, headless ? { headless, viewport } : { headless, viewport: null }, asSetUp || kiosk ? undefined : ownClientFolders) : measuredFirefox,
     drawn: launcher && !headless ? "on a screen" as const : "headless" as const,
   };
 }
@@ -583,6 +604,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.exitCode = 1;
     }
     if (last) console.log("\n" + describeRecord(last));
+    // No run fails for want of time, so CI says on the run's page what is lacking.
+    const warning = process.env.GITHUB_ACTIONS === "true" && last && lackingWarning(last);
+    if (warning) console.log(warning);
     // What the run had begun when it was stopped may still hold the process.
     process.exit(status ?? process.exitCode);
   }

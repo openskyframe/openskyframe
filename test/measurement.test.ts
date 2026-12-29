@@ -3,15 +3,20 @@
 // harness against a real wall display is in test/browser/measurement.test.ts.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { clientDirectories } from "../src/client/client-configuration.ts";
-import { ownClientFolders, readMeasurementArguments } from "./measurement.ts";
+import { clientDirectories, saveClientConfiguration, setupRequestFile } from "../src/client/client-configuration.ts";
+import { startAdministrationServer } from "../src/server.ts";
+import { benchmarkHousehold, benchmarkPassword, copiedDataDirectory } from "./benchmark-fixture.ts";
+import type { WallDisplayBrowser } from "./install-check.ts";
+import { measure, ownClientFolders, readMeasurementArguments } from "./measurement.ts";
+import { MeasurementFailure, openStep } from "./measurement-run.ts";
+import { testCertificates } from "./test-certificates.ts";
 import {
-  describeRecord, measurementMarks, measurementMethod, missingFromRecord, samplesOfViewPair, spreadOf, tapInteractions, viewPairs, viewTour,
+  describeRecord, lackingWarning, measurementMarks, measurementMethod, missingFromRecord, samplesOfViewPair, spreadOf, tapInteractions, viewPairs, viewTour,
   type MeasurementRecord,
 } from "./measurement-record.ts";
 
@@ -118,7 +123,7 @@ test("the command takes the installation's address and certificate authority, an
  * service manager records what it is asked and the drop-in there is then, and Node stands in for the harness, which
  * records how it was started and ends with the status given.
  */
-function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harnessEnds = 0, harnessRuns = false } = {}) {
+function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harnessEnds = 0, harnessRuns = false, address = "https://192.168.50.20:8443", setupRequested = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-measure-kiosk-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin");
@@ -130,6 +135,12 @@ function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harness
   };
   const state = `if [ -e "$DROP_IN" ]; then echo "$what, with the port"; else echo "$what"; fi >>"$MACHINE/log"`;
   standIn("id", `echo ${root ? 0 : 1000}`);
+  // The kiosk account's home, and nobody else's.
+  const kioskFolder = join(directory, "home", ".config", "openskyframe-client");
+  mkdirSync(kioskFolder, { recursive: true });
+  if (address) writeFileSync(join(kioskFolder, "client.json"), JSON.stringify({ serverAddress: address }, null, 2));
+  if (setupRequested) writeFileSync(join(kioskFolder, setupRequestFile), "");
+  standIn("getent", `[ "$2" = openskyframe-kiosk ] && echo "openskyframe-kiosk:x:990:990::${join(directory, "home")}:/bin/sh"`);
   standIn("systemctl", `if [ "$2" = is-active ]; then ${sessionRuns ? "exit 0" : "exit 3"}; fi\nwhat="systemctl $*"\n${state}`);
   standIn("setpriv", `echo "setpriv $1 $2 $3" >>"$MACHINE/log"\nshift 4\nexec "$@"`);
   standIn("node", `what=harness\n${state}\ncp "$DROP_IN" "$MACHINE/drop-in"\nprintf '%s\\n' "$@" >"$MACHINE/arguments"\nwhile [ "$1" != --packaged-client ]; do shift; done\ncat "$2" >"$MACHINE/launcher"\n`
@@ -167,7 +178,7 @@ test("on a kiosk's machine one command has the kiosk's own client listen for the
     assert.equal(machine.read("drop-in"), "[Service]\nExecStart=\nExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=9222");
     const [harness, ...asked] = machine.read("arguments").split("\n");
     assert.match(harness, /\/test\/measurement\.ts$/);
-    assert.deepEqual(asked, [...kioskArguments, "--as-set-up", "--packaged-client", asked.at(-1)]);
+    assert.deepEqual(asked, [...kioskArguments, "--kiosk", "--packaged-client", asked.at(-1)]);
     const read = readMeasurementArguments(asked);
     assert.equal(read?.drawn, "on a screen");
     assert.match(machine.read("launcher"), /\/test\/client-package\/kiosk-session\.ts" attach 9222$/);
@@ -180,6 +191,8 @@ test("the command of a kiosk's machine changes nothing without root, without a r
     [kioskMachine(t, { root: false }), kioskArguments, 1, /as root/],
     [kioskMachine(t, { sessionRuns: false }), kioskArguments, 1, /kiosk session is not running/],
     [kioskMachine(t), [], 2, /^Usage: /],
+    [kioskMachine(t, { address: "" }), kioskArguments, 1, /no server address/],
+    [kioskMachine(t, { setupRequested: true }), kioskArguments, 1, /setup screen/],
   ] as const) {
     const run = machine.run(...args);
     assert.equal(run.status, status, run.output);
@@ -225,4 +238,53 @@ test("the command ends by itself before it is stopped, so that a run too long fo
   const step = /name: Measure the wall display[^]*?timeout-minutes: (\d+)/.exec(readFileSync(".github/workflows/ci.yml", "utf8"));
   const minutes = /MEASURE_MINUTES:-(\d+)/.exec(readFileSync("test/compose-path.sh", "utf8"));
   assert.ok(Number(step?.[1]) >= Number(minutes?.[1]) + 8, `${step?.[1]} minutes for a run of ${minutes?.[1]}`);
+});
+
+test("a client to be measured as it is set up is refused before anything is started or written when it has no server address, another one, or is to open its setup screen next", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-measure-as-set-up-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const clientEnvironment = { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), XDG_DATA_HOME: join(directory, "data") };
+  const { configuration } = clientDirectories(clientEnvironment);
+  const wallDisplay: WallDisplayBrowser = { packagedClient: true, start: async () => assert.fail("Expected no client to be started") };
+  // Nothing listens there: a refusal that comes first needs no server.
+  const refused = (said: RegExp) => assert.rejects(measure({ address: "https://127.0.0.1:1", certificateAuthority: "none.pem", wallDisplay, asSetUp: true, clientEnvironment, report: () => undefined }),
+    (error: unknown) => error instanceof MeasurementFailure && said.test(error.message));
+  await refused(/no server address/);
+  assert.deepEqual(readdirSync(directory), []);
+  saveClientConfiguration(configuration, { serverAddress: "https://127.0.0.1:2", idleMinutes: 360 });
+  await refused(/another server/);
+  saveClientConfiguration(configuration, { serverAddress: "https://127.0.0.1:1", idleMinutes: 360 });
+  writeFileSync(join(configuration, setupRequestFile), "");
+  await refused(/setup screen/);
+  assert.ok(existsSync(join(configuration, setupRequestFile)), "Expected the request to be left");
+  assert.ok(!existsSync(join(directory, "data")));
+});
+
+test("a run that ended for want of time warns on its run's page of every pair of views without a sample, and another does not", () => {
+  const short: MeasurementRecord = { ...wholeRecord(), ended: "out of time" };
+  assert.equal(lackingWarning(short), undefined);
+  short.viewSwitches.splice(1);
+  const warning = lackingWarning(short);
+  assert.match(warning ?? "", /^::warning::[^\n]*ended for want of time[^\n]*$/);
+  for (const { from, to } of viewPairs.slice(1)) assert.ok(warning?.includes(`the ${from} view to the ${to} view`), `${from} ${to}`);
+  assert.ok(!warning?.includes("the month view to the week view"));
+  assert.equal(lackingWarning({ ...short, ended: "failed" }), undefined);
+});
+
+test("a run that ends before it measures names the step it was at", { timeout: 120_000 }, async (t) => {
+  const directory = copiedDataDirectory(t, (await benchmarkHousehold()).directory);
+  const certificates = testCertificates(directory);
+  const server = await startAdministrationServer({ directory, host: "127.0.0.1", port: 0, ...certificates });
+  t.after(() => server.close());
+  // A client that kept its pairing and shows its calendar, and whose next page, which is the month's, never opens.
+  const stop = new AbortController();
+  const shown = { or: () => shown, filter: () => shown, count: async () => 1 };
+  const absent = { ...shown, count: async () => 0 };
+  const page = {
+    bringToFront: async () => undefined, url: () => `${server.origin}/wall/calendar`, locator: () => shown, getByRole: () => absent, getByLabel: () => absent, evaluate: async () => ({}),
+    context: () => ({ newPage: () => { stop.abort(); return new Promise(() => undefined); } }),
+  };
+  const wallDisplay = { packagedClient: true, start: async () => ({ page, context: { close: async () => undefined } }) } as unknown as WallDisplayBrowser;
+  await assert.rejects(measure({ address: server.origin, certificateAuthority: certificates.caPath, administratorPassword: benchmarkPassword, wallDisplay, stop: stop.signal, report: () => undefined }),
+    (error: unknown) => error instanceof MeasurementFailure && error.step === openStep("month"));
 });

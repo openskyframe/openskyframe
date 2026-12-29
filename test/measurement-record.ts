@@ -215,3 +215,10 @@ export function describeRecord(record: MeasurementRecord): string {
     ...method.limits.map((limit) => `- Not measured: ${limit}`), "",
   ].join("\n");
 }
+
+/** What CI says on the run's page of a run that ended for want of time and lacks a sample of something, in the form GitHub Actions reads; nothing of any other. */
+export function lackingWarning(record: MeasurementRecord): string | undefined {
+  const lacks = missingFromRecord(record, 1);
+  if (record.ended !== "out of time" || lacks.length === 0) return undefined;
+  return `::warning::The measurement ended for want of time and has no sample of these: ${lacks.map((lacking) => lacking.replace(/^1 samples of /, "")).join("; ")}.`;
+}

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { markMeasurements } from "./measurement-page.ts";
 import { answersAtOnce, describeRecord, measurementMarks, missingFromRecord, tapInteractions, viewPairs, type MeasuredView, type RunEnd, type TapInteraction } from "./measurement-record.ts";
-import { MeasurementFailure, PageLeft, recordOf, switchStep, takeSamples, type MeasuredWall, type Samples, type Standing } from "./measurement-run.ts";
+import { MeasurementFailure, ownPairing, PageLeft, recordOf, switchStep, takeSamples, type MeasuredWall, type Samples, type Standing } from "./measurement-run.ts";
 
 const minute = 60_000;
 
@@ -161,4 +161,52 @@ test("a tap that opens a page is timed from its press, so that a page frozen as 
   page.happens("pointercancel", 6_100);
   page.happens("click", 7_000);
   assert.deepEqual(page.tap(), { tappedAt: 1_007_000 });
+});
+
+/** Household administration as the pairing uses it, whose every answer the test may hold back or change. */
+function standInAdministration({ approve = async () => undefined, displays }: { approve?: () => Promise<unknown>; displays?: () => Promise<string[]> } = {}) {
+  const paired = ["1"];
+  const said: string[] = [];
+  return {
+    paired, said, report: (line: string) => { said.push(line); },
+    administrator: {
+      displays: displays ?? (async () => [...paired]),
+      approve: async () => { paired.push("2"); await approve(); },
+      revoke: async (id: string) => { paired.splice(paired.indexOf(id), 1); },
+    },
+  };
+}
+
+test("a run stopped while its wall display is being approved still unpairs it, and one stopped before that approves nothing", async () => {
+  let answer = () => undefined as void;
+  const during = standInAdministration({ approve: () => new Promise<void>((resolve) => { answer = resolve; }) });
+  const pairing = ownPairing(during.administrator);
+  const paired = pairing.pair("ABCD");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(during.paired, ["1", "2"]);
+  const unpaired = pairing.unpair(during.report);
+  answer();
+  await Promise.all([paired.catch(() => undefined), unpaired]);
+  assert.deepEqual(during.paired, ["1"]);
+  assert.deepEqual(during.said, ["Unpaired the harness's wall display."]);
+
+  const before = standInAdministration();
+  const none = ownPairing(before.administrator);
+  await none.unpair(before.report);
+  await assert.rejects(none.pair("ABCD"), /the run is over/);
+  assert.deepEqual([before.paired, before.said], [["1"], []]);
+});
+
+test("a pairing whose own wall display cannot be told from the others is reported as perhaps still paired, and nothing is unpaired", async () => {
+  const lost = standInAdministration({ approve: async () => { throw new Error("no answer"); } });
+  const another = standInAdministration();
+  another.administrator.approve = async () => { another.paired.push("2", "3"); };
+  for (const { administrator, paired, said, report } of [lost, another]) {
+    const pairing = ownPairing(administrator);
+    await assert.rejects(pairing.pair("ABCD"));
+    const was = [...paired];
+    await pairing.unpair(report);
+    assert.deepEqual(paired, was);
+    assert.match(said.join(), /may still be paired.*Household administration/);
+  }
 });

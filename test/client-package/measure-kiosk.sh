@@ -31,6 +31,17 @@ if ! systemctl --quiet is-active "$session"; then
   echo "The kiosk session is not running on this machine: turn it on with openskyframe-client-kiosk-autostart on, and start the machine again." >&2
   exit 1
 fi
+# Before the session is started again, which would take up a request to open the setup screen.
+home=$(getent passwd openskyframe-kiosk | cut -d: -f6)
+settings=$home/.config/openskyframe-client
+if ! grep -q '"serverAddress"' "$settings/client.json" 2>/dev/null; then
+  echo "The kiosk's client has no server address yet: set it up on its setup screen, for the installation measured, and run this again." >&2
+  exit 1
+fi
+if [ -e "$settings/setup-requested" ]; then
+  echo "The kiosk's client is to open its setup screen at its next start: finish there first, and run this again." >&2
+  exit 1
+fi
 # The Node the packaged client carries, when the machine has none of its own.
 PATH=$PATH:/usr/lib/openskyframe-client/node/bin
 export PATH
@@ -65,7 +76,7 @@ systemctl restart "$session"
 # Stands in for the client's launcher: the kiosk session starts the client, and starts it again when the harness closes it.
 printf '#!/bin/sh\nexec node "%s/test/client-package/kiosk-session.ts" attach %s\n' "$checkout" "$port" >"$scratch/kiosk"
 chmod 0755 "$scratch" "$scratch/kiosk"
-set -- node "$checkout/test/measurement.ts" "$@" --as-set-up --packaged-client "$scratch/kiosk"
+set -- node "$checkout/test/measurement.ts" "$@" --kiosk --packaged-client "$scratch/kiosk"
 # setpriv becomes the harness, where runuser would stay before it and kill it 2 seconds after it is told to end.
 if [ -n "${SUDO_UID:-}" ]; then
   HOME=$(getent passwd "$SUDO_UID" | cut -d: -f6)

@@ -1,7 +1,7 @@
 // How the measurement harness (measurement.ts, spec #91, #249) takes its samples of a wall display: in what order, for
 // how long, and what it does with a page that leaves its view by itself or never comes to rest. It knows the wall
 // display only as MeasuredWall, which measurement.ts implements in a browser.
-import { runStep, StepFailure } from "./install-check.ts";
+import { failureReason, runStep, StepFailure } from "./install-check.ts";
 import {
   measuredViews, measurementMethod, spreadOf, tapInteractions, viewPairs, viewTour,
   type MeasuredView, type MeasurementConfiguration, type MeasurementRecord, type RunEnd, type TapInteraction,
@@ -221,5 +221,46 @@ export function recordOf({ launch, taps, switches, leftByThemselves, neverSettle
     viewSwitches: switches.filter(({ shown }) => shown.length > 0).map(({ from, to, ...times }) => ({ from, to, ...summed(times) })),
     launch: launch.shown.length ? summed(launch) : null,
     leftByThemselves: { ...leftByThemselves }, neverSettled: { ...neverSettled },
+  };
+}
+
+/** What the pairing of the harness's own wall display asks of Household administration. */
+export interface PairingAdministration {
+  displays(): Promise<string[]>;
+  approve(code: string): Promise<unknown>;
+  revoke(displayId: string): Promise<unknown>;
+}
+
+/**
+ * Pairs the harness's own wall display once, and unpairs it at the end, also when the run is over while it is being
+ * paired: the approval may have reached the server by then, so its answer is waited for.
+ */
+export function ownPairing(administrator: PairingAdministration) {
+  let over = false;
+  let approving = false;
+  let paired: Promise<string> | undefined;
+  return {
+    pair(code: string) {
+      paired = (async () => {
+        const before = over ? [] : await administrator.displays();
+        if (over) throw new Error("the run is over");
+        approving = true;
+        await administrator.approve(code);
+        const added = (await administrator.displays()).filter((id) => !before.includes(id));
+        if (added.length !== 1) throw new Error(`the harness cannot tell which wall display it paired: ${added.join(", ") || "none"} are new`);
+        return added[0];
+      })();
+      return paired;
+    },
+    async unpair(report: (line: string) => void) {
+      over = true;
+      const own = await paired?.catch(() => undefined);
+      if (own === undefined) {
+        if (approving) report("The harness asked for a wall display to be paired and cannot tell which it is, so it may still be paired: look for it in Household administration, and revoke it.");
+        return;
+      }
+      await administrator.revoke(own).then(() => report("Unpaired the harness's wall display."),
+        (error) => report(`Wall display ${own} is the harness's and is still paired: ${failureReason(error)}. Revoke it in Household administration.`));
+    },
   };
 }
