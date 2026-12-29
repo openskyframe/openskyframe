@@ -10,6 +10,7 @@ test/diagnostics.test.ts
 test/health.test.ts
 test/https-listener.test.ts
 test/integration-secret-store.test.ts
+test/log-audit.test.ts
 test/operational-log.test.ts
 test/recovery-documentation.test.ts
 test/recovery-key-check.test.ts
@@ -20,3 +21,4 @@ test/schema-version.test.ts
 test/server-address.test.ts
 test/sign-in-password-limit.test.ts
 test/source-contract.test.ts
+test/waiting-displays.test.ts

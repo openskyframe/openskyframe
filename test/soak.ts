@@ -7,8 +7,9 @@
 // file as it happens, so a run stopped early, with Ctrl-C or a signal, leaves a readable log that says so.
 //
 // The household may be a real one. The run changes and removes only events it created, titled as no other run's are, and
-// leaves alone one the household has changed. When it ends it removes the last of them, turns "Allow wall editing" off
-// again if it turned it on, and unpairs the wall displays it paired, naming in the log what it could not do. A run
+// leaves alone one the household has changed. It changes no setting of such a household, and stops at its start when
+// one is in its way. When it ends it removes the last of its events and unpairs the wall displays it paired, naming in
+// the log what it could not do. A household that is not claimed yet it claims and sets up as it needs. A run
 // stopped early, with Ctrl-C, SIGTERM or its terminal closing, first lets the interruption under way end; a second
 // Ctrl-C ends it at once and leaves all of that as it is, but for a restart under way, whose command finishes by itself.
 //
@@ -461,8 +462,9 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   const wall = watchedWallDisplay(asked.wallDisplay, directory, certificateAuthority, origin);
   let admin: BrowserContext | undefined;
   let editor: BrowserContext | undefined;
-  /** What the run changed in Household administration, to be put back when it ends. */
-  let turnedEditingOn = false;
+  /** Whether the household is the run's own to set up, which it is when the run claims it. */
+  let claimedByTheRun = false;
+  /** The wall displays to be unpaired when the run ends. */
   const pairedByTheRun: number[] = [];
   let password = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword;
   /** Household administration in a browser of the run's own, the administrator signed in, claiming a household that is not claimed yet. */
@@ -481,6 +483,7 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       await page.getByRole("button", { name: "Create administrator" }).click();
       await signIn.waitFor({ timeout: shownWithin });
       password = testAdministratorPassword;
+      claimedByTheRun = true;
       header("claimed the household, with the install check's administrator password");
     }
     if (await signIn.count()) {
@@ -491,11 +494,6 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       if (await refused.count()) throw new SignInRefused(`the administrator's sign-in was refused: ${(await refused.first().innerText()).trim()}`);
     }
     return page;
-  }
-  async function saveWallEditing(page: Page, allowed: boolean) {
-    await page.getByRole("checkbox", { name: "Allow wall editing" }).setChecked(allowed);
-    await page.getByRole("button", { name: "Save calendar settings" }).click();
-    await page.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   }
   const revokeButton = /^Revoke wall display (\d+)$/;
   /** The numbers of the paired wall displays, on a page asked for now and wholly loaded. */
@@ -525,14 +523,6 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
   const puttingBack: PuttingBack[] = [
     { what: "close the run's browsers", async does() { await Promise.all([closeWithin(editor), closeWithin(admin), wall.close()]); admin = undefined; } },
     {
-      what: 'turn "Allow wall editing" off again, which the run turned on',
-      async does() {
-        if (!turnedEditingOn) return;
-        await administerAtTheEnd((page) => saveWallEditing(page, false));
-        return 'turned "Allow wall editing" off again: the run had turned it on, and cannot tell whether the household has wanted it on since';
-      },
-    },
-    {
       what: "unpair the wall displays the run paired",
       async does() {
         if (pairedByTheRun.length === 0) return;
@@ -556,10 +546,16 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
     // The household: claimed by the run when it is not yet, the administrator signed in, wall editing allowed, and
     // the watched wall display and the household's own paired.
     const administrator = await administration();
-    if (!await administrator.getByRole("checkbox", { name: "Allow wall editing" }).isChecked()) {
-      turnedEditingOn = true;
-      await saveWallEditing(administrator, true);
-      header('turned "Allow wall editing" on, until the run ends');
+    const wallEditing = administrator.getByRole("checkbox", { name: "Allow wall editing" });
+    if (!await wallEditing.isChecked()) {
+      if (!claimedByTheRun) {
+        throw new Error('"Allow wall editing" is off in this household, and without it no wall display of the run can change its events. The run leaves the household\'s settings as they are: '
+          + 'turn it on in Household administration, under "Native calendar", and start the run again, and turn it off after the run if it is to be off');
+      }
+      await wallEditing.check();
+      await administrator.getByRole("button", { name: "Save calendar settings" }).click();
+      await administrator.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+      header('turned "Allow wall editing" on in the household it claimed, where it stays on');
     }
     const pair = async (page: Page, packagedClient: boolean) => {
       if (packagedClient) {
@@ -611,10 +607,11 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await administrator.goto(origin + "/admin");
         await setWallIdleSettings(administrator, own, { whenIdle: "dark", darkAfterMinutes: 1 });
         await wallPage.reload();
-        await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => await kiosk.darkAfterMinutes() === 1 ? true : undefined);
+        await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => (await kiosk.idleSettings())?.darkAfterMinutes === 1 ? true : undefined);
       }
       // Only a blank and wake waits for the display to go dark.
-      const minutes = await (watched === "kept" && asked.kinds.includes("blank and wake") ? darkTimeKept(kiosk.darkAfterMinutes) : kiosk.darkAfterMinutes());
+      const minutes = await (watched === "kept" && asked.kinds.includes("blank and wake") ? darkTimeKept(kiosk.idleSettings)
+        : kiosk.idleSettings().then((settings) => settings?.darkAfterMinutes ?? undefined));
       header(`the watched wall display ${minutes === undefined ? "has told the kiosk session of no time after which it goes dark" : `goes dark ${minutes} min after its last touch`}`
         + (watched === "kept" ? ", by the household's idle settings, which the run leaves as they are" : ", which the run set for its own wall display"));
     }
@@ -711,7 +708,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           + "Press Ctrl-C again to end it at once and leave them.");
       },
       endAtOnce() {
-        const said = `${new Date().toISOString()} result: stopped early, at once: the household may still hold events, wall display pairings and "Allow wall editing" of the run`;
+        const said = `${new Date().toISOString()} result: stopped early, at once: the household may still hold events and wall display pairings of the run`;
         if (asked.log) appendFileSync(asked.log, said + "\n");
         console.error(said);
         process.exit(1);

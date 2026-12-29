@@ -5,25 +5,31 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { request } from "node:https";
+import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { backupPaths } from "../src/backup-view.ts";
-import { idleMinutes, defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { idleMinutes, defaultIdleSettings, type IdleSettings } from "../src/browser/idle-settings.ts";
+import { idleShows } from "../src/browser/idle-timing.ts";
 import { applicationVersion } from "../src/application-version.ts";
 import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
+import { backstopDecides } from "../src/client/display-backstop.ts";
 import { runCommand } from "../src/command.ts";
-import { pairingDurationMinutes } from "../src/display-pairing.ts";
+import { listedWaitingDisplays, pairingDurationMinutes, waitingDisplaysPerAddress } from "../src/display-pairing.ts";
+import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
 import { largestProfileCount, profileNameLength } from "../src/household-profiles.ts";
 import { administratorPasswordLength } from "../src/household.ts";
 import type { LogEntry } from "../src/operational-log.ts";
+import { startHttpsListener } from "../src/server.ts";
 import { wallPinLength } from "../src/wall-pin.ts";
 import { administratorGuide } from "./documented-commands.ts";
 import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 import { pressed } from "./layout-editor-form.ts";
 import { privateDataDirectory } from "./recorded-household.ts";
 import { minute, origin, password, seriesHousehold, wrongPassword } from "./series-fixture.ts";
-import { destination, opened, setUpBackups } from "./update-household.ts";
+import { destination, opened, serverCertificates, setUpBackups } from "./update-household.ts";
 import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
 
 const guide = readFileSync(administratorGuide, "utf8");
@@ -96,8 +102,10 @@ async function followGuide(t: TestContext) {
   seen(pairing, await page("/wall", ""));
   const display = cookieOf(await home.post("/wall/connect", { serverUrl: origin }));
   const waiting = await page("/wall", display);
-  const code = waiting.match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
-  seen(pairing, waiting, await shown("/admin/displays", { code: "0000-0000-0000" }), await shown("/admin/displays", { code }));
+  const chosenCode = waiting.match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
+  seen(pairing, waiting, await page("/admin"), await shown("/admin/displays", { code: "0000-0000-0000" }), await shown("/admin/displays", { chosenCode }),
+    await shown("/admin/displays", { chosenCode }));
+  for (let count = 0; count <= waitingDisplaysPerAddress; count++) seen(pairing, await (await home.post("/wall/connect", { serverUrl: origin })).text());
 
   const series = "The administrator password at a wall display";
   seen(series, (await home.openSeriesForm()).page);
@@ -167,6 +175,8 @@ test("the limits the guide states are the ones the source holds", () => {
   says("Add household profiles", `Name of up to ${profileNameLength.max} characters`);
   says("Add household profiles", `A household has at most ${largestProfileCount} profiles`);
   says("Pair a wall display", `Then, in your own browser, within ${pairingDurationMinutes} minutes:`);
+  says("Pair a wall display", `It shows at most ${listedWaitingDisplays} displays`);
+  says("Pair a wall display", `At most ${waitingDisplaysPerAddress} displays wait at once from one address.`);
   says("Pair a wall display", `for up to ${snapshotLifetime / (60 * minute)} hours after its last contact`);
   says("Let the wall layout be changed at a wall display", `enter ${wallPinLength.min} to ${wallPinLength.max} digits`);
   const idle = "Set each display's theme, effects and idle settings";
@@ -263,7 +273,7 @@ test("the steps that claim a household, pair a wall display and set up backups a
   // What each step must name, in order. The pages' own order is followed below.
   const asked = {
     "Claim the household": ["Claim this installation", "Setup code", "Administrator password", "Household timezone", "Create administrator"],
-    "Pair a wall display": ["trust the server's certificate", "cookies and site data", "`/wall`", "Connect display", "Approve display"],
+    "Pair a wall display": ["trust the server's certificate", "cookies and site data", "`/wall`", "Connect display", "choose **Approve** beside the one that the wall display shows"],
     "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key"],
   };
   for (const [heading, names] of Object.entries(asked)) {
@@ -273,10 +283,11 @@ test("the steps that claim a household, pair a wall display and set up backups a
   }
 
   const home = await seriesHousehold(t);
-  // The pairing code is entered under the heading the step names.
-  const beforeCode = (await (await home.send("/admin", home.admin)).text()).split("<label>Pairing code<")[0];
-  const heading = Array.from(beforeCode.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, words]) => words).at(-1);
-  assert.ok(stepsOf("Pair a wall display")[4].startsWith(`Under **${heading}**, enter the **Pairing code**`), `Expected the pairing code entered under “${heading}”`);
+  // A waiting display is approved under the headings the step names.
+  await home.post("/wall/connect", { serverUrl: origin });
+  const beforeChoice = (await (await home.send("/admin", home.admin)).text()).split('name="chosenCode"')[0];
+  const [under, within] = ["h3", "h2"].map((level) => Array.from(beforeChoice.matchAll(new RegExp(`<${level}[^>]*>([^<]+)</${level}>`, "g")), ([, words]) => words).at(-1));
+  assert.ok(stepsOf("Pair a wall display")[4].startsWith(`Under **${under}**, in Household administration's **${within}**, compare the codes`), `Expected the display approved under “${under}”, in “${within}”`);
 
   // Nothing is stored before the recovery key is typed back, as the guide warns.
   const administration = async () => textOf(await (await home.send("/admin", home.admin)).text());
@@ -304,12 +315,12 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   };
   /** The administration page's settings of its one wall display, as they are chosen now. */
   const settings = async (household: Household, cookie: string) =>
-    Array.from((await (await household.send("/admin", cookie)).text()).matchAll(/<option value="([^"]+)" selected>|name="(?:screensaverAfter|darkAfter)"[^>]* value="(\d+)"/g), ([, choice, minutes]) => choice ?? minutes);
+    Array.from((await (await household.send("/admin", cookie)).text()).matchAll(/<option value="([^"]+)" selected>|name="(?:screensaverAfter|darkAfter|nightFrom|nightTo)"[^>]* value="([^"]*)"/g), ([, choice, minutes]) => choice ?? minutes);
   const display = await pair(before, admin);
   const asPaired = await settings(before, admin);
   await before.post("/admin/profiles", { name: "Robin", colour: "sky" }, admin);
   await before.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, admin);
-  await before.post("/admin/displays/idle", { displayId: "1", whenIdle: "dark", screensaverAfter: "20", darkAfter: "30" }, admin);
+  await before.post("/admin/displays/idle", { displayId: "1", whenIdle: "dark", screensaverAfter: "20", darkAfter: "30", nightFrom: "22:00", nightTo: "06:00" }, admin);
   assert.notDeepEqual(await settings(before, admin), asPaired);
   const filter = async (household: Household, cookie: string) => (await (await household.send("/wall/calendar?month=2027-06", cookie)).text()).match(/<form[^>]*action="\/wall\/profile-filter"[\s\S]*?<\/form>/)?.[0];
   const showingAll = await filter(before, display);
@@ -349,6 +360,55 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   says(heading, "- Each wall display is paired again. Its theme, effects and idle settings are set again, and its profile filter, which is chosen at the display, hides nobody until it is chosen again.");
   says(heading, "- Each integration needs fresh authorization. A backup archive carries no live credentials, and not the key of the integration secret store.");
   says(heading, "- The fresh server has a certificate authority of its own.");
+});
+
+test("a wall display's night hours do what the guide says, and a kiosk whose page is silent switches its screen off as much later as it says", () => {
+  const heading = "Set each display's theme, effects and idle settings";
+  const at = (time: string) => Date.parse(`2027-06-${time}:00-05:00`);
+  const settings: IdleSettings = { ...defaultIdleSettings, nightHours: { from: "22:00", to: "06:00", timezone: "America/Chicago" } };
+  const shows = (now: number, lastTouch: number) => idleShows({ now, lastTouch, hidden: false, settings }).shows;
+  assert.equal(defaultIdleSettings.nightHours, undefined);
+  says(heading, "A new display has no night hours");
+  assert.equal(shows(at("10T22:00") - 1, at("10T21:45")), "screensaver");
+  assert.equal(shows(at("10T22:00"), at("10T21:45")), "dark");
+  says(heading, "no screensaver starts, and one that is running goes dark as they begin");
+  const untouched = [1, 2, 3, 4, 5].find((minutes) => shows(at("10T23:00") + minutes * minute, at("10T23:00")) === "dark");
+  says(heading, `the display is dark after ${untouched} minutes without a touch`);
+  assert.equal(shows(at("11T06:00"), at("10T21:45")), "calendar");
+  says(heading, "When they end, the calendar comes back without a touch");
+
+  const decided = (idleFor: number) => backstopDecides({
+    sinceInput: idleFor * minute, sinceHeard: undefined, now: at("10T12:00"), settings: { darkAfterMinutes: 30, nightHours: null }, savedIdleMinutes: 0, screen: "on", nightSince: false,
+  });
+  const later = [0, 1, 2, 3, 4, 5].find((minutes) => decided(30 + minutes) === "power off");
+  says(heading, `as with the server lost, the screen goes off about ${later} minutes later`);
+});
+
+test("an earlier version does not open a household database that a later one changed, as the guide warns of going back after an update", () => {
+  const database = new DatabaseSync(":memory:");
+  migrateHouseholdDatabase(database);
+  const nightHours = householdMigrations.findIndex(({ name }) => name === "night hours");
+  assert.throws(() => migrateHouseholdDatabase(database, householdMigrations.slice(0, nightHours)), /Start the version of OpenSkyframe that last opened it/);
+  database.close();
+  says("Backups, restore and updates", "an earlier version does not open a database that a later one has changed");
+});
+
+test("the server's log holds as many failed requests in a minute as the guide says, each with its path and the kind of error", async (t) => {
+  const { certPath, keyPath, caPath } = serverCertificates();
+  const logged: LogEntry[] = [];
+  const listener = await startHttpsListener({ host: "127.0.0.1", port: 0, certPath, keyPath, now: () => 0, log: (entry) => logged.push(entry) }, () => ({
+    handle: () => Promise.reject(new TypeError("Family picnic")), close: () => {},
+  }));
+  t.after(() => listener.close());
+  for (let count = 0; count < 25; count++) {
+    await new Promise<void>((resolve, reject) => {
+      request(`${listener.origin}/wall/calendar?month=2027-06`, { ca: readFileSync(caPath) }, (answer) => answer.resume().on("end", resolve)).on("error", reject).end();
+    });
+  }
+  const failed = logged.filter((entry) => entry.step === "request" && entry.outcome === "failed");
+  assert.deepEqual(failed[0], { step: "request", outcome: "failed", path: "/wall/calendar", status: 500, error: "TypeError" });
+  assert.equal(failed.length, 20);
+  says("Diagnostics, logs and the version", "It holds each request that failed (at most twenty in each counted minute), with the path of its address and the kind of error.");
 });
 
 test("the guide uses no term the glossary says to avoid", () => {

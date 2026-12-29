@@ -44,6 +44,7 @@ destination=/srv/openskyframe-backups
 
 log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
+. test/server-package/journal.sh
 # Each command in the container is given a limit, so that nothing waits for ever.
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
 # A command in the container that reads its standard input: docker exec passes the input on only with --interactive,
@@ -154,7 +155,7 @@ test -n "$code" || fail "the setup-code command, as the administrator guide show
 if grep -qF "$code" "$out/setup.txt"; then fail "the setup command printed the setup code"; fi
 server_log=$(documented native server-log)
 grep -F "is available at $origin/" <<<"$server_log"
-if grep -qF "$code" <<<"$server_log"; then fail "the server's log holds the setup code"; fi
+journal_lacks "$code" "the server's log holds the setup code"
 docker cp "$name:/etc/openskyframe/tls/ca.pem" "$ca"
 test "$(answering_version 30)" = "$first"
 
@@ -162,6 +163,7 @@ log "the install check with the service adapter"
 npm run install-check -- "$origin" --certificate-authority "$ca" --adapter service --through "docker exec $name"
 if inside test -e "$data/setup-code.txt"; then fail "the setup code file is still there after the first administrator was claimed"; fi
 if inside openskyframe setup-code; then fail "the setup-code command still shows a code"; fi
+journal_lacks "$code" "the server's log holds the setup code after the first administrator was claimed with it"
 installed_events=$(events)
 grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
 

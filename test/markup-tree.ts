@@ -59,7 +59,7 @@ export class MarkupElement {
 export function markupTree(markup: string) {
   const root = new MarkupElement("", new Map());
   const open = [root];
-  const token = /<!--[\s\S]*?-->|<!doctype[^>]*>|<(script|style)\b[^>]*>[\s\S]*?<\/\1>|<\/([a-z][a-z0-9]*)>|<([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/gi;
+  const token = /<!--[\s\S]*?-->|<!doctype[^>]*>|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>|<\/([a-z][a-z0-9]*)>|<([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/gi;
   let read = 0;
   for (const match of markup.matchAll(token)) {
     if (match.index !== read) throw new Error(`Markup the tree does not know: ${markup.slice(read, match.index)}`);

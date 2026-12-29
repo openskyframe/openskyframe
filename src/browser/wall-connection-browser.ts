@@ -1,5 +1,6 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { putCalendarNotShown, type CalendarFallbackWindow } from "./calendar-fallback.ts";
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
@@ -10,7 +11,7 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
+  calendarNotShownParts, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
   monthWeekProperty, seriesFormFields, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
@@ -1012,6 +1013,13 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     };
     view.panel = panel;
   }
+  /** Has the root element state this under this name, or nothing under it. */
+  function stateOnRoot(hook: string, value: string | undefined) {
+    const root = browser.document.documentElement;
+    if (value === undefined) root.removeAttribute(hook);
+    else root.setAttribute(hook, value);
+  }
+
   return {
     view,
     appearance() {
@@ -1022,17 +1030,15 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       return isAppearance(stated) ? stated : undefined;
     },
     applyAppearance(appearance) {
-      const root = browser.document.documentElement;
-      for (const [hook, value] of [[wallHooks.appearanceTheme, appearance?.theme], [wallHooks.appearanceEffects, appearance?.effects]] as const) {
-        if (value === undefined) root.removeAttribute(hook);
-        else root.setAttribute(hook, value);
-      }
+      stateOnRoot(wallHooks.appearanceTheme, appearance?.theme);
+      stateOnRoot(wallHooks.appearanceEffects, appearance?.effects);
     },
     idleSettings: () => statedIdleSettings(browser.document.documentElement),
     applyIdleSettings(settings) {
-      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
+      for (const [hook, value] of idleSettingsAttributes(settings)) stateOnRoot(hook, value);
     },
-    undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
+    undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
+    sayCalendarNotShown() { putCalendarNotShown(browser.document as unknown as CalendarFallbackWindow["document"], calendarNotShownParts); },
     reveal() {
       if (form) {
         form.hidden = false;

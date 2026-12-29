@@ -7,6 +7,7 @@
 // every Origin but the saved server's, before the body is read.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { KioskIdleSettings, KioskMessage } from "../browser/kiosk-link.ts";
+import { errorName } from "../error-name.ts";
 import { longestIdleMinutes } from "./client-configuration.ts";
 
 /** What the route can change, each an adapter, so that a test can read what a post did. Times are of a clock nobody sets. */
@@ -31,7 +32,7 @@ export interface IdleLinkAdapters {
   report?: (line: string) => void;
 }
 
-/** The largest body taken. The page's longest message is under 100 bytes. */
+/** The largest body taken. The page's longest message is under 200 bytes. */
 const largestMessage = 1024;
 
 /** The least time between two changes of the screen's power, so that a page that does not stop asking cannot flicker it. */
@@ -43,9 +44,10 @@ const leastBetweenChanges = 1_000;
  */
 const watchedWithin = 15_000;
 
-/** How often a power-up that fails is tried, and the time between two tries. A touch powers the screen up meanwhile too. */
-const powerUpTries = 5;
-const betweenTries = 2_000;
+/** How often a power-up that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
+const quickTries = 5;
+const betweenQuickTries = 2_000;
+const betweenTries = 60_000;
 
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
@@ -56,11 +58,17 @@ function idleSettingsOrRefusal(given: unknown): KioskIdleSettings | string {
   if (darkAfterMinutes !== null
     && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return `darkAfterMinutes is neither null nor a whole number from 1 to ${longestIdleMinutes}`;
   if (nightHours === null) return { darkAfterMinutes, nightHours };
-  const refusal = "nightHours is neither null nor two different times from 00:00 to 23:59, from and to";
+  const refusal = "nightHours is neither null nor two different times from 00:00 to 23:59, from and to, with their timezone";
   if (typeof nightHours !== "object" || nightHours === undefined) return refusal;
-  const { from, to } = nightHours as { from?: unknown; to?: unknown };
+  const { from, to, timezone } = nightHours as { from?: unknown; to?: unknown; timezone?: unknown };
   if (typeof from !== "string" || typeof to !== "string" || !clockTime.test(from) || !clockTime.test(to) || from === to) return refusal;
-  return { darkAfterMinutes, nightHours: { from, to } };
+  if (typeof timezone !== "string") return refusal;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    return "the timezone of nightHours is none that this client knows";
+  }
+  return { darkAfterMinutes, nightHours: { from, to, timezone } };
 }
 
 /** Idle settings as they were kept. Undefined when they are none. */
@@ -109,32 +117,41 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   let changing = false;
   let changedAt = -Infinity;
   const closing = new AbortController();
+  /** Ends the wait between two tries of a power-up. */
+  let endWait = () => {};
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
 
   /** Whether the change was made. */
-  async function power(command: "off" | "on" | "show") {
+  async function power(command: "off" | "on" | "show", { silent = false } = {}) {
     try {
       await displayPower(command);
       return true;
     } catch (error) {
-      report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
+      if (!silent) report(`The display's power could not be changed (${command}): ${errorName(error)}`);
       return false;
     }
   }
 
   /**
-   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again a few times,
-   * for as long as the page says nothing newer and the page server is open. Returns false when the tries ended by either.
+   * Powers the screen up. The page says that it is awake until that is taken, and no longer, so a power-up that fails is
+   * tried again, a few times quickly and then each minute, until the page says something newer or the page server closes.
+   * Returns false when the tries ended by either.
    */
   async function powerUp() {
-    for (let tries = 1; !await power("on"); tries++) {
+    for (let tries = 1; ; tries++) {
+      changedAt = clock.now();
+      if (await power("on", { silent: tries > quickTries })) {
+        if (tries > quickTries) report(`The display is powered up after ${tries} tries.`);
+        return true;
+      }
+      if (tries === quickTries) report("The display could not be powered up, which is tried again each minute.");
       if (wanted || closing.signal.aborted) return false;
-      if (tries === powerUpTries) break;
-      await clock.wait(betweenTries, closing.signal);
+      const waiting = new AbortController();
+      endWait = () => waiting.abort();
+      await clock.wait(tries < quickTries ? betweenQuickTries : betweenTries, waiting.signal);
       if (wanted || closing.signal.aborted) return false;
     }
-    return true;
   }
 
   /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
@@ -142,7 +159,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     try {
       write();
     } catch (error) {
-      report(`What the wall page says could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+      report(`What the wall page says could not be kept: ${errorName(error)}`);
     }
   }
 
@@ -161,6 +178,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
   async function change(next: NonNullable<typeof wanted>) {
     wanted = next;
+    endWait();
     if (changing) return;
     changing = true;
     while (wanted) {
@@ -232,6 +250,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     /** Ends every wait, and begins no further change of the screen: the client ends with its page server. */
     close() {
       closing.abort();
+      endWait();
     },
   };
 }
