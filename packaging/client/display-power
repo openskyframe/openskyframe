@@ -12,6 +12,8 @@
 #         does it while the display is off, as when the page went dark within a second of an input: the window of a
 #         blank display stays hidden until the display is woken.
 #
+# off and on fail when the display is not changed, so that whoever asked can try again.
+#
 # Usage: /usr/lib/openskyframe-client/display-power off|on|show
 #
 # One change is made at a time, so that a touch that comes while the display is being powered down powers it up after
@@ -23,19 +25,44 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ] && (: >>"$lock") 2>/dev/null; then
   exec 9>>"$lock"
   flock --wait 10 9 || echo "display-power: another change of the display does not end, so it is not waited for." >&2
 fi
-# What wlopm says of the outputs, a line for each that ends in "on" or "off". When it fails, neither of these holds.
-some_off() { run wlopm | grep -q ' off$'; }
-all_on() { outputs=$(run wlopm) && [ -n "$outputs" ] && ! printf '%s\n' "$outputs" | grep -qv ' on$'; }
+# What wlopm says of the outputs, a line for each that ends in "on" or "off". When it cannot be read, none of these holds.
+# labwc lets one program at a time have an output's power. wlopm 0.1.0 does not say that its listing was refused for that,
+# and calls the output off whatever it is, so "off" is believed only when it is read twice.
+listed() { known=; outputs=$(run wlopm 2>&1) && ! printf '%s\n' "$outputs" | grep -q '^ERROR' && known=1; }
+reads_off() { listed && printf '%s\n' "$outputs" | grep -q ' off$'; }
+some_off() { reads_off && reads_off; }
+all_on() { listed && [ -n "$outputs" ] && ! printf '%s\n' "$outputs" | grep -qv ' on$'; }
+# With no output listed, nothing is lit.
+none_on() { listed && ! printf '%s\n' "$outputs" | grep -q ' on$'; }
+# Powers every output off or on, and fails unless that was done. wlopm's exit status does not tell: it is 0 also when
+# labwc refuses the change, which wlopm only writes, and when the graphics driver does not take it, of which labwc tells
+# nobody. So the outputs are read afterwards, for a second at most while they answer. When they cannot be read, the
+# display is not taken to be off, and is taken to be on: its window has to be shown.
+power() {
+  said=$(run wlopm "--$1" '*' 2>&1)
+  status=$?
+  [ -z "$said" ] || printf '%s\n' "$said" >&2
+  case $said in *ERROR*) status=1 ;; esac
+  if [ "$status" -eq 0 ]; then
+    for read in 1 2 3 4 5; do
+      if [ "$1" = on ]; then some_off || return 0; elif none_on && none_on; then return 0; fi
+      [ -n "$known" ] || break
+      [ "$read" -eq 5 ] || sleep 0.2
+    done
+  fi
+  echo "display-power: the display could not be powered $2." >&2
+  return 1
+}
 case ${1-} in
   off)
     echo "display-power: the display is blanked."
     run wlrctl toplevel minimize || echo "display-power: no window was minimized." >&2
-    run wlopm --off '*'
+    power off down
     ;;
   on)
     if all_on; then exit 0; fi
     echo "display-power: the display is woken."
-    run wlopm --on '*'
+    power on up
     ;;
   show)
     run wlrctl toplevel find state:minimized || exit 0

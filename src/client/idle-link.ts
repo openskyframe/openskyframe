@@ -13,7 +13,7 @@ import { longestIdleMinutes } from "./client-configuration.ts";
 export interface IdleLinkAdapters {
   /** The idle settings the page sent last, kept in the client's configuration directory. */
   remembered: { read(): KioskIdleSettings | undefined; save(settings: KioskIdleSettings): void; forget(): void };
-  /** Runs the kiosk session's display-power. */
+  /** Runs the kiosk session's display-power. Rejects when the screen's power was not changed. */
   displayPower(command: "off" | "on" | "show"): Promise<void>;
   /** What the session's backstop (kiosk-idle.ts) is told. */
   backstop: {
@@ -25,6 +25,8 @@ export interface IdleLinkAdapters {
     restart(): void;
     /** Whether a touch is known to be seen now, and so to wake a screen that is off. */
     watched(): boolean;
+    /** Whether a touch is known to have begun at the time given or later. A page that is hidden does not say so. */
+    touchedSince(at: number): boolean;
   };
   /** A wait is over at once when `ended` is aborted, and leaves no timer that would keep the program from ending. */
   clock: { now(): number; wait(milliseconds: number, ended?: AbortSignal): Promise<void> };
@@ -43,7 +45,7 @@ const leastBetweenChanges = 1_000;
  */
 const watchedWithin = 15_000;
 
-/** How often a power-up that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
+/** How often a change of the screen's power that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
 const quickTries = 5;
 const betweenQuickTries = 2_000;
 const betweenTries = 60_000;
@@ -116,7 +118,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   let changing = false;
   let changedAt = -Infinity;
   const closing = new AbortController();
-  /** Ends the wait between two tries of a power-up. */
+  /** Ends the wait between two tries of a change of the screen's power. */
   let endWait = () => {};
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
@@ -133,24 +135,46 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   }
 
   /**
-   * Powers the screen up. The page says that it is awake until that is taken, and no longer, so a power-up that fails is
-   * tried again, a few times quickly and then each minute, until the page says something newer or the page server closes.
-   * Returns false when the tries ended by either.
+   * Powers the screen up or off. The page says that it is awake until that is taken, and no longer, and one that is dark
+   * is hidden before the power goes, and says it no more. So a change that fails is tried again, a few times quickly and
+   * then each minute, until `over`, the page says something newer or the page server closes. Returns false when the tries
+   * ended by one of these. While no touch would be seen, a power-off is not tried again.
    */
-  async function powerUp() {
-    for (let tries = 1; ; tries++) {
-      changedAt = clock.now();
-      if (await power("on", { silent: tries > quickTries })) {
-        if (tries > quickTries) report(`The display is powered up after ${tries} tries.`);
-        return true;
+  async function powered(command: "off" | "on", over = () => false) {
+    const done = command === "on" ? "powered up" : "powered off";
+    for (let tries = 0; ;) {
+      if (tries === 0 || command === "on" || backstop.watched()) {
+        tries++;
+        changedAt = clock.now();
+        if (await power(command, { silent: tries > quickTries })) {
+          if (tries > quickTries) report(`The display is ${done} after ${tries} tries.`);
+          return true;
+        }
+        if (tries === quickTries) report(`The display could not be ${done}, which is tried again each minute.`);
       }
-      if (tries === quickTries) report("The display could not be powered up, which is tried again each minute.");
-      if (wanted || closing.signal.aborted) return false;
+      if (wanted || closing.signal.aborted || over()) return false;
       const waiting = new AbortController();
       endWait = () => waiting.abort();
       await clock.wait(tries < quickTries ? betweenQuickTries : betweenTries, waiting.signal);
-      if (wanted || closing.signal.aborted) return false;
+      if (wanted || closing.signal.aborted || over()) return false;
     }
+  }
+
+  /** Powers the screen off, unless somebody touches it meanwhile: whoever has just woken the screen must not see it go black. */
+  async function powerOff() {
+    // A touch is called over a second after it ends at the soonest, and was over just now: one that began since then is new.
+    const since = clock.now() - 1_000;
+    const touched = () => backstop.touchedSince(since);
+    await powered("off", touched);
+    if (wanted || closing.signal.aborted || !touched()) return;
+    // The touch may have powered the screen up before it was powered off, also by a try that is said to have failed.
+    if (!await powered("on")) return;
+    // The rest of that touch is to reach no page.
+    for (const until = clock.now() + watchedWithin; !backstop.watched() && clock.now() < until;) {
+      await clock.wait(1_000, closing.signal);
+      if (wanted || closing.signal.aborted) return;
+    }
+    await power("show");
   }
 
   /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
@@ -193,10 +217,10 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
         if (!await watchedSoon()) continue;
         report("The wall page went dark, so the display is powered off.");
         keep(() => backstop.dark());
-        await power("off");
+        await powerOff();
       } else {
         if (now === "awake") report("The wall page is awake, so the display is powered up.");
-        if (!await powerUp()) continue;
+        if (!await powered("on")) continue;
         await power("show");
         keep(() => backstop.restart());
       }
