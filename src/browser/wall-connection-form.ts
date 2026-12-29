@@ -330,9 +330,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         await askForCurrentEvent();
         return;
       }
+      const reviewed = event === undefined ? view.revision() : undefined;
       const reply = await live.askServer();
       const mayChange = reply !== undefined && (event === undefined || reply.canEdit === true);
       if (!mayChange || !canSubmit || live.isLeaving()) return;
+      // What the form changes, asked for afresh after an outage, was told while the server was asked, and it is another
+      // than at the press: the form now shows it for review with the error line that says so, and the next press saves.
+      if (event === undefined && view.revision() !== reviewed) return;
       if (sentByBrowser) {
         sentNatively = true;
         // Should the answer never come, the draft is there with the identity of its one save.

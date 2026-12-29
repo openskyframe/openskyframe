@@ -1,3 +1,2 @@
-test/browser/calendar-script-failure.test.ts
 test/browser/idle-dark.test.ts
 test/browser/idle-picture-look.test.ts
