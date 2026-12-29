@@ -265,7 +265,8 @@ test("each calendar visibility shows on the wall what the guide says of it, and 
 /** The numbered steps of a section, in order, each on one line. */
 function stepsOf(heading: string) {
   const steps = Array.from((sections.get(heading) ?? "").matchAll(/^(\d+)\. (.+)$/gm), ([, number, step]) => ({ number: Number(number), step }));
-  assert.deepEqual(steps.map(({ number }) => number), steps.map((_, index) => index + 1), `Expected the steps of “${heading}” numbered in order`);
+  // A section can have more than one list: each begins at 1.
+  assert.deepEqual(steps.map(({ number }) => number), steps.map(({ number }, index) => number === 1 ? 1 : steps[index - 1]?.number + 1), `Expected the steps of “${heading}” numbered in order`);
   return steps.map(({ step }) => step);
 }
 
@@ -274,7 +275,7 @@ test("the steps that claim a household, pair a wall display and set up backups a
   const asked = {
     "Claim the household": ["Claim this installation", "Setup code", "Administrator password", "Household timezone", "Create administrator"],
     "Pair a wall display": ["trust the server's certificate", "cookies and site data", "`/wall`", "Connect display", "choose **Approve** beside the one that the wall display shows"],
-    "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key"],
+    "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key", "Copy the `pre-update` archive off the server", "Restore it onto a fresh server", "Keep the old server"],
   };
   for (const [heading, names] of Object.entries(asked)) {
     const steps = stepsOf(heading);
@@ -362,6 +363,28 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   says(heading, "- The fresh server has a certificate authority of its own.");
 });
 
+test("a refused code leaves the wall showing what the guide says to look for, and the guide has nobody approve a display whose code the wall does not show", async (t) => {
+  let time = Date.UTC(2027, 0, 4, 12);
+  const household = opened(t, privateDataDirectory(t), { now: () => time });
+  await household.post("/setup", { setupCode: household.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = await household.signIn();
+  const display = cookieOf(await household.post("/wall/connect", { serverUrl: origin }));
+  const wall = async () => textOf(await (await household.send("/wall", display)).text());
+  const heading = "Pair a wall display";
+
+  const waiting = await wall();
+  assert.equal((await household.post("/admin/displays", { code: "0000-0000-0000" }, admin)).status, 400);
+  assert.equal(await wall(), waiting, "Expected a wrong code to leave the wall's own code as it was");
+  says(heading, "If it shows a code, compare it and approve that one.");
+  time += pairingDurationMinutes * minute;
+  assert.match(await wall(), /Connect this wall display/);
+  says(heading, "If it shows Connect this wall display, enter the Server URL again and choose Connect display there for a new code.");
+
+  says(heading, "Approve no display whose code the wall does not show");
+  says(heading, "Approve those of your own displays that wait");
+  assert.doesNotMatch(section(heading), /\bapprove (?:all|any|every|each|the ones)\b/i);
+});
+
 test("a wall display's night hours do what the guide says, and a kiosk whose page is silent switches its screen off as much later as it says", () => {
   const heading = "Set each display's theme, effects and idle settings";
   const at = (time: string) => Date.parse(`2027-06-${time}:00-05:00`);
@@ -376,6 +399,11 @@ test("a wall display's night hours do what the guide says, and a kiosk whose pag
   says(heading, `the display is dark after ${untouched} minutes without a touch`);
   assert.equal(shows(at("11T06:00"), at("10T21:45")), "calendar");
   says(heading, "When they end, the calendar comes back without a touch");
+  assert.equal(shows(at("10T23:30"), at("10T23:30")), "calendar");
+  says(heading, "a touch still brings the calendar back");
+  says(heading, "A touch brings the calendar back and does nothing else.");
+  // The times above are 22:00 and 6:00 in Chicago, which are other times in UTC.
+  says(heading, "They are times in the household timezone, by the server's clock");
 
   const decided = (idleFor: number) => backstopDecides({
     sinceInput: idleFor * minute, sinceHeard: undefined, now: at("10T12:00"), settings: { darkAfterMinutes: 30, nightHours: null }, savedIdleMinutes: 0, screen: "on", nightSince: false,
@@ -390,7 +418,11 @@ test("an earlier version does not open a household database that a later one cha
   const nightHours = householdMigrations.findIndex(({ name }) => name === "night hours");
   assert.throws(() => migrateHouseholdDatabase(database, householdMigrations.slice(0, nightHours)), /Start the version of OpenSkyframe that last opened it/);
   database.close();
-  says("Backups, restore and updates", "an earlier version does not open a database that a later one has changed");
+  const heading = "Backups, restore and updates";
+  says(heading, "An update that has completed cannot be undone in place.");
+  says(heading, "an earlier version does not open a database that a later one has changed");
+  says(heading, "What the household entered since the update is not in it.");
+  assert.doesNotMatch(section(heading), /\bcan be undone\b|\bnothing is lost\b/i);
 });
 
 test("the server's log holds as many failed requests in a minute as the guide says, each with its path and the kind of error", async (t) => {
@@ -402,13 +434,14 @@ test("the server's log holds as many failed requests in a minute as the guide sa
   t.after(() => listener.close());
   for (let count = 0; count < 25; count++) {
     await new Promise<void>((resolve, reject) => {
-      request(`${listener.origin}/wall/calendar?month=2027-06`, { ca: readFileSync(caPath) }, (answer) => answer.resume().on("end", resolve)).on("error", reject).end();
+      request(`${listener.origin}${count === 1 ? "/Robin" : "/wall/calendar?month=2027-06"}`, { ca: readFileSync(caPath) }, (answer) => answer.resume().on("end", resolve)).on("error", reject).end();
     });
   }
   const failed = logged.filter((entry) => entry.step === "request" && entry.outcome === "failed");
   assert.deepEqual(failed[0], { step: "request", outcome: "failed", path: "/wall/calendar", status: 500, error: "TypeError" });
+  assert.deepEqual(failed[1], { ...failed[0], path: "not-served" });
   assert.equal(failed.length, 20);
-  says("Diagnostics, logs and the version", "It holds each request that failed (at most twenty in each counted minute), with the path of its address and the kind of error.");
+  says("Diagnostics, logs and the version", "It holds each request that failed (at most twenty in each counted minute), with its path, or `not-served` for an address the server does not have, and usually the kind of error.");
 });
 
 test("the guide uses no term the glossary says to avoid", () => {

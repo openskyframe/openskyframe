@@ -153,7 +153,7 @@ Then, in your own browser, within 5 minutes:
 
 Approve no display whose code the wall does not show: anyone who can reach the server can ask to pair. **Check for waiting displays** brings the list up to date. It shows at most 10 displays, and says how many more are waiting. For one that is not listed, type its code under **Pairing code** and choose **Approve display**, which works for any waiting display.
 
-The wall display opens the calendar by itself, and administration lists it by number, such as **Wall display 1**. If administration says **This request approved nothing. That wall display may already be approved, or its code expired.**, or of a typed code **That pairing code is invalid, expired, or already used.**, see what the wall shows now. If it shows the calendar, it is paired. If it shows a new code, approve that one.
+The wall display opens the calendar by itself, and administration lists it by number, such as **Wall display 1**. If administration says **This request approved nothing. That wall display may already be approved, or its code expired.**, or of a typed code **That pairing code is invalid, expired, or already used.**, see what the wall shows now. If it shows the calendar, it is paired. If it shows a code, compare it and approve that one. If it shows **Connect this wall display**, enter the **Server URL** again and choose **Connect display** there for a new code.
 
 At most 5 displays wait at once from one address. One more gets no code, and its page says **Too many wall displays are waiting to pair. Try again in a few minutes.** Approve those of your own displays that wait, or let the codes expire, and choose **Connect display** on it again. Behind a proxy or a tunnel, all displays can share one address.
 
@@ -194,7 +194,7 @@ In an ordinary browser, dark is a black page and the screen stays powered. A kio
 
 ### Night hours
 
-A display can be dark at night, whatever its other idle settings are. Enter the times under **Night starts** and **Night ends**, such as 10 PM and 6 AM, and choose **Save idle settings**. They are times in the household timezone, by the server's clock. A new display has no night hours, and leaving both empty means none.
+A display can be dark at night, whatever its other idle settings are. Enter the times under **Night starts** and **Night ends**, such as 10 PM and 6 AM, and choose **Save idle settings**. They are times in the household timezone, by the server's clock; a kiosk whose wall page has fallen silent goes by its own. A new display has no night hours, and leaving both empty means none.
 
 In its night hours:
 
@@ -263,7 +263,11 @@ All of it is described in one place, [Backups, restore, updates and recovery](..
 - [restore onto a fresh server](../installation/backup-restore-and-update.md#restore-onto-a-fresh-server);
 - [update](../installation/backup-restore-and-update.md#update), and [finish or roll back an unfinished update](../installation/backup-restore-and-update.md#finish-or-roll-back-an-unfinished-update).
 
-An update that has completed cannot be undone in place. A new version can change the household database, as the one that brought night hours did, and an earlier version does not open a database that a later one has changed. To go back, restore the backup archive that was written before the update onto a fresh server with the earlier version. What the household entered since then is not in it.
+An update that has completed cannot be undone in place. A new version can change the household database, as the one that brought night hours did, and an earlier version does not open a database that a later one has changed. To go back:
+
+1. [Copy the `pre-update` archive off the server](../installation/backup-restore-and-update.md#copy-a-backup-archive-off-the-server) first. Unless you chose another backup destination, it is only on that server's disk, and only the three newest `on-demand` and `pre-update` archives are kept.
+2. Restore it onto a fresh server with the earlier version. What the household entered since the update is not in it.
+3. Keep the old server, with its data, until the restore has worked.
 
 After a restore onto a fresh server, access has to be given again:
 
@@ -292,7 +296,7 @@ On the native server path, as root:
 journalctl --unit openskyframe.service
 ```
 
-The server's log holds the time, in UTC, and the outcome of each start, stop and migration, and of each backup the server writes by itself or when you ask for one in administration, with a reason when something failed. It holds each request that failed (at most twenty in each counted minute), with the path of its address and the kind of error. It holds the outcome of each recovery key check and of each time you confirm the backup destination too, and it notes a widget that could not be shown and a browser the server could not remember as one you signed in from. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
+The server's log holds the time, in UTC, and the outcome of each start, stop and migration, and of each backup the server writes by itself or when you ask for one in administration, with a reason when something failed. It holds each request that failed (at most twenty in each counted minute), with its path, or `not-served` for an address the server does not have, and usually the kind of error. It holds the outcome of each recovery key check and of each time you confirm the backup destination too, and it notes a widget that could not be shown and a browser the server could not remember as one you signed in from. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
 
 Two things are not in it:
 
