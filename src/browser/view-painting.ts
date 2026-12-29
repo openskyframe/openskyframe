@@ -102,8 +102,10 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   /** From the calendar's top on the page to the same place in the painting. */
   const down = titleRow - below;
   const axis = places && calendar.hours && data.hours ? { ...calendar.hours, labels: data.hours.labels, top: calendar.hours.y + down } : undefined;
-  // Where what scrolls begins: at the first hour, or over it at the room of the planned meals.
+  // Where what scrolls begins: at the first hour, or over it at the room of the planned meals or at the all-day region.
   const scrollsFrom = axis ? axis.top - axis.above : 0;
+  /** Where that region ends, which has no weekend's shading and no lines between its dates. */
+  const datesFrom = scrollsFrom + (axis?.allDay ?? 0);
   const hoursEnd = axis ? axis.top + axis.labels.length * axis.height : 0;
 
   const pieces: Piece[] = [];
@@ -244,12 +246,13 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
       for (const { day, row } of dates) {
         if (!day.weekend) continue;
         brush.fillRect(row.x, row.y + down, row.width, row.height);
-        if (axis) brush.fillRect(row.x, scrollsFrom, row.width, foot - scrollsFrom);
+        if (axis) brush.fillRect(row.x, datesFrom, row.width, foot - datesFrom);
       }
     }
     brush.fillStyle = colours.border;
     if (axis) {
-      for (const line of new Set([scrollsFrom, axis.top])) brush.fillRect(ofWeek ? side + 1 : 0, line - 2, ofWeek ? width - 2 * side - 2 : width, 2);
+      // The page has no line between the all-day region of a week and its meals where both scroll.
+      for (const line of new Set([scrollsFrom, ...ofWeek ? [] : [datesFrom], axis.top])) brush.fillRect(ofWeek ? side + 1 : 0, line - 2, ofWeek ? width - 2 * side - 2 : width, 2);
       axis.labels.forEach((label, at) => {
         const y = axis.top + at * axis.height;
         brush.fillStyle = colours.border;
@@ -257,7 +260,7 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
         writeLine(brush, label, side + 1 + gap, y + 1 + middleOf(1.45 * type.secondary, type.secondary), { size: type.secondary, weight: 600, colour: colours.secondary });
       });
       brush.fillStyle = colours.border;
-      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), scrollsFrom, 1, hoursEnd - scrollsFrom);
+      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), datesFrom, 1, hoursEnd - datesFrom);
     }
     if (data.view === "agenda") for (const { row } of dates.slice(1)) brush.fillRect(0, Math.round(row.y + down), width, 1);
     if (data.view === "day" && places) {

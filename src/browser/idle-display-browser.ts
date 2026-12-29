@@ -110,7 +110,7 @@ const pictureColours = {
 };
 
 /** What scrolls the hours of each view that has them. */
-const hoursScroller = { week: ".week-view", day: ".meals-and-hours, .timed-region" } as const;
+const hoursScroller = { week: ".week-view", day: ".meals-and-hours" } as const;
 
 /**
  * Starts the idle module on a wall page, live or disconnected. A page without a calendar view shows no picture, counts its touches
@@ -140,11 +140,16 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       const { x, y, width, bottom } = element?.getBoundingClientRect() ?? { ...corner, width: 0, bottom: corner.y };
       return { x: x - corner.x, y: y - corner.y + down, width, height: bottom - y };
     };
-    const itemBox = (item: IdleElement) => boxOf(item, item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
+    // The all-day events stay in place, or scroll away with the hours as the page has fitted them (fitAllDayNow).
+    const allDayScrolls = calendar.querySelector(hookSelector(wallHooks.allDayScrolls)) !== null;
+    const itemBox = (item: IdleElement) => boxOf(item, allDayScrolls || item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
     const [first, second] = Array.from(calendar.querySelectorAll(".hours li"), (hour) => boxOf(hour, scrolled).y);
     // The planned meals stand over the hours and scroll with them.
     const meals = calendar.querySelector(".meals");
-    const above = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
+    const mealsTake = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
+    // Over both stand the day's all-day region or the week's lanes, the first of which begins right under the line at the dates' foot.
+    const regionFrom = allDayScrolls ? Math.min(...Array.from(calendar.querySelectorAll(".all-day-region, .lanes > li"), (each) => boxOf(each, scrolled).y)) : Infinity;
+    const allDay = first === undefined || regionFrom === Infinity ? 0 : first - mealsTake - regionFrom;
     return {
       dates: datesOfView(view, calendar).map(({ row, heading, entries, counts }) => {
         const short = heading?.querySelector(".short-date");
@@ -153,7 +158,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
           events: entries.map(itemBox), counts: counts.map(itemBox),
         };
       }),
-      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above } },
+      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above: allDay + mealsTake, ...allDay > 0 && { allDay } } },
     };
   }
 

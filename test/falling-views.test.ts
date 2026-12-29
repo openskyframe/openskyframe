@@ -7,7 +7,7 @@ import { changeLasts, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
 import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
 import type { Words } from "./stand-in-canvas.ts";
-import { fullViews, inWindow, otherViews, viewOf, views, withMeals, type OtherView } from "./view-calendars.ts";
+import { fullAllDay, fullViews, inWindow, otherViews, viewOf, views, withAllDayScrolling, withMeals, type OtherView } from "./view-calendars.ts";
 
 const { x: left, y: top, bottom } = views.week.place.calendar;
 type Expected = { date: string; title: string; x: number; y: number; from: number | null; beside: boolean };
@@ -318,6 +318,72 @@ for (const [name, view, round, begins, ends, width, height] of [
     const screen = start({ size: { width, height, pixelRatio: 1 }, every: Math.round(inDetail.every * width / 1920), theme: "dark", data: inWindow(view, { width, height }) });
     const from = screen.secondAt(inRound(round, begins));
     await assertFlashesLittle(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
+  });
+}
+
+for (const view of ["week", "day"] as const) for (const meals of [0, 180]) {
+  test(`all-day events of a ${view} that scroll away with its hours go up with them under its dates as far as the page has them scrolled${meals ? ", with planned meals between" : ""}, and are all there above the hours once it has settled`, () => {
+    // The first of them is out of sight and others are not, and nothing under the dates stays in place.
+    const many = viewOf(view, views[view].title, views[view].days.map(({ date }, day) => ({ date: date!, entries: [
+      ...Array.from({ length: view === "week" ? 3 : 12 }, (_, at) => ({ title: `Trip ${day} ${at}`, lane: at })),
+      { title: `Choir ${day}`, from: 60, to: 120 }, { title: `Dentist ${day}`, from: 660, to: 720 },
+    ] })), { first: 0, last: 24 });
+    const scrolled = 100;
+    const data = withAllDayScrolling(meals ? withMeals(many, meals) : many, scrolled);
+    const hours = data.place.calendar.hours!;
+    const from = top + hours.y - hours.above;
+    const screen = start({ ...wordsAlone, data });
+    screen.draw(0.9);
+    const seen = { in: 0, out: 0 };
+    for (const { title, x, y, beside } of entriesOf(data)) {
+      const down = y - scrolled + titleDown(view, beside);
+      const isIn = down > from && down < bottom;
+      const place = nearest(screen, title, x + 16, down);
+      const isThere = place !== undefined && Math.abs(place.x - x - 16) < 2 && Math.abs(place.y - down) < 2;
+      assert.equal(isThere, isIn, `${title} at ${JSON.stringify(place)}, ${isIn ? "" : "not "}${x + 16}, ${down}`);
+      if (!beside) seen[isIn ? "in" : "out"]++;
+    }
+    assert.ok(seen.in > 0 && seen.out > 0, JSON.stringify(seen));
+    screen.draw(inRound(0, 1));
+    const first = (screen.words() as Words[]).find(({ text }) => text === data.hours!.labels[0]) ?? assert.fail("no first hour");
+    for (const { title, beside } of entriesOf(data)) {
+      const place = screen.placeOf(title) ?? assert.fail(title);
+      if (!beside) assert.ok(place.y < first.y, `${title} is not above the hours`);
+    }
+  });
+
+  test(`a ${view} whose all-day events scroll has a line under its dates and one over its hours${meals ? " and its meals" : ""}, and nothing of its weekends or between its dates over those events`, () => {
+    // Nothing is on the week's Sunday, and its other dates are clear of the hours' labels.
+    const plain = viewOf(view, views[view].title, views[view].days.map(({ date }, day) => ({ date: date!, entries: view === "day" || day === 3 ? [{ title: "Trip", lane: 0 }] : [] })), { first: 0, last: 24 });
+    const kept = meals ? withMeals(plain, meals) : plain;
+    const { y: first } = kept.place.calendar.hours!;
+    const [under, regionEnds] = [view === "week" ? 91 : 65, first - meals];
+    /** The colours down the calendar so far from its left side, each with where it begins under the calendar's top. */
+    const down = (data: CalendarData, x: number) => {
+      const screen = start({ size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 1, data });
+      const pixels = screen.draw(0.9);
+      const colours = Array.from({ length: first + 60 }, (_, y) => pixels.slice(((top + y) * 1920 + left + x) * 4, ((top + y) * 1920 + left + x) * 4 + 3).join(" "));
+      return colours.flatMap((colour, y) => colour === colours[y - 1] ? [] : [{ y, colour, tall: colours.findIndex((other, at) => at > y && other !== colour) - y }]);
+    };
+    // Under the dates' words and beside the labels of the hours, whose own lines are 1 px high.
+    const lines = (data: CalendarData) => down(data, 106).filter(({ y, tall }) => y > 60 && (tall === 2 || tall === 3)).map(({ y }) => y + 2);
+    assert.deepEqual(lines(kept), meals ? [regionEnds, first] : [first]);
+    assert.deepEqual(lines(withAllDayScrolling(kept, 0)), view === "day" && meals ? [under, regionEnds, first] : [under, first]);
+    if (view === "day") return;
+    const sunday = down(withAllDayScrolling(kept, 0), 200);
+    const [surface] = down(kept, 106).slice(-1);
+    assert.equal(sunday.find(({ y }) => y === under)?.colour, surface.colour, "the all-day events have a weekend's shading");
+    assert.equal(sunday.find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour, down(kept, 200).find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour);
+    assert.notEqual(sunday.find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour, surface.colour);
+  });
+}
+
+// The fullest there are, scrolled to where they flash most: a week and a short day to their first hour, a long day to where it opens.
+for (const [view, rows, scrolled] of [["week", 3, 168], ["day", 4, 438], ["day", 16, 1280]] as const) for (const theme of rows === 16 ? ["light"] as const : ["light", "dark"] as const) {
+  test(`no part of the screen flashes more than twice in any second as the fullest ${view} opens with ${rows} rows of all-day events that scroll away with its hours, scrolled by ${scrolled} px, ${theme}`, async (t) => {
+    const screen = start({ ...inFinerDetail, theme, data: fullAllDay(view, rows, scrolled) });
+    const from = screen.secondAt(1);
+    await assertFlashesLittle(t, screen, from, screen.secondAt(openingLasts - 0.1) - from);
   });
 }
 

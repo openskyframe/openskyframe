@@ -24,8 +24,8 @@ function instantOf(date: string, hour: number, minute = 0) {
  * A wall display whose clock the test alone moves, on a view of a household with entries of each kind. Nothing is on
  * today: an event that ends as the test runs would have the page opened anew.
  */
-async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false } = {}) {
-  const household = await idleWall(t, { hasTouch: true });
+async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false, allDayEvents = 0, textSize = 100 }: { meals?: boolean; allDayEvents?: number; textSize?: 100 | 150 | 200 } = {}) {
+  const household = await idleWall(t, { hasTouch: true, textSize });
   const today = inHousehold({}).format(householdNow());
   const sunday = dayOf(today) - new Date(today).getUTCDay();
   const others = Array.from({ length: 7 }, (_, index) => dateOf(sunday + index)).filter((date) => date !== today);
@@ -42,6 +42,7 @@ async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[nu
     }
     const allDay = database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'all-day', ?, ?, ?, '', '', NULL)");
     allDay.run("Recycling", dates[4], dateOf(dayOf(dates[4]) + 1), "Recycling");
+    for (let index = 0; index < allDayEvents; index++) allDay.run(`Trip ${index}`, dates[0], dateOf(dayOf(dates[0]) + 1), `Trip ${index}`);
     if (meals) {
       database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
       const meal = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
@@ -69,7 +70,7 @@ async function coveredBy(wall: Page) {
 }
 
 /** Has the picture start over a view as it is, and compares the two: the calendar, and each entry on it that is whole in sight. */
-async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
+async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards = 3 } = {}) {
   const page = await wall.screenshot();
   const boxes = await wall.evaluate(() => {
     const boxOf = (element: Element | null) => {
@@ -77,10 +78,12 @@ async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
       return { x, y, width, height };
     };
     const calendar = boxOf(document.querySelector(".calendar"));
-    const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(innerHeight - 130, calendar.y + calendar.height));
-    return { calendar: { ...calendar, height: Math.min(calendar.height, innerHeight - 120 - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+    // The navigation bar floats over the calendar's foot, and is higher at large text.
+    const foot = Math.min(innerHeight - 120, document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top - 2);
+    const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(foot - 10, calendar.y + calendar.height));
+    return { calendar: { ...calendar, height: Math.min(calendar.height, foot - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
   });
-  assert.ok(Object.keys(boxes).length > 3, JSON.stringify(boxes));
+  assert.ok(Object.keys(boxes).length > cards, JSON.stringify(boxes));
   await coveredBy(wall);
   const pictures: [Buffer, Buffer] = [page, await wall.screenshot()];
   const found = await differences(admin, pictures, boxes);
@@ -104,6 +107,14 @@ for (const view of views) {
     await coveredBy(wall);
     assert.equal(await wall.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [x, y] as const), "CANVAS");
 
+    // Each calendar of a reply that the page lays out for the picture, which it never shows: whether its all-day events scroll.
+    await wall.evaluate(() => {
+      const laidOut: boolean[] = [];
+      Object.assign(globalThis, { laidOut });
+      new MutationObserver((changes) => {
+        for (const { addedNodes } of changes) for (const node of addedNodes) if (node instanceof Element && node.matches(".calendar")) laidOut.push(node.querySelector("[data-all-day-scrolls]") !== null);
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    });
     // A minute on, with a check that says nothing new and one that brings another event.
     await jump(wall, 20_000);
     await answered(wall);
@@ -116,6 +127,10 @@ for (const view of views) {
     await answered(wall);
     await run(wall, 1000);
     assert.equal(await wall.locator("canvas").count(), 1);
+    // The few there are stay in place, though every reply is written with them scrolling.
+    const laidOut = await wall.evaluate(() => (globalThis as unknown as { laidOut: boolean[] }).laidOut);
+    assert.ok(laidOut.length > 0);
+    assert.ok(!laidOut.includes(true), "a reply is laid out as the server writes it and not as the page fits it");
 
     await wall.touchscreen.tap(x, y);
     await run(wall, 1000);
@@ -132,7 +147,9 @@ for (const view of views) {
     test(`before anything moves, the picture is the ${view} view that it covers, ${theme}, also where its hours are scrolled: its dates, its entries and its hours where they were, in the same colours`, { timeout: 90_000 }, async (t) => {
       const { wall, admin } = await idleView(t, view, theme);
       assert.equal(await wall.evaluate(() => document.documentElement.dataset.theme), theme);
-      await wall.evaluate(() => { for (const scroller of document.querySelectorAll(".week-view, .timed-region")) scroller.scrollTop = 100; });
+      // An agenda has no hours to scroll.
+      const scrolled = await wall.evaluate(() => Array.from(document.querySelectorAll(".week-view, .meals-and-hours"), (scroller) => { scroller.scrollTop = 100; return scroller.scrollTop; }));
+      assert.deepEqual(scrolled, view === "agenda" ? [] : [100]);
       await pictureIsThePage(t, wall, admin);
     });
   }
@@ -151,5 +168,37 @@ for (const [view, theme] of [["week", "light"], ["day", "dark"]] as const) {
     });
     assert.ok(meals > 40 && scrolled > meals, `${meals} px of meals, scrolled by ${scrolled}`);
     await pictureIsThePage(t, wall, admin);
+  });
+}
+
+// A day of more all-day events than fit in half of the height, and a week at text so large that its three rows of them do not.
+for (const [view, theme, meals, options] of [
+  ["day", "light", false, { allDayEvents: 26 }], ["day", "dark", true, { allDayEvents: 26 }],
+  ["week", "dark", false, { allDayEvents: 3, textSize: 200 }], ["week", "light", true, { allDayEvents: 3, textSize: 200 }],
+] as const) {
+  test(`the picture of a ${view} view whose all-day events scroll away with its hours${meals ? " and its planned meals" : ""} begins as the page, ${theme}: as it opened, which nobody has touched, and scrolled to where some of those events are gone and some are not`, { timeout: 120_000 }, async (t) => {
+    const { wall, admin } = await idleView(t, view, theme, { meals, ...options });
+    // A week shows today and opens at its hour of now, past those events.
+    const at = (place?: number) => wall.evaluate((place) => {
+      const scroller = document.querySelector(".meals-and-hours, .week-view")!;
+      if (place !== undefined) scroller.scrollTop = place;
+      const events = [...document.querySelectorAll(".all-day-region li, .lanes > li")].map((each) => each.getBoundingClientRect().top);
+      const under = document.querySelector(".calendar h2")!.getBoundingClientRect().bottom;
+      return { scrolls: document.querySelector("[data-all-day-scrolls]") !== null, scrolled: scroller.scrollTop, gone: events.filter((top) => top < under).length, left: events.filter((top) => top >= under).length };
+    }, place);
+    const opened = await at();
+    t.diagnostic(JSON.stringify(opened));
+    assert.ok(opened.scrolls && opened.scrolled > 0, JSON.stringify(opened));
+    await pictureIsThePage(t, wall, admin, { cards: 1 });
+    await wall.touchscreen.tap(960, 500);
+    await run(wall, 1000);
+    await wall.locator("canvas").waitFor({ state: "detached" });
+    await holdClock(wall);
+    const on = await at(view === "week" ? 130 : opened.scrolled - 90);
+    t.diagnostic(JSON.stringify(on));
+    assert.ok(on.gone > 0 && on.left > 0, JSON.stringify(on));
+    // No picture has the planned meals: it keeps their room empty.
+    await wall.evaluate(() => { for (const meal of document.querySelectorAll<HTMLElement>(".meals > *")) meal.style.visibility = "hidden"; });
+    await pictureIsThePage(t, wall, admin, { cards: 2 });
   });
 }

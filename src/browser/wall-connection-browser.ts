@@ -501,6 +501,21 @@ function allDayRoom(browser: Pick<BrowserWindow, "document">, { view, scroller }
   return { allDay, dates, shared: (bar && bar.top > top ? Math.min(bottom, bar.top) : bottom) - top - dates };
 }
 
+/** Has a view's all-day events stay in place or scroll away as `room` has it. */
+function placeAllDay(view: Laid, room: AllDayRoom) {
+  const scrolls = allDayScrollsAway(room);
+  if (scrolls) view.setAttribute(wallHooks.allDayScrolls, "");
+  else view.removeAttribute(wallHooks.allDayScrolls);
+  view.style.setProperty(allDayHeightProperty, `${scrolls ? 0 : room.allDay}px`);
+}
+
+/** Does so for a view that is on the page only to be measured. */
+function fitAllDayNow(browser: Pick<BrowserWindow, "document">, within: PageElement) {
+  const hours = hoursView(within);
+  const room = hours && allDayRoom(browser, hours);
+  if (room) placeAllDay(hours.view, room);
+}
+
 /**
  * Has the all-day events of a day view or a week view stay in place above its hours, or scroll away with them where they
  * would take more than half of the height (all-day-room.ts), now and each time what that goes by changes size. What
@@ -522,10 +537,7 @@ export function fitAllDay(browser: Pick<BrowserWindow, "ResizeObserver" | "docum
     fitted = undefined;
     if (!room) return;
     const untouched = standsAsOpened(within);
-    const scrolls = allDayScrollsAway(room);
-    if (scrolls) view.setAttribute(wallHooks.allDayScrolls, "");
-    else view.removeAttribute(wallHooks.allDayScrolls);
-    view.style.setProperty(allDayHeightProperty, `${scrolls ? 0 : room.allDay}px`);
+    placeAllDay(view, room);
     fitted = asMeasured(room);
     const opened = openings.get(within);
     if (opened?.scroller !== scroller) return;
@@ -724,6 +736,8 @@ export function calendarLaidOut<Read>(browser: Scrolled, calendar: PageElement, 
     if (centre) centre.hidden = false;
     fitWeekHeadingsNow(reply);
     fitMonthNow(reply);
+    // As the server writes it, every reply says that its all-day events scroll.
+    fitAllDayNow(browser, reply);
     for (const [index, [left, top]] of (place.within ?? []).entries()) {
       const scroller = reply.querySelector(scrollers[index]);
       if (scroller && top > 0) Object.assign(scroller, { scrollLeft: left, scrollTop: top });

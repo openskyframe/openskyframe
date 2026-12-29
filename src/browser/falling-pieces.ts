@@ -9,7 +9,7 @@ import { brushOf, looseSize, pictureCanvas, writeLine } from "./calendar-paintin
 import type { PaintedCalendar, Piece } from "./calendar-painting.ts";
 import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, sizeAt, steady, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
-import { bin, cells, edgesByPatch, edgesOf, flashCount, flashesOf, momentIn, mostInASecond, mostInOpening, mostInOtherViews, paceWithin, secondIn } from "./falling-pace.ts";
+import { bin, cells, edgesByPatch, edgesOf, flashCount, flashesOf, momentIn, mostInASecond, mostInOpening, mostInOtherViews, mostInTallOpening, paceWithin, secondIn } from "./falling-pace.ts";
 import type { Edges, GivesWay } from "./falling-pace.ts";
 import { paintWash } from "./glass-painting.ts";
 import { paintedMonth } from "./month-painting.ts";
@@ -307,7 +307,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     const [from, to] = [placeOf(Math.max(0, round)), placeOf(round + 1)];
     if (round < 0) {
       const counts = yield* flashesOfOpening();
-      return { round, from, to, falls: [], counts, seconds: yield* paceWithin(counts, 1, givesWay, mostInOpening) };
+      return { round, from, to, falls: [], counts, seconds: yield* paceWithin(counts, 1, givesWay, data.place.calendar.hours?.allDay ? mostInTallOpening : mostInOpening) };
     }
     const passed = grounds();
     for (const piece of month.pieces) {
