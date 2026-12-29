@@ -77,7 +77,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
     async displayPower(command) {
       done.push(command);
-      if (powerFails) throw new Error("wlopm has no display");
+      if (powerFails) throw Object.assign(new Error("wlopm has no display"), { code: 1 });
       if (command !== "show") power = command;
     },
     watchInput(listener) {
@@ -225,7 +225,7 @@ test("with the watching gone and the power-up failing, it is tried again every 3
   await kiosk.pass(5 * minutes);
   const tries = kiosk.done.filter((command) => command === "on").length;
   assert.ok(tries >= 8 && tries <= 10, `${tries} tries in 5 minutes`);
-  assert.equal(kiosk.lines.filter((line) => line.includes("wlopm has no display")).length, 1);
+  assert.equal(kiosk.lines.filter((line) => line.endsWith("every 30 seconds: exit-status-1")).length, 1);
   assert.ok(kiosk.lines.length - before <= 2, kiosk.lines.join("\n"));
   kiosk.powerFails(false);
   await kiosk.pass(1 * minutes);

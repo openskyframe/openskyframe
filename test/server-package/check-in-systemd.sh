@@ -158,6 +158,7 @@ log "the install check with the service adapter"
 npm run install-check -- "$origin" --certificate-authority "$ca" --adapter service --through "docker exec $name"
 if inside test -e "$data/setup-code.txt"; then fail "the setup code file is still there after the first administrator was claimed"; fi
 if inside openskyframe setup-code; then fail "the setup-code command still shows a code"; fi
+if inside journalctl --unit openskyframe.service --no-pager | grep -qF "$code"; then fail "the server's log holds the setup code after the first administrator was claimed with it"; fi
 installed_events=$(events)
 grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
 

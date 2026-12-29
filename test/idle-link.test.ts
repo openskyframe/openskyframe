@@ -26,7 +26,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   };
   const lines: string[] = [];
   const watcher = { there: watched };
-  const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
+  const write = () => { if (fullDisk) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
   const wait = (time: number, ended?: AbortSignal) => new Promise<void>((done) => {

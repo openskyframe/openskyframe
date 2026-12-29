@@ -7,6 +7,7 @@
 // every Origin but the saved server's, before the body is read.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { KioskIdleSettings, KioskMessage } from "../browser/kiosk-link.ts";
+import { errorName } from "../error-name.ts";
 import { longestIdleMinutes } from "./client-configuration.ts";
 
 /** What the route can change, each an adapter, so that a test can read what a post did. Times are of a clock nobody sets. */
@@ -118,7 +119,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
       await displayPower(command);
       return true;
     } catch (error) {
-      report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
+      report(`The display's power could not be changed (${command}): ${errorName(error)}`);
       return false;
     }
   }
@@ -142,7 +143,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     try {
       write();
     } catch (error) {
-      report(`What the wall page says could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+      report(`What the wall page says could not be kept: ${errorName(error)}`);
     }
   }
 

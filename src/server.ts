@@ -9,9 +9,11 @@ import { openAdministration } from "./administration.ts";
 import { applicationVersion } from "./application-version.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
+import { errorName, ownWords, reportCrashes } from "./error-name.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { ProfileDeletionCheck } from "./household-profiles.ts";
-import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import { loggedPath } from "./served-paths.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
@@ -80,14 +82,24 @@ async function sendReply(reply: Response, response: ServerResponse) {
   await pipeline(Readable.fromWeb(reply.body as NodeReadableStream<Uint8Array>), response);
 }
 
+/** The certificate or its key. The setting is named and not the path, which can hold any text. */
+function readTlsFile(path: string, setting: "OPENSKYFRAME_TLS_CERT" | "OPENSKYFRAME_TLS_KEY") {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    throw new Error(`The file that ${setting} names could not be read (${errorName(error)}).`, { cause: error });
+  }
+}
+
 /** Starts the HTTPS listener and answers every request it accepts with the handler `open` returns for its origin. */
 export async function startHttpsListener(
-  options: Pick<ServerOptions, "host" | "port" | "certPath" | "keyPath" | "origin">,
+  options: Pick<ServerOptions, "host" | "port" | "certPath" | "keyPath" | "origin" | "log">,
   open: (origin: string) => RequestHandler,
 ) {
+  const { log = noOperationalLog } = options;
   const server = createServer({
-    cert: readFileSync(options.certPath),
-    key: readFileSync(options.keyPath),
+    cert: readTlsFile(options.certPath, "OPENSKYFRAME_TLS_CERT"),
+    key: readTlsFile(options.keyPath, "OPENSKYFRAME_TLS_KEY"),
     minVersion: "TLSv1.2",
     requestTimeout: 15_000,
     headersTimeout: 10_000,
@@ -130,11 +142,23 @@ export async function startHttpsListener(
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
       }
-      await sendReply(await handler.handle(new Request(origin + request.url, { method: request.method, headers, body })), response);
+      const reply = await handler.handle(new Request(origin + request.url, { method: request.method, headers, body }));
+      if (reply.status === 500) log({ step: "request", outcome: "failed", path: loggedPath(request.url), status: 500 });
+      await sendReply(reply, response);
+    }
+
+    /** Logs a request that failed, unless it is the browser that went away, before it had sent its form or been sent the reply. */
+    function logFailure(request: IncomingMessage, response: ServerResponse, error: unknown) {
+      const name = errorName(error);
+      if (!request.complete || name === "ERR_STREAM_PREMATURE_CLOSE") return;
+      const path = loggedPath(request.url);
+      if (response.headersSent) log({ step: "request", outcome: "cut-short", path, status: response.statusCode, error: name });
+      else log({ step: "request", outcome: "failed", path, status: 500, error: name });
     }
 
     server.on("request", (request, response) => {
-      void serve(request, response).catch(() => {
+      void serve(request, response).catch((error: unknown) => {
+        logFailure(request, response, error);
         if (!response.headersSent) reject(response, 500, "OpenSkyframe could not complete the request.");
         else response.destroy();
       });
@@ -199,10 +223,11 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  reportCrashes("OpenSkyframe");
   try {
     await main();
   } catch (error) {
-    console.error(error instanceof Error ? error.message : "OpenSkyframe could not start.");
+    console.error(ownWords(error) ?? `OpenSkyframe could not start: ${errorName(error)}.`);
     process.exitCode = 1;
   }
 }

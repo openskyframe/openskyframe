@@ -96,18 +96,31 @@ export const displayPowerProgram = fileURLToPath(new URL("../../../display-power
 
 const runProgram = promisify(execFile);
 
-/** Runs the session's display-power, which bounds each of its own waits, and whose lines go to the journal with this program's own. */
-export const runDisplayPower: IdleLinkAdapters["displayPower"] = async (command) => {
-  const { stdout, stderr } = await runProgram(displayPowerProgram, [command], { timeout: 30_000, killSignal: "SIGKILL" });
-  process.stdout.write(stdout);
-  process.stderr.write(stderr);
-};
+/** Where the lines display-power wrote on its two streams go: to the journal, with this program's own. */
+const journal = { out: (text: string) => { process.stdout.write(text); }, err: (text: string) => { process.stderr.write(text); } };
+
+/**
+ * Runs the session's display-power, which bounds each of its own waits. Its lines are passed on when it fails too: they
+ * say why, and the failure itself is reported by its kind alone.
+ */
+export async function runDisplayPower(command: "off" | "on" | "show", program = displayPowerProgram, { out, err } = journal) {
+  const passOn = ({ stdout = "", stderr = "" }: { stdout?: string; stderr?: string }) => {
+    out(stdout);
+    err(stderr);
+  };
+  try {
+    passOn(await runProgram(program, [command], { timeout: 30_000, killSignal: "SIGKILL" }));
+  } catch (error) {
+    passOn(error as { stdout?: string; stderr?: string });
+    throw error;
+  }
+}
 
 /**
  * What the page server's route reaches: in the kiosk session, its screen and its backstop. Anywhere else, as in a desktop
  * session, the client has no screen to power: the settings are kept and nothing more is done.
  */
-export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower = runDisplayPower): IdleLinkAdapters {
+export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower: IdleLinkAdapters["displayPower"] = (command) => runDisplayPower(command)): IdleLinkAdapters {
   const remembered = rememberedSettings(clientDirectories(environment).configuration);
   const clock = { now: machineUptime, wait: (milliseconds: number, ended?: AbortSignal) => setTimeout(milliseconds, undefined, { signal: ended }).catch(() => undefined) };
   const runtime = environment.XDG_RUNTIME_DIR;

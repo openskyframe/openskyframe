@@ -1,6 +1,7 @@
 // The operational log: one line on standard output for each start, stop, migration, backup run, recovery key check,
-// backup destination confirmation, restore and update step, and for each failed write to the recognized browsers. Every line is written through `operationalLog`, which takes named
-// fields whose values come from fixed lists, numbers and versions, so that no free text from the household, and no
+// backup destination confirmation, restore and update step, and for each failed write to the recognized browsers and each
+// failed request. Every line is written through `operationalLog`, which takes named fields whose values come from fixed
+// lists, numbers and versions, so that no free text from the household, and no
 // key, password, credential or pairing code, can reach the log. Collecting and rotating the output is the service
 // manager's or the container runtime's job.
 import type { BackupFailureReason, BackupKind } from "./backups.ts";
@@ -63,6 +64,11 @@ export type LogEntry =
    * withdraws it.
    */
   | { step: "recognized-browser"; outcome: "not-recognized" | "replaced-token-not-withdrawn" }
+  /**
+   * A request answered with status 500, or whose reply broke off after it had begun. Its path is one of the server's own
+   * (`loggedPath`), never with its query, and its error the kind of error (`errorName`), never the error's message.
+   */
+  | { step: "request"; outcome: "failed" | "cut-short"; path: string; status: number; error?: string }
   /** A widget whose rendering failed, by its registered type, and nothing of its content. */
   | { step: "widget"; outcome: "failed"; type: string };
 

@@ -275,6 +275,7 @@ test("for a household seeded with marker strings in every place that holds house
     exceptionLocation: "MARKER-EXCEPTION-LOCATION-83b0",
     accessToken: "MARKER-ACCESS-TOKEN-f912",
     keyFile: "MARKER-INTEGRATION-SECRET-STORE-KEY-6a3d",
+    profile: "MARKER-PROFILE-b80d",
   };
   const secrets: string[] = Object.values(markers);
 
@@ -283,6 +284,7 @@ test("for a household seeded with marker strings in every place that holds house
   assert.equal(claimed.status, 303);
   let admin = await household.signIn(markers.password);
   assert.equal((await household.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin)).status, 303);
+  assert.equal((await household.post("/admin/profiles", { name: markers.profile, colour: "teal" }, admin)).status, 303);
   // A paired wall display, whose credential is the cookie it was given, and one still waiting with its pairing code.
   const displayCookie = async () => {
     const connected = await household.post("/wall/connect", { serverUrl: origin + "/" });
