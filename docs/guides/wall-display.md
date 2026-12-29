@@ -201,4 +201,13 @@ The administrator does most of these in household administration. Those are the 
 | Someone's events are missing | Look above the calendar for a line that starts with **Hidden:**, and tap **Show everyone**. |
 | **The household is being updated. Nothing was changed. Try again in a few minutes.** | Wait a few minutes and try again. |
 | **Pair this wall display** and a code | This wall display is not connected to your household. The administrator has to approve the code before it expires. |
-| **Connect this wall display** or **Display access required** | This wall display is not connected to your household, or no longer is, or its code expired before it was approved. Tell the administrator. To connect it again, the **Server URL** has to be entered here once more, then **Connect display** tapped, and the administrator approves the new code. |
+| **Connect this wall display** or **Display access required** | See [Connect the wall display again](#connect-the-wall-display-again). |
+
+### Connect the wall display again
+
+This wall display is not connected to your household, or no longer is, or its code expired before it was approved.
+
+1. On **Display access required**, tap **Connect a wall display** first.
+2. On **Connect this wall display**, enter the **Server URL**. Ask the administrator for it if it is not filled in.
+3. Tap **Connect display**. The screen then shows **Pair this wall display** and a new code.
+4. Ask the administrator to approve the code before it expires.

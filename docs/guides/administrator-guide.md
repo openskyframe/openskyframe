@@ -268,8 +268,8 @@ All of it is described in one place, [Backups, restore, updates and recovery](..
 An update that has completed cannot be undone in place. A new version can change the household database, as the one that brought night hours did, and an earlier version does not open a database that a later one has changed. To go back:
 
 1. [Copy the `pre-update` archive off the server](../installation/backup-restore-and-update.md#copy-a-backup-archive-off-the-server) first. Unless you chose another backup destination, it is only on that server's disk, and only the three newest `on-demand` and `pre-update` archives are kept.
-2. Restore it onto a fresh server with the earlier version. What the household entered since the update is not in it.
-3. Keep the old server, with its data, until the restore has worked.
+2. Keep the old server, with its data, until the restore has worked.
+3. Restore the archive onto a fresh server with the earlier version. What the household entered since the update is not in it.
 
 After a restore onto a fresh server, access has to be given again:
 

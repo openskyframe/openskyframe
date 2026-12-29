@@ -15,8 +15,10 @@ import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
 import { draftLifetime, eventDrafts } from "../src/browser/event-drafts.ts";
 import { openEventPanel, type PanelWindow } from "../src/browser/event-panel-browser.ts";
 import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { startIdleDisplay } from "../src/browser/idle-display.ts";
+import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { idleShows } from "../src/browser/idle-timing.ts";
-import { inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { writePauseMessage } from "../src/updates.ts";
 import { pairingDurationMinutes } from "../src/display-pairing.ts";
@@ -365,21 +367,50 @@ test("the wall display guide says truly what a wall display with night hours doe
   assert.match(passage("The administrator sets [these times]"), /A new one has no night hours\./);
 });
 
-test("the wall display guide says truly what a wall display shows before it is approved, and once its pairing code has expired", async (t) => {
+test("the wall display guide's steps connect a wall display again that has no access or whose pairing code has expired", async (t) => {
   const home = await householdWith(t);
-  const waiting = (await home.post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0] ?? "";
-  const [pairing] = inBold(passage("| **Pair this wall display**"));
-  const connect = passage("| **Connect this wall display**");
+  const steps = guide.split("\n### Connect the wall display again\n")[1].split("\n").filter((line) => /^\d\. /.test(line)).map(inBold);
+  const [[refused, link], [connect, url], [button, pairing]] = steps;
+  const without = await opened(home, month, "");
+  assert.ok(shownText(without).includes(refused));
+  const connectPage = await opened(home, linksOf(without).find(({ name }) => name === link)?.href ?? "", "");
+  assert.ok(shownText(connectPage).includes(connect));
+
+  const ask = async (page: string, cookie: string) => {
+    // The server fills in no address. The page's script does on a browser that has shown this calendar before.
+    assert.match(page, new RegExp(`${url}<input(?![^>]* value="[^"])[^>]* required`));
+    assert.ok(page.includes(`>${button}</button>`));
+    const { path, fields } = postedBy(page);
+    return (await home.post(path, withFields(fields, { serverUrl: origin }), cookie)).headers.get("set-cookie")?.split(";")[0] ?? "";
+  };
+  const waiting = await ask(connectPage, "");
   assert.ok(shownText(await opened(home, "/wall", waiting)).includes(pairing));
   home.pass(pairingDurationMinutes * minute);
   const expired = await opened(home, "/wall", waiting);
-  const [screen, , url, button] = inBold(connect);
-  assert.ok(shownText(expired).includes(screen));
-  // The address is not kept: the field is empty, and a new code comes only once it is entered again.
-  assert.match(expired, new RegExp(`${url}<input(?![^>]* value="[^"])[^>]* required`));
-  assert.ok(expired.includes(`>${button}</button>`));
-  const { path, fields } = postedBy(expired);
-  const again = (await home.post(path, withFields(fields, { serverUrl: origin }), waiting)).headers.get("set-cookie")?.split(";")[0] ?? "";
-  assert.ok(shownText(await opened(home, "/wall", again)).includes(pairing));
-  assert.match(connect, /or its code expired before it was approved\./);
+  assert.ok(shownText(expired).includes(connect));
+  assert.ok(shownText(await opened(home, "/wall", await ask(expired, waiting))).includes(pairing));
+  assert.match(guide, /^This wall display is not connected to your household, or no longer is, or its code expired before it was approved\.$/m);
+});
+
+test("the wall display guide says truly that Connection lost over a picture means only that the server cannot be reached now", () => {
+  const [clock, page, layer] = [inMemoryClock(Date.UTC(2027, 5, 10, 17)), inMemoryPage(), inMemoryLayer()];
+  page.follow(clock);
+  const idleness = startIdleDisplay({
+    clock, storage: inMemoryStorage(), session: inMemoryStorage(), inputs: inMemoryInputs(), page, layer, screensaver: inMemoryScreensaver(), screen: inMemoryScreen(),
+  });
+  clock.advance(defaultIdleSettings.screensaverAfterMinutes * minute);
+  assert.deepEqual([layer.over(), layer.says()], ["picture", undefined]);
+  // At once, and not after the hours a snapshot is kept for.
+  idleness.loseServer();
+  assert.deepEqual([layer.over(), layer.says()?.words], ["picture", inBold(passage("**Connection lost** over the moving or still picture"))[0]]);
+  assert.match(passage("**Connection lost** over the moving or still picture"), /means only that the server cannot be reached now\. The calendar may well still be there: touch the screen to see it\.$/);
+  assert.match(passage("| **Connection lost** over a moving or still picture"), /\| The server cannot be reached now\. Touch the screen to see the calendar\. \|$/);
+});
+
+test("the wall display guide names the button of a calendar that is not shown", async (t) => {
+  const home = await householdWith(t);
+  const message = (await opened(home, month)).match(/<template data-calendar-not-shown>([\s\S]*?)<\/template>/)?.[1] ?? "";
+  const [heading, button] = inBold(passage("| **Calendar not shown**"));
+  assert.ok(message.includes(`<h1>${heading}</h1>`));
+  assert.deepEqual(linksOf(message).map(({ name }) => name), [button]);
 });

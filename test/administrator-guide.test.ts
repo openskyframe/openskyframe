@@ -275,7 +275,7 @@ test("the steps that claim a household, pair a wall display and set up backups a
   const asked = {
     "Claim the household": ["Claim this installation", "Setup code", "Administrator password", "Household timezone", "Create administrator"],
     "Pair a wall display": ["trust the server's certificate", "cookies and site data", "`/wall`", "Connect display", "choose **Approve** beside the one that the wall display shows"],
-    "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key", "Copy the `pre-update` archive off the server", "Restore it onto a fresh server", "Keep the old server"],
+    "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key", "Copy the `pre-update` archive off the server", "Keep the old server", "Restore the archive onto a fresh server"],
   };
   for (const [heading, names] of Object.entries(asked)) {
     const steps = stepsOf(heading);
