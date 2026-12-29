@@ -152,16 +152,18 @@ export type MonthDate = {
  * has a date draw so many entries, and "+N more" for the rest, and `needs` says how tall a week it then needs. Undefined
  * where a week cannot hold even what a date draws without any entry.
  */
-export function fitWeeks({ room, weeks, counts, draw, needs }: {
+export function fitWeeks({ room, weeks, counts, most, draw, needs }: {
   room: number;
   weeks: number;
   /** How many entries each date has. */
   counts: readonly number[];
+  /** The most of them that a date can draw in a week of the height given, where that is known before it is measured. */
+  most?(date: number, week: number): number;
   draw(date: number, entries: number): void;
   needs(date: number): number;
 }) {
   const share = Math.floor(room / weeks * 100) / 100;
-  const drawn = [...counts];
+  const drawn = counts.map((entries, at) => Math.min(entries, most?.(at, share) ?? entries));
   drawn.forEach((entries, at) => draw(at, entries));
   // Each round measures every date that draws too much at once, so that the page is laid out once a round, and
   // takes one more entry from each of them.
@@ -224,6 +226,15 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, neverScrolls, prop
 }) {
   /** How many steps a date has from its number alone to all it holds: each entry and meal, then a meal's whole words, then the usual size. */
   const stepsOf = ({ entries, meals, more }: MonthDate) => !more ? 0 : entries.length + meals.length + (meals.length ? 2 : 0);
+  /**
+   * The most steps that a week can hold: every line of a date is touch tall at the least, at each text size and spacing,
+   * so one with more lines than that begins with as many. A date with a hundred events would else be measured a hundred
+   * times over, with the whole page laid out again each time.
+   */
+  const mostSteps = (at: number, week: number) => {
+    const lines = Math.max(0, Math.floor(week / monthDateSizes.touch));
+    return dates[at].entries.length + dates[at].meals.length > lines ? lines : stepsOf(dates[at]);
+  };
   function draw(date: MonthDate, steps: number) {
     const { entries, meals, more, count, text } = date;
     if (!more) return;
@@ -268,7 +279,7 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, neverScrolls, prop
     for (const { lists } of dates) for (const list of lists) list.hidden = false;
     layOut(spacing);
     const week = fitWeeks({
-      room: height, weeks, counts: dates.map(stepsOf),
+      room: height, weeks, counts: dates.map(stepsOf), most: mostSteps,
       draw: (at, steps) => draw(dates[at], steps), needs: (at) => needs(dates[at]),
     });
     if (week === undefined) {

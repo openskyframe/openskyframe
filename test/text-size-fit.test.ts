@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MonthText } from "../src/browser/wall-markup.ts";
-import { drawMonthAsWritten, fitClock, fitMonthWeeks, markRowEnds, monthSpacing, keepBarClear, keepEndRegionsInRoom, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
+import { drawMonthAsWritten, fitClock, fitMonthWeeks, fitWeeks, markRowEnds, monthSpacing, keepBarClear, keepEndRegionsInRoom, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
 import { fitWeekHeadings, type PageElement } from "../src/browser/wall-connection-browser.ts";
 
 // A size change the browser would report, which the test makes happen.
@@ -378,4 +378,50 @@ test("a row that scrolls sideways is marked with the ends it goes on past, as it
   Object.assign(row, { scrollLeft: 0, clientWidth: 900 });
   resize();
   assert.equal(goesOn(), undefined);
+});
+
+test("a date with a hundred and fifty events is measured in a few rounds, and draws what it would if they were taken away one by one", () => {
+  const meal: [number, number, number] = [56, 50, 48];
+  for (const week of [47.1, 80, 107, 122, 161, 288, 420]) for (const [entries, meals] of [[151, 0], [149, 4], [2, 40], [3, 1], [0, 0]]) {
+    const { calendar, written } = monthCalendar();
+    const { date, drawn, drawnMeals, counted, more, size } = laidOutDate(Array(entries).fill(48), { meals: Array(meals).fill(meal), written });
+    let rounds = 0;
+    const cell = date.cell.getBoundingClientRect.bind(date.cell);
+    date.cell.getBoundingClientRect = () => { rounds++; return cell(); };
+    fitMonthWeeks({ calendar, weeks: 1, dates: [date], room: () => week, neverScrolls: () => true, property: "--month-week-height", whenResized: () => {} });
+    const label = `${entries} events and ${meals} meals in ${week} px`;
+    assert.ok(rounds <= 10, `${rounds} rounds for ${label}`);
+    const found = [drawn(), drawnMeals(), size(), more.hidden, counted.at(-1)];
+
+    // Every number of lines, from all of them down, until one fits: each step as the month takes it.
+    const lines = entries + meals;
+    if (!lines) continue;
+    const top = lines + (meals ? 2 : 0);
+    const steps = drawn() + drawnMeals() + (found[3] && meals ? size() === "usual" ? 2 : size() === "small" ? 1 : 0 : 0);
+    if (steps < top) {
+      // One step more does not fit: it is drawn as the month would draw it, and measured.
+      const all = [...date.entries, ...date.meals];
+      all.forEach((line, index) => { line.hidden = index >= steps + 1; });
+      date.text(!meals || steps + 1 === lines + 2 ? "usual" : steps + 1 === lines + 1 ? "small" : "one-line");
+      date.more!.hidden = steps + 1 >= lines;
+      const from = date.cell.getBoundingClientRect().top;
+      const lowest = Math.max(...[date.number, ...all, date.more!].filter((part) => !("hidden" in part && part.hidden)).map((part) => part.getBoundingClientRect().bottom));
+      assert.ok(lowest + date.number.getBoundingClientRect().top - 2 * from > week, `${label}: ${JSON.stringify(found)}, but one more fits`);
+    }
+  }
+});
+
+test("weeks that are fitted from the most that a date can draw are as they are when fitted from all it has", () => {
+  const counts = [0, 1, 2, 3, 5, 9, 151];
+  for (let room = 40; room < 900; room += 7) for (const line of [48, 52, 61]) {
+    const fitted = (most?: (date: number, week: number) => number) => {
+      const drawn = [...counts];
+      const week = fitWeeks({
+        room, weeks: 1, counts, most, draw: (at, entries) => { drawn[at] = entries; },
+        needs: (at) => 60 + line * (drawn[at] + Number(drawn[at] < counts[at])),
+      });
+      return { week, drawn };
+    };
+    assert.deepEqual(fitted((at, week) => Math.floor(week / 48)), fitted(), `${room} px, lines of ${line} px`);
+  }
 });
