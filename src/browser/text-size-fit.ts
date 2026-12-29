@@ -6,7 +6,7 @@
 // least height.
 // Browser source (ADR-0013). The page behaviours (wall-page-behaviours.ts) hand each of these its part of the page.
 import {
-  monthRoomAttribute, monthRowProperty, monthSpaceProperty, writtenEntries, type MonthSpacing, type MonthText,
+  filterRowAttribute, goesOnAttribute, monthRoomAttribute, monthRowProperty, monthSpaceProperty, writtenEntries, type MonthSpacing, type MonthText,
 } from "./wall-markup.ts";
 
 type Measured = { getBoundingClientRect(): { height: number } };
@@ -106,6 +106,27 @@ export function fitClock({ clock, widget, attribute, whenResized }: {
   whenResized(fit);
 }
 
+/**
+ * Marks a row that scrolls sideways with the ends that it goes on past, now and each time it is scrolled or it or what it
+ * holds changes size, so that the stylesheet can show there that more follows. A row that holds all it has gets no mark.
+ */
+export function markRowEnds({ row, whenScrolled, whenResized }: {
+  row: Unmarked & { scrollLeft: number; scrollWidth: number; clientWidth: number };
+  whenScrolled: (action: () => void) => void;
+  whenResized: (action: () => void) => void;
+}) {
+  function mark() {
+    const { scrollLeft, scrollWidth, clientWidth } = row;
+    // These are rounded each on its own, so an end that is a px away is reached.
+    const ends = [...scrollLeft > 1 ? ["before"] : [], ...scrollLeft + clientWidth < scrollWidth - 1 ? ["after"] : []];
+    if (ends.length) row.setAttribute(goesOnAttribute, ends.join(" "));
+    else row.removeAttribute(goesOnAttribute);
+  }
+  mark();
+  whenScrolled(mark);
+  whenResized(mark);
+}
+
 /** A date of the month view, as its week is fitted to the calendar. */
 export type MonthDate = {
   /** The date's cell, and its number, the first thing in it, as far below its top as its foot needs room under it. */
@@ -187,7 +208,8 @@ export function monthSpacing(week: number): { spacing: MonthSpacing; space: numb
  * and every meal before an entry; its entries and meals are drawn in full or not at all.
  *
  * Where `neverScrolls` says so, on a wall display's screen, the dates lay out what they draw as closely as the share
- * asks for (monthSpacing). Elsewhere, where a share cannot hold even a date's number and its "+N more", as in a much
+ * asks for (monthSpacing), and where that is not close enough, the profile filter gives the month all of its room but one
+ * row, before any date is measured. Elsewhere, where a share cannot hold even a date's number and its "+N more", as in a much
  * lower window or with much larger text, the month is drawn as the server wrote it, with the weeks' least height, and
  * scrolls.
  */
@@ -230,16 +252,28 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, neverScrolls, prop
     // As low as a week can be, so that the room is what the calendar has and not what its dates ask for.
     layOut({ spacing: "numbers", space: 0, row: 0 });
     calendar.style.setProperty(property, "0px");
+    calendar.removeAttribute(filterRowAttribute);
     for (const { lists } of dates) for (const list of lists) list.hidden = true;
-    const height = room();
+    let height = room();
+    const laid = () => neverScrolls() ? monthSpacing(downTo(height / weeks)) : undefined;
+    let spacing = laid();
+    if (!spacing && neverScrolls()) {
+      calendar.setAttribute(filterRowAttribute, "one");
+      const more = room();
+      if (monthSpacing(downTo(more / weeks))) {
+        height = more;
+        spacing = laid();
+      } else calendar.removeAttribute(filterRowAttribute);
+    }
     for (const { lists } of dates) for (const list of lists) list.hidden = false;
-    layOut(neverScrolls() ? monthSpacing(downTo(height / weeks)) : undefined);
+    layOut(spacing);
     const week = fitWeeks({
       room: height, weeks, counts: dates.map(stepsOf),
       draw: (at, steps) => draw(dates[at], steps), needs: (at) => needs(dates[at]),
     });
     if (week === undefined) {
       layOut(undefined);
+      calendar.removeAttribute(filterRowAttribute);
       drawMonthAsWritten(dates);
     }
     calendar.style.setProperty(property, week === undefined ? "" : `${week}px`);

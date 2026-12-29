@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MonthText } from "../src/browser/wall-markup.ts";
-import { drawMonthAsWritten, fitClock, fitMonthWeeks, monthSpacing, keepBarClear, keepEndRegionsInRoom, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
+import { drawMonthAsWritten, fitClock, fitMonthWeeks, markRowEnds, monthSpacing, keepBarClear, keepEndRegionsInRoom, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
 import { fitWeekHeadings, type PageElement } from "../src/browser/wall-connection-browser.ts";
 
 // A size change the browser would report, which the test makes happen.
@@ -334,4 +334,48 @@ test("a date is measured by the last line it draws of its entries and of its mea
     const { calls, rounds } = measured(entries);
     assert.ok(calls <= 5 * rounds, `${calls} calls in ${rounds} rounds with ${entries} entries`);
   }
+});
+
+test("where the month has too little room for its weeks on a wall display, the profile filter is one row, which is found out before any date is measured, and otherwise it stays as it is", () => {
+  // Five weeks of 47.06 px take 235.3 px. A second row of the filter takes 68 px.
+  for (const [neverScrolls, room, oneRow, week] of [
+    [true, 300, false, 60], [true, 230, true, 59.6], [true, 100, false, undefined], [false, 230, false, undefined],
+  ] as const) {
+    const { calendar, written } = monthCalendar();
+    const date = laidOutDate([48, 48], { written });
+    let rooms = 0;
+    fitMonthWeeks({
+      calendar, weeks: 5, dates: [date.date], neverScrolls: () => neverScrolls, property: "--month-week-height", whenResized: () => {},
+      room: () => {
+        assert.equal(date.counted.length, 0);
+        rooms++;
+        return room + (written.get("data-filter-row") === "one" ? 68 : 0);
+      },
+    });
+    assert.equal(written.get("data-filter-row"), oneRow ? "one" : undefined, `${room} px`);
+    assert.equal(written.get("--month-week-height"), week && `${week}px`);
+    assert.equal(rooms, neverScrolls && room < 235 ? 2 : 1);
+  }
+});
+
+test("a row that scrolls sideways is marked with the ends it goes on past, as it is scrolled and as it changes size", () => {
+  const marks = new Map<string, string>();
+  const row = {
+    scrollLeft: 0, scrollWidth: 900, clientWidth: 400,
+    setAttribute: (name: string, value: string) => { marks.set(name, value); }, removeAttribute: (name: string) => { marks.delete(name); },
+  };
+  let scrolled = () => {};
+  const { whenResized, resize } = resizes();
+  markRowEnds({ row, whenScrolled: (action) => { scrolled = action; }, whenResized });
+  const goesOn = () => marks.get("data-goes-on");
+  assert.equal(goesOn(), "after");
+  row.scrollLeft = 200;
+  scrolled();
+  assert.equal(goesOn(), "before after");
+  row.scrollLeft = 499.4;
+  scrolled();
+  assert.equal(goesOn(), "before");
+  Object.assign(row, { scrollLeft: 0, clientWidth: 900 });
+  resize();
+  assert.equal(goesOn(), undefined);
 });

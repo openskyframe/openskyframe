@@ -20,9 +20,9 @@ import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
-import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
+import { keepBarClear, keepEndRegionsInRoom, markRowEnds } from "./text-size-fit.ts";
 import {
-  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, filterChoices, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
   resizeWatcher,
 } from "./wall-connection-browser.ts";
 import {
@@ -53,6 +53,8 @@ type SizedElement = PageElement & {
   getBoundingClientRect(): { height: number };
   style: { setProperty(name: string, value: string): void };
 };
+
+type FilterRow = PageElement & Parameters<typeof markRowEnds>[0]["row"] & { addEventListener(type: "scroll", listener: () => void): void };
 
 export function startWallPage(browser: WallPageWindow) {
   const find = (selector: string) => browser.document.querySelector(selector);
@@ -125,6 +127,13 @@ export function startWallPage(browser: WallPageWindow) {
     fitWeekHeadings(browser, centre);
     fitMonth(browser, centre);
     keepFocusClear(centre);
+    const row = centre.querySelector(filterChoices) as FilterRow | null;
+    if (row) {
+      markRowEnds({
+        row, whenScrolled: (action) => row.addEventListener("scroll", action),
+        whenResized: whenResized([row, ...Array.from(row.querySelectorAll("button"))]),
+      });
+    }
   }
 
   const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;

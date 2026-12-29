@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthRoomAttribute, monthRowProperty, monthSpaceProperty, monthTextAttribute, monthWeekProperty,
+  endRegionsAttribute, filterRowAttribute, focusOutlineRoom, goesOnAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthRoomAttribute, monthRowProperty, monthSpaceProperty, monthTextAttribute, monthWeekProperty,
   navigationBarHeightProperty, timedRegion, timedRegionHookValues,
   toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
@@ -58,6 +58,11 @@ const lensEdge = {
   rim: `content: ""; position: absolute; inset: 0; padding: 2px; border-radius: inherit; background: var(--rim); pointer-events: none;
   mask: linear-gradient(currentColor 0 0) content-box exclude, linear-gradient(currentColor 0 0);`,
 };
+// The centre of a month that leaves the profile filter one row (text-size-fit.ts). A calendar that another stands in for
+// says nothing, and nor does one that has meanwhile been given another view.
+const oneFilterRow = `main:has(> .calendar[${filterRowAttribute}]:not([hidden]) > table)`;
+/** How long the filter's toggles take to fade out at an end of their row: wider than the gap between two, so that one is always cut there. */
+const filterFade = "calc(2 * var(--space-24))";
 const frame = sizes.frame;
 // A window tall enough, at its text size, for the calendar to scroll between bars that float over it. In a lower one, as
 // wide as the calendar's least width, a frame with regions scrolls the window, without them, and its navigation bar
@@ -1105,14 +1110,27 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
    script has measured them, a day's least height gives way to the bar. */
 .wall-calendar main:has(> .profile-filter) { ${monthWeekProperty}: 120px; }
 form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
-.profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
-.profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
-.profile-filter > button[aria-pressed]:hover { background: var(--fill-accent); }
-.profile-filter > button[aria-pressed]:active { background: var(--fill-accent-pressed); }
-.profile-filter > button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
+.profile-filter-choices { display: contents; }
+.profile-filter button { margin-top: 0; padding: 0 var(--space-24); }
+.profile-filter button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
+.profile-filter button[aria-pressed]:hover { background: var(--fill-accent); }
+.profile-filter button[aria-pressed]:active { background: var(--fill-accent-pressed); }
+.profile-filter button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
 .profile-filter-hidden { margin-left: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-secondary); }
 .profile-filter-status { padding: var(--space-12) var(--space-24); border-bottom: 1px solid var(--color-border);
   color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+/* Where more rows would leave the month too little room, the filter is one: its toggles scroll sideways, by a swipe or as
+   focus moves along them, and Show everyone and a receipt stand beside them, always in sight. The box they scroll in has
+   room for a focus outline, which it would cut off. Its toggles fade out at an end that they go on past, and what takes
+   focus is scrolled clear of that. The words that say what is hidden are cut to one line, and stay whole for a screen reader. */
+${oneFilterRow} > form.profile-filter { flex-wrap: nowrap; }
+${oneFilterRow} .profile-filter :is(button, .receipt) { flex: none; }
+${oneFilterRow} .profile-filter-choices { display: flex; align-items: center; gap: var(--space-12); min-width: 0; margin: ${-focusOutlineRoom}px; padding: ${focusOutlineRoom}px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding-inline: ${filterFade}; }
+.profile-filter-choices[${goesOnAttribute}="before"] { mask-image: linear-gradient(to right, transparent, currentColor ${filterFade}); }
+.profile-filter-choices[${goesOnAttribute}="after"] { mask-image: linear-gradient(to left, transparent, currentColor ${filterFade}); }
+.profile-filter-choices[${goesOnAttribute}="before after"] { mask-image: linear-gradient(to right, transparent, currentColor ${filterFade} calc(100% - ${filterFade}), transparent); }
+${oneFilterRow} .profile-filter-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li, .chore-definitions li, .chore-overdue-occurrences li, .chore-history li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
@@ -1225,10 +1243,16 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   /* Where a week holds a number and no more, the number's edge is its own, inside its height. */
   ${monthLaid("close", "numbers")} td > a { border: 0; }
   ${monthLaid("close", "numbers")} td > a .day-number { border: 1px solid; }
+  ${monthLaid("close", "numbers")} .events > li${moreOnDate} { border: 0; }
+  ${monthLaid("close", "numbers")} .events > li${moreOnDate} > :is(a, span) { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
   :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }
+  /* A line in place of the fade, which would take the contrast that was asked for. */
+  .profile-filter-choices[${goesOnAttribute}] { mask-image: none; }
+  .profile-filter-choices[${goesOnAttribute}~="before"] { border-left: 2px dotted; }
+  .profile-filter-choices[${goesOnAttribute}~="after"] { border-right: 2px dotted; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }

@@ -324,6 +324,14 @@ export const monthRowProperty = "--month-row";
 export const monthTextAttribute = "data-month-text";
 export type MonthText = "usual" | "small" | "one-line";
 /**
+ * On a month view's calendar, set by the script alone where the month would otherwise have too little room in a window in
+ * which it never scrolls: "one", the profile filter over it is one row, which scrolls sideways, and the words that say
+ * what is hidden are cut to one line.
+ */
+export const filterRowAttribute = "data-filter-row";
+/** On the profile filter's buttons while they scroll sideways, set by the script alone: the ends that they go on past. */
+export const goesOnAttribute = "data-goes-on";
+/**
  * The windows in which the month never scrolls: 1920 x 1080 and larger at the default text size. In rem, the browser's
  * text size in a media query, so that larger text asks for a larger window.
  */

@@ -815,14 +815,19 @@ function drawReadOnly(
 
 /** Where in the browser's session a page leaves its place for the page that replaces it. */
 const placeKey = "openskyframe.wall.place";
+/** Where it leaves how far the profile filter is scrolled as one of its buttons is pressed, for the next page alone. */
+const filterPlaceKey = "openskyframe.wall.filterPlace";
+/** The profile filter's buttons, which scroll sideways where the filter is one row (filterRowAttribute). */
+export const filterChoices = ".profile-filter-choices";
 /** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
 /**
- * What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. A day with meals
- * scrolls them together with its hours, in the element around both, which is the first of the two in the document.
+ * What scrolls on a calendar view besides the window: its centre, the hours of a week and of a day, and the profile
+ * filter where it is one row. A day with meals scrolls them together with its hours, in the element around both, which is
+ * the first of the two in the document.
  */
-const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region"];
+const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region", filterChoices];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
@@ -880,6 +885,31 @@ function calendarPlaceLeft(browser: BrowserWindow, view: string | undefined): Pl
   return { top: 0 };
 }
 
+/** Leaves for the next page how far the filter is scrolled as a button of it is pressed, and gives what scrolls it there again. */
+function filterPlace(browser: BrowserWindow) {
+  const choices = () => browser.document.querySelector(filterChoices) as Scrolling | null;
+  let left = 0;
+  try {
+    left = Number(browser.sessionStorage.getItem(filterPlaceKey) ?? 0);
+    browser.sessionStorage.removeItem(filterPlaceKey);
+  } catch {
+    // The filter shows its start.
+  }
+  browser.document.addEventListener("submit", () => {
+    const row = choices();
+    if (!row || row.scrollLeft <= 0) return;
+    try {
+      browser.sessionStorage.setItem(filterPlaceKey, String(row.scrollLeft));
+    } catch {
+      // The next page shows the filter's start.
+    }
+  });
+  return () => {
+    const row = choices();
+    if (row && left > 0) row.scrollLeft = left;
+  };
+}
+
 function addressOf({ location }: BrowserWindow) {
   return location.pathname + location.search;
 }
@@ -924,6 +954,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
   const returnToPlace = () => scrollToPlace(browser, placeLeft, { byWayOfTop: true });
+  const returnToFilterPlace = calendar ? filterPlace(browser) : undefined;
   /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
   const fitCalendar = (centre: PageElement) => {
     fitRegions?.();
@@ -1052,6 +1083,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         // headings that grows after that takes the week's hours along.
         fitCalendar(hidden);
         returnToPlace();
+        returnToFilterPlace?.();
         focusLeft?.();
       }
     },

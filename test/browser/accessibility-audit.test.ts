@@ -132,7 +132,7 @@ test("the audit judges a month that scrolls as it opens, with the profile filter
     scrolledBy[date] = await wall.evaluate(() => {
       const bottom = (selector: string) => Math.max(...[...document.querySelectorAll(selector)].map((control) => control.getBoundingClientRect().bottom));
       const main = document.querySelector("main")!;
-      main.scrollTo({ top: bottom(".profile-filter > button") - bottom("main > header :is(a, button)") - 12, behavior: "instant" });
+      main.scrollTo({ top: bottom(".profile-filter button") - bottom("main > header :is(a, button)") - 12, behavior: "instant" });
       return main.scrollTop;
     });
     await assertNoWcagViolations(wall, `${date} scrolled by ${scrolledBy[date]} px`);
