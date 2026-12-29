@@ -13,10 +13,25 @@ OpenSkyframe supports one runtime, Node.js 24.23.0, which the runtime image, the
 Before you start, you need:
 
 - a server installed and running, by the Compose path or the native server path. The [README](../../README.md#install-the-native-server-package) has the native server package, and [`compose.yaml`](../../packaging/compose/compose.yaml) says at its top how to install the Compose path;
-- the server's HTTPS address on your LAN, and a browser that trusts its certificate. The [README](../../README.md#claim-the-first-administrator) says how to issue the certificate and trust its certificate authority;
+- the server's HTTPS address on your LAN, and its certificate [trusted](#trust-the-servers-certificate) in every browser that opens it;
 - a device with a browser for each wall display, or a machine with the [packaged client](../../README.md#use-the-packaged-client-as-the-wall-display).
 
 Do administration in a browser of your own, not in the browser of a wall display.
+
+## Trust the server's certificate
+
+The server's certificate comes from a certificate authority made for your household, which no browser knows yet. Every browser that opens the server has to trust it: your own, and the one on each wall display. If you gave the server a certificate that your devices trust already, skip this.
+
+1. Find the certificate authority file on the server:
+   - on the Compose path, `ca.pem` in the certificate directory, which is `/srv/openskyframe/tls` unless `OPENSKYFRAME_TLS_DIR` in `.env` names another. The `set-up-certificates` step of the installation put it there;
+   - on the native server path, `/etc/openskyframe/tls/ca.pem`. `openskyframe-setup` put it there.
+2. Copy the file to the device in a way you trust, such as a USB drive. Copy only `ca.pem`, never a `.key` file.
+3. Trust it on the device:
+   - in Firefox, open Settings, Privacy & Security, Certificates, View Certificates, Authorities, add the file and let it identify websites. [Mozilla's instructions](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox);
+   - in another browser, add it to the certificate authorities the browser or the device's system trusts;
+   - in the packaged client, choose the file on the client's own setup screen, beside the server's address.
+
+A certificate warning on a wall display means that this step is missing there. Do not click past it.
 
 ## Claim the household
 
@@ -60,7 +75,27 @@ After five wrong passwords in a row, a refusal period begins: sign-in is refused
 
 A browser you have signed in from within the last year keeps a count of its own. All other browsers share one. So when the page says **Sign-in is refused for 1 minute in browsers the administrator has not signed in from before.**, sign in from a browser you have used before, or wait.
 
-If someone keeps entering wrong passwords and you have no such browser, restarting the server is not enough, because the shared count fills again. Block outside access to the sign-in page first, then restart the server and sign in.
+If someone keeps entering wrong passwords and you have no such browser, restarting the server is not enough, because the shared count fills again. Block everyone else first, then restart the server and sign in.
+
+If the wrong passwords come through a tunnel or a port your router forwards, close that way in. Otherwise, let only your own device reach the server's port. These commands work on both installation paths, as root on the server, where `nft` comes from the `nftables` package. Set `device` to your device's IPv4 address, such as `device=192.168.1.30`, and `port` to the server's port, such as `port=8443`:
+
+<!-- run by: native block-others -->
+```sh
+nft add table inet openskyframe_block
+nft add chain inet openskyframe_block incoming '{ type filter hook prerouting priority raw; }'
+nft add rule inet openskyframe_block incoming iif lo accept
+nft add rule inet openskyframe_block incoming ip saddr "$device" tcp dport "$port" accept
+nft add rule inet openskyframe_block incoming tcp dport "$port" drop
+```
+
+Restart the server, with `docker compose restart openskyframe` in the installation directory on the Compose path, or `systemctl restart openskyframe` on the native server path. Sign in, which makes your browser one that keeps its own count. Then let everyone in again:
+
+<!-- run by: native unblock-others -->
+```sh
+nft delete table inet openskyframe_block
+```
+
+While the block is there, the wall displays cannot reach the server either.
 
 ## Add household profiles
 
@@ -96,17 +131,18 @@ Lists, meals and completing chores do not depend on this setting: anyone at a pa
 
 A device shows the household's calendar only after you approve it. In an ordinary browser on the wall display:
 
-1. Use a regular browser profile that keeps cookies and site data, not a private window. Turn off password saving in it, as the [README](../../README.md#pair-a-wall-display) describes, so that the browser never offers the administrator password to someone standing at the wall.
-2. Open the server's address followed by `/wall`. It shows **Connect this wall display**.
-3. Enter the server's HTTPS address as the **Server URL** and choose **Connect display**. The page shows a pairing code.
+1. Make the browser [trust the server's certificate](#trust-the-servers-certificate).
+2. Use a regular browser profile that keeps cookies and site data, not a private window. Turn off password saving in it, as the [README](../../README.md#pair-a-wall-display) describes, so that the browser never offers the administrator password to someone standing at the wall.
+3. Open the server's address followed by `/wall`. It shows **Connect this wall display**.
+4. Enter the server's HTTPS address as the **Server URL** and choose **Connect display**. The page shows a pairing code.
 
 Then, in your own browser, within 5 minutes:
 
-4. Under **Wall displays**, enter the **Pairing code** and choose **Approve display**.
+5. Under **Wall displays**, enter the **Pairing code** and choose **Approve display**.
 
 The wall display opens the calendar by itself, and administration lists it by number, such as **Wall display 1**. If administration says **That pairing code is invalid, expired, or already used.**, enter the code the wall display shows now.
 
-The packaged client shows its pairing code without asking for the server's address again; approve it in the same way.
+The packaged client asks for the server's address and `ca.pem` on its own setup screen, and then shows its pairing code by itself. Approve it in the same way.
 
 To take a display's access away, choose **Revoke** beside it. A display that can reach the server then loses the calendar and goes back to pairing. One that cannot reach the server may show its last calendar, read-only, for up to 24 hours after its last contact.
 
@@ -127,6 +163,8 @@ Each wall display has its own settings beside its number under **Wall displays**
 
 **Theme** is **Light** or **Dark**. **Effects** is **Full** or **Reduced**: reduced makes every surface opaque and stops blur and animation, which suits a slow machine or someone who is disturbed by motion. Choose **Save appearance**. A new display starts light with full effects.
 
+With **Reduced**, a still picture of the calendar takes the place of the moving screensaver, at the same time.
+
 **When idle** says what the display does once nobody touches it:
 
 - **Screensaver, then dark**, which a new display starts with;
@@ -135,7 +173,7 @@ Each wall display has its own settings beside its number under **Wall displays**
 
 **Screensaver after** and **Dark after** are minutes since the last touch, from 1 to 1440. A new display starts its screensaver after 10 minutes and goes dark after 360 minutes, which is six hours. When it does both, dark must come later than the screensaver. Choose **Save idle settings**.
 
-In an ordinary browser, dark is a black page and the screen stays powered. A kiosk with the packaged client also powers the screen off. A touch brings the calendar back and does nothing else.
+In an ordinary browser, dark is a black page and the screen stays powered. A kiosk with the packaged client also powers the screen off. The idle time on the packaged client's own setup screen counts only until the display is paired; from then on, the settings here do. A touch brings the calendar back and does nothing else.
 
 ## Arrange the wall layout
 
@@ -181,16 +219,26 @@ You decide which chores there are; anyone at a paired wall display marks them do
 
 ## Backups, restore and updates
 
-Set up backups before you rely on the household's data. They are off until you choose **Set up backups**, and an update cannot start without them. All of it is described in one place, [Backups, restore, updates and recovery](../installation/backup-restore-and-update.md):
+Set up backups before you rely on the household's data. They are off in a new household, and an update cannot start without them.
+
+1. Under **Backups**, choose **Set up backups**. The next page shows the recovery key, once.
+2. Save the recovery key off the server.
+3. Type it back under **Type the recovery key** and choose **Confirm recovery key**.
+
+Backups are on only after step 3. If you stop earlier, nothing is stored and no backup is ever written. Administration then still says **Backups are not set up.**
+
+All of it is described in one place, [Backups, restore, updates and recovery](../installation/backup-restore-and-update.md):
 
 - [set up backups and keep the recovery key](../installation/backup-restore-and-update.md#set-up-backups-and-keep-the-recovery-key);
 - [choose where backup archives go](../installation/backup-restore-and-update.md#where-backup-archives-go);
 - [restore onto a fresh server](../installation/backup-restore-and-update.md#restore-onto-a-fresh-server);
 - [update](../installation/backup-restore-and-update.md#update), and [finish or roll back an unfinished update](../installation/backup-restore-and-update.md#finish-or-roll-back-an-unfinished-update).
 
-After a restore, access has to be given again:
+After a restore onto a fresh server, access has to be given again:
 
-- Each wall display is paired again, and its theme, effects and idle settings are set again.
+- The fresh server has a certificate authority of its own. [Trust its certificate](#trust-the-servers-certificate) in your browser and on every wall display, the packaged clients included.
+- Every browser signs in again, with the same administrator password as before.
+- Each wall display is paired again. Its theme, effects and idle settings are set again, and its profile filter, which is chosen at the display, hides nobody until it is chosen again.
 - Each integration needs fresh authorization. A backup archive carries no live credentials, and not the key of the integration secret store.
 
 ## Diagnostics, logs and the version
@@ -213,6 +261,13 @@ On the native server path, as root:
 journalctl --unit openskyframe.service
 ```
 
-The log has a line for each start and stop, each migration, each backup, and each restore and update step. Most lines carry the time in UTC and an outcome, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you. OpenSkyframe never writes an event, a person's name, a password, a PIN, a pairing code, the setup code or the recovery key to it.
+The server's log has a line for each start and stop, each migration, and each backup the server writes by itself or when you ask for one in administration. Most lines carry the time in UTC and an outcome, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
+
+Two things are not in it:
+
+- The restore and update commands, with the backup taken before an update, write their lines to the terminal you run them in. Copy those lines if you need them. **Diagnostics** keeps how the last update ended and when the household was last restored.
+- On the Compose path, the log belongs to the server's container. A restart keeps it. An update, a rollback or a changed setting in `.env` makes a new container, and the earlier lines are gone.
+
+OpenSkyframe never writes an event, a person's name, a password, a PIN, a pairing code, the setup code or the recovery key to its log.
 
 To ask whether the server is working, [read its health reply](../installation/backup-restore-and-update.md#read-the-health-reply).

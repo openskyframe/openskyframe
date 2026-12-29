@@ -121,7 +121,7 @@ log "a Debian 13 container with systemd as its init"
 docker build --quiet --tag "$image" - <<'DOCKERFILE'
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus ca-certificates
+RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus ca-certificates nftables
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 DOCKERFILE
@@ -164,6 +164,13 @@ if inside test -e "$data/setup-code.txt"; then fail "the setup code file is stil
 if inside openskyframe setup-code; then fail "the setup-code command still shows a code"; fi
 installed_events=$(events)
 grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
+
+log "everyone but one device kept from the server, as the administrator guide shows it, and let in again"
+documented native block-others device=192.0.2.1 "port=$port"
+if answering_version 2; then fail "a device that is kept out still reaches the server"; fi
+inside systemctl restart openskyframe.service
+documented native unblock-others
+test "$(answering_version 30)" = "$first"
 
 log "the server runs as the unprivileged service account, and no other account reads the data directory"
 pid=$(inside systemctl show --property MainPID --value openskyframe.service)

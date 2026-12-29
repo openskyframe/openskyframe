@@ -3,11 +3,15 @@
 // page that section leads to. Its terms are the glossary's, its links lead somewhere, and what it says of the release
 // and the runtime is what the source says. Its commands are held to test/recovery-documentation.test.ts's rule.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { idleMinutes, defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { applicationVersion } from "../src/application-version.ts";
+import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
+import { runCommand } from "../src/command.ts";
 import { pairingDurationMinutes } from "../src/display-pairing.ts";
 import { largestProfileCount, profileNameLength } from "../src/household-profiles.ts";
 import { administratorPasswordLength } from "../src/household.ts";
@@ -17,6 +21,8 @@ import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 import { pressed } from "./layout-editor-form.ts";
 import { privateDataDirectory } from "./recorded-household.ts";
 import { minute, origin, password, seriesHousehold, wrongPassword } from "./series-fixture.ts";
+import { destination, opened, setUpBackups } from "./update-household.ts";
+import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
 
 const guide = readFileSync(administratorGuide, "utf8");
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -119,7 +125,7 @@ async function followGuide(t: TestContext) {
   seen(chores, await page("/admin"), await shown("/admin/chores", { title: "Water the plants", notes: "", assignee: "household", schedule: "daily", date: "" }),
     await page("/admin/chores/overdue"), await page("/admin/chores/history"));
 
-  seen("Backups, restore and updates", await page("/admin"));
+  seen("Backups, restore and updates", await page("/admin"), await shown("/admin/backups/recovery-key", {}));
   seen("Diagnostics, logs and the version", await page("/admin"), await page("/admin/diagnostics"), await page("/about"));
   return pages;
 }
@@ -140,13 +146,179 @@ test("the guide names the release it describes and the one runtime, in the words
   assert.ok(sentence !== undefined && guide.includes(sentence), "Expected the record's sentence on the runtime");
 });
 
+/** A section of the guide on one line, without the marks around words on the screen. */
+function section(heading: string) {
+  const text = sections.get(heading);
+  assert.ok(text !== undefined, `Expected a section “${heading}”`);
+  return text.replaceAll("**", "").replace(/\s+/g, " ");
+}
+
+/** Asserts that a section says something, in these words: a number in them is a whole number there. */
+function says(heading: string, words: string) {
+  const at = section(heading).indexOf(words);
+  assert.ok(at >= 0 && !/\d/.test(section(heading)[at - 1] ?? ""), `Expected “${heading}” to say “${words}”`);
+}
+
 test("the limits the guide states are the ones the source holds", () => {
   const { screensaverAfterMinutes, darkAfterMinutes } = defaultIdleSettings;
-  for (const stated of [
-    `${administratorPasswordLength.min} to ${administratorPasswordLength.max} characters`, `at most ${largestProfileCount} profiles`,
-    `up to ${profileNameLength.max} characters`, `${pairingDurationMinutes} minutes`, `${wallPinLength.min} to ${wallPinLength.max} digits`,
-    `from ${idleMinutes.min} to ${idleMinutes.max}`, `${screensaverAfterMinutes} minutes`, `${darkAfterMinutes} minutes`,
-  ]) assert.ok(guide.includes(stated), `Expected “${stated}”`);
+  says("Claim the household", `Administrator password of ${administratorPasswordLength.min} to ${administratorPasswordLength.max} characters`);
+  says("Add household profiles", `Name of up to ${profileNameLength.max} characters`);
+  says("Add household profiles", `A household has at most ${largestProfileCount} profiles`);
+  says("Pair a wall display", `Then, in your own browser, within ${pairingDurationMinutes} minutes:`);
+  says("Pair a wall display", `for up to ${snapshotLifetime / (60 * minute)} hours after its last contact`);
+  says("Let the wall layout be changed at a wall display", `enter ${wallPinLength.min} to ${wallPinLength.max} digits`);
+  const idle = "Set each display's theme, effects and idle settings";
+  says(idle, `minutes since the last touch, from ${idleMinutes.min} to ${idleMinutes.max}.`);
+  says(idle, `starts its screensaver after ${screensaverAfterMinutes} minutes and goes dark after ${darkAfterMinutes} minutes`);
+});
+
+test("a sign-in ends when the guide says it does: so many hours after the last request, and so many days after it however much it is used", async (t) => {
+  const stated = /A sign-in ends (\d+) hours after your last request, and (\d+) days after you signed in/.exec(section("Sign in"));
+  assert.ok(stated, "Expected the guide to say when a sign-in ends");
+  const [idle, cap] = [Number(stated[1]) * 60 * minute, Number(stated[2]) * 24 * 60 * minute];
+  let time = Date.UTC(2027, 0, 4, 12);
+  const household = opened(t, privateDataDirectory(t), { now: () => time });
+  await household.post("/setup", { setupCode: household.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const signedIn = async (cookie: string) => (await household.send("/admin", cookie)).status === 200;
+
+  const unused = await household.signIn();
+  time += idle - 1000;
+  assert.ok(await signedIn(unused), "Expected the sign-in to last as long as the guide says");
+  time += idle + 1000;
+  assert.ok(!await signedIn(unused), "Expected the sign-in to end when the guide says");
+
+  const used = await household.signIn();
+  const began = time;
+  while (time + idle / 2 < began + cap) {
+    time += idle / 2;
+    assert.ok(await signedIn(used), "Expected use to keep the sign-in until the guide's last day");
+  }
+  time = began + cap + 1000;
+  assert.ok(!await signedIn(used), "Expected the sign-in to end after the guide's last day");
+});
+
+test("a refusal period begins and lengthens as the guide says", () => {
+  let time = 0;
+  const limit = wrongPasswordLimit(() => time);
+  const periods: number[] = [];
+  let first = 0;
+  for (let wrong = 1; periods.length < 6; wrong++) {
+    limit.countWrongPassword("sign-in");
+    const left = limit.refusalPeriodLeft("sign-in") / minute;
+    if (left > 0) periods.push(left);
+    if (left > 0 && first === 0) first = wrong;
+    time += left * minute;
+  }
+  const [one, ...longer] = [...new Set(periods)];
+  const inWords = ["no", "one", "two", "three", "four", "five", "six"];
+  says("Sign in", `After ${inWords[first]} wrong passwords in a row, a refusal period begins: sign-in is refused for ${inWords[one]} minute, even with the correct password.`);
+  says("Sign in", `starts a longer one, of ${longer.slice(0, -1).join(", ")} and then ${longer.at(-1)} minutes`);
+  says("The administrator password at a wall display", `After ${inWords[first]} wrong passwords in a row at one wall display, a refusal period begins there`);
+  says("Let the wall layout be changed at a wall display", `After ${inWords[first]} wrong PINs in a row at one wall display`);
+});
+
+test("each calendar visibility shows on the wall what the guide says of it, and a new household has the one the guide says", async (t) => {
+  const home = await seriesHousehold(t);
+  const administration = await (await home.send("/admin", home.admin)).text();
+  const labels = Array.from(administration.matchAll(/<option value="(public|busy-only|hidden)"[^>]*>([^<]+)<\/option>/g), ([, value, label]) => ({ value, label }));
+  assert.equal(labels.length, 3);
+  for (const { value, label } of labels) {
+    await home.setAccess(value, false);
+    const shown = await home.monthView("2027-05");
+    const what = shown.includes("Family picnic") ? "shows each event with everything entered for it"
+      : /<ul class="events">\s*<li/.test(shown) ? "shows when something is on, and nothing about what it is" : "leaves the calendar's events out";
+    says("Decide what wall displays show and may edit", `- ${label} ${what}.`);
+  }
+
+  const { open, post, app } = installation(t);
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const fresh = await open("/admin", cookieOf(await post("/sign-in", { password })));
+  const chosen = fresh.match(/<select name="visibility"[\s\S]*?<option value="[^"]*" selected>([^<]+)</)?.[1];
+  assert.equal(section("Decide what wall displays show and may edit").match(/- ([^-]+?) shows [^-]*A new household starts with this\./)?.[1], chosen);
+  assert.doesNotMatch(fresh, /name="wallEditing" checked/);
+  says("Decide what wall displays show and may edit", "It is off in a new household");
+});
+
+/** The numbered steps of a section, in order, each on one line. */
+function stepsOf(heading: string) {
+  const steps = Array.from((sections.get(heading) ?? "").matchAll(/^(\d+)\. (.+)$/gm), ([, number, step]) => ({ number: Number(number), step }));
+  assert.deepEqual(steps.map(({ number }) => number), steps.map((_, index) => index + 1), `Expected the steps of “${heading}” numbered in order`);
+  return steps.map(({ step }) => step);
+}
+
+test("the steps that claim a household, pair a wall display and set up backups are all there, in the order the pages ask for them", async (t) => {
+  // What each step must name, in order. The pages' own order is followed below.
+  const asked = {
+    "Claim the household": ["Claim this installation", "Setup code", "Administrator password", "Household timezone", "Create administrator"],
+    "Pair a wall display": ["trust the server's certificate", "cookies and site data", "`/wall`", "Connect display", "Approve display"],
+    "Backups, restore and updates": ["Set up backups", "Save the recovery key", "Confirm recovery key"],
+  };
+  for (const [heading, names] of Object.entries(asked)) {
+    const steps = stepsOf(heading);
+    assert.equal(steps.length, names.length, `Expected ${names.length} steps in “${heading}”`);
+    names.forEach((name, index) => assert.ok(steps[index].includes(name), `Expected step ${index + 1} of “${heading}” to name “${name}”`));
+  }
+
+  // Nothing is stored before the recovery key is typed back, as the guide warns.
+  const home = await seriesHousehold(t);
+  const administration = async () => textOf(await (await home.send("/admin", home.admin)).text());
+  const recoveryKey = (await (await home.post("/admin/backups/recovery-key", {}, home.admin)).text()).match(/<code class="recovery-key">([^<]+)</)?.[1] ?? "";
+  assert.match(await administration(), /Backups are not set up\./);
+  says("Backups, restore and updates", `Backups are on only after step ${stepsOf("Backups, restore and updates").findIndex((step) => step.includes("Confirm recovery key")) + 1}. If you stop earlier, nothing is stored`);
+  await home.post("/admin/backups/recovery-key/confirm", { recoveryKey }, home.admin);
+  assert.match(await administration(), /Backups are set up\./);
+});
+
+test("a restore undoes what the guide says it undoes, and keeps the administrator password", async (t) => {
+  const from = privateDataDirectory(t);
+  const before = opened(t, from);
+  await before.post("/setup", { setupCode: before.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const recoveryKey = await setUpBackups(before);
+  const admin = await before.signIn();
+  type Household = typeof before;
+  /** Pairs a wall display and gives its cookie. */
+  const pair = async (household: Household, cookie: string) => {
+    const display = cookieOf(await household.post("/wall/connect", { serverUrl: origin }));
+    const code = (await (await household.send("/wall", display)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
+    assert.equal((await household.post("/admin/displays", { code }, cookie)).status, 303);
+    return display;
+  };
+  /** The administration page's settings of its one wall display, as they are chosen now. */
+  const settings = async (household: Household, cookie: string) =>
+    Array.from((await (await household.send("/admin", cookie)).text()).matchAll(/<option value="([^"]+)" selected>|name="(?:screensaverAfter|darkAfter)"[^>]* value="(\d+)"/g), ([, choice, minutes]) => choice ?? minutes);
+  const display = await pair(before, admin);
+  const asPaired = await settings(before, admin);
+  await before.post("/admin/profiles", { name: "Robin", colour: "sky" }, admin);
+  await before.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, admin);
+  await before.post("/admin/displays/idle", { displayId: "1", whenIdle: "dark", screensaverAfter: "20", darkAfter: "30" }, admin);
+  assert.notDeepEqual(await settings(before, admin), asPaired);
+  const filter = async (household: Household, cookie: string) => (await (await household.send("/wall/calendar?month=2027-06", cookie)).text()).match(/<form[^>]*action="\/wall\/profile-filter"[\s\S]*?<\/form>/)?.[0];
+  const showingAll = await filter(before, display);
+  assert.ok(showingAll, "Expected a profile filter");
+  const hide = showingAll.match(/<button[^>]*name="(hide)" value="([^"]+)"/);
+  assert.ok(hide, "Expected a profile to hide");
+  await before.post("/wall/profile-filter", { month: "2027-06", [hide[1]]: hide[2] }, display);
+  assert.notEqual(await filter(before, display), showingAll);
+  assert.equal((await before.post("/admin/backups", {}, admin)).status, 303);
+  before.close();
+
+  const to = privateDataDirectory(t);
+  const archive = join(destination(from), readdirSync(destination(from)).find((name) => name.endsWith(".age")) ?? "");
+  const restored = await runCommand(["restore", archive], { input: Readable.from([recoveryKey + "\n"]), environment: { OPENSKYFRAME_DATA_DIR: to } });
+  assert.equal(restored.status, 0, restored.output);
+  const after = opened(t, to);
+  const heading = "Backups, restore and updates";
+
+  assert.notEqual((await after.send("/admin", admin)).status, 200, "Expected the old sign-in to open nothing");
+  const again = await after.signIn();
+  says(heading, "- Every browser signs in again, with the same administrator password as before.");
+  assert.notEqual((await after.send("/wall/calendar", display)).status, 200, "Expected the old display pairing to open nothing");
+  const newlyPaired = await pair(after, again);
+  assert.deepEqual(await settings(after, again), asPaired);
+  assert.equal(await filter(after, newlyPaired), showingAll);
+  says(heading, "- Each wall display is paired again. Its theme, effects and idle settings are set again, and its profile filter, which is chosen at the display, hides nobody until it is chosen again.");
+  says(heading, "- Each integration needs fresh authorization. A backup archive carries no live credentials, and not the key of the integration secret store.");
+  says(heading, "- The fresh server has a certificate authority of its own.");
 });
 
 test("the guide uses no term the glossary says to avoid", () => {
