@@ -85,7 +85,7 @@ test("a date with more entries than the month draws gives the count of its +N mo
   assert.equal(dayOf("month-view-with-profiles", "2027-08-09")?.more, 0);
 });
 
-test("a date tells only what it draws once the page has fitted its week: not the entries it hides, but how many those are, without the meals that its +N more counts with them", () => {
+test("a date tells only what it draws once the page has fitted its week: not the entries it hides, and the count of its +N more", () => {
   const calendar = calendarOf(pages["month-view-with-profiles"]);
   const cell = Array.from(calendar.querySelectorAll("tbody td")).find((td) => td.querySelector(".day-number")?.getAttribute("datetime") === "2027-08-10");
   assert.ok(cell);
@@ -97,8 +97,7 @@ test("a date tells only what it draws once the page has fitted its week: not the
   assert.ok(more);
   const words = more.querySelector("span");
   assert.ok(words);
-  // With two meals that the page hides too, which a picture is not told of.
-  words.children.splice(0, words.children.length, "+7 more");
+  words.children.splice(0, words.children.length, "+5 more");
 
   const tenth = monthCalendar(calendar, "").days.find(({ date }) => date === "2027-08-10");
   assert.deepEqual(tenth?.events.map(({ title }) => title), ["Grandparents visit"]);

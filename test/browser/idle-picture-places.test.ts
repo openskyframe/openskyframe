@@ -24,12 +24,10 @@ const datesOnPage = (wall: Page) => wall.evaluate(() => {
     dates: Array.from(calendar.querySelectorAll("td:not(.outside)"), (cell): DateOnPage => {
       const drawn = Array.from(cell.querySelectorAll(".events > li:not([hidden])"));
       const entries = drawn.filter((entry) => entry.querySelector(".event-title"));
-      const hidden = cell.querySelectorAll(".events > li[hidden] .event-title").length;
       const number = cell.querySelector(".day-number") as Element;
       return {
         day: number.textContent?.trim() ?? "", number: middle(number), entries: entries.length, lines: entries.map(middle),
-        // The page's "+N more" counts its hidden meals too, which a picture is not told of.
-        more: hidden > 0 ? `+${hidden} more` : "",
+        more: drawn.find((entry) => !entry.querySelector(".event-title"))?.textContent?.trim() ?? "",
       };
     }),
   };
@@ -221,7 +219,7 @@ test("in weeks of every height that a layout leaves the month, the picture has e
       return {
         width: corner.width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize), room: calendar.getAttribute("data-month-room"),
         week: calendar.querySelector("tbody tr")?.getBoundingClientRect().height,
-        numbers: shown("td .day-number"), counts: shown("td:has(.events > li[hidden] .event-title) [data-more-on-date] span"), titles: shown("td .events .event-title"), empty: shown("p.empty"),
+        numbers: shown("td .day-number"), counts: shown("[data-more-on-date] span"), titles: shown("td .events .event-title"), empty: shown("p.empty"),
       };
     });
     rooms.add(page.room);

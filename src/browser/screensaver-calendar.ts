@@ -62,17 +62,15 @@ export function monthCalendar(calendar: ReadElement, title: string): Omit<Calend
     const column = index % 7;
     const number = cell.querySelector(".day-number");
     const date = number?.getAttribute("datetime") ?? null;
-    // What the date draws: the entries its week holds, and its "+N more" while it counts any (text-size-fit.ts). The page
-    // counts the meals it hides in that too. A picture is told of no meals, so it counts the entries alone.
+    // What the date draws: the entries its week holds, and its "+N more" while it counts any (text-size-fit.ts).
     const drawn = (element: ReadElement) => !element.hasAttribute("hidden");
-    const written = entriesOf(cell);
-    const drawnEntries = written.filter(drawn);
+    const drawnEntries = entriesOf(cell).filter(drawn);
     const more = Array.from(cell.querySelectorAll(hookSelector(wallHooks.moreOnDate))).find(drawn);
     return {
       date, day: number ? Number(wordsOf(number)) : null, heading: wordsOf(number),
       weekend: column === 0 || column === 6, today: number?.hasAttribute("aria-current") ?? false,
       events: date === null ? [] : drawnEntries.map((entry) => entries.read(entry, date)),
-      more: more ? written.length - drawnEntries.length : 0,
+      more: more ? Number(/\d+/.exec(wordsOf(more))?.[0] ?? 0) : 0,
     };
   }
 
