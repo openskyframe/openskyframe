@@ -607,10 +607,11 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await administrator.goto(origin + "/admin");
         await setWallIdleSettings(administrator, own, { whenIdle: "dark", darkAfterMinutes: 1 });
         await wallPage.reload();
-        await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => await kiosk.darkAfterMinutes() === 1 ? true : undefined);
+        await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => (await kiosk.idleSettings())?.darkAfterMinutes === 1 ? true : undefined);
       }
       // Only a blank and wake waits for the display to go dark.
-      const minutes = await (watched === "kept" && asked.kinds.includes("blank and wake") ? darkTimeKept(kiosk.darkAfterMinutes) : kiosk.darkAfterMinutes());
+      const minutes = await (watched === "kept" && asked.kinds.includes("blank and wake") ? darkTimeKept(kiosk.idleSettings)
+        : kiosk.idleSettings().then((settings) => settings?.darkAfterMinutes ?? undefined));
       header(`the watched wall display ${minutes === undefined ? "has told the kiosk session of no time after which it goes dark" : `goes dark ${minutes} min after its last touch`}`
         + (watched === "kept" ? ", by the household's idle settings, which the run leaves as they are" : ", which the run set for its own wall display"));
     }

@@ -112,18 +112,23 @@ test("the idle time a blank and wake waits for is the one the wall page last tol
 });
 
 test("a run whose wall display kept its pairing goes on when the household has it go dark within 5 minutes, also when its page tells the kiosk session so only a moment later", async () => {
-  assert.equal(await darkTimeKept(async () => 1, { clock: steppedClock() }), 1);
-  assert.equal(await darkTimeKept(async () => 5, { clock: steppedClock() }), 5);
+  const goesDark = (darkAfterMinutes: number) => ({ darkAfterMinutes, nightHours: null });
+  assert.equal(await darkTimeKept(async () => goesDark(1), { clock: steppedClock() }), 1);
+  assert.equal(await darkTimeKept(async () => goesDark(5), { clock: steppedClock() }), 5);
   const clock = steppedClock();
-  assert.equal(await darkTimeKept(async () => clock.now() < 10_000 ? 360 : 1, { clock }), 1);
+  assert.equal(await darkTimeKept(async () => goesDark(clock.now() < 10_000 ? 360 : 1), { clock }), 1);
 });
 
-test("a run whose wall display kept its pairing stops at its start when the household has it go dark late or never, saying what to set and where, and that the run changes nothing of it", async () => {
-  const toSet = 'The run leaves the household\'s idle settings as they are. In Household administration, under "Wall displays", set "When idle" of this wall display to "Dark only" and "Dark after" to 1 minute, start the run again, and set them back after it';
-  for (const [minutes, why] of [[360, "it goes dark 360 min after its last touch, and every blank and wake would wait that long"], [6, "it goes dark 6 min after its last touch, and every blank and wake would wait that long"],
+test("a run whose wall display kept its pairing stops at its start when the household has it go dark late or never, or gives it night hours, saying what to set and where, and that the run changes nothing of it", async () => {
+  const toSet = 'The run leaves the household\'s idle settings as they are. In Household administration, under "Wall displays", set "When idle" of this wall display to "Dark only" and "Dark after" to 1 minute, leave "Night starts" and "Night ends" empty, start the run again, and set them back after it';
+  const night = { from: "22:00", to: "06:00", timezone: "UTC" };
+  for (const [settings, why] of [[{ darkAfterMinutes: 360, nightHours: null }, "it goes dark 360 min after its last touch, and every blank and wake would wait that long"],
+    [{ darkAfterMinutes: 6, nightHours: night }, "it goes dark 6 min after its last touch, and every blank and wake would wait that long"],
+    [{ darkAfterMinutes: 1, nightHours: night }, "it has night hours from 22:00 to 06:00, in which it goes dark at another time, and as they end it is powered up with no touch"],
+    [{ darkAfterMinutes: null, nightHours: night }, "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"],
     [undefined, "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"]] as const) {
     const clock = steppedClock();
-    await assert.rejects(darkTimeKept(async () => minutes, { clock }), { message: `the wall display kept its pairing and the household's idle settings: ${why}. ${toSet}` });
+    await assert.rejects(darkTimeKept(async () => settings, { clock }), { message: `the wall display kept its pairing and the household's idle settings: ${why}. ${toSet}` });
     assert.ok(clock.now() <= 60_000, `Expected the run to stop within a minute, not after ${clock.now() / 1000} s`);
   }
 });
