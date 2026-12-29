@@ -305,7 +305,7 @@ function problems(workflow: string, cached: boolean) {
 test("every job with Firefox installs the packages with the action, within its limits, and the release without a cache", () => {
   for (const { name, text } of workflows) assert.deepEqual(problems(text, name !== "release.yml"), [], name);
   const using = workflows.flatMap(({ text }) => [...text.matchAll(/uses: \.\/\.github\/actions\/install-system-packages$/gm)]);
-  assert.equal(using.length, 6, "Expected the five jobs of ci.yml and the image job of release.yml");
+  assert.equal(using.length, 8, "Expected the seven jobs of ci.yml and the image job of release.yml");
   // A post step of an action has no limit, and actions/cache itself saves in one.
   for (const text of [restore, action]) assert.doesNotMatch(text, /uses: actions\/cache@/);
 });

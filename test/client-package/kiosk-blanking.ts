@@ -47,33 +47,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
+import {
+  commandFailure, displayAwake, displayPower, kioskAccount as account, kioskFile, kioskSessionUnit as session, kioskWindowLoaded, kioskWindows,
+  listedWindows, oneKioskWindow, pause, pointAt, rememberedIdleSettings, until, windowMinimized, within, type KioskShell,
+} from "./kiosk-display.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
 import { approveShownPairingCode, launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
-const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
-
-/**
- * Settles as the call given does, or fails once the seconds given have passed, naming the call. Playwright's evaluate,
- * newPage and close take no timeout, and a page.close that Firefox never answered held the check for 14 minutes, until
- * the check's own time limit ended it (CI run 48666415949), so every such call is bounded here.
- */
-async function within<T>(seconds: number, what: string, call: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not finish within ${seconds} seconds`)), seconds * 1_000);
-  });
-  try {
-    return await Promise.race([call, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-const account = "openskyframe-kiosk";
-const session = "openskyframe-client-kiosk.service";
 const idleLabel = "Blank the display after this many idle minutes";
 const eventTitle = "Created while the display was blank";
 
@@ -103,17 +87,8 @@ async function inSession(args: string[]) {
   return stdout;
 }
 
-/** What labwc reports the display's power to be: "on", "off", or each output's when they differ. */
-async function displayPower() {
-  const modes = (await inSession(["wlopm"])).trim().split("\n").map((line) => line.trim().split(/\s+/).at(-1));
-  if (modes.length === 0 || modes.some((mode) => !mode)) throw new Error("labwc reported no output");
-  return modes.every((mode) => mode === modes[0]) ? modes[0] as string : modes.join(", ");
-}
-
-/** Whether a window of the kiosk session is minimized, as labwc reports it. */
-async function windowMinimized() {
-  return inSession(["wlrctl", "toplevel", "find", "state:minimized"]).then(() => true, () => false);
-}
+/** The kiosk session, reached through the container. */
+const shell: KioskShell = { asRoot: inContainer, inSession };
 
 /** What the kiosk session's unit and the programs of its login session wrote to the journal since the time given. */
 async function sessionJournal(since: number) {
@@ -127,46 +102,9 @@ async function setupIdleTimes(since: number) {
   return [...(await sessionJournal(since)).matchAll(/^kiosk-idle: until a wall page has sent its idle settings, the display is blanked after (\d+) idle minutes\./gm)].map((said) => Number(said[1]));
 }
 
-/** What a file of the kiosk account's holds, by its path from the account's home, or nothing when it is not there. */
-async function kioskFile(path: string) {
-  return (await inContainer(["su", "--shell", "/bin/sh", "--command", `cat ${path} 2>/dev/null || true`, account])).trim() || undefined;
-}
-const rememberedSettings = () => kioskFile("~/.config/openskyframe-client/idle-settings.json");
+const rememberedSettings = () => rememberedIdleSettings(shell);
 /** What the client's page server has noted of the wall page, for the backstop. */
-const notedOfPage = () => kioskFile("/run/user/$(id -u)/openskyframe-client/idle-link.json");
-
-/**
- * Why a command failed, for a failure message: its exit status, or the signal that ended it, and the first lines of what
- * it wrote to stderr, or the error's own message when it wrote nothing there.
- */
-function commandFailure(command: string, error: unknown) {
-  const failed = (error ?? {}) as { code?: unknown; signal?: unknown; stderr?: unknown };
-  const status = typeof failed.code === "number" ? `exit status ${failed.code}`
-    : failed.signal ? `ended by ${String(failed.signal)}` : failed.code ? String(failed.code) : "";
-  const stderr = typeof failed.stderr === "string"
-    ? failed.stderr.trim().split("\n").filter(Boolean).slice(0, 3).map((line) => line.slice(0, 200)).join(" / ") : "";
-  const said = stderr || (error instanceof Error ? error.message.split("\n")[0] : String(error));
-  return `${command} failed: ${[status, said].filter(Boolean).join(", ")}`;
-}
-
-/**
- * The lines wlrctl lists for labwc's windows, with why the listing failed when it did. A failed listing lists no window,
- * so it ends no wait; its failure is kept so that a message about the windows can tell it from an empty list.
- */
-type Listing = string[] & { failure?: string };
-async function toplevelListing(): Promise<Listing> {
-  try {
-    return (await inSession(["wlrctl", "toplevel", "list"])).split("\n").filter(Boolean);
-  } catch (error) {
-    return Object.assign([] as string[], { failure: commandFailure("wlrctl toplevel list", error) });
-  }
-}
-
-/** What labwc lists, for a failure message: its windows, or why they could not be listed. */
-function listedWindows(windows: Listing) {
-  if (windows.failure) return `labwc's windows could not be listed (${windows.failure})`;
-  return `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""}`;
-}
+const notedOfPage = () => kioskFile(shell, "/run/user/$(id -u)/openskyframe-client/idle-link.json");
 
 /**
  * What the session reports about its display, for a failure message, each reading by its name and asked on its own: its
@@ -176,9 +114,9 @@ function listedWindows(windows: Listing) {
  */
 function blankingReadings(since: number): Record<string, Promise<string>> {
   return {
-    "the display's power": displayPower(),
-    "the windows": toplevelListing().then(listedWindows),
-    "whether a window is minimized": windowMinimized().then((minimized) => minimized ? "one or more are" : "none is, or labwc did not say"),
+    "the display's power": displayPower(shell),
+    "the windows": kioskWindows(shell).then(listedWindows),
+    "whether a window is minimized": windowMinimized(shell).then((minimized) => minimized ? "one or more are" : "none is"),
     "the remembered idle settings": rememberedSettings().then((read) => read ?? "none"),
     "what the page server noted of the page": notedOfPage().then((read) => read ?? "nothing"),
     "the machine's uptime in seconds": inContainer(["cut", "-d ", "-f1", "/proc/uptime"]).then((read) => read.trim()),
@@ -206,25 +144,6 @@ async function forgetIdleTime() {
 }
 
 /**
- * Reads until the reading gives a value, for the seconds given. One reading is itself bounded, to the time left and 10
- * seconds more, so that a call in it that never settles cannot hold the wait past its time.
- */
-async function until<T>(what: string, seconds: number, read: () => Promise<T | undefined>) {
-  const deadline = Date.now() + seconds * 1_000;
-  let last: unknown;
-  for (;;) {
-    try {
-      const value = await within(Math.ceil(Math.max(0, deadline - Date.now()) / 1_000) + 10, `a reading of ${what}`, read());
-      if (value !== undefined) return value;
-    } catch (error) {
-      last = error;
-    }
-    if (Date.now() >= deadline) throw new Error(`${what} did not happen within ${seconds} seconds${last ? ` (${last instanceof Error ? last.message : last})` : ""}`);
-    await pause(1_000);
-  }
-}
-
-/**
  * What the kiosk session's processes show, for a failure message, each reading bounded: the Wayland sockets of the kiosk
  * account, labwc and each Firefox that is not a content process with its state, kernel wait and seconds running, and
  * the newest such Firefox's Wayland display and number of child processes. It tells a Firefox that never mapped a
@@ -234,116 +153,24 @@ async function sessionProcesses() {
   return within(30, "reading the kiosk session's processes", inContainer(["sh", "-c", sessionProcessesScript(account)]));
 }
 
-/** The titles of the windows labwc lists in the kiosk session, with why the listing failed when it did. */
-async function kioskWindows(): Promise<Listing> {
-  const listed = await toplevelListing();
-  return Object.assign(listed.map((line) => line.slice(line.indexOf(": ") + 2)), { failure: listed.failure });
-}
-
 let attached = 0;
 /**
  * Playwright's hold on the kiosk's Firefox, once the kiosk session runs it and its own window has loaded a page of
- * OpenSkyframe's. A session just started opens the client's start page, which the client and the server send on to
- * the wall page by redirects; until a page of the page shell's has loaded, the window has Firefox's own title.
- * Attaching while the kiosk's own window was still on its first, blank page left Playwright reporting that window too,
- * at about:blank, beside its own (CI run 48657432863), so the check waits for the window's own load first. After a
- * restart, given the time it began, the wait also needs the restarted session's Firefox to have said it listens for
- * WebDriver BiDi since then, so that nothing of the last session's can end it; restartSession has already waited for
- * the last session to end, so the windows labwc lists are the restarted session's.
+ * OpenSkyframe's (kioskWindowLoaded). After a restart, given the time it began, the wait also needs the restarted
+ * session's Firefox to have said it listens for WebDriver BiDi since then, so that nothing of the last session's can end
+ * it; restartSession has already waited for the last session to end, so the windows labwc lists are the restarted
+ * session's.
  */
 async function attachKiosk(directory: string, restartedSince?: number) {
-  await until("the kiosk's own window loading a page of OpenSkyframe's", 120, async () => {
+  await kioskWindowLoaded(shell, 120, async () => {
     if (restartedSince !== undefined && !(await sessionJournal(restartedSince)).includes("WebDriver BiDi listening")) {
       throw new Error("the restarted session's Firefox has not said it listens for WebDriver BiDi");
     }
-    const windows = await kioskWindows();
-    if (windows.some((title) => title.includes(" · OpenSkyframe"))) return true;
-    throw new Error(listedWindows(windows));
   });
   attached += 1;
   return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
     channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
   });
-}
-
-/** The pages Playwright knows in the kiosk's Firefox, by address, for a failure message. */
-function knownPages(context: BrowserContext) {
-  const pages = context.pages();
-  return `${pages.length} page(s)${pages.length ? ` (${pages.map((shown) => shown.url()).join(", ")})` : ""}`;
-}
-
-/**
- * Leaves the kiosk session with one window, the page Playwright drives, as a household's kiosk has one window.
- * Playwright 1.62's attach to a persistent context opens a window of its own (BidiBrowser.connect calls
- * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"). Left open, the kiosk's own window is
- * minimized and shown again with Playwright's, last, so that it lies over Playwright's page and takes the pointer.
- *
- * Playwright's list of pages is not a record of the windows there are. Firefox reports the kiosk's own window to it or
- * not, depending on the moment of the attach (one page at 927834d; two, both about:blank, in CI run 48657432863), and
- * when that window is closed through the compositor Firefox may never report it gone (CI run 48671890200). A
- * Playwright page.close of the kiosk's own window was never answered (CI run 48666415949). So labwc's list decides:
- * the page driven is the one whose mark labwc lists, tried first among Playwright's own (the pages still blank, the
- * last first), each with a mark of its own, and every other window labwc lists is closed through the compositor, by
- * its exact title. A page Playwright still lists beside it is left as it is: it is never closed through Playwright and
- * not counted. The session is left as the check needs it once labwc lists exactly one window, that window carries the
- * mark, and the marked page answers.
- */
-async function oneKioskWindow(context: BrowserContext) {
-  const known = context.pages();
-  if (known.length === 0) throw new Error("Playwright has no page in the kiosk's Firefox");
-  const blank = (shown: Page) => shown.url() === "about:blank";
-  const candidates = [...known].reverse().sort((a, b) => Number(blank(b)) - Number(blank(a)));
-  const titled = (title: string, mark: string) => title === mark || title.startsWith(`${mark} `);
-  let page: Page | undefined;
-  let mark = "";
-  const tried: string[] = [];
-  for (const [index, candidate] of candidates.entries()) {
-    const candidateMark = `OpenSkyframe kiosk check ${process.pid}-${attached}-${index + 1}`;
-    try {
-      await within(10, "titling a page in the kiosk's Firefox", candidate.evaluate(`document.title = ${JSON.stringify(candidateMark)}; "titled"`));
-      await until(`labwc listing a window titled ${candidateMark}`, 15, async () => {
-        const windows = await kioskWindows();
-        if (windows.some((title) => titled(title, candidateMark))) return true;
-        throw new Error(listedWindows(windows));
-      });
-      [page, mark] = [candidate, candidateMark];
-      break;
-    } catch (error) {
-      tried.push(`${candidate.url()}: ${error instanceof Error ? error.message : error}`);
-    }
-  }
-  if (!page) throw new Error(`no page Playwright knows in the kiosk's Firefox is a window labwc lists (${tried.join("; ")}); ${listedWindows(await kioskWindows())}`);
-  const driven = page;
-  const title = () => within(10, "titling the page the check drives", driven.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`));
-  await until("the kiosk session being left with the one window the check drives", 30, async () => {
-    const windows = await kioskWindows();
-    const listed = `${listedWindows(windows)} and Playwright knows ${knownPages(context)}`;
-    if (!windows.some((shown) => titled(shown, mark))) {
-      // The page kept was sent on by a navigation of its own after it was titled: it is titled again.
-      await title().catch(() => undefined);
-      throw new Error(`${listed}, none titled ${mark}`);
-    }
-    const unmarked = windows.filter((shown) => !titled(shown, mark));
-    if (unmarked.length === 0 && windows.length === 1) {
-      const answered = await within(10, "reading the title of the page the check drives", driven.evaluate("document.title"));
-      if (answered === mark) return true;
-      throw new Error(`${listed}, and the page the check drives is titled ${String(answered)}`);
-    }
-    for (const shown of unmarked) await inSession(["wlrctl", "toplevel", "close", `title:${shown}`]).catch(() => undefined);
-    throw new Error(listed);
-  });
-  return driven;
-}
-
-/**
- * Wakes the display before an idle time is counted. The restarted session counts its idle time from its start, and an
- * attach and a page's load make no input, so a blank can come before the check's first touch: a move of the session's
- * pointer is input, which powers the display up and shows the window again, and the next blank is a whole idle time away.
- */
-async function displayAwake() {
-  await inSession(["wlrctl", "pointer", "move", "1", "1"]);
-  await until("the display being reported powered up with no window minimized", 15, async () =>
-    (await displayPower()) === "on" && !await windowMinimized() ? true : undefined);
 }
 
 /** Opens the current month on the kiosk's wall display, paired and allowed to edit, in the session's one window. */
@@ -399,38 +226,13 @@ async function restartSession(context: BrowserContext) {
   await within(60, "closing Playwright's hold on the kiosk's Firefox", context.close()).catch(() => undefined);
   const since = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["systemctl", "restart", session]);
-  await until("the restarted kiosk session's display answering", 120, async () => (await displayPower()) === "on" ? true : undefined);
+  await until("the restarted kiosk session's display answering", 120, async () => (await displayPower(shell)) === "on" ? true : undefined);
   await until("the last kiosk session ending, leaving one login session of the kiosk account", 60, async () => {
     const logins = await kioskLogins();
     if (logins.length === 1) return true;
     throw new Error(`the kiosk account has ${logins.length} login sessions: ${logins.map((columns) => columns.join(" ")).join("; ")}`);
   });
   return since;
-}
-
-/** Moves the session's pointer, through the compositor, until it is over the centre of the control. */
-async function pointAt(wall: Page, control: Locator) {
-  await within(10, "listening for pointer movement in the page", wall.evaluate(`globalThis.kioskPointer = undefined;
-    addEventListener("pointermove", (event) => { globalThis.kioskPointer = [event.clientX, event.clientY]; }, { capture: true }); "listening"`));
-  const box = await control.boundingBox();
-  if (!box) throw new Error("the control is not shown");
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  const scale = Number(await within(10, "reading the page's pixel ratio", wall.evaluate("devicePixelRatio"))) || 1;
-  await inSession(["wlrctl", "pointer", "move", "-100000", "-100000"]);
-  let at: [number, number] = [0, 0];
-  let moved = false;
-  for (let tries = 0; tries < 6; tries += 1) {
-    const [dx, dy] = [Math.round((x - at[0]) * scale), Math.round((y - at[1]) * scale)];
-    if (dx !== 0 || dy !== 0) await inSession(["wlrctl", "pointer", "move", String(dx), String(dy)]);
-    await pause(300);
-    const reported = JSON.parse(await within(10, "reading the pointer's place in the page", wall.evaluate("JSON.stringify(globalThis.kioskPointer ?? null)")) as string) as [number, number] | null;
-    if (reported) [at, moved] = [reported, true];
-    if (Math.abs(at[0] - x) <= 2 && Math.abs(at[1] - y) <= 2) break;
-  }
-  // A page that received no pointer movement lies under another window, or its window is not shown.
-  if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; ${listedWindows(await kioskWindows())}`);
-  const over = await within(40, "reading what lies under the pointer", control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at, { timeout: 30_000 }));
-  if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
 }
 
 /** Reads JSON that an expression in the page gives, a promise's too. Given as text, as the kiosk's own policy is not Playwright's to bend. */
@@ -501,7 +303,7 @@ function nightUntil(notBefore: number, timezone: string) {
 
 /** Waits, with no input, until the display is powered up as the night given ends, and resolves with the seconds since. */
 async function poweredUpAsNightEnds(ends: number) {
-  await until("the display being reported powered up as the night hours end", (ends - Date.now()) / 1_000 + 45, async () => (await displayPower()) === "on" ? true : undefined);
+  await until("the display being reported powered up as the night hours end", (ends - Date.now()) / 1_000 + 45, async () => (await displayPower(shell)) === "on" ? true : undefined);
   const late = (Date.now() - ends) / 1_000;
   if (late < -1) throw new Error(`the display was powered up ${(-late).toFixed(0)} seconds before the night hours ended`);
   return late;
@@ -513,7 +315,7 @@ const byTheBackstop = async (since: number) => (await sessionJournal(since)).spl
 /** Waits, with no input, until the display is reported powered down, and resolves with the seconds since the moment given. */
 async function poweredDownAfter(from: number, notBefore: number, latest: number) {
   const seconds = await until("the display being reported powered down", latest - (Date.now() - from) / 1_000, async () => {
-    const power = await displayPower();
+    const power = await displayPower(shell);
     if (power === "on") return undefined;
     if (power !== "off") throw new Error(`labwc reported the display's power as ${power}`);
     return (Date.now() - from) / 1_000;
@@ -587,22 +389,22 @@ try {
 
   // Not paired, the display is powered down after that idle time, and not before.
   kiosk = await attachKiosk(directory, restarted);
-  const wall = await oneKioskWindow(kiosk);
-  await displayAwake();
+  const wall = await oneKioskWindow(shell, kiosk, `OpenSkyframe kiosk check ${process.pid}-${attached}`);
+  await displayAwake(shell);
   await inSession(["wlrctl", "pointer", "move", "5", "5"]);
   const unpairedAfter = await poweredDownAfter(Date.now(), 55, 120);
-  if (!await windowMinimized()) throw new Error("the wall display's window is still shown on the blank display");
-  await displayAwake();
+  if (!await windowMinimized(shell)) throw new Error("the wall display's window is still shown on the blank display");
+  await displayAwake(shell);
   report(`Passed: with no wall display paired, the display is reported powered down ${unpairedAfter.toFixed(0)} seconds after the last input, and a touch powers it up.`);
 
   // The kiosk's wall display paired, and another that creates an event while the kiosk's is blank. The client's start page
   // opens the saved server's wall page with the address handed over, so the wall page shows the pairing code without the
   // address being entered on it (#305), and is told by it that the packaged client opened it.
   // The setup screen's minute holds until the paired page has sent its settings, so it is started again on the way.
-  await displayAwake();
+  await displayAwake(shell);
   await wall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`);
   await approveShownPairingCode(admin, wall);
-  await displayAwake();
+  await displayAwake(shell);
   await admin.goto(origin + "/admin");
   const displays = await admin.locator(".display-name").allTextContents();
   const kioskDisplay = Number(/^Wall display (\d+)$/.exec(displays[0]?.trim() ?? "")?.[1]);
@@ -635,7 +437,7 @@ try {
 
   // The page goes dark, and the display with it.
   const record = await recordPage(wall);
-  await pointAt(wall, wall.getByRole("link", { name: "Add event" }));
+  await pointAt(shell, wall, wall.getByRole("link", { name: "Add event" }));
   const darkSince = Math.floor(Date.now() / 1_000) - 1;
   const wentDark = await goDark(wall);
   const blankSince = Date.now();
@@ -644,7 +446,7 @@ try {
   if (backstopSaid) throw new Error(`the backstop powered the display down, and not the page: "${backstopSaid}"`);
   if (!(await sessionJournal(darkSince)).includes("The wall page went dark, so the display is powered off.")) throw new Error("the display was powered down, and the client's page server did not say that the page had it done");
   if (lag > 1_000) throw new Error(`the display was reported powered down ${lag} ms after the page went dark, more than 1 second`);
-  await until("the wall display's window being hidden", 5, async () => await windowMinimized() ? true : undefined);
+  await until("the wall display's window being hidden", 5, async () => await windowMinimized(shell) ? true : undefined);
   report(`Passed: the display is reported powered down ${lag} ms after the page went dark, by the page and not by the backstop.`);
   // The page that went dark was loaded with the record in it.
   await record.begin();
@@ -669,7 +471,7 @@ try {
   await other.getByLabel("End", { exact: true }).fill(`${today}T16:00`);
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
-  if (await displayPower() !== "off") throw new Error("the display was powered up before the touch");
+  if (await displayPower(shell) !== "off") throw new Error("the display was powered up before the touch");
 
   // A touch over "Add event" powers the display up and activates nothing. A second touch follows
   // at once, as a touch made while the panel is still lighting up, which on the reference hardware reached the page
@@ -680,9 +482,9 @@ try {
   const lastTouch = Date.now();
   const between = (lastTouch - wakingTouch) / 1_000;
   if (between >= 1) throw new Error(`the second touch came ${between.toFixed(1)} seconds after the waking touch, too late to fall while the window is hidden; ${await blankingState(partStart)}`);
-  await until("the display being reported powered up after the touch", 15, async () => (await displayPower()) === "on" ? true : undefined);
+  await until("the display being reported powered up after the touch", 15, async () => (await displayPower(shell)) === "on" ? true : undefined);
   report("Passed: a touch is followed by the display reported powered up.");
-  await until("the wall display's window being shown again", 20, async () => await windowMinimized() ? undefined : true);
+  await until("the wall display's window being shown again", 20, async () => await windowMinimized(shell) ? undefined : true);
   const hiddenFor = (Date.now() - lastTouch) / 1_000;
   if (hiddenFor < 0.8) throw new Error(`the wall display's window was shown again ${hiddenFor.toFixed(1)} seconds after the last touch, before 1 second without input`);
   report(`Passed: a second touch ${between.toFixed(1)} seconds after the waking one, while the window is hidden, lands on no page, and the window is shown again ${hiddenFor.toFixed(1)} seconds after the last touch.`);
@@ -709,7 +511,7 @@ try {
   report(`Passed: the client, whose window was still hidden ${hiddenFor75.toFixed(0)} seconds after the blank, was not started again.`);
 
   // A second touch activates the control.
-  await pointAt(wall, wall.getByRole("link", { name: "Add event" }));
+  await pointAt(shell, wall, wall.getByRole("link", { name: "Add event" }));
   await inSession(["wlrctl", "pointer", "click"]);
   await wall.getByLabel("Title").waitFor({ timeout: 15_000 });
   report("Passed: the touch that wakes the display leaves the control under it unactivated, and a second touch activates it.");
@@ -718,11 +520,11 @@ try {
   // hidden page learns of it at its next check with the server.
   await openMonth(wall);
   await goDark(wall);
-  await until("the wall display's window being hidden", 5, async () => await windowMinimized() ? true : undefined);
+  await until("the wall display's window being hidden", 5, async () => await windowMinimized(shell) ? true : undefined);
   const changedAt = Date.now();
   await setWallIdleSettings(admin, kioskDisplay, { whenIdle: "screensaver" });
   await until("the display being reported powered up with its window shown, with no input, after its idle settings changed to Screensaver only", 40, async () =>
-    (await displayPower()) === "on" && !await windowMinimized() ? true : undefined);
+    (await displayPower(shell)) === "on" && !await windowMinimized(shell) ? true : undefined);
   const awakeAt = Date.now();
   await until("the page being visible", 10, async () => {
     const visibility = await inPage<string>(wall, "reading the page's visibility", "document.visibilityState");
@@ -741,7 +543,7 @@ try {
   const household = nightUntil(Date.now() + 360_000, timezone);
   await setWallIdleSettings(admin, kioskDisplay, { nightHours: { from: household.from, to: household.to } });
   await until("the display being reported powered down with its window hidden in the night hours", 200, async () =>
-    (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
+    (await displayPower(shell)) === "off" && await windowMinimized(shell) ? true : undefined);
   const byBackstop = await byTheBackstop(nightSince);
   if (byBackstop) throw new Error(`the backstop powered the display down in the night hours, and not the page: "${byBackstop}"`);
   if (Date.now() >= household.ends) throw new Error("the display was powered down only as the night hours ended, which shows nothing of their end");
@@ -752,7 +554,7 @@ try {
   const morningAt = Date.now();
   const morningSince = Math.floor(morningAt / 1_000) - 1;
   await until("the window being shown and the page visible after the night", 15, async () =>
-    !await windowMinimized() && await inPage<string>(wall, "reading the page's visibility", "document.visibilityState") === "visible" ? true : undefined);
+    !await windowMinimized(shell) && await inPage<string>(wall, "reading the page's visibility", "document.visibilityState") === "visible" ? true : undefined);
   const journal = await sessionJournal(nightSince);
   if (!journal.includes("The wall page is awake, so the display is powered up.")) throw new Error("the display was powered up as the night hours ended, and the client's page server did not say that the page had it done");
   if (journal.includes("the night hours are over")) throw new Error("the backstop powered the display up as the night hours ended, and not the page");
@@ -775,7 +577,7 @@ try {
   // A Firefox that hangs in the night, after the page has gone dark: the backstop ends that night in the page's place.
   const everyFirefox = (signal: string) => inContainer(["pkill", "--signal", signal, "--uid", account, "--exact", "firefox-esr"]);
   await everyFirefox("CONT");
-  await displayAwake();
+  await displayAwake(shell);
   await openMonth(wall);
   // The backstop needs 3 minutes of silence before the end, and the two waits before Firefox is stopped can take 60 and 75 seconds.
   const hung = nightUntil(Date.now() + 360_000, timezone);
@@ -783,12 +585,12 @@ try {
   // In a night that has begun, a page nobody touched for 3 minutes is black as soon as it is there.
   await replacedUntouchedFor(wall, 180_000);
   await until("the display being reported powered down with its window hidden in the night in which Firefox is to hang", 60, async () =>
-    (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
+    (await displayPower(shell)) === "off" && await windowMinimized(shell) ? true : undefined);
   await until("the hung night's hours being remembered by the client", 75, async () =>
     (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: { from: hung.from, to: hung.to, timezone } }) ? true : undefined);
   await everyFirefox("STOP");
   const hungSince = Math.floor(Date.now() / 1_000) - 1;
-  if (await displayPower() !== "off") throw new Error("the display was powered up as Firefox was stopped in the night hours");
+  if (await displayPower(shell) !== "off") throw new Error("the display was powered up as Firefox was stopped in the night hours");
   const endedLate = await poweredUpAsNightEnds(hung.ends);
   if (!(await sessionJournal(hungSince)).includes("the night hours are over")) throw new Error("with Firefox stopped, the display was powered up as the night hours ended, and the backstop did not say that it did it");
   report(`Passed: with Firefox stopped after the page went dark, the backstop powered the display up ${endedLate.toFixed(0)} seconds after the night hours ended, with no input.`);
@@ -801,18 +603,18 @@ try {
 
   // A Firefox that the session starts again is a touch: the display has power, and its idle time starts.
   await inSession(["wlopm", "--off", "*"]);
-  if (await displayPower() !== "off") throw new Error("the display was not powered down for the client that is to be started again");
+  if (await displayPower(shell) !== "off") throw new Error("the display was not powered down for the client that is to be started again");
   const before = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
   const killedSince = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["kill", "-KILL", stopped]);
-  await until("the display being reported powered up by the client that the session starts again", 90, async () => (await displayPower()) === "on" ? true : undefined);
+  await until("the display being reported powered up by the client that the session starts again", 90, async () => (await displayPower(shell)) === "on" ? true : undefined);
   // Noted once the display has power and its window was looked for, so a moment after it is reported powered up.
   await until("the backstop's idle time starting again with the client that was started again", 30, async () => {
     const { awakeAt: startedAt } = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
     return startedAt !== undefined && startedAt !== before.awakeAt ? true : undefined;
   });
   for (const onFrom = Date.now(); Date.now() - onFrom < 30_000; await pause(2_000)) {
-    if (await displayPower() !== "on") throw new Error(`the display was powered down ${((Date.now() - onFrom) / 1_000).toFixed(0)} seconds after the client was started again`);
+    if (await displayPower(shell) !== "on") throw new Error(`the display was powered down ${((Date.now() - onFrom) / 1_000).toFixed(0)} seconds after the client was started again`);
   }
   report("Passed: the client that the session started again, with no input, powered the display up, and it stayed on.");
   await within(60, "closing Playwright's hold on the Firefox that was ended", kiosk.close()).catch(() => undefined);
@@ -820,9 +622,9 @@ try {
 
   // A finding, not a check: a page's screen wake lock and the session's idle time.
   kiosk = await attachKiosk(directory, killedSince);
-  const locking = await oneKioskWindow(kiosk);
+  const locking = await oneKioskWindow(shell, kiosk, `OpenSkyframe kiosk check ${process.pid}-${attached}`);
   await openMonth(locking);
-  await displayAwake();
+  await displayAwake(shell);
   const watched = (seconds: number) => inSession(["sh", "-c", `timeout ${seconds} swayidle -w timeout 4 'date +%s%3N' || true`]).then((times) => times.trim().split("\n").filter(Boolean).map(Number));
   const without = await watched(8);
   const lock = await inPage<string>(locking, "asking for a screen wake lock", `navigator.wakeLock.request("screen").then((lock) => { globalThis.kioskLock = lock; return "granted"; }, (error) => error.name + ": " + error.message)`);

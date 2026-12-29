@@ -3,7 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { householdPeriod, occurrencesIn, type Period, type RecurrenceRule } from "../src/event-timing.ts";
 import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
-import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
+import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException } from "../src/native-calendar.ts";
+import { benchmarkSeed, benchmarkTimezone } from "../src/benchmark-household.ts";
+import { openHouseholdStore } from "../src/household-store.ts";
+import { benchmarkHousehold, benchmarkHouseholdFromCommand, generateBenchmarkHousehold } from "./benchmark-fixture.ts";
 
 function nativeCalendarFixture(t: TestContext) {
   // Opened as the household store opens the household's database: with foreign keys enforced.
@@ -270,118 +273,53 @@ test("a busy-only native calendar answers a period with a series' timing and rec
   }]);
 });
 
-// The PRD's benchmark, held as a period query: 2,000 events, of which 500 are series, asked for one month, for one
-// week and for one agenda period. It asserts what is returned and sets no time limit.
-function benchmarkCalendar(t: TestContext) {
-  const { nativeCalendar, store } = nativeCalendarFixture(t);
-  const number = (index: number) => String(index).padStart(4, "0");
-  const dayAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
-  // 1,200 single timed events, one at noon UTC on each day from January 1, 2025: 30 of them are in June 2027.
-  for (let index = 0; index < 1200; index++) {
-    const date = dayAfter("2025-01-01", index);
-    store(`noon-${number(index)}`, "timed", `${date}T12:00:00.000Z`, `${date}T12:30:00.000Z`, undefined, "UTC");
-  }
-  // 300 single all-day events, one on each day from January 1, 2026: all of them are before June 2027.
-  for (let index = 0; index < 300; index++) {
-    store(`holiday-${number(index)}`, "all-day", dayAfter("2026-01-01", index), dayAfter("2026-01-01", index + 1));
-  }
-  for (let index = 0; index < 50; index++) {
-    // Mondays at 8:00 AM UTC from January 4, 2027: June 7, 14, 21 and 28.
-    store(`weekly-${number(index)}`, "timed", "2027-01-04T08:00:00.000Z", "2027-01-04T09:00:00.000Z", rule("weekly"), "UTC");
-    // Mondays and Thursdays, all day, until June 17: June 3, 7, 10, 14 and 17.
-    store(`twice-weekly-${number(index)}`, "all-day", "2027-05-03", "2027-05-04", rule("weekly", { endDate: "2027-06-17" }, ["thursday"]));
-    // Daily in 2026, ended on its last day: nothing in June 2027.
-    store(`ended-${number(index)}`, "timed", "2026-01-01T08:00:00.000Z", "2026-01-01T09:00:00.000Z", rule("daily", { endDate: "2026-12-31" }), "UTC");
-    // Daily for 5 occurrences from June 1: June 1 to 5.
-    store(`five-${number(index)}`, "timed", "2027-06-01T10:00:00.000Z", "2027-06-01T11:00:00.000Z", rule("daily", { count: 5 }), "UTC");
-    // Daily with no end from June 21: June 21 to 30.
-    store(`daily-${number(index)}`, "all-day", "2027-06-21", "2027-06-22", rule("daily"));
-    // Monthly on the 31st: June has none.
-    store(`monthly-31st-${number(index)}`, "timed", "2027-01-31T08:00:00.000Z", "2027-01-31T09:00:00.000Z", rule("monthly"), "UTC");
-    // Monthly on the 15th from 2020.
-    store(`monthly-15th-${number(index)}`, "timed", "2020-01-15T08:00:00.000Z", "2020-01-15T09:00:00.000Z", rule("monthly"), "UTC");
-    // Yearly on June 10 from 2000.
-    store(`yearly-${number(index)}`, "all-day", "2000-06-10", "2000-06-11", rule("yearly"));
-    // Yearly on February 29: never in June.
-    store(`leap-day-${number(index)}`, "all-day", "2028-02-29", "2028-03-01", rule("yearly"));
-    // Weekly from July 2027: not yet started.
-    store(`later-${number(index)}`, "timed", "2027-07-05T08:00:00.000Z", "2027-07-05T09:00:00.000Z", rule("weekly"), "UTC");
-  }
-  return nativeCalendar;
-}
+// The PRD's benchmark, held as a period query: the benchmark household's 2,100 events, of which 580 are series, asked
+// for June 2027, the month of its "today". It asserts what is returned and sets no time limit.
+test("the native calendar and the event timing module answer one month of the benchmark household, series and recurrence exceptions among them, with exactly its occurrences", async (t) => {
+  const generated = await benchmarkHousehold();
+  const store = openedBenchmark(t, generated);
+  const { groups } = generated;
+  const groupOf = new Map(Object.entries(groups).flatMap(([group, ids]) => ids.map((id) => [id, group])));
+  const june = householdPeriod("2027-06-01", "2027-06-30", benchmarkTimezone);
 
-/** The starts of the occurrences answered for a period, by the group of events each belongs to, and their count. */
-function occurrencesByGroup(nativeCalendar: ReturnType<typeof benchmarkCalendar>, period: Period) {
-  const occurrences = occurrencesIn(nativeCalendar.wallView(period).events, period);
-  const startsByGroup: Record<string, string[]> = {};
-  for (const { event, startsAt } of occurrences) {
-    assert.ok(event.visibility === "public");
-    (startsByGroup[event.id.slice(0, -5)] ??= []).push(startsAt);
-  }
-  const groups = Object.fromEntries(Object.entries(startsByGroup).map(([group, starts]) => [group, [...new Set(starts)].sort()]));
-  return { groups, count: occurrences.length };
-}
-
-test("the native calendar and the event timing module answer one month of 2,000 stored events, series among them, with exactly its occurrences", (t) => {
-  const nativeCalendar = benchmarkCalendar(t);
-  const june = householdPeriod("2027-06-01", "2027-06-30", "UTC");
-
-  const { events } = nativeCalendar.wallView(june);
+  const { events } = store.nativeCalendar.wallView(june);
   const occurrences = occurrencesIn(events, june);
 
   const startsByGroup: Record<string, Set<string>> = {};
   const countByEvent: Record<string, number> = {};
   for (const { event, startsAt } of occurrences) {
     assert.ok(event.visibility === "public");
-    (startsByGroup[event.id.slice(0, -5)] ??= new Set()).add(startsAt);
+    const group = groupOf.get(event.id);
+    assert.ok(group, event.id);
+    (startsByGroup[group] ??= new Set()).add(startsAt);
     countByEvent[event.id] = (countByEvent[event.id] ?? 0) + 1;
   }
   const june2027 = (days: number[], time = "") => days.map((dayOfMonth) => `2027-06-${String(dayOfMonth).padStart(2, "0")}${time}`);
   const everyDay = Array.from({ length: 30 }, (_, index) => index + 1);
   assert.deepEqual(Object.fromEntries(Object.entries(startsByGroup).map(([group, starts]) => [group, [...starts].sort()])), {
     "noon": june2027(everyDay, "T12:00:00.000Z"),
+    "trip": june2027([18]),
     "weekly": june2027([7, 14, 21, 28], "T08:00:00.000Z"),
     "twice-weekly": june2027([3, 7, 10, 14, 17]),
     "five": june2027([1, 2, 3, 4, 5], "T10:00:00.000Z"),
     "daily": june2027([21, 22, 23, 24, 25, 26, 27, 28, 29, 30]),
     "monthly-15th": june2027([15], "T08:00:00.000Z"),
+    "monthly-first": june2027([1]),
     "yearly": june2027([10]),
+    "yearly-ended": june2027([20], "T10:00:00.000Z"),
+    // 6:00 PM in the household timezone on the Wednesdays, with June 9 cancelled and June 16 moved to June 17.
+    "changed": june2027([2, 17, 23, 30], "T23:00:00.000Z"),
   });
-  // Each single event once, and each of the 50 series of a kind as often as its kind: 30 + 50 * (4 + 5 + 5 + 10 + 1 + 1).
-  assert.equal(occurrences.length, 30 + 50 * 26);
-  for (const [prefix, count] of Object.entries({ "noon": 1, "weekly": 4, "twice-weekly": 5, "five": 5, "daily": 10, "monthly-15th": 1, "yearly": 1 })) {
-    const counts = Object.entries(countByEvent).filter(([id]) => id.slice(0, -5) === prefix).map(([, occurrenceCount]) => occurrenceCount);
-    assert.deepEqual([...new Set(counts)], [count], prefix);
-    assert.equal(counts.length, prefix === "noon" ? 30 : 50, prefix);
+  // Each single event once, and each series of a group as often as its group: 30 + 1 + 50 * (4 + 5 + 5 + 10 + 1 + 1) + 10 * (1 + 1 + 4).
+  assert.equal(occurrences.length, 30 + 1 + 50 * 26 + 10 * 6);
+  for (const [group, count] of Object.entries({
+    "noon": 1, "trip": 1, "weekly": 4, "twice-weekly": 5, "five": 5, "daily": 10, "monthly-15th": 1, "monthly-first": 1, "yearly": 1,
+    "yearly-ended": 1, "changed": 4,
+  })) {
+    const counts = Object.entries(countByEvent).filter(([id]) => groupOf.get(id) === group).map(([, occurrenceCount]) => occurrenceCount);
+    assert.deepEqual([...new Set(counts)], [count], group);
+    assert.equal(counts.length, { noon: 30, trip: 1, "monthly-first": 10, "yearly-ended": 10, changed: 10 }[group] ?? 50, group);
   }
-});
-
-test("the native calendar and the event timing module answer the week of June 13, 2027 and the agenda from June 6 of 2,000 stored events with exactly their occurrences", (t) => {
-  const nativeCalendar = benchmarkCalendar(t);
-  const dates = (month: string, days: number[], time = "") => days.map((dayOfMonth) => `2027-${month}-${String(dayOfMonth).padStart(2, "0")}${time}`);
-
-  const week = occurrencesByGroup(nativeCalendar, householdPeriod("2027-06-13", "2027-06-19", "UTC"));
-  assert.deepEqual(week.groups, {
-    "noon": dates("06", [13, 14, 15, 16, 17, 18, 19], "T12:00:00.000Z"),
-    "weekly": dates("06", [14], "T08:00:00.000Z"),
-    "twice-weekly": dates("06", [14, 17]),
-    "monthly-15th": dates("06", [15], "T08:00:00.000Z"),
-  });
-  // Each single event once, and each of the 50 series of a kind as often as its kind: 7 + 50 * (1 + 2 + 1).
-  assert.equal(week.count, 7 + 50 * 4);
-
-  const agenda = occurrencesByGroup(nativeCalendar, householdPeriod("2027-06-06", "2027-07-03", "UTC"));
-  const june6ToJuly3 = [...dates("06", Array.from({ length: 25 }, (_, index) => 6 + index)), ...dates("07", [1, 2, 3])];
-  assert.deepEqual(agenda.groups, {
-    "noon": june6ToJuly3.map((date) => `${date}T12:00:00.000Z`),
-    "weekly": dates("06", [7, 14, 21, 28], "T08:00:00.000Z"),
-    "twice-weekly": dates("06", [7, 10, 14, 17]),
-    "daily": [...dates("06", [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]), ...dates("07", [1, 2, 3])],
-    "monthly-15th": dates("06", [15], "T08:00:00.000Z"),
-    "yearly": dates("06", [10]),
-  });
-  // 28 + 50 * (4 + 4 + 13 + 1 + 1).
-  assert.equal(agenda.count, 28 + 50 * 23);
 });
 
 test("a stored series whose recurrence rule or event timezone cannot be read is left out of the answer, and the rest of the calendar is still answered", (t) => {
@@ -780,4 +718,72 @@ test("a series edit is not saved outside a transaction: the call is refused, and
 
   assert.deepEqual(nativeCalendar.findEvent("lesson"), before);
   assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-11" }]);
+});
+
+/** The household store opened on a benchmark household's data directory, for reading it. */
+function openedBenchmark(t: TestContext, { directory }: { directory: string }) {
+  const store = openHouseholdStore(directory);
+  t.after(() => store.close());
+  return store;
+}
+
+/**
+ * What a data directory's household holds, read through the household store: its timezone, its profiles in their
+ * order, and every event and series with its recurrence exceptions, each event's profiles named, as the identities a
+ * profile is given are drawn when it is added.
+ */
+function storedHousehold(store: ReturnType<typeof openHouseholdStore>) {
+  const household = store.household();
+  assert.ok(household);
+  const profiles = store.profiles.list();
+  const named = (ids: readonly string[] = []) => ids.map((id) => profiles.find((profile) => profile.id === id)?.name ?? id).sort();
+  const { events } = store.nativeCalendar.wallView(householdPeriod("1000-01-01", "9999-12-31", household.timezone));
+  return {
+    timezone: household.timezone,
+    profiles: profiles.map(({ name, colour }) => ({ name, colour })),
+    events: events.map((event) => {
+      assert.ok(event.visibility === "public");
+      return {
+        ...event, profiles: named(event.profiles),
+        exceptions: ((event.exceptions ?? []) as readonly NativeRecurrenceException[]).map(({ occurrenceDate, replacement }): NativeRecurrenceException =>
+          replacement ? { occurrenceDate, replacement: { ...replacement, profiles: named(replacement.profiles) } } : { occurrenceDate }),
+      };
+    }).sort((one, other) => (one.id < other.id ? -1 : 1)),
+  };
+}
+
+test("two benchmark households generated from the same seed store the same household, event for event, and another seed stores another", async (t) => {
+  const first = storedHousehold(openedBenchmark(t, await benchmarkHousehold()));
+  const second = storedHousehold(openedBenchmark(t, await generateBenchmarkHousehold(benchmarkSeed)));
+  const otherSeed = storedHousehold(openedBenchmark(t, await benchmarkHouseholdFromCommand()));
+
+  assert.ok(first.events.length >= 2000);
+  assert.deepEqual(second, first);
+  assert.notDeepEqual(otherSeed.events, first.events);
+});
+
+test("the benchmark household stores six household profiles and at least 2,000 events, with every kind of event, series and recurrence exception among them", async (t) => {
+  const store = openedBenchmark(t, await benchmarkHousehold());
+  const { timezone, profiles, events } = storedHousehold(store);
+  const days = (event: (typeof events)[number]) => (Date.parse(event.endsAt) - Date.parse(event.startsAt)) / 86_400_000;
+  const series = (frequency: RecurrenceRule["frequency"], ends: boolean) => events.filter(({ recurrence }) =>
+    recurrence?.frequency === frequency && (recurrence.endDate !== null || recurrence.count !== null) === ends);
+  const exceptions = events.flatMap((event) => event.exceptions);
+
+  assert.equal(profiles.length, 6);
+  assert.deepEqual(store.displays.list(), [], "the wall display the events were stored through is no longer paired");
+  assert.ok(events.length >= 2000, `${events.length} events`);
+  const kinds = {
+    "single timed": events.filter((event) => event.kind === "timed" && !event.recurrence),
+    "single all-day": events.filter((event) => event.kind === "all-day" && !event.recurrence && days(event) === 1),
+    "all-day over several days": events.filter((event) => event.kind === "all-day" && !event.recurrence && days(event) > 1),
+    ...Object.fromEntries((["daily", "weekly", "monthly", "yearly"] as const).flatMap((frequency) => [
+      [`${frequency} with an end`, series(frequency, true)], [`${frequency} without an end`, series(frequency, false)],
+    ])),
+    "cancelled occurrence": exceptions.filter((exception) => !exception.replacement),
+    "changed occurrence": exceptions.filter((exception) => exception.replacement),
+    "event timezone other than the household timezone": events.filter((event) => event.kind === "timed" && event.timezone !== timezone),
+    "for household profiles": events.filter((event) => event.profiles.length),
+  };
+  for (const [kind, found] of Object.entries(kinds)) assert.ok(found.length >= 1, `no ${kind}`);
 });

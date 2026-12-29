@@ -29,6 +29,11 @@ export const wallCalendarPath = wallRootPath + "/calendar";
 export const wallSnapshotPath = wallRootPath + "/snapshot";
 export const wallSnapshotWorkerPath = wallRootPath + "/snapshot-worker.js";
 export const wallScriptPath = wallRootPath + "/client.js";
+/**
+ * The About page, which a paired wall display opens from its navigation bar and an administrator from administration.
+ * It is outside the wall's addresses because it is served to both.
+ */
+export const aboutPath = "/about";
 /** The page of the frame that a screensaver plugin runs in, and the plugin's text, which the wall page posts into it. */
 export const wallScreensaverFramePath = wallRootPath + "/screensaver/frame";
 export const wallScreensaverPluginPath = wallRootPath + "/screensaver/plugin";

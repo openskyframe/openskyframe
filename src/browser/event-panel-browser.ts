@@ -33,7 +33,7 @@ const headingId = "panel-heading";
 const restoredId = "panel-draft-restored";
 
 /** What the connection module's browser adapter needs of the panel. */
-export type OpenedPanel = Pick<EventPanel, "keepDraft" | "discardDraft" | "onDismiss"> & {
+export type OpenedPanel = Pick<EventPanel, "draftAfterLostAnswer" | "keepDraft" | "discardDraft" | "onDismiss"> & {
   /** Takes the panel, and what dims the calendar behind it, off the screen. */
   takeOff(): void;
   focusHeading(): void;
@@ -75,6 +75,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
   // The server's answer to a form holds the draft that was posted as rendered, and the one that was kept as it was sent
   // says what of it was changed. A page the browser loaded again has its fields filled in by the browser, later than any.
   const answered = form?.hasAttribute(wallHooks.draftOpen) ?? false;
+  if (answered) drafts.answered(subject, stated(wallFormFields.revision));
   if (kept && !answered && !fields().some(isChanged)) {
     const restored = putDraft(fields(), kept);
     const line = page.querySelector(hookSelector(wallHooks.draftRestored));
@@ -88,20 +89,27 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
 
   // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
   let gone = false;
-  function keepDraft(sent?: "sent") {
+  // What the draft was kept with as the connection module had the form sent: whether that is a save whose answer is awaited.
+  let keptAnswerLost: boolean | undefined;
+  function keepDraft(answerLost: boolean, sent?: "sent") {
+    if (sent) keptAnswerLost = answerLost;
     if (gone) return;
     if (!holdsDraft) {
       if (sent) drafts.markGoneAsSent(subject);
       return;
     }
     const draft = draftIn(fields(), kept, answered);
-    if (draft) drafts.keep(subject, draft, sent !== undefined);
+    if (draft) drafts.keep(subject, draft, sent !== undefined, answerLost);
     else drafts.forget(subject);
   }
   // A form the browser sends by itself is sent as much as one the connection module has it send. The page may be left with
-  // that alone, when its script throws after this (#417). A submission that a script takes over is prevented by now.
+  // that alone, when its script throws after this (#417). A submission that a script takes over is prevented by now. The
+  // connection module keeps the draft just before it has the form sent, and knows whether that is a save whose answer is
+  // awaited: what it said stands. Of a form the browser sends alone, nobody has heard what becomes of the save (#456).
   browser.addEventListener("submit", (event) => {
-    if (event.target === form && !event.defaultPrevented) keepDraft("sent");
+    if (event.target !== form || event.defaultPrevented) return;
+    keepDraft(keptAnswerLost ?? true, "sent");
+    keptAnswerLost = undefined;
   });
   // So does Cancel discard the draft, as the panel says, when the browser follows the link itself and leaves the page by it.
   const cancel = page.querySelector("a.cancel");
@@ -118,6 +126,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
         browser.addEventListener(type, () => { usedKeys = type === "keydown"; }, { capture: true, passive: true });
       }
       return {
+        draftAfterLostAnswer: !answered && kept?.answerLost === true,
         keepDraft,
         discardDraft(because) {
           if (because) {

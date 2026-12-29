@@ -69,6 +69,9 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     applied: ["outcome", "location"], invalid: ["outcome", "message"], stale: ["outcome", "message", "currentEventHtml", "revision"],
     missing: ["outcome"], "not-permitted": ["outcome"], paused: ["outcome", "message"],
   };
+  // Every form that saves also carries in its stale reply what it says after the answer to its own save was lost (#453,
+  // #456). A deletion does not.
+  const staleKeysWithLostAnswer = ["outcome", "message", "messageAfterLostAnswer", "currentEventHtml", "revision"];
   assert.deepEqual(Object.keys(keys).sort(), Object.keys(changeReplyStatus).sort());
   const outcomes = Object.keys(keys) as (keyof typeof keys)[];
   const calendar = /^\/wall\/calendar\?month=2027-0[67]&saved=random$/;
@@ -90,6 +93,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     // A meal slot's form, as the lists forms, returns to the week of the slot it saved (#178).
     "meal-slot-form": { outcomes: listOutcomes, stalePage: "meal-slot-form-after-stale-save", location: /^\/wall\/meals\?week=2027-06-06$/ },
   };
+  const saysLostAnswer = new Set(["edit-form", "occurrence-form", "rename-list-form", "item-form", "meal-slot-form"]);
   const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
   // One current-event reply (#105): the answer to a GET that asks for JSON to the edit form's own address.
   // And one for a list (#173): the answer to a GET that asks for JSON to the rename form's own address. And one for a
@@ -112,7 +116,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
       assert.equal(reply.outcome, outcome, name);
       // The rename form's missing reply is about a list that is gone, which it says, as the item form's would be.
       if (name === "rename-list-form-missing") assert.deepEqual(reply, { outcome, message: "List no longer available." }, name);
-      else assert.deepEqual(Object.keys(reply), keys[outcome], name);
+      else assert.deepEqual(Object.keys(reply), outcome === "stale" && saysLostAnswer.has(form) ? staleKeysWithLostAnswer : keys[outcome], name);
       // The reader the wall script uses takes the reply as the server sent it.
       assert.deepEqual(readChangeReply(changeReplies[name]), reply, name);
     }
@@ -234,6 +238,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
+    "about": wallScriptAtItsAddress,
     "add-form": withFormFallback,
     "add-form-after-refused-series": withFormFallback,
     "add-form-with-profiles": withFormFallback,

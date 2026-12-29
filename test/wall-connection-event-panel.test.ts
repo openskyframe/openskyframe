@@ -24,18 +24,21 @@ function snapshotReply(about: { revision?: string; title?: string; eventState?: 
   };
 }
 
-/** An edit panel whose first snapshot request was answered, with a title typed in it. */
-async function openPanel(subject: Partial<EventFormSubject> = {}, action: "Saving" | "Deleting" = "Saving") {
+/**
+ * An edit panel whose first snapshot request was answered, with a title typed in it. `draftAfterLostAnswer`: its draft was
+ * kept after a save whose answer was lost.
+ */
+async function openPanel(subject: Partial<EventFormSubject> = {}, action: "Saving" | "Deleting" = "Saving", { draftAfterLostAnswer = false, eventState = "current" as SnapshotEventState } = {}) {
   const storage = inMemoryStorage();
   const clock = inMemoryClock(noon);
   const network = inMemoryNetwork(clock, {});
   const page = inMemoryPage({
     kind: "form", action, address: "/wall/events/edit", calendarBehind: "calendar-1",
-    subject: { about: "event", month: "2027-06", event: "event-7", ...subject },
+    subject: { about: "event", month: "2027-06", event: "event-7", ...subject }, draftAfterLostAnswer,
   });
   connectWallDisplay({ storage, clock, network, page });
   await settled();
-  network.requests[0].reply(200, snapshotReply());
+  network.requests[0].reply(200, snapshotReply({ eventState }));
   await settled();
   page.form.fields.title = "Typed";
   // One that was kept before is there until something takes it away.
@@ -218,6 +221,67 @@ test("a calendar that another page of the display cleared leaves the panel, and 
   await settled();
   assert.deepEqual(week.page.panel.keptDraft, { title: "Typed" });
   assert.deepEqual(week.told(), ["hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-09"]);
+});
+
+/** Presses Save, and has the snapshot request before the save answered: the save then waits for its answer. */
+async function pressSave({ page, network }: Awaited<ReturnType<typeof openPanel>>) {
+  page.pressSubmit();
+  await settled();
+  network.requests[1].reply(200, snapshotReply());
+  await settled();
+}
+
+test("a draft is kept as one after a lost answer when the panel is left with a save that nobody heard the outcome of, and as any other once a save is answered (#456)", async () => {
+  const week = { returnView: { kind: "week", date: "2027-06-09" } } as const;
+  const lost = await openPanel(week);
+  await pressSave(lost);
+  lost.network.requests[2].fail();
+  await settled();
+  assert.deepEqual([lost.page.panel.keptDraft, lost.page.panel.keptAfterLostAnswer], [{ title: "Typed" }, true]);
+
+  // The browser says that it is offline while the save is on its way: the page leaves without its answer.
+  const offline = await openPanel(week);
+  await pressSave(offline);
+  offline.network.goOffline();
+  assert.equal(offline.page.panel.keptAfterLostAnswer, true);
+
+  const answered = await openPanel();
+  await pressSave(answered);
+  answered.network.requests[2].reply(400, { outcome: "invalid", message: "Enter a title." });
+  await settled();
+  answered.page.dismiss("keeps the draft");
+  assert.equal(answered.page.panel.keptAfterLostAnswer, false);
+
+  // A form the browser sends is left by the page that answers it.
+  const series = await openPanel({ occurrence: "2027-06-17", scope: "series" });
+  await pressSave(series);
+  assert.deepEqual([series.page.panel.keptAsSent, series.page.panel.keptAfterLostAnswer], [true, true]);
+});
+
+test("a form that is opened with a draft kept after a lost answer does not say who changed what it is about, and its draft is kept so again until then (#456)", async () => {
+  for (const [subject, words] of [
+    [{}, "This event has changed since you opened this form."],
+    [{ occurrence: "2027-06-17", scope: "occurrence" }, "This occurrence or its series has changed since you opened this form."],
+    [{ occurrence: "2027-06-17", scope: "series" }, "This series has changed since you opened this form."],
+  ] as const) {
+    const { page } = await openPanel(subject, "Saving", { draftAfterLostAnswer: true, eventState: "changed" });
+    assert.equal(page.form.shown?.message, words);
+    page.dismiss("keeps the draft");
+    assert.equal(page.panel.keptAfterLostAnswer, true);
+  }
+  const { page } = await openPanel({}, "Saving", { eventState: "changed" });
+  assert.equal(page.form.shown?.message, "Another wall display changed this event.");
+});
+
+test("a deletion whose answer was lost and whose event is there, changed, says that another wall display changed it (#456)", async () => {
+  const deletion = await openPanel({}, "Deleting");
+  await pressSave(deletion);
+  deletion.network.requests[2].fail();
+  await settled();
+  // The next snapshot request, which was set for 15 seconds after the last reply.
+  (await deletion.nextRequest()).reply(200, snapshotReply({ eventState: "changed", refreshedAt: noon + 15_000 }));
+  await settled();
+  assert.equal(deletion.page.form.shown?.message, "Another wall display changed this event.");
 });
 
 /** The details of an event in their panel, whose first snapshot request was answered. */

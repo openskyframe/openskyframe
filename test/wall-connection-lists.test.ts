@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
-import type { ChangeReply } from "../src/browser/change-reply.ts";
+import { changeReplyStatus, type ChangeReply } from "../src/browser/change-reply.ts";
 import type { ListsContent, ListsReply } from "../src/browser/lists-reply.ts";
 import { connectWallDisplay, type FormSubject } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage, type InMemoryRequest } from "../src/browser/wall-connection-memory.ts";
@@ -53,11 +53,11 @@ const forms = {
     address: "/wall/lists/items", pageContent: groceries, typed: { text: "Oat milk" }, listsReply: "/wall/lists/reply?list=groceries",
   },
   rename: {
-    subject: { about: "stored", name: "List", staysOnlyWithDraft: true },
+    subject: { about: "stored", name: "List", staysOnlyWithDraft: true, draftField: "name" },
     address: "/wall/lists/rename?list=groceries", pageContent: undefined, typed: { name: "Weekly groceries" }, listsReply: undefined,
   },
   "edit item": {
-    subject: { about: "stored", name: "Item", staysOnlyWithDraft: true },
+    subject: { about: "stored", name: "Item", staysOnlyWithDraft: true, draftField: "text" },
     address: "/wall/lists/items/edit?list=groceries&item=milk", pageContent: undefined, typed: { text: "Oat milk" }, listsReply: undefined,
   },
 } satisfies Record<string, {
@@ -75,15 +75,18 @@ function wallDisplay() {
 
 /**
  * Opens one of the four forms on a display, with `typed` typed into it, which is the form's own draft unless told
- * otherwise. `moments` holds what the household saw at the moment of each instruction.
+ * otherwise. `rendered` is the error it was rendered with. `moments` holds what the household saw at the moment of each instruction.
  */
-function openForm(name: FormName, { typed, display = wallDisplay() }: { typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay> } = {}) {
+function openForm(name: FormName, { typed, display = wallDisplay(), rendered = {} }: {
+  typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay>;
+  rendered?: { renderedError?: string; renderedFieldInError?: string };
+} = {}) {
   const shape = forms[name];
   const network = inMemoryNetwork(display.clock);
   const moments: { told: string; seen: ReturnType<typeof page.seen>; revealed: boolean }[] = [];
   const page = inMemoryPage({
     kind: "form", action: "Saving", subject: shape.subject, address: shape.address,
-    ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
+    ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }), ...rendered,
   }, (told) => moments.push({ told, seen: page.seen(), revealed: page.revealed() }));
   Object.assign(page.form.fields, typed ?? shape.typed);
   connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
@@ -277,6 +280,113 @@ test("a list's page with an empty add field leaves for the disconnected calendar
   assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar");
   assertNoListKept(display);
 });
+
+/** What the server answers a refused save with, by its outcome. */
+const refusedSaves = {
+  invalid: { outcome: "invalid", message: "Enter fewer characters." },
+  stale: { outcome: "stale", message: "Another wall display changed this list.", currentEventHtml: "<h2>Current</h2>", revision: "list-2" },
+} satisfies Record<string, ChangeReply>;
+
+/** Presses the form's button, and answers the snapshot request that goes before the save. The save is then the latest request. */
+async function pressSave({ page, latest }: Opened) {
+  page.pressSubmit();
+  await settled();
+  latest().reply(200, snapshotReply());
+  await settled();
+  assert.equal(latest().method, "POST");
+}
+
+for (const [name, field] of [["rename", "name"], ["edit item", "text"]] as const) {
+  for (const outcome of ["invalid", "stale"] as const) {
+    test(`the ${name} form posted through the module and answered "${outcome}" is told to mark ${field} in error, and then to move focus to it once, which no later snapshot reply does again (#412)`, async () => {
+      const opened = await connected(name);
+      assert.equal(opened.form.shown?.fieldInError, undefined);
+      await pressSave(opened);
+      const before = opened.page.instructions.length;
+      opened.latest().reply(changeReplyStatus[outcome], refusedSaves[outcome]);
+      await settled();
+
+      assert.equal(opened.form.shown?.error, refusedSaves[outcome].message);
+      assert.equal(opened.form.shown?.fieldInError, field);
+      assert.deepEqual(opened.page.instructions.slice(before).slice(-2), ["show form", `focus ${field}`]);
+
+      // The form is shown again with each snapshot reply: the field stays in error, and focus stays where the household put it.
+      opened.display.clock.advance(15_000);
+      await settled();
+      await answer(opened);
+      assert.equal(opened.form.shown?.fieldInError, field);
+      assert.equal(opened.page.instructions.filter((told) => told.startsWith("focus")).length, 1);
+    });
+  }
+
+  test(`the ${name} form's field is no longer marked from the press that sends the draft again, and stays unmarked when that save is stored or refused for something other than the draft (#412)`, async () => {
+    for (const [status, reply, error] of [
+      [200, { outcome: "applied", location: "/wall/lists/view?list=groceries" }, ""],
+      [503, { outcome: "paused", message: "The household is being updated." }, "The household is being updated."],
+      [404, { outcome: "missing", message: "List no longer available." }, "List no longer available."],
+    ] as const) {
+      const opened = await connected(name);
+      await pressSave(opened);
+      opened.latest().reply(400, refusedSaves.invalid);
+      await settled();
+      assert.equal(opened.form.shown?.fieldInError, field);
+
+      await pressSave(opened);
+      assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined], reply.outcome);
+      opened.latest().reply(status, changeReply(reply));
+      await settled();
+      assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], [error, undefined], reply.outcome);
+    }
+  });
+
+  test(`the ${name} form's field, marked by a stale save, stays marked while the server is lost, is unmarked with the error line when the server answers again, and is not marked again when the module asks for the current state itself and it is as the form holds it (#412, #453)`, async () => {
+    const opened = await connected(name);
+    await pressSave(opened);
+    opened.latest().reply(409, refusedSaves.stale);
+    await settled();
+    await loseServer(opened);
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], [refusedSaves.stale.message, field]);
+
+    opened.display.clock.advance(3_000);
+    await settled();
+    opened.latest().reply(200, snapshotReply());
+    await settled();
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined]);
+
+    assert.equal(opened.latest().asksForJson, true);
+    opened.latest().reply(409, refusedSaves.stale);
+    await settled();
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined]);
+    assert.equal(opened.page.instructions.filter((told) => told.startsWith("focus")).length, 1);
+  });
+
+  test(`the ${name} form the server rendered with its field in error keeps it marked until the draft is sent again (#412)`, async () => {
+    const opened = await connected(name, { rendered: { renderedError: "Enter fewer characters.", renderedFieldInError: field } });
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["Enter fewer characters.", field]);
+    assert.ok(!opened.page.instructions.some((told) => told.startsWith("focus")));
+
+    await pressSave(opened);
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined]);
+  });
+
+  test(`the ${name} form is not told to mark a field in error when an update pauses writes, when the connection is lost while saving, or when the server's answer is not about the draft (#412)`, async () => {
+    for (const [label, respond] of [
+      ["paused", (save: InMemoryRequest) => save.reply(503, changeReply({ outcome: "paused", message: "The household is being updated." }))],
+      ["lost", (save: InMemoryRequest) => save.fail()],
+      ["missing", (save: InMemoryRequest) => save.reply(404, changeReply({ outcome: "missing" }))],
+      ["not a change reply", (save: InMemoryRequest) => save.reply(500, "Internal error")],
+    ] as const) {
+      const opened = await connected(name);
+      await pressSave(opened);
+      respond(opened.latest());
+      await settled();
+
+      assert.notEqual((opened.form.shown?.error ?? "") + (opened.form.shown?.message ?? ""), "", label);
+      assert.equal(opened.form.shown?.fieldInError, undefined, label);
+      assert.ok(!opened.page.instructions.some((told) => told.startsWith("focus")), label);
+    }
+  });
+}
 
 test("an item form posted through the module and answered missing says the item is no longer available, and the list when the reply says the list is gone, with the draft kept", async () => {
   for (const [reply, words] of [

@@ -2,6 +2,7 @@ test/agenda-view.test.ts
 test/all-day-event-editing.test.ts
 test/all-day-event-over-several-days.test.ts
 test/all-day-length.test.ts
+test/benchmark-household.test.ts
 test/browser-groups.test.ts
 test/calendar-date.test.ts
 test/calendar-views.test.ts
@@ -28,6 +29,7 @@ test/native-calendar.test.ts
 test/open-a-day.test.ts
 test/profile-order-and-deletion.test.ts
 test/recurrence-fields.test.ts
+test/release-evidence-record.test.ts
 test/return-view.test.ts
 test/series-editing.test.ts
 test/series-password-limit.test.ts

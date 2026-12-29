@@ -61,6 +61,14 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
+test("the soak test's runs in Firefox that pass and are stopped, and those that lose their server or cannot tell which wall display is their own, are a group each, so each stays well under the limit (#440)", () => {
+  for (const file of ["test/browser/soak.test.ts", "test/browser/soak-server-and-pairing.test.ts"]) {
+    const group = groups.find((each) => filesOf(each).includes(file));
+    assert.ok(group, `Expected ${file} in a group`);
+    assert.deepEqual(filesOf(group), [file]);
+  }
+});
+
 test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
@@ -73,14 +81,15 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
 });
 
-test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event is a group apart from the panel, so each stays well under the limit", () => {
+test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event, with a save whose answer was lost, is a group apart from the panel, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const reconnect = groupOf("test/browser/reconnect.test.ts");
   const drafts = groupOf("test/browser/event-panel-drafts.test.ts");
   const panel = groupOf("test/browser/event-panel.test.ts");
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
-  assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts"]);
+  // The saves whose answer was lost (#456) are here for the room this group has: they are of the same forms and drafts.
+  assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts", "test/browser/lost-answer.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 

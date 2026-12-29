@@ -16,6 +16,7 @@ import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
+import { connectAboutView } from "./wall-connection-about.ts";
 import type { Appearance } from "./appearance.ts";
 import type { IdleSettings } from "./idle-settings.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
@@ -168,6 +169,11 @@ export type StoredFormSubject = {
    */
   staysOnlyWithDraft?: boolean;
   /**
+   * On the rename, item and meal slot forms: the name of the field that holds the draft, which a save refused for its
+   * draft marks in error. Left out, no refusal marks a field.
+   */
+  draftField?: string;
+  /**
    * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
    * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
    * form adds something new, so the browser sends it once the server answers, as it sends the calendar's add form.
@@ -190,13 +196,17 @@ export type FormView = {
    * as a wrong administrator password on a form the browser sends. Empty when it rendered none.
    */
   renderedError: string;
+  /** The name of the field that error line is about, on a form with a `draftField` the server rendered in error. */
+  renderedFieldInError: string | undefined;
   /**
    * Whether the server rendered the current panel with something in it, as it does on a form refused because what
    * it changes changed, and on the delete confirmation.
    */
   renderedCurrent: boolean;
-  /** Shows the form in this state. The draft's fields are never touched. */
+  /** Shows the form in this state. What the draft's fields hold is never touched. */
   show(state: FormState): void;
+  /** Moves focus to the field of this name. */
+  focusField(name: string): void;
   /**
    * The revision of the event the form holds, at this moment, read from that one field: no other field is looked
    * at. Undefined on the add form.
@@ -227,8 +237,11 @@ export type FormView = {
   putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
-  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
-  submitNatively(): void;
+  /**
+   * Has the browser send the form its own way, as if the button had been pressed. That replaces the page. `answerLost`: the
+   * answer to an earlier save of the form never came, which a form about an entire series tells the server.
+   */
+  submitNatively(answerLost: boolean): void;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
   panel?: EventPanel;
 };
@@ -243,11 +256,13 @@ export type EventPanel = {
   showCalendar(calendar: ReadOnlyCalendar): void;
   /** Leaves nothing of the calendar behind the panel. */
   hideCalendar(): void;
+  /** Whether the draft the form was opened with was kept after a save whose answer never came. */
+  draftAfterLostAnswer: boolean;
   /**
-   * Keeps what was typed for the next time the form is opened, if anything was. `sent` says that the form is being sent:
-   * it is forgotten when a calendar view says it was saved.
+   * Keeps what was typed for the next time the form is opened, if anything was. `answerLost`: a save of it was sent whose
+   * answer has not come. `sent` says that the form is being sent: it is forgotten when a calendar view says it was saved.
    */
-  keepDraft(sent?: "sent"): void;
+  keepDraft(answerLost: boolean, sent?: "sent"): void;
   /**
    * Forgets what was typed. When what the panel is about is gone, so is whatever was typed into any form about it: an
    * occurrence's, or the whole series'. When the event may not be shown any more, that is every form about the event.
@@ -276,6 +291,11 @@ export type FormState = {
   showsCurrentEvent: boolean;
   /** The error line: what the server said when it refused the form's last change. Empty shows none. */
   error: string;
+  /**
+   * The name of the field the error line is about, which is marked in error as the server marks it: described by the
+   * error before its own help, and invalid. Undefined marks none, and leaves the draft's field its own help alone.
+   */
+  fieldInError: string | undefined;
   /**
    * What the page shows in place of everything of the form's subject other than the draft: what the page shows
    * around the form and the current panel. Empty shows the subject. Only a form about something else the server
@@ -373,6 +393,17 @@ export type ListsConfirmationView = {
 };
 
 /**
+ * The About page, as a paired wall display is sent it: a wall page that is not the calendar and holds no draft, so it
+ * leaves for the disconnected calendar page when the server is lost, as ruled. The About page sent to a browser
+ * that holds no display pairing is no page this module has a part in, and stays.
+ */
+export type AboutView = {
+  kind: "about";
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
+};
+
+/**
  * The chores page. Its Complete and Undo are one-press controls and it holds no draft, so it leaves for the
  * disconnected calendar page when the server is lost, as a confirmation about a shared list does.
  */
@@ -390,8 +421,8 @@ export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
 export type WallView =
-  | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | DisconnectedView
-  | WithoutAccessView;
+  | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | AboutView
+  | DisconnectedView | WithoutAccessView;
 
 /** The calendar of a snapshot reply and the view it is of, with the wall display's clock when it was asked for. */
 export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt">
@@ -521,6 +552,7 @@ export function connectWallDisplay(display: WallDisplayAdapters) {
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "meal plan") connectMealPlanView(adapters, snapshots, view);
   else if (view.kind === "lists confirmation" || view.kind === "chores") connectListsConfirmationView(adapters, snapshots, view);
+  else if (view.kind === "about") connectAboutView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

@@ -105,6 +105,29 @@ test("a saved form's draft is forgotten and any other stays, one whose form is o
   assert.equal(session.getItem("openskyframe.wall.eventDrafts"), null);
 });
 
+test("a draft kept after a lost answer says so until the server answers its form at the revision it was made on (#456)", () => {
+  const { drafts } = display();
+  const about = { event: "7", scope: "series" };
+  const onRevision = (revision: string): Draft => ({ units: ["title"], entries: [["revision", revision], ["title", "Moved"]], typedStarts: [] });
+  drafts.keep({ event: "7" }, titled("Another form"), false, true);
+  drafts.keep(about, onRevision("r1"), true, true);
+  // Neither another form on screen nor a deletion says what became of it.
+  drafts.holdSent();
+  assert.equal(drafts.kept(about)?.answerLost, true);
+  // An answer at another revision tells what changed on that page alone: this draft is still on the earlier one.
+  drafts.answered(about, "r2");
+  assert.equal(drafts.kept(about)?.answerLost, true);
+  drafts.answered(about, "r1");
+  assert.equal(drafts.kept(about)?.answerLost, false);
+  assert.equal(titleOf(drafts.kept({ event: "7" })), "Another form");
+  assert.equal(drafts.kept({ event: "7" })?.answerLost, true);
+
+  drafts.keep(about, onRevision("r1"));
+  drafts.markGoneAsSent(about);
+  drafts.holdSent();
+  assert.equal(drafts.kept(about)?.answerLost, false);
+});
+
 test("what is not a draft is none, and a browser without session storage keeps none", () => {
   const { session, clock } = display();
   for (const broken of ["{", "null", '{"[\\"\\",\\"\\",\\"\\"]":{"units":["title"],"entries":[[1,2]],"keptAt":1}}']) {
@@ -369,6 +392,8 @@ function openedPanel(drafts: ReturnType<typeof eventDrafts>, fields: DraftField[
     pressCancel: (more: object = {}) => !tell("click", cancel, { button: 0, ...more }).defaultPrevented,
     /** What the page's script does when it does not throw: `dismissed` is told how the panel is closed. */
     start: (dismissed: (dismissal: string) => void) => { panel?.start().onDismiss(dismissed); },
+    /** What the connection module does as it has the form sent, and as it is not: it keeps the draft, saying what it knows. */
+    keepDraft: (answerLost: boolean, sent?: "sent") => { panel?.start().keepDraft(answerLost, sent); },
   };
 }
 
@@ -393,6 +418,29 @@ test("a draft in a form that the browser sends, its script having thrown, is for
     drafts.forgetSent();
     assert.equal(drafts.kept(subject), undefined, "saved");
   }
+});
+
+test("whether the answer to a save was lost stays in the draft as the connection module kept it when the browser then sends the form, and is not known of a form the browser sends by itself (#417, #456)", () => {
+  const editForm = () => [hidden("event", "7"), hidden("revision", "2"), text("title", "Dentist")];
+  const subject = { event: "7" };
+  const sentWith = (before: (panel: ReturnType<typeof openedPanel>) => void) => {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    const panel = openedPanel(drafts, editForm());
+    before(panel);
+    panel.submit();
+    return drafts.kept(subject)?.answerLost;
+  };
+  // A save, whose answer may be lost: the module keeps the draft so, and has the browser send the form at once.
+  assert.equal(sentWith((panel) => panel.keepDraft(true, "sent")), true);
+  // The review of a series edit, which saves nothing.
+  assert.equal(sentWith((panel) => panel.keepDraft(false, "sent")), false);
+  // The page's script threw: nobody hears what becomes of the save.
+  assert.equal(sentWith(() => {}), true);
+  // Nor of a later one that the browser sends by itself after one the module knew of.
+  assert.equal(sentWith((panel) => { panel.keepDraft(false, "sent"); panel.submit(); }), true);
+  // Nor of one after a draft that was kept as the panel closed, which sent nothing, on a page the browser then restored.
+  assert.equal(sentWith((panel) => panel.keepDraft(false)), true);
 });
 
 test("a deletion that the browser sends, its script having thrown, takes the drafts about the event with it once the calendar says it was done", () => {

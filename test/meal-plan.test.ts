@@ -238,6 +238,8 @@ test("a save posted with a revision that is not the slot's is answered with stat
   assert.equal(fieldValue(page, "revision"), stored[0].revision);
   assert.deepEqual(storedSlots(home.directory), stored);
   assert.equal(entryShown(await home.page(), "2027-06-10", "dinner"), "Pizza");
+  // The field is marked as the one the error is about, as it is for an entry that cannot be stored (#453).
+  assert.match(page, /<input name="entry"[^>]* aria-describedby="page-error meal-entry-help" aria-invalid="true"/);
 });
 
 test("when the slot was cleared meanwhile, the stale save's reply says the slot is now empty", async (t) => {
@@ -448,10 +450,10 @@ test("the month view links to Meals in its navigation bar, and the plan is a mai
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.match(bar(await home.page("/wall/calendar")),
-    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><a href="\/about">About<\/a><form [^>]*action="\/wall\/calendar-only"/);
   assert.equal(bar(await home.page()),
     '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
-      + '<p class="access">Calendar read-only</p>');
+      + '<a href="/about">About</a><p class="access">Calendar read-only</p>');
 });
 
 test("while a wall PIN is set, the meal plan offers Edit layout in its navigation bar, and never the calendar-only switch", async (t) => {
@@ -461,7 +463,7 @@ test("while a wall PIN is set, the meal plan offers Edit layout in its navigatio
 
   assert.equal(bar(await home.page()),
     '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
-      + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
+      + '<a href="/wall/layout">Edit layout</a><a href="/about">About</a><p class="access">Calendar read-only</p>');
 });
 
 test("no meals page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {
@@ -631,6 +633,7 @@ test("a slot's form sent by the wall display's script is answered with a change 
   const stale = await home.script(mine.path, withFields(mine.fields, { entry: "Tacos" }));
   assert.deepEqual(stale, { status: 409, body: {
     outcome: "stale", message: "Another wall display changed this meal slot. Review the current meal entry before saving yours.",
+    messageAfterLostAnswer: "This meal slot has changed since you opened this form. Review the current meal entry before saving yours.",
     currentEventHtml: "<h2>Current meal entry</h2>\n      <p>Pizza</p>", revision: pizza.revision,
   } });
   assert.deepEqual(storedSlots(home.directory), [pizza]);
@@ -772,7 +775,9 @@ test("the navigation bar of a week view leads to Meals with that week, and every
 
   for (const address of ["/wall/meals?" + weekQuery, "/wall/meals?week=2027-07-01&" + weekQuery]) {
     const plan = await home.page(address);
-    assert.deepEqual(navigationLinks(plan), { Calendar: weekAddress, Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery }, address);
+    assert.deepEqual(navigationLinks(plan), { Calendar: weekAddress, Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery,
+      About: "/about?" + weekQuery,
+    }, address);
     const mealsAddresses = addressesOf(plan).filter((each) => each.startsWith("/wall/meals"));
     // Previous week, This week, Next week, the navigation bar's Meals and the 28 slots.
     assert.equal(mealsAddresses.length, 32, address);

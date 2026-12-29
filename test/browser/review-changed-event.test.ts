@@ -56,7 +56,7 @@ test("pressing \"Review current event\" after a second wall display changed the 
   assert.match(reply.headers()["content-type"], /^application\/json\b/);
   const currentEvent = await reply.json();
   const message = "Another wall display changed this event. Review the current event before saving your changes.";
-  assert.deepEqual(Object.keys(currentEvent), ["outcome", "message", "currentEventHtml", "revision"]);
+  assert.deepEqual(Object.keys(currentEvent), ["outcome", "message", "messageAfterLostAnswer", "currentEventHtml", "revision"]);
   assert.equal(currentEvent.outcome, "stale");
   assert.equal(currentEvent.message, message);
   assert.notEqual(currentEvent.revision, heldRevision);

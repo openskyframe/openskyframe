@@ -105,6 +105,9 @@ export const wallHooks = {
   // The chores page's section of today's chores. The page holds no draft: it leaves for the disconnected calendar
   // page of the view its address carries when the server is lost, as a confirmation about a shared list does.
   choresPage: "data-chores-page",
+  // The About page as a paired wall display is sent it, which holds no draft and leaves for the disconnected calendar
+  // page when the server is lost. The page sent to any other browser carries neither this nor the wall script.
+  aboutPage: "data-about-page",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
@@ -395,6 +398,9 @@ export const seriesFormFields = {
   // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
   // holding the draft the post carries, and saves nothing. That form has no password field.
   back: "back",
+  // Hidden, and in no page as the server renders it: a script adds it as it has the browser send a form whose earlier
+  // save was never answered, so that the page that finds the form out of date does not say who changed it (#456).
+  answerLost: "answerLost",
 } as const;
 
 /**

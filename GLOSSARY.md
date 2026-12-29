@@ -332,6 +332,10 @@ The one assembled copy of a release's application from which every **Installatio
 **Build identity**
 The commit a build was made from, reported beside the version so that two builds of one version can be told apart.
 
+**Notices**
+The licences and attributions of everything distributed in an artefact, carried in the notices file at the root of the **Release tree** and shown on the About page.
+_Avoid_: Credits
+
 **Update command**
 The one command that holds the order of an update's steps and decides, at each step, what happens next, including a **Rollback**.
 
@@ -356,3 +360,19 @@ _Avoid_: Test rig, target device
 **Support matrix**
 The published list of the Linux release, runtime, package format and browser that the project has verified, and on which **Reference hardware**.
 _Avoid_: Compatibility list
+
+**Release candidate**
+A tagged build on which release evidence is gathered and the final walk through the release acceptance checklist is done.
+_Avoid_: Beta, pre-release
+
+**Release evidence record**
+The per-release document listing every acceptance checklist item, non-functional target and architecture gate with its owning component, its evidence and its result, which the owner signs for one **Release candidate**.
+_Avoid_: Sign-off sheet, QA report
+
+**Soak test**
+The 72-hour run of repeated blank and wake, restarts and network interruption on the reference wall display, whose log records each interruption and whether the **Wall display** recovered from it without a touch. Its **Soak rehearsal** is the same run compressed to minutes, which CI runs.
+_Avoid_: Stress test, burn-in
+
+**Soak rehearsal**
+The compressed run of the **Soak test** that CI runs against the Compose path: each kind of interruption CI can cause, once, in a few minutes.
+_Avoid_: Mini soak, smoke soak

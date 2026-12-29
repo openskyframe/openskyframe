@@ -209,3 +209,133 @@ test("with --packaged-client the wall display is the packaged client, which the 
   const service = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--packaged-client", "/usr/bin/openskyframe-client"];
   assert.equal(readInstallCheckArguments(service)?.wallDisplay.packagedClient, true);
 });
+
+test("for the soak test, the container adapter can restart the service and leave the container engine to its machine restart, which resolves once the server's container reports itself healthy again", async () => {
+  const { commands, docker } = recordingDocker("starting", "healthy");
+  let engineRestarts = 0;
+  const adapter = containerAdapter("openskyframe", "openskyframe", {
+    docker, pause: async () => {}, restartEngine: async () => { engineRestarts += 1; }, restart: "service",
+  });
+
+  await adapter.restart();
+  assert.equal(engineRestarts, 0);
+  assert.deepEqual(commands, ["compose --project-name openskyframe restart openskyframe"]);
+
+  await adapter.restartMachine?.();
+  assert.equal(engineRestarts, 1);
+  assert.equal(commands.filter((command) => command.startsWith("inspect ")).length, 2);
+  assert.equal(containerAdapter("openskyframe", "openskyframe", { docker }).restartMachine, undefined);
+});
+
+test("the container adapter reports the server container's memory, as Docker counts it, and the size of its data directory", async () => {
+  const commands: string[] = [];
+  const docker = async (args: string[]) => {
+    commands.push(args.join(" "));
+    if (args[0] === "ps") return "c0ffee\n";
+    if (args[0] === "stats") return "52.5MiB / 7.6GiB\n";
+    if (args.some((arg) => arg.startsWith("du "))) return "2048\t/var/lib/openskyframe/household\n";
+    return "";
+  };
+  assert.deepEqual(await containerAdapter("openskyframe", "openskyframe", { docker }).usage?.(), { memory: 52.5 * 1024 * 1024, storage: 2048 * 1024 });
+  assert.ok(commands.includes("stats --no-stream --format {{.MemUsage}} c0ffee"), commands.join("\n"));
+  assert.ok(commands.includes('compose --project-name openskyframe exec -T openskyframe sh -c du -sk "$OPENSKYFRAME_DATA_DIR"'), commands.join("\n"));
+});
+
+/** A clock whose pauses pass at once, moving its time on. */
+function steppedClock() {
+  let time = 0;
+  return { now: () => time, async pause(milliseconds: number) { time += milliseconds; } };
+}
+
+/**
+ * The server's machine, as the command that reaches it answers: asked to reboot, it goes down 30 s later, comes back
+ * after another 60 s as a new boot, and its server is active 10 s after that. While it is down no command reaches it. A
+ * reboot may be `refused`, which leaves it running, or `drops` the command that asked for it as the machine goes down;
+ * `bootId` is what it prints for its boot id in every boot, instead of one of its own;
+ * `comesBack: false` stands for a machine that stays down, and `unitSays` for what the unit's state is said to be in the
+ * new boot, with exit status 0, instead of "active".
+ */
+function serverMachine({ refused = false, drops = false, comesBack = true, bootReadable = true, bootId, unitSays = "active" }: {
+  refused?: boolean; drops?: boolean; comesBack?: boolean; bootReadable?: boolean; bootId?: string; unitSays?: string;
+} = {}) {
+  const clock = steppedClock();
+  const commands: string[] = [];
+  let asked: number | undefined;
+  const run = async (program: string, args: string[]) => {
+    const command = [program, ...args].join(" ");
+    commands.push(command);
+    const failed = (said: string) => new Error(`${command} failed: ${said}`);
+    const since = asked === undefined ? -1 : clock.now() - asked;
+    const firstBoot = since < 30_000;
+    if (!firstBoot && (!comesBack || since < 90_000)) throw failed("Connection refused");
+    switch (command) {
+      case "ssh root@wall-server cat /proc/sys/kernel/random/boot_id":
+        if (!bootReadable) throw failed("Permission denied");
+        if (bootId !== undefined) return bootId;
+        return firstBoot ? "1b4e28ba-2fa1-11d2-883f-0016d3cca427\n" : "6fa459ea-ee8a-4ca4-894e-db77e160355e\n";
+      case "ssh root@wall-server systemctl reboot":
+        if (refused) throw failed("Access denied");
+        asked = clock.now();
+        if (drops) throw failed("Connection closed by remote host");
+        return "";
+      case "ssh root@wall-server systemctl is-active openskyframe.service":
+        if (firstBoot) return "active\n";
+        if (since < 100_000) throw failed("");
+        return `${unitSays}\n`;
+      default: return assert.fail(`Unexpected command: ${command}`);
+    }
+  };
+  const adapter = serviceAdapter(["ssh", "root@wall-server"], { run, clock });
+  const reboots = () => commands.filter((command) => command.endsWith("systemctl reboot")).length;
+  return { clock, commands, reboots, restart: () => adapter.restartMachine!() };
+}
+
+/** The 20 seconds a machine is given to go down, the ten-minute limit, and the last pause between two looks. */
+const machineRestartLimit = 20_000 + 10 * 60_000 + 5_000;
+
+test("for the soak test, the service adapter's machine restart is over only once the server's machine runs another boot with the server's unit active, whether or not the connection ended as the machine went down", async () => {
+  for (const drops of [false, true]) {
+    const machine = serverMachine({ drops });
+    await machine.restart();
+    assert.ok(machine.clock.now() >= 100_000, `Expected the wait to last until the new boot's server is active, 100 s on, not ${machine.clock.now() / 1000} s`);
+    assert.equal(machine.reboots(), 1);
+  }
+});
+
+test("the server machine restart fails within its ten-minute limit when the reboot is refused and the machine stays up, saying that the machine did not restart and why the command failed", async () => {
+  const machine = serverMachine({ refused: true });
+  await assert.rejects(machine.restart(), new RegExp("^Error: the server's machine did not restart within 10 minutes of being asked to: it still runs the boot it ran before "
+    + "\\(ssh root@wall-server systemctl reboot failed: Access denied\\)$"));
+  assert.ok(machine.clock.now() <= machineRestartLimit, `Expected the limit to end the wait, not ${machine.clock.now() / 1000} s`);
+});
+
+test("the server machine restart fails at its ten-minute limit, naming the server's unit, when the machine goes down and never comes back", async () => {
+  const machine = serverMachine({ comesBack: false });
+  await assert.rejects(machine.restart(),
+    /^Error: openskyframe\.service was not active 10 minutes after the server's machine was asked to restart: the machine could not be reached \(.*Connection refused\)$/);
+  assert.ok(machine.clock.now() >= 10 * 60_000 && machine.clock.now() <= machineRestartLimit, `Expected the ten-minute limit to end the wait, not ${machine.clock.now() / 1000} s`);
+});
+
+test("the server machine restart is not asked for when the boot the machine runs cannot be read, as nothing could then tell that it restarted", async () => {
+  const unreadable = serverMachine({ bootReadable: false });
+  await assert.rejects(unreadable.restart(), /Permission denied$/);
+  assert.equal(unreadable.reboots(), 0);
+  // A login message, or an answer that is not whole, would differ from the next one without any restart.
+  for (const bootId of ["\n", "Welcome to the server\n", "1b4e28ba-2fa1\n", "Welcome\n1b4e28ba-2fa1-11d2-883f-0016d3cca427\n"]) {
+    const machine = serverMachine({ bootId });
+    await assert.rejects(machine.restart(), /^Error: the server's machine gave no boot id: it said "/, JSON.stringify(bootId));
+    assert.equal(machine.reboots(), 0, JSON.stringify(bootId));
+  }
+});
+
+test("a unit that answers other than active, with exit status 0, is waited on no longer than the ten-minute limit of the server machine restart", { timeout: 10_000 }, async () => {
+  const machine = serverMachine({ unitSays: "reloading" });
+  await assert.rejects(machine.restart(), /^Error: openskyframe\.service was not active 10 minutes after the server's machine was asked to restart: its state was "reloading"$/);
+  assert.ok(machine.clock.now() <= machineRestartLimit, `Expected the limit to end the wait, not ${machine.clock.now() / 1000} s`);
+});
+
+test("the service adapter reports the server's memory and storage, and with no command that reaches the server it cannot restart the machine it runs on", async () => {
+  const run = async (_program: string, args: string[]) => args.includes("MemoryCurrent") ? "73400320\n" : "1024\t/var/lib/openskyframe\n";
+  assert.deepEqual(await serviceAdapter(["ssh", "root@wall-server"], { run }).usage?.(), { memory: 73400320, storage: 1024 * 1024 });
+  assert.equal(serviceAdapter([], { run }).restartMachine, undefined);
+});

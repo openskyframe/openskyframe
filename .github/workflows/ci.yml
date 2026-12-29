@@ -36,6 +36,27 @@ jobs:
         with:
           node-version: ${{ matrix.node != 'pinned' && matrix.node || '' }}
           node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
+      # On the pinned Node the fast suite runs on the Node binary a supported installation runs (#250): the one in the
+      # server package, built here for the runner's architecture by the one package build, which needs no dependency,
+      # checked to be exactly the version .node-version pins, and put first on the PATH of every step that follows.
+      - name: Run the fast suite on the Node runtime of the built server package
+        if: matrix.node == 'pinned'
+        timeout-minutes: 5
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) architecture=amd64 ;;
+            ARM64) architecture=arm64 ;;
+            *) echo "No server package is built for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          node packaging/packages.ts "$RUNNER_TEMP/server-package" --architecture "$architecture" --only server
+          dpkg-deb --extract "$RUNNER_TEMP"/server-package/openskyframe_*_"$architecture".deb "$RUNNER_TEMP/server-package/root"
+          bundled="$RUNNER_TEMP/server-package/root/usr/lib/openskyframe/node/bin"
+          test "$("$bundled/node" -p process.versions.node)" = "$(tr -d '[:space:]' <.node-version)"
+          echo "$bundled" >> "$GITHUB_PATH"
+          echo "BUNDLED_NODE=$bundled/node" >> "$GITHUB_ENV"
+      - name: Check that the Node of the steps that follow is the server package's
+        if: matrix.node == 'pinned'
+        run: test "$(node -p process.execPath)" = "$BUNDLED_NODE"
       - name: Install Node dependencies
         run: npm ci
       # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
@@ -65,7 +86,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -97,6 +118,8 @@ jobs:
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
           - { node: pinned, group: meals-and-chores, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: soak, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: soak-server-and-pairing, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -433,6 +456,93 @@ jobs:
           if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
           if [ -f "$INSTALL-fresh/compose.yaml" ]; then (cd "$INSTALL-fresh" && COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-fresh" docker compose logs openskyframe); fi
 
+  # The soak test's compressed rehearsal (spec #91, #257), once per architecture, each on a native runner, against an
+  # installation from the private-LAN Compose definition, as the install check's job makes it from an image built
+  # here under a test-only name and never published: each kind of interruption the Compose path and a Firefox wall
+  # display can cause, once, the server's machine restart being a restart of the container engine, and then a
+  # rehearsal whose wall display never gets its network back, which must fail naming that interruption. The 72-hour
+  # run itself is never run in CI: it is done on the reference wall display (README.md).
+  soak-rehearsal:
+    name: soak rehearsal (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      COMPOSE_PROJECT_NAME: openskyframe-soak-rehearsal
+      IMAGE: localhost/openskyframe-ci
+      ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
+      - name: Install what Firefox and the rehearsal need from the operating system
+        timeout-minutes: 5
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
+      - name: Name the installation directory
+        run: echo "INSTALL=$RUNNER_TEMP/openskyframe" >> "$GITHUB_ENV"
+      - name: Build the image
+        timeout-minutes: 8
+        run: |
+          test/compose-path.sh build 0.1.0-ci.1
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:0.1.0-ci.1")" = "linux/$ARCHITECTURE"
+      - name: Install it from the private-LAN Compose definition
+        timeout-minutes: 5
+        run: test/compose-path.sh install 0.1.0-ci.1
+      # The rehearsal and its variant kept from recovering take about 5 minutes together: the command stops them at 10.
+      - name: Run the soak rehearsal, and the rehearsal kept from recovering
+        timeout-minutes: 12
+        run: timeout --signal=TERM --kill-after=10s 600s test/compose-path.sh soak-rehearsal
+      - name: Show the soak rehearsals' logs and the server's log
+        if: always()
+        run: |
+          for log in "$INSTALL-soak.log" "$INSTALL-soak-prevented.log"; do if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi; done
+          if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+
   # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built by
   # the one package build (packaging/packages.ts) from release trees of the checkout and the pinned Node, checked
   # against its published checksum, three versions of the checkout and two test-only builds with an injected fault,
@@ -747,6 +857,120 @@ jobs:
         timeout-minutes: 45
         run: |
           timeout --signal=TERM --kill-after=10s 2640s test/client-package/check-kiosk-in-systemd.sh \
+            "$RUNNER_TEMP/client-package" "$OPENSKYFRAME_ORIGIN" /srv/openskyframe/tls/ca.pem "$COMPOSE_PROJECT_NAME"
+      - name: Show the server's log
+        if: always()
+        run: docker compose logs openskyframe
+
+  # The soak test's kiosk adapter (#400): the packaged client installed in Debian 13 booted with systemd, as in the
+  # kiosk autostart job, and its kiosk session the wall display of a short soak run against a Compose server, which
+  # blanks the display through the session's own idle path and wakes it with a touch that reaches no page, and of a
+  # run whose display is kept from waking, which must fail naming that interruption. A job of its own, so that neither
+  # job's check step comes near its limit. It runs only on CI's runners, as the kiosk autostart check does.
+  kiosk-soak:
+    name: kiosk soak (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      COMPOSE_PROJECT_NAME: openskyframe-kiosk-soak
+      IMAGE: openskyframe-kiosk-soak-openskyframe
+      ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Build the packaged client
+        timeout-minutes: 5
+        run: node packaging/packages.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE" --only client
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Restore the operating system packages from the cache
+        id: system-packages
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/restore-system-packages
+      - name: Install what Firefox and the soak run need from the operating system
+        timeout-minutes: 5
+        uses: ./.github/actions/install-system-packages
+        with:
+          cache: ${{ steps.system-packages.outputs.cache }}
+          began: ${{ steps.system-packages.outputs.began }}
+      - name: Save the operating system packages to the cache
+        if: steps.system-packages.outputs.cache == 'make'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/tmp/openskyframe-system-packages
+          key: ${{ steps.system-packages.outputs.key }}
+      # Ubuntu 24.04 forbids unprivileged user namespaces to programs without an AppArmor profile, and so the kiosk's
+      # Firefox its sandbox; Debian 13, where the client runs, does not.
+      - name: Allow unprivileged user namespaces as Debian 13 does
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The server is at the runner's private address, as on a household's network, since Firefox tells a page of a
+      # private address that reaches the packaged client's page server from one of the loopback address (#405).
+      - name: Choose the server's address
+        run: |
+          address=$(ip -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+          case $address in
+            10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
+            *) echo "The runner has no private address to serve at: ${address:-none}" >&2; exit 1 ;;
+          esac
+          echo "SERVER_ADDRESS=$address" >>"$GITHUB_ENV"
+          echo "OPENSKYFRAME_ORIGIN=https://$address:8443" >>"$GITHUB_ENV"
+      - name: Build the runtime image
+        timeout-minutes: 10
+        run: |
+          docker compose build --pull openskyframe
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
+      - name: Issue the certificates with the image's certificate setup command
+        run: |
+          sudo install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls
+          docker run --rm --user root --network none \
+            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem \
+            --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
+            --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
+            --mount type=volume,src=openskyframe-kiosk-soak-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
+            "$IMAGE" node src/command.ts set-up-certificates "$SERVER_ADDRESS"
+      - name: Start the server with Compose
+        timeout-minutes: 3
+        run: |
+          printf 'services:\n  openskyframe:\n    ports: ["%s:8443:8443"]\n' "$SERVER_ADDRESS" >"$RUNNER_TEMP/published-port.yml"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
+      # The two soak runs take about 5 minutes together: the command stops them at 10.
+      - name: Blank and wake the kiosk's display in a soak run, and in one whose display is kept from waking
+        timeout-minutes: 12
+        run: |
+          timeout --signal=TERM --kill-after=10s 600s test/client-package/check-kiosk-in-systemd.sh --soak \
             "$RUNNER_TEMP/client-package" "$OPENSKYFRAME_ORIGIN" /srv/openskyframe/tls/ca.pem "$COMPOSE_PROJECT_NAME"
       - name: Show the server's log
         if: always()

@@ -22,13 +22,20 @@
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
+# With --soak it checks instead the soak test's kiosk adapter (#400): installed, turned on with the idle time 1 minute
+# saved and booted, the kiosk session is the wall display of a short soak run, which has its wall display go dark after
+# 1 minute (the setup screen's idle time counts only until the display is paired, #366) and blanks it through the
+# session's own idle path and wakes it with a touch that reaches no page, recovering with no further touch to show the
+# event created while it was blank; then of a run whose display is kept from waking, which must fail naming that
+# interruption. It is a step of its own in CI, so that each step stays well under its limit.
+#
 # The container has no display: its drop-in starts the kiosk session's labwc on a headless output, and has the
 # client's Firefox listen for WebDriver BiDi on 127.0.0.1:9222, where this check reads what the kiosk shows. It runs
 # from the checkout, with Node, the Node dependencies and Playwright's Firefox installed, against a running server
 # whose household is not claimed yet, started with Docker Compose under the project given, and the client package
 # built for this machine.
 #
-# Usage: test/client-package/check-kiosk-in-systemd.sh <client package directory> <server address> <certificate authority file> <Compose project>
+# Usage: test/client-package/check-kiosk-in-systemd.sh [--soak] <client package directory> <server address> <certificate authority file> <Compose project>
 #
 # The server address is a private one of this machine, as a server's is on a household's network: what Firefox lets the
 # wall page send to the client's own page server is checked for such an address.
@@ -43,8 +50,13 @@ if [ "${GITHUB_ACTIONS-}" != true ]; then
   echo "This check boots systemd in a privileged container, and runs only on CI's runners (GITHUB_ACTIONS=true)." >&2
   exit 2
 fi
+soak=false
+if [ "${1-}" = --soak ]; then
+  soak=true
+  shift
+fi
 if [ $# -ne 4 ]; then
-  echo "Usage: test/client-package/check-kiosk-in-systemd.sh <client package directory> <server address> <certificate authority file> <Compose project>" >&2
+  echo "Usage: test/client-package/check-kiosk-in-systemd.sh [--soak] <client package directory> <server address> <certificate authority file> <Compose project>" >&2
   exit 2
 fi
 packages=$(cd "$1" && pwd)
@@ -77,13 +89,39 @@ kiosk_shows_in_a_window() {
 # How many clients the kiosk session has ended since the machine's boot because they showed no window.
 clients_without_a_window() { inside sh -c "journalctl _UID=\$(id -u $account) --boot --output cat --no-pager | grep -c '^kiosk-client: labwc listed no window'" || true; }
 
+# The container is given the machine's own consoles, so a login prompt of the runner's on tty1 and the kiosk session would
+# be on one terminal, which each hangs up as it starts: the kiosk session's start ended the login prompt, and the runner's
+# systemd, which starts that again at once, then ended the kiosk session by SIGHUP, now and then. A wall display's machine
+# has one systemd, which keeps the two apart. So the runner's own is stopped, and kept from starting, before the container is.
+free_first_console() {
+  sudo --non-interactive systemctl mask --runtime getty@tty1.service
+  # A runner that has none has none to stop.
+  sudo --non-interactive systemctl stop getty@tty1.service || true
+  if systemctl --quiet is-active getty@tty1.service; then fail "the runner's login prompt still has the first console"; fi
+}
+
+# Who has the first console, for a kiosk session that ended by itself. systemd takes an end by SIGHUP for a success and
+# logs no more than that the unit was deactivated.
+first_console() {
+  echo "--- the first console: the kiosk session and the login prompt in the container, then the runner's own"
+  inside systemctl show "$session" getty@tty1.service --property=Id,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp || true
+  inside journalctl --unit "$session" --unit getty@tty1.service --unit systemd-logind.service --no-pager --output short-precise --lines 60 || true
+  systemctl show getty@tty1.service --property=Id,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp || true
+  timeout --signal=TERM --kill-after=5s 20s sudo --non-interactive journalctl --unit getty@tty1.service --no-pager --output short-precise --lines 40 || true
+  ps -t tty1 -o pid,lstart,args || true
+}
+
+# What the session's programs printed: logind moves them out of the unit into the login session.
+session_programs() { inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true; }
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     inside journalctl --unit "$session" --no-pager --lines 120 || true
-    # What the session's programs printed: logind moves them out of the unit into the login session.
-    inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true
+    session_programs
     inside loginctl list-sessions --no-legend || true
+    # Last, so that a job stopped at its limit has printed the session's own journal.
+    first_console
   fi
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
@@ -112,6 +150,21 @@ login_behaviour() {
     echo "$unit $(inside systemctl is-enabled "$unit" 2>/dev/null || true)"
   done
 }
+# After a boot with kiosk autostart on: the kiosk session runs and goes on running. One that ended once after the boot
+# and was started again by systemd is reported, with what its programs printed and the state of the first console; one that
+# keeps ending fails, and cleanup prints the same.
+kiosk_session_runs() {
+  local status=0
+  timeout --signal=TERM --kill-after=10s 90s node test/client-package/kiosk-session-start.ts docker exec "$name" || status=$?
+  case $status in
+    0) ;;
+    3)
+      session_programs
+      first_console
+      ;;
+    *) fail "the kiosk session does not run" ;;
+  esac
+}
 # Whether a process of the kiosk account runs whose command name is the one given.
 kiosk_runs() { inside pgrep --uid "$account" --exact "$1" >/dev/null 2>&1; }
 no_kiosk_session() {
@@ -136,6 +189,7 @@ RUN printf '[Unit]\nDescription=Stand-in display manager\n[Service]\nExecStart=/
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 DOCKERFILE
+free_first_console
 # On the runner's network, so that the client reaches the server at the address the household would give, and this
 # check reaches the kiosk's Firefox.
 docker run --detach --name "$name" --privileged --cgroupns=host --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
@@ -152,6 +206,78 @@ inside dpkg-query --show --showformat '${Package} ${Version} ${Architecture}\n' 
 before=$(login_behaviour)
 echo "$before"
 
+# Turns kiosk autostart on, with the drop-in the check needs: the container has no display, and the check reads what the
+# kiosk shows through its Firefox. The idle time given is saved as a machine prepared for the kiosk has it, before any
+# server address: the first launch still opens the setup screen, which offers it and saves it with the address.
+turn_kiosk_on() {
+  inside openskyframe-client-kiosk-autostart on
+  inside mkdir -p "/etc/systemd/system/$session.d"
+  inside_reading sh -c "cat >/etc/systemd/system/$session.d/ci.conf" <<CONF
+[Service]
+Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+ExecStart=
+ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
+CONF
+  inside systemctl daemon-reload
+  save_idle_time_only "$1"
+}
+# Saves the idle time given as the kiosk account's whole configuration, with no server address.
+save_idle_time_only() {
+  inside su --shell /bin/sh --command "umask 077 && mkdir -p ~/.config/openskyframe-client && printf '{\"idleMinutes\": $1}\\n' >~/.config/openskyframe-client/client.json" "$account"
+}
+# The stand-in launcher through which Playwright attaches to the kiosk's Firefox, as it would start a Firefox.
+write_kiosk_launcher() {
+  printf '#!/bin/sh\nexec node %s/test/client-package/kiosk-session.ts attach %s\n' "$repo" "$bidi" >"$RUNNER_TEMP/kiosk-firefox"
+  chmod +x "$RUNNER_TEMP/kiosk-firefox"
+}
+
+# The soak test's kiosk adapter (#400): a short run that blanks and wakes the kiosk's display once, through the
+# session's own idle path, the run having its wall display go dark after 1 minute, and a run whose display is kept from waking.
+kiosk_soak() {
+  local log=$RUNNER_TEMP/kiosk-soak.log prevented=$RUNNER_TEMP/kiosk-soak-prevented.log status=0
+  local run=(npm run soak -- "$origin" --certificate-authority "$ca" --adapter container --compose-project "$project"
+    --packaged-client "$RUNNER_TEMP/kiosk-firefox" --kiosk "docker exec --interactive $name" --rehearsal)
+  "${run[@]}" --causes "blank and wake" --log "$log" || status=$?
+  if [ "$status" -ne 0 ]; then fail "the kiosk soak run failed, with exit status $status"; fi
+  if grep -E " not caused in this run: .*blank and wake" "$log"; then fail "the kiosk soak run's log lists blank and wake as not caused"; fi
+  grep -E " interruption 1 \(blank and wake\): ended [0-9.]+ s after it was caused; wlopm reported the display powered down [0-9]+ s after the last input, and powered up by a simulated touch over \"Add event\" that reached no page$" "$log" >/dev/null \
+    || fail "the kiosk soak run's log does not record the display powered down by its idle path and woken by a touch that reached no page"
+  # The event the wall display shows on its recovery is the one created while the display was blank.
+  local during shown
+  during=$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)" during the interruption$/\1/p' "$log")
+  shown=$(sed -n -E 's/.* interruption 1 \(blank and wake\): recovered [0-9.]+ s after it ended, showing "([^"]+)".*/\1/p' "$log")
+  if [ -z "$during" ] || [ "$shown" != "$during" ]; then fail "the kiosk's wall display recovered showing \"$shown\", not the event created while it was blank, \"$during\""; fi
+  grep -E " sample wall display: memory [0-9.]+ MB, storage [0-9.]+ MB$" "$log" >/dev/null || fail "the kiosk soak run sampled no wall display"
+  tail -n 1 "$log" | grep -E " result: pass: " >/dev/null || fail "the kiosk soak run's log does not end with a pass"
+  echo "The kiosk soak run blanked the display through its idle path, woke it with a touch that reached no page, and recovered showing \"$during\"."
+
+  # The kiosk paired by the first run opens the saved server's wall page: with no address saved and the session started
+  # again, it shows the setup screen for the next run to connect it. The first run unpaired the kiosk when it ended, so
+  # the next run is shown a pairing code again.
+  save_idle_time_only 1
+  inside systemctl restart "$session"
+  kiosk shows "$bidi" "$client_pages" 180
+  status=0
+  "${run[@]}" --prevent-recovery --log "$prevented" || status=$?
+  if [ "$status" -ne 1 ]; then fail "the kiosk soak run kept from waking ended with exit status $status, not 1"; fi
+  tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (blank and wake) failed while it lasted: the display was not reported powered up by wlopm within 15 s of the waking touch" >/dev/null \
+    || fail "the kiosk soak run kept from waking does not end naming the interruption: $(tail -n 1 "$prevented")"
+  echo "The kiosk soak run kept from waking failed, naming the blank and wake."
+}
+
+if [ "$soak" = true ]; then
+  log "the soak test's kiosk adapter: kiosk autostart on, with the idle time 1 minute, and booted"
+  turn_kiosk_on 1
+  boot
+  kiosk_session_runs
+  kiosk shows "$bidi" "$client_pages" 180
+  write_kiosk_launcher
+  log "a soak run that blanks and wakes the kiosk's display, and one whose display is kept from waking"
+  kiosk_soak
+  log "PASS"
+  exit 0
+fi
+
 log "1. installed and booted: no kiosk session runs, and the machine boots to its display manager"
 boot
 no_kiosk_session
@@ -159,24 +285,13 @@ test "$(inside openskyframe-client-kiosk-autostart status)" = "Kiosk autostart i
 test "$(login_behaviour)" = "$before"
 
 log "turn kiosk autostart on"
-inside openskyframe-client-kiosk-autostart on
-# The container has no display, and the check reads what the kiosk shows through its Firefox.
-inside mkdir -p "/etc/systemd/system/$session.d"
-inside_reading sh -c "cat >/etc/systemd/system/$session.d/ci.conf" <<CONF
-[Service]
-Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-ExecStart=
-ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
-CONF
-inside systemctl daemon-reload
 # The kiosk account's idle time is 0 until part 5, so that a slow part before it cannot have the display blanked and
-# the window minimized while it is driven. It is saved as a machine prepared for the kiosk has it, before any server
-# address: the first launch still opens the setup screen, which offers it and saves it with the address.
-inside su --shell /bin/sh --command 'umask 077 && mkdir -p ~/.config/openskyframe-client && printf "{\"idleMinutes\": 0}\n" >~/.config/openskyframe-client/client.json' "$account"
+# the window minimized while it is driven.
+turn_kiosk_on 0
 
 log "2. booted again: the kiosk session runs with no login and shows the client, and the install check passes against it"
 boot
-inside systemctl --quiet is-active "$session" || fail "the kiosk session does not run"
+kiosk_session_runs
 if inside systemctl --quiet is-active stand-in-display-manager.service; then fail "the display manager runs beside the kiosk session"; fi
 inside loginctl list-sessions --no-legend | grep -F "$account" || fail "the kiosk account has no login session"
 kiosk shows "$bidi" "$client_pages" 180
@@ -184,8 +299,7 @@ kiosk_runs labwc || fail "labwc does not run as the kiosk account"
 uid=$(inside id -u "$account")
 inside sh -c "ls /run/user/$uid/wayland-*"
 wayland=$(inside sh -c "cd /run/user/$uid && ls wayland-* | grep -v lock | head -1")
-printf '#!/bin/sh\nexec node %s/test/client-package/kiosk-session.ts attach %s\n' "$repo" "$bidi" >"$RUNNER_TEMP/kiosk-firefox"
-chmod +x "$RUNNER_TEMP/kiosk-firefox"
+write_kiosk_launcher
 npm run install-check -- "$origin" --certificate-authority "$ca" --adapter container --compose-project "$project" \
   --packaged-client "$RUNNER_TEMP/kiosk-firefox"
 # The install check ends with the display pairing revoked and the client closed: the client the session starts again

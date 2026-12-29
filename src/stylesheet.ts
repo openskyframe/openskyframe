@@ -168,10 +168,11 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 /* The navigation bar, a capsule at the top of the frame or, by default, floating at its foot over the calendar, which can
    be scrolled clear of it. The current destination is filled and heavier, so it is told by more than its colour, and
    says so to assistive technology. Its destinations keep one row on the wall display and wrap to more in a narrow
-   window, which no row of them fits. */
+   window, which no row of them fits. Its destinations and its switch are padded less than other controls, so that at the
+   calendar's least size the bar keeps one row with About among them; each stays at least as wide as a finger needs. */
 .navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; align-self: center; max-width: 100%; min-height: var(--navigation-bar);
   padding: var(--space-8); border-radius: var(--radius-capsule); }
-.navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a { padding: 0 var(--space-16); border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
@@ -184,7 +185,7 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
    calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
    text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-16); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* In a frame that scrolls the window, a navigation bar at the foot stays in sight over what scrolls and comes to rest
@@ -817,6 +818,8 @@ section > :last-child { margin-bottom: 0; }
 .sheet dt { color: var(--color-text-secondary); font-weight: 600; }
 .sheet dd { margin: 0; overflow-wrap: anywhere; }
 .diagnostics-items { list-style: none; padding: 0; }
+/* The About page's notices, as the notices file writes them: its lines kept, and a long address wrapped. */
+.notices { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diagnostics-items li + li { padding-top: var(--space-16); border-top: 1px solid var(--color-border); }
 /* An event's details open with the calendar it is in and, larger, when it is. */
 .sheet ${eventDetails} > .panel-fields > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
@@ -830,6 +833,10 @@ ${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
 .error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
+/* An error shown in the header, above a page's own bars, is an error and not a glass bar: its fill, its mark and its
+   boundary in forced colours stay those of every error. */
+.wall-calendar header > .error { background: var(--fill-error); box-shadow: inset 4px 0 0 var(--color-error); }
+.wall-calendar header > .error::before { content: none; }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus}, .lists p${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
@@ -1165,6 +1172,7 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 @media (forced-colors: active) {
   .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  .wall-calendar header > .error { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, scrollToStart } from "./page-semantics.ts";
+import type { PageAddress } from "./page-coverage.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { holdAttribute } from "./support.ts";
 
@@ -61,11 +62,23 @@ export async function assertNoWcagViolations(page: Page, screen: string) {
 }
 
 /**
+ * The pages the audit opens beyond those of the walk, which runs it on every entry: each address with the screens of
+ * the tests that open it with `assertAuditedInEveryAppearance`, which asserts the page is there. With the walk's
+ * pages, these are the audit's list, which page-coverage.test.ts compares with the pages the application serves.
+ */
+export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, readonly string[]> = new Map([
+  ["/wall/events/edit", ["edit form with the current event", "an event form that arrived only in part"]],
+  ["/wall/calendar", ["a calendar view whose script failed"]],
+]);
+
+/**
  * For a state the walk does not reach, which a test of its own opens: the audit, rendered contrast and named controls
  * as the page is drawn, then in the dark theme, stated on the root element as a wall display's appearance states it,
  * and in reduced-effects mode, asked for with the reduced-motion preference. What the page stated is put back.
  */
 export async function assertAuditedInEveryAppearance(page: Page, screen: string) {
+  const address = new URL(page.url()).pathname as PageAddress;
+  assert.ok(auditedBeyondTheWalk.get(address)?.includes(screen), `Expected ${screen} at ${address} among the pages the audit opens beyond the walk`);
   const check = async (shown: string) => {
     await assertNoWcagViolations(page, shown);
     assert.deepEqual(describeShortContrast(shown, (await measureContrast(page)).short), [], `${shown}: expected WCAG 2.2 AA contrast as the browser drew it`);

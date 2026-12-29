@@ -124,7 +124,7 @@ function open(home: Household, display: Display, rendered: RenderedView, typed: 
 
 /** A slot's form, as the server rendered it for the slot as it is now. */
 async function slotForm(home: Household, display: Display, typed: Record<string, string> = {}, address = dinner) {
-  const opened = open(home, display, { kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true }, address }, typed);
+  const opened = open(home, display, { kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true, draftField: "entry" }, address }, typed);
   opened.form.revision = await home.revisionOf(address);
   return opened;
 }
@@ -239,6 +239,64 @@ test("a slot's form after a stale save shows the draft unchanged and \"Unavailab
   assertNoMealKeptOutsideCalendar(display);
 });
 
+/** Presses Save meal and has the app answer the snapshot request that goes before the save, which is then the latest request. */
+async function pressSave(home: Household, { page, network }: Awaited<ReturnType<typeof slotForm>>) {
+  page.pressSubmit();
+  await settled();
+  await home.serve(network.requests.at(-1) as InMemoryRequest);
+  await settled();
+  await settled();
+  const save = network.requests.at(-1) as InMemoryRequest;
+  assert.equal(save.method, "POST");
+  return save;
+}
+
+for (const [outcome, draft, error] of [
+  ["invalid", "x".repeat(201), "Enter a meal entry of up to 200 characters."],
+  ["stale", "Pizza with salad", "Another wall display changed this meal slot. Review the current meal entry before saving yours."],
+] as const) {
+  test(`a slot's form posted through the module and answered "${outcome}" is told to mark entry in error, and to move focus to it once, which no later snapshot reply does again, and the mark goes at the press that sends the draft again (#453)`, async (t) => {
+    const home = await mealsHousehold(t);
+    const display = wallDisplay();
+    const opened = await slotForm(home, display, { entry: draft });
+    await opened.answer();
+    if (outcome === "stale") await home.plan("2027-06-10", "dinner", "Curry");
+    assert.equal(opened.form.shown?.fieldInError, undefined);
+    const before = opened.told.length;
+
+    opened.page.pressSubmit();
+    await opened.answer();
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], [error, "entry"]);
+    assert.deepEqual(opened.told.slice(before).slice(-2), ["show form", "focus entry"]);
+
+    display.clock.advance(15_000);
+    await opened.answer();
+    assert.equal(opened.form.shown?.fieldInError, "entry");
+    assert.equal(opened.told.filter((told) => told.startsWith("focus")).length, 1);
+
+    await pressSave(home, opened);
+    assert.deepEqual([opened.form.shown?.error, opened.form.shown?.fieldInError], ["", undefined]);
+  });
+}
+
+test("a slot's form is not told to mark entry in error when an update pauses writes, when the connection is lost while saving, or when the slot is missing (#453)", async (t) => {
+  const home = await mealsHousehold(t);
+  for (const [label, respond] of [
+    ["paused", (save: InMemoryRequest) => save.reply(503, { outcome: "paused", message: "The household is being updated." })],
+    ["lost", (save: InMemoryRequest) => save.fail()],
+    ["missing", (save: InMemoryRequest) => save.reply(404, { outcome: "missing" })],
+  ] as const) {
+    const opened = await slotForm(home, wallDisplay(), { entry: "Pizza with salad" });
+    await opened.answer();
+    respond(await pressSave(home, opened));
+    await settled();
+
+    assert.notEqual((opened.form.shown?.error ?? "") + (opened.form.shown?.message ?? ""), "", label);
+    assert.equal(opened.form.shown?.fieldInError, undefined, label);
+    assert.ok(!opened.told.some((told) => told.startsWith("focus")), label);
+  }
+});
+
 test("a slot's form with no draft open leaves for the disconnected calendar when the server is lost", async (t) => {
   const home = await mealsHousehold(t);
   const display = wallDisplay();
@@ -266,7 +324,7 @@ test("a slot's form the server rendered with a refused draft stays when the serv
   const home = await mealsHousehold(t);
   const display = wallDisplay();
   const opened = open(home, display, {
-    kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true }, address: dinner,
+    kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true, draftField: "entry" }, address: dinner,
     renderedError: "Enter the meal entry on one line.",
   });
   opened.form.revision = await home.revisionOf(dinner);
@@ -443,7 +501,7 @@ for (const [carried, query] of [
     const home = await mealsHousehold(t);
     const display = wallDisplay();
     const address = `${dinner}&${query}`;
-    const opened = open(home, display, { kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true, returnView: carried }, address });
+    const opened = open(home, display, { kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true, draftField: "entry", returnView: carried }, address });
     opened.form.revision = await home.revisionOf(address);
     await opened.answer();
     assert.equal(opened.network.requests[0].url, `/wall/snapshot?${query}`);

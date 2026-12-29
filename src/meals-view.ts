@@ -97,6 +97,9 @@ export function entryRefusalMessage(refusal: EntryRefusal) {
 
 export const changedSlotMessage = "Another wall display changed this meal slot. Review the current meal entry before saving yours.";
 export const clearedSlotMessage = "Another wall display cleared this meal slot, which is now empty. Save to plan your meal entry in it.";
+/** The same for a wall display that never heard what became of a save of its own, which may have made the change. */
+export const changedSlotMessageAfterLostAnswer = "This meal slot has changed since you opened this form. Review the current meal entry before saving yours.";
+export const clearedSlotMessageAfterLostAnswer = "This meal slot has changed since you opened this form and is now empty. Save to plan your meal entry in it.";
 
 type Navigation = WallFrame["navigation"];
 
@@ -180,8 +183,8 @@ export function mealSlotReturnUrl(date: string, view: CarriedCalendarView | unde
  * A meal slot's form: one line of text and the slot's revision, with Cancel back to the slot's week, or, for a form
  * opened from a calendar view's meal overlay, back to that view (mealSlotReturnUrl); its address, to which it is
  * posted, carries the view and the mark of where it was opened from. After a
- * stale save it shows the entry as it is now for review, or that the slot is now empty, above the draft as typed; after
- * a refused entry the field is marked as the one the error is about.
+ * stale save it shows the entry as it is now for review, or that the slot is now empty, above the draft as typed. After
+ * a stale save and after an entry that cannot be stored (`draftRefused`) the field is marked as the one the error is about.
  *
  * It joins the wall display's connection module as a form about something else the server stores, which sends its
  * save and keeps the draft while the server is lost: the error line, the status line and the panel of what is reviewed
@@ -189,8 +192,8 @@ export function mealSlotReturnUrl(date: string, view: CarriedCalendarView | unde
  */
 export function mealSlotPage(
   date: string, slot: MealSlotName, draft: MealDraft,
-  { error, current, view, fromCalendar = false, refused = false }: {
-    error?: string; current?: MealSlotState; view?: CarriedCalendarView; fromCalendar?: boolean; refused?: boolean;
+  { error, current, view, fromCalendar = false, draftRefused = false }: {
+    error?: string; current?: MealSlotState; view?: CarriedCalendarView; fromCalendar?: boolean; draftRefused?: boolean;
   } = {},
 ) {
   const review = current ? `
@@ -202,7 +205,7 @@ export function mealSlotPage(
     <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>${review}
     <form method="post" action="${escapeHtml(wallMealSlotUrl(date, slot, view, fromCalendar))}" ${wallHooks.storedForm}="Meal slot">
       <input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(draft.revision)}">
-      <label>Meal entry<input name="${mealFormFields.entry}" autocomplete="off"${fieldErrorAttributes(refused, "meal-entry-help")} value="${escapeHtml(draft.typed)}"></label>
+      <label>Meal entry<input name="${mealFormFields.entry}" autocomplete="off"${fieldErrorAttributes(draftRefused, "meal-entry-help")} value="${escapeHtml(draft.typed)}"></label>
       <div id="meal-entry-help" class="help">One line of up to ${largestEntryLength} characters. Save an empty line to clear this meal slot.</div>
       <button type="submit">Save meal</button>
       <a class="cancel" href="${escapeHtml(mealSlotReturnUrl(date, view, fromCalendar))}">Cancel</a>

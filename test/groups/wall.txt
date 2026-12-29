@@ -24,6 +24,8 @@ test/screensaver-calendar.test.ts
 test/screensaver-now.test.ts
 test/screensaver-plugin.test.ts
 test/served-scripts.test.ts
+test/soak-kiosk.test.ts
+test/soak.test.ts
 test/still-calendar.test.ts
 test/stylesheet.test.ts
 test/text-size-fit.test.ts
@@ -31,6 +33,8 @@ test/timed-region.test.ts
 test/upcoming-widget.test.ts
 test/walk-event-hours.test.ts
 test/wall-clock.test.ts
+test/wall-connection-about.test.ts
+test/wall-connection-changed-forms.test.ts
 test/wall-connection-chores.test.ts
 test/wall-connection-event-panel.test.ts
 test/wall-connection-event.test.ts

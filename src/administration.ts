@@ -6,6 +6,7 @@ import {
   escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
   type RefusedIdleSettings,
 } from "./admin-view.ts";
+import { aboutPage, aboutPath, readNotices } from "./about-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, type IdleSettings } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
@@ -97,11 +98,13 @@ import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, listsPageRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
-  renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft, type ListsBarState,
+  renameListPage, staleItemMessage, staleItemMessageAfterLostAnswer, staleRenameMessage, staleRenameMessageAfterLostAnswer,
+  type ListDraft, type ListEditDraft, type ListsBarState,
 } from "./lists-view.ts";
 import { isMealOverlayState, isMealSlot, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
 import {
-  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
+  changedSlotMessage, changedSlotMessageAfterLostAnswer, clearedSlotMessage, clearedSlotMessageAfterLostAnswer,
+  currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
   mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
 import { choresPaths, draftOf, householdAssigneeValue, isCompletionState, type ChoreDraft } from "./chores.ts";
@@ -151,6 +154,7 @@ function listPagesOpenedBy(routes: readonly ListRoute[]) {
 
 const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
+  aboutPath,
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
@@ -274,6 +278,16 @@ function passwordHash(password: string, salt: Buffer, cost: number) {
       else resolve(hash);
     });
   });
+}
+
+/**
+ * The administrator record a household is claimed with: the password's hash and its salt, as the setup page stores
+ * them. The password goes nowhere but into the hash.
+ */
+export async function administratorRecord(password: string, cost = administratorPasswordCost) {
+  const salt = randomBytes(16);
+  const hash = await passwordHash(password, salt, cost);
+  return { passwordHash: hash.toString("hex"), salt: salt.toString("hex") };
 }
 
 // How many checks of a wall display's administrator password may wait their turn, how long one waits at most, and
@@ -477,6 +491,8 @@ export function openAdministration({
     ...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals), choresWidget(store.choresShown),
   ];
   const startedAt = now();
+  // The notices file of the application tree this server runs from, read once: it does not change while it runs.
+  const notices = readNotices();
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
   // are counted for the recognized browser whose valid token the request presents, under the lineage that token
@@ -772,9 +788,7 @@ export function openAdministration({
     if (!passwordTurn.takeIfFree()) return html(setupPage({ message: "Another setup request is in progress. Try again." }), 429);
 
     try {
-      const salt = randomBytes(16);
-      const hash = await passwordHash(password, salt, passwordCost);
-      const claimed = store.claim({ administrator: { passwordHash: hash.toString("hex"), salt: salt.toString("hex") }, timezone });
+      const claimed = store.claim({ administrator: await administratorRecord(password, passwordCost), timezone });
       if (!claimed) {
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
@@ -1176,13 +1190,15 @@ export function openAdministration({
    */
   interface CurrentEventShown {
     message: string;
+    /** The same without saying who made the change, for a form that never heard what became of its own save (#456). */
+    messageAfterLostAnswer?: string;
     panel: string;
     revision: string;
   }
 
   /** What the wall display's script is told of the event as it is now: what a change at another revision is answered with. */
-  function currentEventReply({ message, panel, revision }: CurrentEventShown) {
-    return changeReply({ outcome: "stale", message, currentEventHtml: panel.trim(), revision });
+  function currentEventReply({ message, messageAfterLostAnswer, panel, revision }: CurrentEventShown) {
+    return changeReply({ outcome: "stale", message, ...(messageAfterLostAnswer ? { messageAfterLostAnswer } : {}), currentEventHtml: panel.trim(), revision });
   }
 
   /** The answer to a request that sends no change: the page, or to the wall display's script the event as it is now. */
@@ -1377,7 +1393,8 @@ export function openAdministration({
     const { display, timezone, id, form, respondWithReceipt } = opened;
     const { event, occurrence } = current;
     const message = "Another wall display changed this series. Review the current occurrence before saving your changes.";
-    const occurrenceShown = (view: OccurrenceView) => ({ message, panel: currentOccurrencePanel(view), revision: view.event.revision });
+    const messageAfterLostAnswer = "This series has changed since you opened this form. Review the current occurrence before saving your changes.";
+    const occurrenceShown = (view: OccurrenceView) => ({ message, messageAfterLostAnswer, panel: currentOccurrencePanel(view), revision: view.event.revision });
     if (!form) return showForm(opened, occurrenceShown(current), () => editOccurrencePage(occurrenceFields(current), current));
 
     const fields = { ...readEventFields(form, timezone), kind: event.kind, timezone: event.timezone ?? timezone };
@@ -1447,6 +1464,8 @@ export function openAdministration({
 
     const fields = readRepeatingEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
+    // The change may be this form's own, when it never heard what became of an earlier save.
+    const answerLost = form.has(seriesFormFields.answerLost);
     const staleRevision = (changed: SeriesView) => {
       const subject = changed.event.recurrence ? "series" : "event";
       // The form that makes a single event repeat names no occurrence. When the event has become a series, what is
@@ -1455,7 +1474,10 @@ export function openAdministration({
       const reached = changed.event.recurrence && !changed.occurrence
         ? { ...changed, occurrence: reachedFrom(changed.event, firstOccurrenceDate(changed.event, timezone)) } : withOccurrenceNow(changed);
       return wallHtml(editSeriesPage(fields, reached, {
-        error: { message: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.` },
+        error: {
+          message: `${answerLost ? `This ${subject} has changed since you opened this form` : `Another wall display changed this ${subject}`
+          }. Review the current ${subject} before saving your changes.`,
+        },
         showCurrent: true,
       }), 409);
     };
@@ -1511,7 +1533,8 @@ export function openAdministration({
   const editWallEvent = changingWallEvent((opened, current) => {
     const { display, timezone, form, sentByScript, respondWithReceipt } = opened;
     const message = "Another wall display changed this event. Review the current event before saving your changes.";
-    const eventShown = (view: EventView) => ({ message, panel: currentEventPanel(view), revision: view.event.revision });
+    const messageAfterLostAnswer = "This event has changed since you opened this form. Review the current event before saving your changes.";
+    const eventShown = (view: EventView) => ({ message, messageAfterLostAnswer, panel: currentEventPanel(view), revision: view.event.revision });
     if (!form) return showForm(opened, eventShown(current), () => editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);
@@ -1578,8 +1601,9 @@ export function openAdministration({
     if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript, carried);
     if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried, bar);
     if (deleting && list) return deleteList(form, display, list, carried);
-    const page = (draft: ListDraft, error?: string) =>
-      list ? listPage(list, navigation, { draft, error, view: carried, bar }) : listsIndexPage(lists, navigation, { draft, error, view: carried, bar });
+    const page = (draft: ListDraft, error?: string, draftRefused = false) => list
+      ? listPage(list, navigation, { draft, error, draftRefused, view: carried, bar })
+      : listsIndexPage(lists, navigation, { draft, error, draftRefused, view: carried, bar });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
     if (marking && list) {
       // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
@@ -1603,10 +1627,10 @@ export function openAdministration({
 
     const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
     const requestId = form.get(listFormFields.requestId) ?? "";
-    // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
-    // unless it is not one or something else was stored under it.
+    // A refused draft is shown again as typed, with its field in error. Its request identifier is kept, as nothing was
+    // stored under it, unless it is not one or something else was stored under it.
     const refused = (error: string, status: number, sameRequest = true) =>
-      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error, true), status);
     if (!isRequestId(requestId)) return refused(invalidListRequestMessage, 400);
     const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
     if (paused) return paused;
@@ -1667,9 +1691,13 @@ export function openAdministration({
     const notPermitted = () => sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
     // The slot as it is now beside the draft, with its revision, so that the same form posted again saves.
     const stale = (name: MealSlotName, typed: string, current: MealSlotState) => {
-      const message = current.entry === undefined ? clearedSlotMessage : changedSlotMessage;
-      if (sentByScript) return changeReply({ outcome: "stale", message, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
-      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape }), 409);
+      const cleared = current.entry === undefined;
+      const message = cleared ? clearedSlotMessage : changedSlotMessage;
+      const messageAfterLostAnswer = cleared ? clearedSlotMessageAfterLostAnswer : changedSlotMessageAfterLostAnswer;
+      if (sentByScript) {
+        return changeReply({ outcome: "stale", message, messageAfterLostAnswer, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
+      }
+      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape, draftRefused: true }), 409);
     };
     if (!form) {
       const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
@@ -1692,7 +1720,7 @@ export function openAdministration({
       case "refused": {
         const message = entryRefusalMessage(result.refusal);
         if (sentByScript) return changeReply({ outcome: "invalid", message });
-        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, refused: true }), 400);
+        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, draftRefused: true }), 400);
       }
       case "saved":
       case "unchanged": {
@@ -1845,7 +1873,8 @@ export function openAdministration({
    * The form that renames a list or edits one of its items, and the post that saves it. The answers come in the
    * order: an item that is missing, a revision that is not the list's, writes paused, a draft that is refused, and
    * the save. A save refused because the list changed shows the draft with the list or the item as it is now and
-   * the list's revision now, so that the same form posted again saves.
+   * the list's revision now, so that the same form posted again saves. A refused draft and a stale one mark the
+   * field in error; one refused while writes are paused does not.
    *
    * The wall display's script sends the save asking for JSON, and is answered with a change reply in place of each
    * page. A GET it sends asking for JSON asks for the list or the item as it is now, and is answered as a save
@@ -1860,7 +1889,7 @@ export function openAdministration({
     const item = renaming ? undefined : itemOf(list);
     const missingItem = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingItemPage(list.id, carried), 404);
     if (!renaming && !item) return missingItem();
-    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; stale?: boolean }, status?: number) => {
+    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; draftRefused?: boolean; stale?: boolean }, status?: number) => {
       if (renaming) return wallHtml(renameListPage(shown, { draft, ...options, view: carried }), status);
       const shownItem = itemOf(shown);
       return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options, view: carried }), status)
@@ -1869,11 +1898,12 @@ export function openAdministration({
     const typed = form?.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
     const stale = (current: SharedList) => {
       const message = renaming ? staleRenameMessage : staleItemMessage;
-      if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, stale: true }, 409);
+      const messageAfterLostAnswer = renaming ? staleRenameMessageAfterLostAnswer : staleItemMessageAfterLostAnswer;
+      if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, draftRefused: true, stale: true }, 409);
       const currentItem = itemOf(current);
       if (!renaming && !currentItem) return changeReply({ outcome: "missing" });
       const panel = currentItem ? currentItemContent(currentItem) : currentNameContent(current);
-      return changeReply({ outcome: "stale", message, currentEventHtml: panel.trim(), revision: current.revision });
+      return changeReply({ outcome: "stale", message, messageAfterLostAnswer, currentEventHtml: panel.trim(), revision: current.revision });
     };
     if (!form) return sentByScript ? stale(list) : page(list, { revision: list.revision, typed: item?.text ?? list.name }, {});
 
@@ -1893,7 +1923,7 @@ export function openAdministration({
       case "stale": return listReadAgain(display, list.id, stale, sentByScript, carried);
       case "refused": {
         const message = listRefusalMessage(result.refusal);
-        return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message }, 400);
+        return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message, draftRefused: true }, 400);
       }
       case "unchanged": case "renamed": case "edited": {
         const location = wallListUrl(list.id, carried);
@@ -2346,7 +2376,8 @@ export function openAdministration({
       return redirect(`/admin?${approvedParameter}=${approved}`);
     }
     const id = Number(form.get("displayId"));
-    if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", `
+      <p class="actions"><a href="/admin">Return to administration</a></p>`), 400);
     if (path === displayAppearancePath) {
       const theme = form.get(appearanceFields.theme);
       const effects = form.get(appearanceFields.effects);
@@ -2443,7 +2474,8 @@ export function openAdministration({
     const id = form.get("profile") ?? "";
     if (url.pathname === profilesPaths.move) {
       const direction = form.get("direction");
-      if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
+      if (!isProfileMove(direction)) return html(adminPage("Invalid move", `<p>Move a profile earlier or later.</p>
+        <p class="actions"><a href="${profilesPaths.page}">Return to household profiles</a></p>`), 400);
       if (!store.profiles.find(id)) return missing();
       const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ error }) });
       if (paused) return paused;
@@ -2648,6 +2680,24 @@ export function openAdministration({
   }
 
   /**
+   * The About page, served only to a paired wall display and to a signed-in administrator; every other request is
+   * refused, from the private LAN or through the hosted preview's tunnel alike (as ruled on 2026-12-25). A
+   * paired wall display is sent it as a wall page, in its appearance; an administrator, as a page of administration.
+   */
+  async function about(request: Request, url: URL) {
+    const household = store.household();
+    if (!household) return redirect("/setup");
+    const display = credentialHash(request, displayCookie);
+    if (display !== undefined && store.displays.paired(display)) {
+      return inDisplayAppearance(display, wallHtml(aboutPage({ version, buildIdentity, notices, wall: { view: carriedCalendarView(url.search) } })));
+    }
+    if (activeSession(request)) return html(aboutPage({ version, buildIdentity, notices }));
+    // A wall display that is not paired is answered as its other wall pages are.
+    if (display !== undefined) return store.displays.pendingCode(display) ? displayAccessRequired() : redirect(wallPairingPath);
+    return redirect("/sign-in");
+  }
+
+  /**
    * Answers the health request, which needs no session and is answered before the household is claimed. The reply
    * holds no household data, no path and no count, and it does not say why the database could not be read.
    */
@@ -2682,6 +2732,7 @@ export function openAdministration({
       }
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
+      if (request.method === "GET" && url.pathname === aboutPath) return about(request, url);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url, address);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);

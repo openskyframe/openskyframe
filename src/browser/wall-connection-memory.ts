@@ -7,7 +7,8 @@ import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal,
-  ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar, WallReply, WallStorage, WallView, WithoutAccessView,
+  AboutView, ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar,
+  WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -236,21 +237,24 @@ export function inMemoryIdleness({ covered = true } = {}) {
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" and "say not shown" on a calendar view.
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "focus <field>", "put current",
+ * "put page" and "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" and "say not shown" on a calendar view.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
 
 /**
- * A form as the server rendered it. Without `renderedError` it rendered no error line, and without `renderedCurrent`
- * an empty current panel. `currentEvent` is what that panel holds as rendered, and `pageContent` what the page
- * shows around the form as rendered, on the index or a list's page.
+ * A form as the server rendered it. Without `renderedError` it rendered no error line, without `renderedFieldInError`
+ * no field in error, and without `renderedCurrent` an empty current panel. `currentEvent` is what that panel holds as
+ * rendered, and `pageContent` what the page shows around the form as rendered, on the index or a list's page.
  */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
-  & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
-  /** `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then. */
-  & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string };
+  & Partial<Pick<FormView, "renderedError" | "renderedFieldInError" | "renderedCurrent">>
+  /**
+   * `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then.
+   * `draftAfterLostAnswer`: whether the draft the panel was opened with was kept after a save whose answer never came.
+   */
+  & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string; draftAfterLostAnswer?: boolean };
 
 /** Event details as the server rendered them, with `calendarBehind` as on a form. */
 type RenderedDetails = Omit<EventDetailsView, "panel"> & { calendarBehind?: string };
@@ -264,6 +268,7 @@ export type RenderedView =
   | MealPlanView
   | ListsConfirmationView
   | ChoresView
+  | AboutView
   | Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">
   | WithoutAccessView;
 
@@ -305,6 +310,8 @@ export function inMemoryPage(
     /** The draft kept for the next time the form opens. */
     keptDraft: undefined as Record<string, string> | undefined,
     keptAsSent: false,
+    /** Whether it was kept as one of which a save was sent that nobody heard the outcome of. */
+    keptAfterLostAnswer: false,
     /** Why the draft was discarded last: Cancel, a save, or an event that is gone, which takes every draft about it along. */
     discarded: undefined as "this draft" | "every draft of what is gone" | undefined,
   };
@@ -331,6 +338,8 @@ export function inMemoryPage(
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
     nativeSubmissions: 0,
+    /** Whether the last of those said that the answer to an earlier save never came. */
+    submittedAfterLostAnswer: false,
     /**
      * The name of every field whose value the connection module has read, oldest first and once for each read. A
      * field it is not named in was never read: on a form about an entire series, that is the administrator password.
@@ -339,14 +348,17 @@ export function inMemoryPage(
   };
 
   /** The panel a page is in, when the server rendered a calendar behind it. */
-  function inPanel(calendarRevision: string | undefined): { panel?: EventPanel } {
+  function inPanel(calendarRevision: string | undefined, draftAfterLostAnswer = false): { panel?: EventPanel } {
     if (calendarRevision === undefined) return {};
     return {
       panel: {
         calendarRevision,
         showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
         hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
-        keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
+        draftAfterLostAnswer,
+        keepDraft(answerLost, sent) {
+          Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined, keptAfterLostAnswer: answerLost });
+        },
         discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because === "gone" ? "every draft of what is gone" : because ? "every draft of the event" : "this draft" }); },
         close() { revealed = false; panel.closed = true; tell("close panel"); },
         onDismiss(listener) { dismissListeners.push(listener); },
@@ -358,12 +370,14 @@ export function inMemoryPage(
     return { ...view, ...inPanel(calendarBehind) };
   }
 
-  function formView({ currentEvent: _current, pageContent: _content, calendarBehind, ...view }: RenderedForm): FormView {
+  function formView({ currentEvent: _current, pageContent: _content, calendarBehind, draftAfterLostAnswer, ...view }: RenderedForm): FormView {
     return {
       ...view,
       renderedError: view.renderedError ?? "",
+      renderedFieldInError: view.renderedFieldInError,
       renderedCurrent: view.renderedCurrent ?? false,
       show(state) { form.shown = state; tell("show form"); },
+      focusField(name) { tell("focus " + name); },
       revision() {
         form.reads.push("revision");
         return form.revision;
@@ -403,8 +417,12 @@ export function inMemoryPage(
         tell("put page");
       },
       onSubmit(listener) { submitListeners.push(listener); },
-      submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
-      ...inPanel(calendarBehind),
+      submitNatively(answerLost) {
+        form.nativeSubmissions++;
+        form.submittedAfterLostAnswer = answerLost;
+        tell("submit natively");
+      },
+      ...inPanel(calendarBehind, draftAfterLostAnswer),
     };
   }
 

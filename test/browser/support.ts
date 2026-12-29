@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type LaunchOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
 import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
@@ -15,20 +15,32 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, its own timezone, and whether it has a touch screen. `firefoxSettings` are settings of Firefox itself, by name. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts and service workers, its own timezone, and whether it has a touch screen. `firefoxSettings` are settings of Firefox itself, by name. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo">
-  & { textSize?: number; firefoxSettings?: Record<string, string | number | boolean> };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo" | "serviceWorkers"> & {
+    textSize?: number;
+    /** How many frames a second Firefox draws, for a test of what happens between one frame and the next. */
+    frameRate?: number;
+    firefoxSettings?: Record<string, string | number | boolean>;
+  };
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, firefoxSettings, ...preferences }: BrowserPreferences = {}) {
+/** Whether Playwright closes the browser, and at SIGINT ends the process, when the process is sent a signal, as it does unless told not to. */
+export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM" | "handleSIGHUP">;
+
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, frameRate, firefoxSettings, ...preferences }: BrowserPreferences & SignalHandling = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
-  execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
+  // A profile started before, as a wall display's restarted by the soak test, already has its trust store.
+  if (!existsSync(join(profile, "cert9.db"))) execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
-  const firefoxUserPrefs = { ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 }, ...firefoxSettings };
+  const firefoxUserPrefs = {
+    ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 },
+    ...frameRate !== undefined && { "layout.frame_rate": frameRate },
+    ...firefoxSettings,
+  };
   // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
   // household's display, it does not.
   const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
@@ -183,6 +195,19 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
   await admin.getByRole("button", { name: "Approve display" }).click();
   await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await wall.locator("[data-paired-calendar]").waitFor();
+}
+
+/**
+ * As approveShownPairingCode, for a wall display whose browser may have kept a display pairing with this server, as the
+ * packaged client's profile does when only its saved address is taken away: it then shows the calendar and no code.
+ * Resolves with whether a code was approved or the pairing had been kept.
+ */
+export async function approvePairingUnlessKept(admin: Page, wall: Page, { timeout }: { timeout?: number } = {}): Promise<"approved" | "kept"> {
+  const calendar = wall.locator("[data-paired-calendar]");
+  await wall.getByRole("heading", { name: "Pair this wall display" }).or(calendar).first().waitFor({ timeout });
+  if (await calendar.count() > 0) return "kept";
+  await approveShownPairingCode(admin, wall, { timeout });
+  return "approved";
 }
 
 /**

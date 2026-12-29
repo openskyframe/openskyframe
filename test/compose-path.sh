@@ -10,6 +10,10 @@
 #   test/compose-path.sh install <version>                install and start that version, with and then without the
 #                                                          optional backup destination, and check its mounts
 #   test/compose-path.sh install-check                    run the install check, restarting the container engine
+#   test/compose-path.sh soak-rehearsal                   run the soak test's compressed rehearsal, restarting the
+#                                                          container engine as the server's machine restart, and then
+#                                                          its variant whose wall display is kept from recovering,
+#                                                          which must fail naming the interruption
 #   test/compose-path.sh set-up-backups                   set up backups, as an update needs them
 #   test/compose-path.sh install-step <version>           install a version with the install step, by hand
 #   test/compose-path.sh update <version> <expected>      run the update script as root without Node, recording what
@@ -142,6 +146,49 @@ install_path() {
 install_check() {
   (cd "$checkout" && npm run install-check -- "$origin" --certificate-authority "$tls_dir/ca.pem" \
     --adapter container --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART")
+}
+
+# The soak test's compressed rehearsal (spec #91, #257): each kind of interruption the Compose path and a Firefox wall
+# display can cause, once, each recovered from, and a pass at the end; then a rehearsal whose wall display never gets
+# its network back, which must fail, naming that interruption. The logs are kept beside the installation.
+soak_rehearsal() {
+  local log=$INSTALL-soak.log prevented=$INSTALL-soak-prevented.log status=0
+  local kinds=("client restart" "server restart" "short network loss" "long network loss")
+  if [ "$RESTART" = engine ]; then kinds+=("server machine restart"); fi
+  rm -f "$log" "$prevented"
+  (cd "$checkout" && npm run soak -- "$origin" --certificate-authority "$tls_dir/ca.pem" --adapter container \
+    --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART" --rehearsal --log "$log") || status=$?
+  if [ "$status" -ne 0 ]; then echo "The soak rehearsal failed, with exit status $status"; exit 1; fi
+  for kind in "${kinds[@]}"; do
+    grep -E " interruption [0-9]+ \($kind\): recovered [0-9.]+ s after it ended, showing \"Soak event" "$log" >/dev/null \
+      || { echo "The soak rehearsal's log has no recovery from a $kind"; exit 1; }
+  done
+  grep -E "\(long network loss\): ended .*; the wall display showed the disconnected calendar snapshot while it lasted$" "$log" >/dev/null \
+    || { echo "The soak rehearsal's long network loss did not show the disconnected calendar snapshot"; exit 1; }
+  grep -E " sample server: memory [0-9.]+ MB, storage [0-9.]+ MB$" "$log" >/dev/null || { echo "The soak rehearsal sampled no server"; exit 1; }
+  grep -E " sample wall display: memory [0-9.]+ MB, storage [0-9.]+ MB$" "$log" >/dev/null || { echo "The soak rehearsal sampled no wall display"; exit 1; }
+  tail -n 1 "$log" | grep -E " result: pass: " >/dev/null || { echo "The soak rehearsal's log does not end with a pass"; exit 1; }
+  echo "The soak rehearsal passed."
+
+  status=0
+  (cd "$checkout" && npm run soak -- "$origin" --certificate-authority "$tls_dir/ca.pem" --adapter container \
+    --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART" --rehearsal --prevent-recovery --log "$prevented") || status=$?
+  if [ "$status" -ne 1 ]; then echo "The soak rehearsal kept from recovering ended with exit status $status, not 1"; exit 1; fi
+  tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (short network loss) was not recovered from within 30 s: " >/dev/null \
+    || { echo "The soak rehearsal kept from recovering does not end naming the interruption:"; tail -n 1 "$prevented"; exit 1; }
+  # Both runs were against one household, which the first claimed and set up: each has titles of its own, and removes its
+  # events, the failed one as well (#440).
+  local run runs=()
+  for run in "$log" "$prevented"; do
+    grep -E ' changed: removed "Soak event [0-9]+(, moved)?" at the end of the run$' "$run" >/dev/null || { echo "A soak rehearsal removed no event at its end: $run"; exit 1; }
+    if grep -E " could not (remove|turn|unpair) " "$run"; then echo "A soak rehearsal left something of its own in the household"; exit 1; fi
+    grep -E ' put back: unpaired the wall displays the run paired: [0-9]+, [0-9]+$' "$run" >/dev/null || { echo "A soak rehearsal left its wall displays paired: $run"; exit 1; }
+    runs+=("$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)[0-9]{4}" .*/\1/p' "$run" | sort -u)")
+  done
+  grep -F ' turned "Allow wall editing" on in the household it claimed' "$log" >/dev/null || { echo "The soak rehearsal did not set up the household it claimed"; exit 1; }
+  if grep -F 'turned "Allow wall editing"' "$prevented"; then echo "A soak rehearsal changed a setting of a household it did not claim"; exit 1; fi
+  if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
+  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and unpaired their wall displays."
 }
 
 set_up_backups() {
@@ -358,6 +405,7 @@ case $command in
   build) build "$@" ;;
   install) install_path "$@" ;;
   install-check) install_check ;;
+  soak-rehearsal) soak_rehearsal ;;
   set-up-backups) set_up_backups ;;
   install-step) install_step "$@" ;;
   update) update "$@" ;;

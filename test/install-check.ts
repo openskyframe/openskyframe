@@ -13,36 +13,45 @@
 // check restarts it, once with the server stopped and once running.
 //
 // It exits 0 when every flow passed, 1 with a line naming the step that failed, and 2 when it was not asked properly.
-import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { get, type RequestOptions } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
+  type SignalHandling,
 } from "./browser/support.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
+import { runProgram, type CommandOptions } from "./run-program.ts";
+
+/** Memory and storage in use, in bytes, as an installation path's own tools report them. */
+export type Usage = { memory?: number; storage?: number };
 
 /**
  * What the check needs from an installation path: the setup code, as whoever can read the server's own files is shown
  * it, and restarting, stopping and starting the server by that path's own means. Each resolves once the path's own
- * tool reports the action done.
+ * tool reports the action done. The soak test (soak.ts) also restarts the server's machine, where the path can, and
+ * samples the server's memory and storage.
  */
 export interface InstallationAdapter {
   setupCode(): Promise<string>;
   restart(): Promise<void>;
   stop(): Promise<void>;
   start(): Promise<void>;
+  /** Restarts the machine the server runs on, and resolves once the server is up again by the path's own means. */
+  restartMachine?(): Promise<void>;
+  /** The server's memory, and the size of its data directory. */
+  usage?(): Promise<Usage>;
 }
 
 /** The browser the wall display runs in, which the check starts and, for the packaged client, restarts. */
 export interface WallDisplayBrowser {
   /** Starts it, in the scratch directory given, trusting the certificate authority given; resolves with the page it shows. */
-  start(directory: string, certificateAuthority: string): Promise<{ context: BrowserContext; page: Page }>;
+  start(directory: string, certificateAuthority: string, signals?: SignalHandling): Promise<{ context: BrowserContext; page: Page }>;
   /** Whether it is the packaged client, which is given the server's address on its setup screen and is restarted. */
   packagedClient: boolean;
 }
@@ -50,8 +59,8 @@ export interface WallDisplayBrowser {
 /** A Firefox of the check's own, trusting the installation's certificate authority, as any browser on the LAN is. */
 export const firefoxWallDisplay: WallDisplayBrowser = {
   packagedClient: false,
-  async start(directory, certificateAuthority) {
-    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority);
+  async start(directory, certificateAuthority, signals) {
+    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority, signals);
     return { context, page: await context.newPage() };
   },
 };
@@ -65,11 +74,11 @@ export function packagedClientWallDisplay(launcher: string): WallDisplayBrowser 
   let starts = 0;
   return {
     packagedClient: true,
-    async start(directory) {
+    async start(directory, _certificateAuthority, signals) {
       starts += 1;
       // The launcher leaves out the profile given here: it is only where Playwright writes its own preferences.
       const context = await firefox.launchPersistentContext(join(directory, `packaged-client-${starts}`), {
-        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false,
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, ...signals,
       });
       // Firefox does not report to the check the tab it opened from its command line, so the check opens the
       // client's start page itself, in the client's Firefox, as the launcher had Firefox do: the launcher's own page
@@ -225,7 +234,8 @@ function request(url: URL, options: RequestOptions) {
   });
 }
 
-async function readHealth(origin: string, certificateAuthority: string) {
+/** The installation's health reply, read over HTTPS that verifies the certificate against the authority given. */
+export async function readHealth(origin: string, certificateAuthority: string) {
   let ca;
   try {
     ca = readFileSync(certificateAuthority);
@@ -354,7 +364,7 @@ export async function runInstallCheck({
     // cell of the month calendar, as the wall page's widgets may name it too.
     const title = () => wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) })
       .getByText(eventTitle, { exact: true });
-    const addEvent = () => wall.getByRole("link", { name: "Add event" });
+    const addEvent = () => wall.getByRole("link", { name: "Add event", exact: true });
     const disconnected = () => wall.getByText("Disconnected · Calendar read-only", { exact: true });
     /** Ends the packaged client's process and starts it again: what the wall display shows is then its own doing. */
     async function restartPackagedClient() {
@@ -375,10 +385,10 @@ export async function runInstallCheck({
       // The live wall page is never navigated by the check itself (see replaceWithNewPage).
       wall = await replaceWithNewPage(wall, monthUrl);
       await addEvent().click();
-      await wall.getByLabel("Title").fill(eventTitle);
+      await wall.getByLabel("Title", { exact: true }).fill(eventTitle);
       await wall.getByLabel("Start", { exact: true }).fill(`${date}T12:00`);
       await wall.getByLabel("End", { exact: true }).fill(`${date}T13:00`);
-      await wall.getByRole("button", { name: "Save event" }).click();
+      await wall.getByRole("button", { name: "Save event", exact: true }).click();
       await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
       await title().waitFor();
     });
@@ -466,31 +476,46 @@ export async function runInstallCheck({
 }
 
 /** Runs `docker` with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
-export type DockerRunner = (args: string[], timeout: number) => Promise<string>;
+export type DockerRunner = (args: string[], timeout: number, options?: CommandOptions) => Promise<string>;
 
-const runProgram = promisify(execFile);
-
-async function runDocker(args: string[], timeout: number) {
+/** Runs `docker`, in a process group of its own when told to (runProgram). */
+export const dockerRunner = ({ ownGroup = false } = {}): DockerRunner => async (args, timeout, options) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-docker-"));
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  // Also when this process ends first: docker has looked for its files by then, or fails before it does anything.
+  process.once("exit", remove);
   try {
     // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
-    const { stdout } = await runProgram("docker", args, { cwd: directory, timeout });
-    return stdout;
-  } catch (error) {
-    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-    throw new Error(`docker ${args.join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
+    return await runProgram("docker", args, { cwd: directory, timeout, ownGroup, ...options });
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    process.off("exit", remove);
+    remove();
   }
-}
+};
 
 /** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
-async function restartDockerEngine() {
-  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000 });
+export async function restartDockerEngine({ ownGroup = false, run = runProgram }: { ownGroup?: boolean; run?: typeof runProgram } = {}) {
+  await run("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000, ownGroup, outlives: true });
 }
 
 /** How long the container adapter waits for a started server's container to report itself healthy. */
 const healthyWithin = 90_000;
+
+/** Bytes, from a size as Docker writes it, such as 52.5MiB. */
+function dockerBytes(size: string) {
+  const [, number, unit = "B"] = size.trim().match(/^([\d.]+)\s*([KMGT]i?B|B)?$/i) ?? [];
+  const powers: Record<string, number> = { b: 0, kib: 1, kb: 1, mib: 2, mb: 2, gib: 3, gb: 3, tib: 4, tb: 4 };
+  const power = powers[unit.toLowerCase()];
+  if (number === undefined || power === undefined) throw new Error(`Docker reported a size that could not be read: ${size}`);
+  return Number(number) * (unit.toLowerCase().includes("i") || unit.length === 1 ? 1024 : 1000) ** power;
+}
+
+/** Bytes, from what du -sk prints: kibibytes, then the path. */
+const duBytes = (printed: string) => {
+  const kibibytes = Number(printed.trim().match(/^\d+/)?.[0] ?? Number.NaN);
+  if (!Number.isFinite(kibibytes)) throw new Error(`du printed a size that could not be read: ${printed.trim()}`);
+  return kibibytes * 1024;
+};
 
 /**
  * The container adapter: the Compose path's own means, Docker Compose, for the project and service given. It names the
@@ -499,9 +524,10 @@ const healthyWithin = 90_000;
  * `up --wait` needs the Compose file, so after `start` it reads the container's health from Docker itself.
  */
 export function containerAdapter(project: string, service = "openskyframe", {
-  docker = runDocker,
+  docker = dockerRunner(),
   pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
   restartEngine,
+  restart: restarts = restartEngine ? "engine" : "service",
 }: {
   docker?: DockerRunner;
   pause?: (milliseconds: number) => Promise<void>;
@@ -510,15 +536,28 @@ export function containerAdapter(project: string, service = "openskyframe", {
    * and the server must come back by its restart policy alone, as it does when the machine boots.
    */
   restartEngine?: () => Promise<void>;
+  /**
+   * What the adapter's restart restarts when it is given restartEngine: the engine, as the install check asks, or the
+   * service, as the soak test asks, which restarts the engine as the server's machine restart.
+   */
+  restart?: "service" | "engine";
 } = {}): InstallationAdapter {
-  const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
+  const compose = (args: string[], timeout: number, options?: CommandOptions) => docker(["compose", "--project-name", project, ...args], timeout, options);
   async function healthOfService() {
-    const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
-      "--filter", `label=com.docker.compose.service=${service}`], 30_000)).split("\n").filter(Boolean);
-    if (containers.length === 0) throw new Error(`Docker has no container for service ${service} of Compose project ${project}`);
+    const containers = await containersOfService();
     // A container without a health check is as ready as Compose's own --wait takes it to be once it is running.
     return (await docker(["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
       ...containers], 30_000)).split("\n").filter(Boolean);
+  }
+  async function containersOfService() {
+    const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
+      "--filter", `label=com.docker.compose.service=${service}`], 30_000)).split("\n").filter(Boolean);
+    if (containers.length === 0) throw new Error(`Docker has no container for service ${service} of Compose project ${project}`);
+    return containers;
+  }
+  async function restartTheEngine() {
+    await restartEngine!();
+    await healthyAgain("after the container engine restarted");
   }
   /** Resolves once the service's container reports itself healthy, reading Docker's own health status once a second. */
   async function healthyAgain(after: string) {
@@ -540,35 +579,50 @@ export function containerAdapter(project: string, service = "openskyframe", {
       return (await compose(["exec", "-T", service, "node", "src/command.ts", "setup-code"], 60_000)).trim();
     },
     async restart() {
-      if (!restartEngine) {
-        await compose(["restart", service], 120_000);
+      if (!restartEngine || restarts === "service") {
+        await compose(["restart", service], 120_000, { outlives: true });
         return;
       }
-      await restartEngine();
-      await healthyAgain("after the container engine restarted");
+      await restartTheEngine();
     },
-    async stop() { await compose(["stop", service], 120_000); },
+    async stop() { await compose(["stop", service], 120_000, { outlives: true }); },
     async start() {
-      await compose(["start", service], 120_000);
+      await compose(["start", service], 120_000, { outlives: true });
       await healthyAgain("after starting");
+    },
+    // The container engine restarted, as a reboot stops and starts it: the server comes back by its restart policy alone.
+    ...(restartEngine ? { restartMachine: restartTheEngine } : {}),
+    async usage() {
+      const [container] = await containersOfService();
+      const memory = dockerBytes((await docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", container], 30_000)).split("/")[0]);
+      const storage = duBytes(await compose(["exec", "-T", service, "sh", "-c", 'du -sk "$OPENSKYFRAME_DATA_DIR"'], 60_000));
+      return { memory, storage };
     },
   };
 }
 
 /** Runs a program with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
-export type ProgramRunner = (program: string, args: string[], timeout: number) => Promise<string>;
+export type ProgramRunner = (program: string, args: string[], timeout: number, options?: CommandOptions) => Promise<string>;
 
-async function runAnyProgram(program: string, args: string[], timeout: number) {
-  try {
-    return (await runProgram(program, args, { timeout })).stdout;
-  } catch (error) {
-    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-    throw new Error(`${[program, ...args].join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
-  }
+/** The time, and waiting for some of it to pass: replaced in a test, which then reaches a limit without waiting for it. */
+export type Clock = { now(): number; pause(milliseconds: number): Promise<void> };
+export const realClock: Clock = { now: () => Date.now(), pause: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) };
+
+/** Where a machine's kernel gives the id of the boot it runs, a UUID that is new at every boot. */
+export const bootIdFile = "/proc/sys/kernel/random/boot_id";
+
+/** The boot id a machine printed. Anything else, such as a login message, tells no two boots apart, and fails. */
+export function bootIdOf(machine: string, printed: string) {
+  const id = printed.trim();
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(`${machine} gave no boot id: it said ${JSON.stringify(id.slice(0, 80))}`);
+  return id;
 }
 
 /** The native server package's service unit. */
 const serviceUnit = "openskyframe.service";
+/** How long a machine asked to reboot is given to go down, and then to have the server's unit active again. */
+const machineGoesDownWithin = 20_000;
+const machineUpWithin = 10 * 60_000;
 
 /**
  * The service adapter: the native server package's own means, systemd and the package's `openskyframe` command, which
@@ -576,18 +630,69 @@ const serviceUnit = "openskyframe.service";
  * as `ssh root@<address>` or `docker exec <container>`, or on this machine when none is given. Starting the unit
  * resolves only once its own health check after start passes, so the adapter waits for nothing more.
  */
-export function serviceAdapter(through: readonly string[], { run = runAnyProgram }: { run?: ProgramRunner } = {}): InstallationAdapter {
-  const onServer = (args: string[], timeout: number) => {
+export function serviceAdapter(through: readonly string[], {
+  run = (program, args, timeout, options) => runProgram(program, args, { timeout, ...options }), clock = realClock,
+}: { run?: ProgramRunner; clock?: Clock } = {}): InstallationAdapter {
+  const onServer = (args: string[], timeout: number, options?: CommandOptions) => {
     const [program, ...rest] = [...through, ...args];
-    return run(program, rest, timeout);
+    return run(program, rest, timeout, options);
   };
+  /** The boot the server's machine runs: the kernel's boot id, new at every boot. */
+  const bootOfMachine = async () => bootIdOf("the server's machine", await onServer(["cat", bootIdFile], 30_000));
+  /**
+   * Restarts the server's machine, and resolves once it runs another boot than before with the server's unit active,
+   * within ten minutes. The command that asks for the reboot may fail as the machine goes down, as it does when the
+   * reboot is refused: only another boot id tells that the machine restarted, as the unit is active in the old boot too.
+   */
+  async function restartMachine() {
+    const minutes = machineUpWithin / 60_000;
+    const saidBy = (error: unknown) => error instanceof Error ? error.message : String(error);
+    const bootBefore = await bootOfMachine();
+    let commandFailed = "";
+    await onServer(["systemctl", "reboot"], 60_000, { outlives: true }).catch((error) => { commandFailed = ` (${saidBy(error)})`; });
+    await clock.pause(machineGoesDownWithin);
+    const deadline = clock.now() + machineUpWithin;
+    const notActive = `${serviceUnit} was not active ${minutes} minutes after the server's machine was asked to restart`;
+    for (;;) {
+      let missing: string;
+      let boot: string | undefined;
+      let unread = "";
+      try {
+        boot = await bootOfMachine();
+      } catch (error) {
+        unread = saidBy(error);
+      }
+      if (boot === undefined) {
+        missing = `${notActive}: the machine could not be reached (${unread})`;
+      } else if (boot === bootBefore) {
+        missing = `the server's machine did not restart within ${minutes} minutes of being asked to: it still runs the boot it ran before${commandFailed}`;
+      } else {
+        try {
+          const state = (await onServer(["systemctl", "is-active", serviceUnit], 30_000)).trim();
+          if (state === "active") return;
+          missing = `${notActive}: its state was "${state}"`;
+        } catch (error) {
+          missing = `${notActive}: ${saidBy(error)}`;
+        }
+      }
+      if (clock.now() >= deadline) throw new Error(missing);
+      await clock.pause(5_000);
+    }
+  }
   return {
     async setupCode() {
       return (await onServer(["openskyframe", "setup-code"], 60_000)).trim();
     },
-    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
-    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
-    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
+    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000, { outlives: true }); },
+    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000, { outlives: true }); },
+    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000, { outlives: true }); },
+    // Only a machine reached through a command can be restarted: never the one the check runs on.
+    ...(through.length ? { restartMachine } : {}),
+    async usage() {
+      const memory = Number((await onServer(["systemctl", "show", serviceUnit, "--property", "MemoryCurrent", "--value"], 30_000)).trim());
+      const storage = duBytes(await onServer(["du", "-sk", "/var/lib/openskyframe"], 60_000));
+      return { memory: Number.isFinite(memory) ? memory : undefined, storage };
+    },
   };
 }
 
@@ -605,8 +710,11 @@ const adapterFlags: Record<string, readonly string[]> = {
   service: ["--through"],
 };
 
-/** Reads the command's arguments, or nothing when it was not asked properly. */
-export function readInstallCheckArguments(args: readonly string[]) {
+/**
+ * Reads the command's arguments, or nothing when it was not asked properly. With `ownGroup`, as the soak test asks, the
+ * adapter's commands run outside the terminal's process group (runProgram).
+ */
+export function readInstallCheckArguments(args: readonly string[], { ownGroup = false } = {}) {
   const [address, ...rest] = args;
   if (!address || rest.length % 2 !== 0) return undefined;
   const flags = new Map<string, string>();
@@ -633,12 +741,12 @@ export function readInstallCheckArguments(args: readonly string[]) {
     if (!project) return undefined;
     const restart = flags.get("--restart") ?? "service";
     if (restart !== "service" && restart !== "engine") return undefined;
-    const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
-    adapter = containerAdapter(project, flags.get("--service"), { restartEngine });
+    const restartEngine = restart === "engine" ? () => restartDockerEngine({ ownGroup }) : undefined;
+    adapter = containerAdapter(project, flags.get("--service"), { docker: dockerRunner({ ownGroup }), restartEngine });
   } else {
     const through = flags.get("--through")?.split(/\s+/).filter(Boolean) ?? [];
     if (flags.has("--through") && through.length === 0) return undefined;
-    adapter = serviceAdapter(through);
+    adapter = serviceAdapter(through, { run: (program, programArgs, timeout, options) => runProgram(program, programArgs, { timeout, ownGroup, ...options }) });
   }
   const launcher = flags.get("--packaged-client");
   return {

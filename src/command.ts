@@ -14,6 +14,7 @@ import {
   CertificateSetupRefused, certificateAuthorityFile, isServerAddress, renewServerCertificate, setUpCertificates, type CertificateLocations,
 } from "./certificates.ts";
 import { healthPath, type HealthReply } from "./health.ts";
+import { administratorPasswordLength } from "./household.ts";
 import { keptSetupCode } from "./setup-code.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
@@ -100,6 +101,8 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "diagnostics, which prints the diagnostics report without a running server; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
   + `restore <backup archive> [${replaceHouseholdFlag}], with the server stopped and the recovery key asked for at the prompt or read from standard input; `
+  + "benchmark-household [--seed <number>], which generates the benchmark household into a fresh data directory, with the "
+  + "administrator password asked for at the prompt or read from standard input; "
   + "back-up-now, which writes an on-demand backup archive to the backup destination with the server stopped; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
@@ -460,6 +463,37 @@ const backUpNowCommand: Command = async (args, { environment = {}, migrations, c
   return { status: 1, output: `${said} Nothing was written.` };
 };
 
+/**
+ * Generates the benchmark household from a seed, the benchmark seed unless another is given, into the data directory,
+ * which holds no household yet and no server is using. The household is claimed with the administrator password read
+ * at the prompt or from standard input.
+ */
+const benchmarkHouseholdCommand: Command = async (args, options) => {
+  const [flag, value, ...rest] = args;
+  if (rest.length || (flag !== undefined && (flag !== "--seed" || value === undefined || !/^\d{1,9}$/.test(value)))) {
+    return { status: 2, output: usage };
+  }
+  const { benchmarkSeed, loadBenchmarkHousehold } = await import("./benchmark-household.ts");
+  const seed = value === undefined ? benchmarkSeed : Number(value);
+  const { directory } = readServerSettings(options.environment ?? {});
+  let administratorPassword: string;
+  try {
+    administratorPassword = await readSecretLine("Administrator password: ", options);
+  } catch (error) {
+    if (error instanceof Interrupted) return { status: 1, output: "No administrator password was given. Nothing was written." };
+    throw error;
+  }
+  const loaded = await loadBenchmarkHousehold({ directory, seed, administratorPassword });
+  if (loaded.status === "loaded") return { status: 0, output: `The benchmark household was generated from seed ${seed} into ${directory}.` };
+  const { min, max } = administratorPasswordLength;
+  const said = {
+    "password-length": `Use an administrator password of ${min} to ${max} characters.`,
+    "not-fresh": "The data directory already holds a household. Generate the benchmark household into a fresh data directory.",
+    "server-running": "A server is using the data directory. Stop it, or generate the benchmark household into a fresh data directory.",
+  }[loaded.reason];
+  return { status: 1, output: `${said} Nothing was written.` };
+};
+
 const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
 
 /**
@@ -745,6 +779,7 @@ const commands: Record<string, Command> = {
   "open-archive": openArchive,
   restore: restoreCommand,
   "back-up-now": backUpNowCommand,
+  "benchmark-household": benchmarkHouseholdCommand,
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,
   [updateEndingCommands.rollBack]: rollBackUpdateCommand,

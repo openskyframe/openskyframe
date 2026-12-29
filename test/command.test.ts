@@ -414,6 +414,7 @@ test("each command the release carries refuses to run on a Node version outside 
     "open-archive": [join(elsewhere, "archive.age"), join(elsewhere, "opened.sqlite3")],
     restore: [join(elsewhere, "archive.age"), "--replace-household"],
     "back-up-now": [],
+    "benchmark-household": [],
     "prepare-update": [],
     "complete-update": [],
     "roll-back-update": ["--reason", "health-check-failed"],

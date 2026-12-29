@@ -37,7 +37,7 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
   const timers: { action: () => void; delay: number }[] = [];
   const element = (more = {}) => ({
     hidden: true, textContent: "", dataset: {}, elements: {}, querySelector: () => null, querySelectorAll: () => [], closest: () => null,
-    hasAttribute: () => false, addEventListener() {}, ...more,
+    hasAttribute: () => false, getAttribute: () => null, addEventListener() {}, ...more,
   });
   const form = element({
     dataset: { eventMutation: "Deleting" }, querySelector: (selector: string) => selector === '[type="submit"]' ? element() : null,

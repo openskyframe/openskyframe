@@ -12,7 +12,7 @@ import {
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   calendarNotShownParts, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
-  monthWeekProperty, wallFormFields, wallHooks, weekHeadingProperty,
+  monthWeekProperty, seriesFormFields, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
@@ -55,9 +55,10 @@ export type PageElement = {
   focus(): void;
 };
 
+type FieldElement = Pick<PageElement, "getAttribute" | "setAttribute" | "removeAttribute" | "focus"> & { value: string; defaultValue?: string };
 type FormElement = PageElement & {
   action: string;
-  elements: Record<string, { value: string; defaultValue?: string } | undefined>;
+  elements: Record<string, FieldElement | undefined>;
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
@@ -254,7 +255,11 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
     // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
     // rendered holding what they change, and a meal slot's form stay on a lost connection only with a draft open.
     ...(pageRevision === undefined
-      ? { staysOnlyWithDraft: true }
+      ? {
+        staysOnlyWithDraft: true,
+        // The list's name on the rename form, the item's text on the item form and the meal entry on a meal slot's form.
+        draftField: [listFormFields.name, listFormFields.text, mealFormFields.entry].find((name) => form.elements[name] !== undefined),
+      }
       : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
 }
@@ -280,6 +285,12 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   const error = find(hookSelector(wallHooks.mutationError));
   const draft = form.querySelector(hookSelector(wallHooks.eventDraft));
   const reviewedEvent = find(hookSelector(wallHooks.reviewedEvent));
+  // The field a refused draft marks in error, on the rename, item and meal slot forms, and the help of its own that
+  // describes it: what the server rendered it described by, without the error.
+  const draftField = subject.about === "stored" ? subject.draftField : undefined;
+  const markedField = draftField === undefined ? undefined : form.elements[draftField];
+  const errorId = error?.getAttribute("id") ?? "";
+  const ownHelp = (markedField?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id !== "" && id !== errorId);
   // Whether the current panel holds something to show, which words in place of the subject do not count as.
   let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
@@ -290,6 +301,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     subject,
     address: form.action,
     renderedError: error === null || error.hidden ? "" : error.textContent ?? "",
+    renderedFieldInError: markedField?.getAttribute("aria-invalid") === "true" ? draftField : undefined,
     renderedCurrent: panelHolds,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;
@@ -309,6 +321,16 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         error.textContent = state.error;
         error.hidden = state.error === "";
       }
+      // As the server marks a field in error (fieldErrorAttributes in admin-view.ts): described by the error before its
+      // own help, and invalid.
+      if (markedField) {
+        const inError = state.fieldInError === draftField;
+        const describedBy = inError ? [errorId, ...ownHelp] : ownHelp;
+        if (describedBy.length) markedField.setAttribute("aria-describedby", describedBy.join(" "));
+        else markedField.removeAttribute("aria-describedby");
+        if (inError) markedField.setAttribute("aria-invalid", "true");
+        else markedField.removeAttribute("aria-invalid");
+      }
       if (!status) return;
       const message = status.querySelector("span");
       const returnLink = status.querySelector(hookSelector(wallHooks.returnToCalendar));
@@ -316,6 +338,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
       if (returnLink) returnLink.hidden = !state.offersReturn;
       status.hidden = state.message === "";
     },
+    focusField: (name) => form.elements[name]?.focus(),
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
@@ -353,7 +376,12 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         listener();
       });
     },
-    submitNatively() {
+    submitNatively(answerLost) {
+      if (answerLost && form.elements[seriesFormFields.answerLost] === undefined) {
+        const field = browser.document.createElement("input");
+        for (const [name, value] of [["type", "hidden"], ["name", seriesFormFields.answerLost], ["value", "yes"]]) field.setAttribute(name, value);
+        form.append(field);
+      }
       sendingNatively = true;
       try {
         form.requestSubmit(button);
@@ -868,6 +896,8 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   const mealPlan = find(wallHooks.mealPlanRevision);
   // The confirmations about a shared list, which hold no draft.
   const listsConfirmation = find(wallHooks.listsConfirmation);
+  // The About page, as a paired wall display is sent it.
+  const about = find(wallHooks.aboutPage);
   const chores = find(wallHooks.choresPage);
   // The frame of the calendar behind an event panel, and the calendar in it, which is not there for a display whose
   // pairing was revoked meanwhile.
@@ -884,12 +914,13 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
+  else if (about) view = { kind: "about", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view is served hidden as a whole. Of the disconnected calendar page only the calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // Event details, the layout editor, the meal plan, the confirmations about a shared list and the chores page are served
-  // shown: each is hidden only as it leaves.
+  // Event details, the layout editor, the meal plan, the confirmations about a shared list, the chores page and the About
+  // page are served shown: each is hidden only as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
-    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
+    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main") ?? about?.closest("main");
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
   const returnToPlace = () => scrollToPlace(browser, placeLeft, { byWayOfTop: true });
@@ -965,8 +996,9 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         calendarBehind?.replaceChildren();
         for (const region of Array.from(behind.querySelectorAll(regionsOfFrame))) region.remove();
       },
-      keepDraft(sent) {
-        opened.keepDraft(sent);
+      draftAfterLostAnswer: opened.draftAfterLostAnswer,
+      keepDraft(answerLost, sent) {
+        opened.keepDraft(answerLost, sent);
         // The calendar that answers a form the browser sends is the next page.
         if (sent) leaveFocus();
       },

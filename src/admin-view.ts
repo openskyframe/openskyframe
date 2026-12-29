@@ -1,7 +1,7 @@
 import { applicationVersion } from "./application-version.ts";
 import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/appearance.ts";
 import { idleMinutes, type IdleChoice, type IdleSettings } from "./browser/idle-settings.ts";
-import { wallPairingPath } from "./browser/wall-addresses.ts";
+import { aboutPath, wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
 import { shownPairingCode, type WaitingDisplays } from "./display-pairing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
@@ -288,5 +288,6 @@ export function householdPage(
     <p><a href="${profilesPaths.page}">Household profiles</a></p>
     <p><a href="${choresPaths.page}">Chores</a></p>
     <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
+    <p><a href="${aboutPath}">About OpenSkyframe</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

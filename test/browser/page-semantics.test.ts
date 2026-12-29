@@ -103,3 +103,25 @@ test("the keyboard check lets a focused control's foot run on under the navigati
   assert.deepEqual(await findings(checked(50, 1000)), ['wall: a "Event": its top side is under header', 'wall: a "Event": its start is not in sight under the header']);
   assert.deepEqual(await findings(checked(-50, 1200)), ['wall: a "Event": its start is not in sight under the header'], "Its start is above the window");
 });
+
+test("the keyboard check reads a page from its start though the check before it left a field further down about to be scrolled to with the next frame", { timeout: 60_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-semantics-browser-"));
+  const certificates = testCertificates(directory);
+  // A frame lasts long enough for the next check to begin within it, as now and then on a slow runner (run 52186581723).
+  const browser = await launchTrustedFirefox(join(directory, "firefox"), certificates.caPath, { viewport: { width: 1920, height: 1080 }, frameRate: 5 });
+  t.after(async () => {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const page = await browser.newPage();
+  // Without the wait for that frame, about one round in four passes.
+  for (let round = 0; round < 5; round += 1) {
+    await page.setContent(`<!doctype html><html lang="en"><title>Wall PIN · OpenSkyframe</title><main><h1>Wall PIN</h1>
+      <a href="https://openskyframe.test/">Start</a><form action="https://openskyframe.test/admin/pin" style="margin: 2500px 0"><input type="text" autocomplete="username" hidden>
+      <label>Wall PIN<input type="password" name="pin" maxlength="8" autocomplete="new-password"></label></form></main>
+      <style>:focus-visible { outline: 3px solid black }</style></html>`);
+    // It pastes into the password field, to which Firefox then scrolls.
+    await assertPageStructure(page, "wall PIN");
+    await assertKeyboardReachesEveryControl(page, "wall PIN");
+  }
+});

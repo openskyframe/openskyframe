@@ -214,6 +214,8 @@ export async function wallRenderings() {
     // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
     await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
     await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
+    // The About page as a paired wall display is sent it, opened from the navigation bar of the month view of June.
+    await page("about", send("/about?month=2027-06", wall));
     // The confirmation that deletes the list, then after a post from a confirmation drawn before the list changed,
     // and after a wrong password, which is the wall display's first. After too many wrong passwords is below, once
     // the series pages have added theirs to the same count.
