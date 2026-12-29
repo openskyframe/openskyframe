@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import {
+import { allDayHeightProperty,
   endRegionProperty, frameLengthProperties, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks,
   weekHeadingProperty,
 } from "./browser/wall-markup.ts";
@@ -593,6 +593,8 @@ export function tokenDeclarations() {
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
+    // The height of a day's all-day events while they stay in place: nothing until the wall page's script measures it.
+    `${allDayHeightProperty}: 0px;`,
     `${labelPlaceProperties.across}: 0px;`,
     `${labelPlaceProperties.down}: 0px;`,
     // The height of each week of the month view: a day's least height until the wall page's script shares the room

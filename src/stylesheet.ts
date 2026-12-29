@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
-  toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
+  toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, allDayScrollsAttribute, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -68,7 +68,8 @@ const timedRegionPlaces = [
 
 // The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
 // its all-day region draws, one as tall as the longest list of meals under them, then one for the dates' timed regions. The
-// headings and the lanes stay in place while the meals and the timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// headings stay in place while the meals and the timed regions scroll under them, and so do the lanes, unless they
+// would take more than half of the height they share with the hours (all-day-room.ts). Each value a hook can carry has its rule (weekViewHookValues).
 // The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
 // measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
 // dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
@@ -77,6 +78,8 @@ const timedRegionPlaces = [
 // the script has run; with the default fonts every date takes at most two lines and fits (calendar-view-sizes.test.ts).
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
+/** A day view or a week view whose all-day events scroll away with the hours. */
+const allDayScrolls = `[${allDayScrollsAttribute}]`;
 const weekPlaces = [
   ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}min-content auto; }
 .week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
@@ -86,6 +89,11 @@ const weekPlaces = [
     return `${date} > h2, ${date} > .blocks, ${date} > .meals, ${date}::before, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
   }),
   ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
+  // The lanes that scroll away do so under the headings, whose band ends above them, with its line in the 2 px that a
+  // lane leaves above its entry.
+  `.week-view${allDayScrolls} { scroll-padding-top: calc(${weekDateRow} + 2px); }
+.week-view${allDayScrolls}::before { height: calc(${weekDateRow} + 2px); }
+.week-view${allDayScrolls} .lanes > li { position: relative; top: auto; z-index: 1; }`,
   ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
 ].join("\n");
 const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
@@ -221,7 +229,7 @@ ${heldFrame} > main:has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${n
    pass beneath the bar, with the same room after the last. */
 ${heldFrame} > main:has(.week-view, .day-view) { padding-bottom: var(--frame-margin); }
 ${heldFrame} > main:has(.week-view, .day-view)::after { content: none; }
-${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .timed-region, .meals-and-hours) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
+${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .meals-and-hours) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > main:has(~ .navigation-bar) .week-view > .hours { margin-bottom: calc(var(${navigationBarHeightProperty}) + var(--space-8)); }
 ${heldFrame} > main:has(~ .navigation-bar) .timed-region { padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > .navigation-bar { grid-area: top-bar; justify-self: center; margin-bottom: var(--frame-gap); }
@@ -657,16 +665,15 @@ td > .events { margin-top: var(--space-4); }
 .agenda h2 + .meals { padding-top: 0; border-top: 0; }
 /* In the day view they scroll away with the timed region, for the reason the week's do (below), between the line under
    the all-day events and one of their own. */
-.meals-and-hours { flex: 1; min-height: 0; overflow-y: auto; }
 .meals-and-hours > .meals { padding: var(--space-4) var(--space-24) var(--space-4) calc(var(--space-24) + var(--hour-axis) + var(--space-8)); border-top: 0;
   border-bottom: 2px solid var(--color-border); }
-.meals-and-hours > .timed-region { overflow: visible; }
 /* In the week view each date's are the last of its all-day region, in the row under the lanes. That row scrolls away
    with the timed regions, since a date's meals have no limit and what stays in place takes its room from the hours. A
-   line under it, as under the lanes, ends the all-day region, and each date has its column in it, with meals or none. */
+   line under it, as under the lanes, ends the all-day region, and each date has its column in it, with meals or none.
+   The line is there without meals too while the lanes scroll away, and takes no height of its own. */
 .week .meals { grid-row: -3 / -2; align-content: start; min-width: 0; margin: 0; padding: var(--space-4); border-top: 0; }
 .week-view:has(.meals) .week > li::before { content: ""; grid-row: -3 / -2; border-left: 1px solid var(--color-border); }
-.week-view:has(.meals)::after { content: ""; grid-column: 1 / -1; grid-row: -3 / -2; align-self: end; border-bottom: 2px solid var(--color-border); }
+.week-view:is(:has(.meals), ${allDayScrolls})::after { content: ""; grid-column: 1 / -1; grid-row: -3 / -2; align-self: end; margin-top: -2px; border-bottom: 2px solid var(--color-border); }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 /* A month with nothing in it says so inside its grid, at the foot of its last week, where no date draws anything, so
    that it takes no height from the weeks. */
@@ -689,21 +696,27 @@ td > .events { margin-top: var(--space-4); }
 .agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
 .nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
 
-/* The day view: its date, its all-day region, and its timed region, which scrolls under them when it is taller than
-   its space and opens at its first hour. Today's date is filled and heavier, with a bar down its side, as in the agenda. */
+/* The day view: its date, and under it what scrolls when it is taller than its space: its all-day region, its meals and
+   its timed region. The all-day region stays in place on a solid sheet while the rest scrolls under it, and scrolls away
+   with it where it would take more than half of the height they share (all-day-room.ts). Today's date is filled and heavier, with a bar down its side, as in the agenda. */
 .calendar:has(> .day-view) { min-height: 0; }
 .day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
 .day-view h2:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.meals-and-hours { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-top: var(${allDayHeightProperty}); }
+.day-view:not(${allDayScrolls}) .all-day-region { position: sticky; top: 0; z-index: 2; background: var(--color-surface-calendar); }
+/* What scrolls away does so under a line at the foot of the date, which takes no height of its own. */
+.day-view${allDayScrolls} > h2 { position: relative; }
+.day-view${allDayScrolls} > h2::after { content: ""; position: absolute; inset: auto 0 0; border-bottom: 2px solid var(--color-border); }
 .all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
   padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
 .all-day-region h3 { margin: 0; padding: var(--space-12) 0; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
-.timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+.timed-region { display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
-/* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
-.timed-region:focus-visible, .meals-and-hours:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
+/* What scrolls is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
+.meals-and-hours:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
 .timed-region > ol { display: contents; }
 .timed-region li { display: block; }
 /* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
@@ -735,8 +748,8 @@ ${timedRegionPlaces}
 
 /* The week view: its seven columns share the calendar's width, each as wide as the least a date's column is given or,
    where the text is so large that seven of those do not fit, a seventh of what there is, so it never scrolls sideways.
-   The dates' headings and the all-day region's lanes stay in place on a solid sheet while the dates' timed regions
-   scroll under them, and it opens at its first hour. What is focused there is scrolled clear of them. Each date's
+   The dates' headings stay in place on a solid sheet while the dates' timed regions scroll under them, and so do the
+   all-day region's lanes unless they would take more than half of the height they share with the hours. What is focused there is scrolled clear of them. Each date's
    timed region is the day view's grid of steps, and the hours are labelled once across the week. A weekend is told
    by its tint and its lighter heading, and today by a filled date, heavier type and a bar across the top of its
    heading, as in the month. */

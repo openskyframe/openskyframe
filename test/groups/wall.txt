@@ -1,4 +1,5 @@
 test/agenda-widget.test.ts
+test/all-day-room.test.ts
 test/browser-script.test.ts
 test/calendar-snapshot.test.ts
 test/chores-widget.test.ts

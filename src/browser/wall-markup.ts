@@ -242,6 +242,15 @@ export const weekHeadingProperty = "--week-date-heading-needed";
 /** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
 export const focusOutlineRoom = 6;
 
+/**
+ * On a day view and a week view, set by the script alone and so on no page as the server renders it: there while the
+ * all-day events would take more than half of the height they share with the hours, and so scroll away with them
+ * (all-day-room.ts).
+ */
+export const allDayScrollsAttribute = "data-all-day-scrolls";
+/** The height of a day view's all-day events while they stay in place, which the script keeps on the view: what is scrolled to stops clear of them. */
+export const allDayHeightProperty = "--all-day-height";
+
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
 /**

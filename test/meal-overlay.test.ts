@@ -110,7 +110,7 @@ function daysShown(page: string) {
 function datesShown(kind: string, page: string) {
   const markup = {
     week: /<li data-day-of-week="\d"><h2[^>]*>.*?<time datetime="([^"]+)".*?<\/h2>(.*?)<ol class="blocks"/gs,
-    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="all-day-region">(.*?)<div class="timed-region"/gs,
+    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="meals-and-hours"[^>]*>\s*<div class="all-day-region">(.*?)<div class="timed-region"/gs,
     agenda: /<li><h2>(?:<a [^>]*>)?<time datetime="([^"]+)".*?<\/h2>(.*?)<\/li>(?=\s*(?:<li><h2>|<\/ol>))/gs,
   }[kind];
   assert.ok(markup, kind);

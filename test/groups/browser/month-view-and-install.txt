@@ -1,3 +1,4 @@
+test/browser/all-day-room.test.ts
 test/browser/certificate-setup.test.ts
 test/browser/day-view-place.test.ts
 test/browser/install-check.test.ts

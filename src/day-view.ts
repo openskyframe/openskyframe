@@ -35,6 +35,8 @@ export function dayViewLink(date: string, shown: string) {
  * It draws the occurrences the wall display's profile filter shows, each with the profiles it is for, and says what
  * the filter hides. With `meals`, the meal overlay is shown: the date's filled meal slots, in a list of their own,
  * end its all-day region and scroll away with the hours, since they have no limit and would keep the room from them.
+ * All three are in the one element that scrolls, `meals-and-hours`, in which the stylesheet keeps the all-day events in place while they
+ * leave the hours half of the height (browser/all-day-room.ts).
  */
 export function wallDay(
   period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
@@ -67,21 +69,22 @@ export function wallDay(
   const labels = hourLabels(date, timezone).slice(hours.first, hours.last).map((label, index) =>
     `<li ${wallHooks.startStep}="${(hours.first + index) * stepsInAnHour}">${label ?? ""}</li>`);
   const current = date === today ? ' aria-current="date"' : "";
-  // The timed region scrolls on its own, or with the date's meals above it. What scrolls is a keyboard stop with a name
-  // even when no block in it is a link (WCAG 2.1.1; the audit's scrollable-region-focusable). Its name is the one a
-  // screen reader announces: the list of timed events in it has none of its own, so the region is not announced twice.
-  const keyboardStop = ' tabindex="0"';
+  // What scrolls is a keyboard stop with a name even when no block in it is a link (WCAG 2.1.1; the audit's
+  // scrollable-region-focusable). The timed region's name is the one a screen reader announces: the list of timed events
+  // in it has none of its own, so the region is not announced twice.
   const mealLines = meals ? mealOverlayLines(meals, date, linksBackTo) : "";
-  const timedRegionHtml = `<div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}"${mealLines ? "" : keyboardStop}>
+  const timedRegionHtml = `<div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}">
           ${timedRegionEntries.length ? `<ol class="blocks">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>`;
   const calendarHtml = `${filterStatus(calendar)}
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
+        <div class="meals-and-hours" role="group" aria-label="All-day and timed regions, ${shownDate}" tabindex="0">
         <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
-        ${mealLines ? `<div class="meals-and-hours" role="group" aria-label="Meals and timed region, ${shownDate}"${keyboardStop}>${mealLines}
-        ${timedRegionHtml}</div>` : timedRegionHtml}
+        ${mealLines}
+        ${timedRegionHtml}
+        </div>
         ${emptyMessage(filtered, "on this day")}
       </div>`;
   const calendarRevision = calendarRevisionOf({

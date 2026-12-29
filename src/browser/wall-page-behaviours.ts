@@ -18,7 +18,7 @@ import { wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
 import {
-  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitAllDay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
   resizeWatcher,
 } from "./wall-connection-browser.ts";
 import {
@@ -114,11 +114,13 @@ export function startWallPage(browser: WallPageWindow) {
       whenResized: (action) => { watch(action); browser.addEventListener("resize", action); },
     });
   }
-  // A week view's row of date headings grows when a heading needs a third line, a month view's weeks fit its calendar,
+  // A week view's row of date headings grows when a heading needs a third line, the all-day events of a week and of a day
+  // leave the hours half of the height, a month view's weeks fit its calendar,
   // and what takes focus is brought clear of the headings and of the bars.
   const centre = find(".wall-calendar main") ?? find("main");
   if (centre) {
     fitWeekHeadings(browser, centre);
+    fitAllDay(browser, centre);
     fitMonth(browser, centre);
     keepFocusClear(centre);
   }
