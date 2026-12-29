@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, displayIdlePath, errorMessage, escapeHtml, householdPage,
-  idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, displayIdlePath, errorMessage,
+  escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
@@ -66,7 +66,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -167,7 +167,7 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
 /** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
@@ -242,6 +242,16 @@ function credentialHash(request: Request, name: string) {
 
 function cookie(name: string, token: string, maxAge: number) {
   return `${name}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+}
+
+/**
+ * Whether the browser says that a page of another origin sent a request. SameSite=Strict does not tell: another port of
+ * this host and a sibling subdomain are the same site. "none" is a typed address or a bookmark. A request without the
+ * header, as from a browser that does not send it, is not taken for one from another origin.
+ */
+function sentByAnotherOrigin(request: Request) {
+  const from = request.headers.get("sec-fetch-site");
+  return from !== null && from !== "same-origin" && from !== "none";
 }
 
 function matchesServerAddress(value: string, origin: string) {
@@ -476,25 +486,62 @@ export function openAdministration({
   const wrongPasswords = wrongPasswordLimit(now);
   const sharedSignInCount = "sign-in:shared";
   const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
-  const sessions = new Map<string, number>();
+  /**
+   * When each administrator session ends unless a request extends it, and its cap, which no request moves, under the
+   * hash of its token.
+   */
+  const sessions = new Map<string, { ends: number; cap: number }>();
+  /** The administrator session that a request extended, whose cookie the reply extends with it. */
+  const extendedBy = new WeakMap<Request, string>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
   // display's profile filter hides it.
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const recognizedBrowserCookie = "__Host-openskyframe-browser";
-  const sessionDuration = 8 * 60 * 60;
+  /** How long an administrator session lasts without a request, in seconds (ADR-0018). */
+  const sessionIdleLimit = 24 * 60 * 60;
+  /** How long after its sign-in an administrator session ends whatever its activity, in seconds (ADR-0018). */
+  const sessionCap = 7 * 24 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
   const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
-  /** The administrator session a request carries, when it is one that has not expired. */
+  /**
+   * The administrator session a request carries, when it is one that has not ended. The request extends it, unless the
+   * browser says that a page of another origin sent it. Only what needs the session asks for it, so a wall display's
+   * own requests in the same browser do not keep a session open.
+   */
   function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > now() ? id : undefined;
+    const session = id === undefined ? undefined : sessions.get(id);
+    if (id === undefined || session === undefined || session.ends <= now()) return undefined;
+    if (!sentByAnotherOrigin(request)) {
+      session.ends = Math.min(now() + sessionIdleLimit * 1000, session.cap);
+      extendedBy.set(request, id);
+    }
+    return id;
   }
 
   function activeSession(request: Request) {
     return sessionOf(request) !== undefined;
+  }
+
+  /**
+   * Answers requests, and sends the session cookie again with the lifetime its session now has when the request
+   * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
+   * nothing: the browser may hold the cookie of a newer session by then.
+   */
+  function extendingSession(answer: (request: Request) => Promise<Response>) {
+    return async (request: Request) => {
+      const reply = await answer(request);
+      const id = extendedBy.get(request);
+      const session = id === undefined ? undefined : sessions.get(id);
+      const token = cookieValue(request, sessionCookie);
+      if (session !== undefined && token !== undefined) {
+        reply.headers.append("Set-Cookie", cookie(sessionCookie, token, Math.ceil((session.ends - now()) / 1000)));
+      }
+      return reply;
+    };
   }
 
   /**
@@ -566,7 +613,7 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
-      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+      error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
       refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
@@ -574,6 +621,7 @@ export function openAdministration({
     const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
+      waiting: store.displays.waiting(),
       version,
       backups: backupsSection(backups, household.timezone, backupNotice),
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
@@ -821,14 +869,14 @@ export function openAdministration({
       }
     }
     const signedInAt = now();
-    for (const [id, expiry] of sessions) {
-      if (expiry <= signedInAt) sessions.delete(id);
+    for (const [id, session] of sessions) {
+      if (session.ends <= signedInAt) sessions.delete(id);
     }
     const previousSession = credentialHash(request, sessionCookie);
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
-    return redirect("/admin", cookie(sessionCookie, token, sessionDuration), ...cookies);
+    sessions.set(digest(token).toString("hex"), { ends: signedInAt + sessionIdleLimit * 1000, cap: signedInAt + sessionCap * 1000 });
+    return redirect("/admin", cookie(sessionCookie, token, sessionIdleLimit), ...cookies);
   }
 
   /**
@@ -2278,10 +2326,22 @@ export function openAdministration({
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
     if (path === "/admin/displays") {
-      if (!store.displays.approve(form.get("code") ?? "")) {
+      const chosen = form.get(approvalFields.chosen);
+      if (chosen !== null) {
+        const namesOne = form.getAll(approvalFields.chosen).length === 1 && !form.has(approvalFields.typed);
+        const approved = namesOne ? store.displays.approve(chosen) : undefined;
+        if (approved === undefined) {
+          return administrationPage(household, {
+            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired." },
+          }, 400);
+        }
+        return redirect(`/admin?${approvedParameter}=${approved}`);
+      }
+      const approved = store.displays.approve(form.get(approvalFields.typed) ?? "");
+      if (approved === undefined) {
         return administrationPage(household, { error: { message: "That pairing code is invalid, expired, or already used.", field: "code" } }, 400);
       }
-      return redirect("/admin?display=approved");
+      return redirect(`/admin?${approvedParameter}=${approved}`);
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
@@ -2595,7 +2655,7 @@ export function openAdministration({
 
   return {
     get setupCode() { return setupCode; },
-    async handle(request: Request) {
+    handle: extendingSession(async (request) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2664,7 +2724,7 @@ export function openAdministration({
         const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
-            approved: url.searchParams.get("display") === "approved",
+            approved: Number(url.searchParams.get(approvedParameter)) || undefined,
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,
@@ -2682,7 +2742,7 @@ export function openAdministration({
         return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);
-    },
+    }),
     close() {
       closed = true;
       scheduler?.stop();
