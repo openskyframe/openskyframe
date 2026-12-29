@@ -671,9 +671,11 @@ ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { ${moreBes
   ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { right: var(--space-4); max-width: calc(100% - var(--touch) - 3 * var(--space-4)); white-space: nowrap; }
   ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} > :is(a, span) { padding: 0 var(--space-8); }
   ${monthLaid("beside", "close", "numbers")} td a:focus-visible { outline-offset: -3px; }
+  ${monthLaid("beside", "close", "numbers")} td > a:focus-visible .day-number { font-size: 1.375rem; }
 }
 /* Where the lines are that close, a focus outline lies inside its link, where nothing cuts it off. Today's number is
-   filled, so it takes the colour of the figure there. */
+   filled, so it takes the colour of the figure there. In a narrow date the figures are nearly as wide as their link in a
+   font as wide as DejaVu Sans, so they step back from the outline while it is there. */
 ${monthLaid("close", "numbers")} td a:focus-visible { outline-offset: -3px; }
 ${monthLaid("beside", "close", "numbers")} td > a:has(.day-number[aria-current]):focus-visible { outline-offset: -5px; outline-color: var(--color-surface-calendar); }
 /* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal

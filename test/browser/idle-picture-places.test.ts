@@ -255,7 +255,8 @@ test("the page lays out a changed reply for the picture before the browser can d
   await wall.evaluate(() => {
     const main = document.querySelector("main") as HTMLElement;
     // A month that is scrolled to its end, in the window and in the centre of its regions, with a link in it that has the focus.
-    Object.assign(main.style, { flex: "none", height: "900px", overflow: "auto" });
+    // The centre is too low for the month to fit: in a higher one the page would fit it anew, and lay the picture's out again.
+    Object.assign(main.style, { flex: "none", height: "600px", overflow: "auto" });
     (main.querySelector(".calendar") as HTMLElement).style.height = "auto";
     (Array.from(main.querySelectorAll("td a")).at(-1) as HTMLElement).focus({ preventScroll: true });
     for (const scroller of [document.documentElement, main]) scroller.scrollTop = 10_000;

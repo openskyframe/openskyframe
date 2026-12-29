@@ -69,14 +69,15 @@ async function openMonth(wall: Page, origin: string, month: string) {
   await wall.locator("[data-paired-calendar] tbody").waitFor();
 }
 
-type Look = { least: number; themes: readonly string[]; fonts: readonly string[]; month: string; links?: boolean };
+type Look = { least: number; today?: string; themes: readonly string[]; fonts: readonly string[]; month: string; links?: boolean };
 
 /**
  * Everything that is wrong with the month as Firefox lays it out in each theme and font asked for: that it scrolls, or
- * what a date draws, hides, counts and names. With what each date draws in the last of them.
+ * what a date draws, hides, counts and names. With what each date draws in the last of them. `today` is drawn as today
+ * is, whatever the day of the test.
  */
 function wrongWithMonth(wall: Page, look: Look) {
-  return wall.evaluate(async ({ least, themes, fonts, month, links = true, themeHook }) => {
+  return wall.evaluate(async ({ least, themes, fonts, month, links = true, today, themeHook }) => {
     const root = document.documentElement;
     const centre = document.querySelector("main")!;
     const calendar = document.querySelector<HTMLElement>(".calendar:has(> table)")!;
@@ -85,6 +86,10 @@ function wrongWithMonth(wall: Page, look: Look) {
     const round = (length: number) => Math.round(length * 100) / 100;
     const drawn = (element: Element) => element.checkVisibility();
     const themeWas = root.getAttribute(themeHook);
+    if (today) {
+      for (const was of calendar.querySelectorAll("[aria-current]")) was.removeAttribute("aria-current");
+      calendar.querySelector(`.day-number[datetime="${today}"]`)!.setAttribute("aria-current", "date");
+    }
     let dates: { date: string; events: number; meals: number; hiddenEvents: number; hiddenMeals: number; size: number; more: string | null }[] = [];
     let week = 0;
 
@@ -179,6 +184,18 @@ function wrongWithMonth(wall: Page, look: Look) {
           link.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
           const { outlineStyle, outlineWidth, outlineOffset, outlineColor, backgroundColor } = getComputedStyle(link);
           const past = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+          // An outline inside its link leaves a number and "+N more" whole. A line has more room round its words, and may cut them short.
+          const inner = -parseFloat(outlineOffset);
+          if (inner > 0 && !part.querySelector(".event-title, .meal-entry")) {
+            const text = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+            while (text.nextNode()) {
+              if (!text.currentNode.nodeValue?.trim()) continue;
+              words.selectNodeContents(text.currentNode);
+              const { left, right } = words.getBoundingClientRect();
+              // The first and the last letter have more than half a px of nothing at their sides.
+              if (left < touch.left + inner - 0.5 || right > touch.right - inner + 0.5) off(`the focus outline of "${says}" cuts through it: ${round(right - left)} px in ${round(touch.width - 2 * inner)} px`);
+            }
+          }
           if (outlineStyle === "none" || parseFloat(outlineWidth) < 3 || outlineColor === backgroundColor) off(`"${says}" has no focus outline`);
           if (touch.left - past < frame.left + 1 || touch.right + past > frame.right - 1 || touch.bottom + past > frame.bottom - 1) off(`the focus outline of "${says}" is cut off`);
           link.blur();
@@ -263,7 +280,7 @@ test("at 1920 by 1080 the month never scrolls, crowded or empty, with five weeks
         assert.equal(await wall.locator("tbody > tr").count(), weeks);
         const least = layout === largest && weeks === 6 && filter === "a profile hidden" ? 46 : 48;
         const label = `${layout}, ${weeks} weeks, ${filter}`;
-        const look = await wrongWithMonth(wall, { ...both, least, month });
+        const look = await wrongWithMonth(wall, { ...both, least, month, ...month === "2027-05" && { today: "2027-05-29" } });
         problems.push(...look.problems.map((problem) => `${label}: ${problem}`));
         if (!(month in crowded)) continue;
         const dates = crowded[month as keyof typeof crowded];
@@ -353,6 +370,34 @@ test("\"+N more\" opens a date's day view with every event and meal it counted, 
   const { events, meals, more, size } = tall.dates.find(({ date }) => date === june.meals)!;
   assert.deepEqual([events, meals, more], [0, 4, null]);
   t.diagnostic(`four meals on a week of ${tall.week} px at ${size} px`);
+});
+
+/** How far the centre of the wall page can be scrolled, in CSS px, once the script has had time to fit the month. */
+const scrollsBy = (wall: Page) => wall.evaluate(async () => {
+  for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
+  const centre = document.querySelector("main")!;
+  centre.scrollTop = 9999;
+  const by = centre.scrollTop;
+  centre.scrollTop = 0;
+  return by;
+});
+
+// The weeks hold the calendar as tall as they are, so a window that gets lower changes the centre and not the calendar.
+for (const pixels of [1, 1.25, 1.5]) test(`the month still does not scroll as its window gets lower and higher again, at ${pixels} device pixels to one of CSS`, { timeout: 90_000 }, async (t) => {
+  const { origin, dataDirectory, wall: paired } = await pairedEditingWall(t, { firefoxSettings: { "layout.css.devPixelsPerPx": String(pixels) } });
+  crowd(dataDirectory);
+  const wall = await newMonth(paired, { width: 1920, height: 1099 });
+  const problems: string[] = [];
+  for (const month of ["2027-05", "2027-06", "2027-07"]) {
+    await wall.setViewportSize({ width: 1920, height: 1099 });
+    await openMonth(wall, origin, month);
+    for (const height of [1099, 1095, 1090, 1087, 1086, 1083, 1080, 1200, 1081]) {
+      await wall.setViewportSize({ width: 1920, height });
+      const by = await scrollsBy(wall);
+      if (by > 0) problems.push(`${month}, ${height} px high: by ${by} px`);
+    }
+  }
+  assert.deepEqual(problems, []);
 });
 
 /** For each date, whether every event and meal it holds is drawn or counted, and whether what it draws can be scrolled to, clear of the bars. */

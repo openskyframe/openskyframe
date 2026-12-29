@@ -511,16 +511,19 @@ export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scroll
 /** Fits it once, and gives what it goes by and what fits it again. */
 function fitMonthNow(browser: Matching, within: PageElement, watch: (sized: PageElement[], fitAgain: () => void) => void = () => {}) {
   const table = within.querySelector(".calendar > table");
-  const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
+  const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number }) | null;
   const head = table?.querySelector("thead") as Placed | null | undefined;
   if (!table || !calendar || !head) return;
+  const centre = calendar.closest("main");
   const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
-  // The room under the headings, inside the calendar's border, and its headings, the box it measures.
+  // The room under the headings, inside the calendar's border. Its foot is where it is and not at its height in whole px,
+  // which is up to half a px too low on a screen with a fraction of a device pixel to each CSS px. A lower window leaves
+  // the calendar as tall as its weeks hold it, so what it stands in tells of that.
   fitMonthWeeks({
     calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
     neverScrolls: () => browser.matchMedia?.(monthNeverScrollsIn).matches ?? false,
-    room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
-    whenResized: (action) => watch([calendar, head], action),
+    room: () => calendar.getBoundingClientRect().bottom - calendar.clientTop - head.getBoundingClientRect().bottom,
+    whenResized: (action) => watch([calendar, head, ...centre ? [centre] : []], action),
   });
 }
 
