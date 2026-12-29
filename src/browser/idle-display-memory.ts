@@ -102,10 +102,10 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     /** A reply states the appearance the display has already: the browser tells of that too. */
     stateAppearanceAgain() { tell("appearance changed"); },
     resize() { tell("resized"); },
-    /** The page tells the time in Chicago by this clock, which is right as the page opens. */
-    follow(clock: Pick<WallClock, "now">) {
+    /** The page tells the time in Chicago by this clock, and by how far the server's is ahead of it as the page opens. */
+    follow(clock: Pick<WallClock, "now">, serverAhead = 0) {
       const openedAt = clock.now();
-      time = () => screensaverNow({ householdTimezone: "America/Chicago", serverTime: openedAt, displayTimeAtRefresh: openedAt, displayTime: clock.now() });
+      time = () => screensaverNow({ householdTimezone: "America/Chicago", serverTime: openedAt + serverAhead, displayTimeAtRefresh: openedAt, displayTime: clock.now() });
     },
     focusField() { focus = "field"; },
     focus: () => focus,

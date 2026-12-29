@@ -161,6 +161,12 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
       UPDATE wall_display SET when_idle = 'dark', dark_after_minutes = 90 WHERE id = 1;
     `,
   },
+  27: {
+    says: "27 (night hours), with the paired wall display then given night hours from 10:00 PM to 6:00 AM.",
+    rows: `
+      UPDATE wall_display SET night_from = '22:00', night_to = '06:00' WHERE id = 1;
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

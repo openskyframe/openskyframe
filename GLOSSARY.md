@@ -59,12 +59,16 @@ The unmoving picture of the calendar view on screen, with the time, that an idle
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
-The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. In its **Night hours** a display goes dark much sooner, and their end brings the calendar back too. Opening a page of the display counts as a touch.
 _Avoid_: Sleep (for a dark display), standby (for a dark display)
 
 **Idle settings**
-What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, and how many minutes after the last touch each comes. The **Administrator** sets them for that display alone.
+What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, how many minutes after the last touch each comes, and its **Night hours**. The **Administrator** sets them for that display alone.
 _Avoid_: Power settings, sleep settings
+
+**Night hours**
+The daily hours, from one clock time to another in the **Household timezone** by the server's clock, in which a **Wall display** nobody touches skips its **Screensaver** and is **Dark** after two minutes, whatever its other **Idle settings** are. A **Screensaver** that runs as they begin goes dark at once, and as they end the calendar is back without a touch. A display has none unless the **Administrator** sets them.
+_Avoid_: Quiet hours, sleep schedule, bedtime
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
