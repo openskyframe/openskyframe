@@ -524,6 +524,22 @@ const entries: Entry[] = [
     await admin.getByRole("alert").waitFor();
     return admin;
   } },
+  // A wall display waiting to pair, which asked from a page of the administrator's browser. Its cookie is dropped, so
+  // that the entries of an unpaired browser at the end of the walk still open on one.
+  { screen: "household administration with a wall display waiting to pair", async arrive({ admin, origin }) {
+    const waiting = await admin.context().newPage();
+    await waiting.goto(origin + "/wall");
+    await waiting.getByLabel("Server URL").fill(origin);
+    await waiting.getByRole("button", { name: "Connect display" }).click();
+    await waiting.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    const code = (await waiting.locator("output code").innerText()).trim();
+    await waiting.close();
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await admin.goto(origin + "/admin");
+    await admin.getByRole("listitem").filter({ hasText: code }).waitFor();
+    assertTouchSized(await target(admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true })));
+    return admin;
+  } },
   // The layout editor, as opened, and with a draft whose every region is on and offers a widget to add. Nothing is
   // stored until Save, so the wall pages after it keep the default layout.
   { screen: "layout editor", sizes: { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 }, async arrive({ admin, origin }) {
@@ -1676,7 +1692,8 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
   "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
-  "household administration with a status message", "household administration with an error", "layout editor",
+  "household administration with a status message", "household administration with an error",
+  "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
   "household administration with a saved appearance", "household administration with an error in idle settings",
   "household administration with an error in night hours",
