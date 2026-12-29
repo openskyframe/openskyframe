@@ -6,13 +6,13 @@ import { paintGlass, paintWash } from "../src/browser/glass-painting.ts";
 import type { ScreensaverTheme } from "../src/browser/screensaver.ts";
 import { colour, contrast, pictureColours, themes, washes, type Theme } from "../src/design-tokens.ts";
 import { themeOf } from "./june-calendar.ts";
-import { StandInCanvas } from "./stand-in-canvas.ts";
+import { StandInCanvas, withEveryPixel } from "./stand-in-canvas.ts";
 
 const [width, height] = [192, 108];
 const everyTheme = Object.keys(themes) as Theme[];
 /** What a painter leaves on a canvas of its own: the colour at a place, as "#RRGGBB". */
 function painted(paint: (brush: ReturnType<StandInCanvas["getContext"]>) => void) {
-  const canvas = new StandInCanvas(width, height);
+  const canvas = withEveryPixel(() => new StandInCanvas(width, height));
   paint(canvas.getContext());
   return (x: number, y: number) => {
     const at = (y * width + x) * 4;
