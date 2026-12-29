@@ -7,6 +7,9 @@ import { setImmediate as settled } from "node:timers/promises";
 import { runInNewContext, Script } from "node:vm";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { kioskLink } from "../src/browser/kiosk-link.ts";
+import { wallHandoverUrl } from "../src/browser/wall-addresses.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { calendarRetryAnswerTimeout, calendarRetryInterval, longestDeparture } from "../src/browser/wall-connection-timing.ts";
 import { formFallbackScript } from "../src/wall-view.ts";
@@ -80,8 +83,8 @@ const aCalendar = '<div class="calendar" data-paired-calendar="2027-06"></div>';
  * receipt, which that of its button does not. `state` is what the browser keeps for the page as it is opened,
  * and `session` what it keeps for the window. `covered` is whether the idle display has something laid over the page.
  */
-function failedPage(fallback: string, { state = null, centreHidden = true, session = inMemoryStorage(), displayTime = () => 0, covered = () => false, hidden = false }: {
-  state?: unknown; centreHidden?: boolean; session?: Pick<ReturnType<typeof inMemoryStorage>, "getItem" | "setItem" | "removeItem">; displayTime?: () => number; covered?: () => boolean; hidden?: boolean;
+function failedPage(fallback: string, { state = null, centreHidden = true, session = inMemoryStorage(), displayTime = () => 0, covered = () => false, hidden = () => false }: {
+  state?: unknown; centreHidden?: boolean; session?: Pick<ReturnType<typeof inMemoryStorage>, "getItem" | "setItem" | "removeItem">; displayTime?: () => number; covered?: () => boolean; hidden?: () => boolean;
 } = {}) {
   const button = "https://192.0.2.1/wall/calendar?month=2027-06";
   const listeners: Record<string, (() => void)[]> = {};
@@ -103,7 +106,7 @@ function failedPage(fallback: string, { state = null, centreHidden = true, sessi
   runInNewContext(fallback, {
     history, addEventListener: listen, sessionStorage: session, Date: { now: displayTime },
     document: {
-      title: "", hidden, body: {}, addEventListener: listen, querySelectorAll: () => [],
+      title: "", get hidden() { return hidden(); }, body: {}, addEventListener: listen, querySelectorAll: () => [],
       querySelector: (selector: string) => selector === ".idle-layer" ? covered() ? {} : null : elements[selector] ?? null,
     },
     location: { reload() { opened.push({ address: history.address, state: history.state }); } },
@@ -342,7 +345,7 @@ test("in the kiosk, where dark powers the screen off and so hides the page, the 
   const open = (state: unknown = null) => {
     const [layer, screen, idle] = [inMemoryLayer(), inMemoryScreen(), inMemoryPage(repaired ? {} : { calendar: "none" })];
     if (off) idle.hide();
-    const page = repaired ? undefined : failedPage(fallback, { state, session, hidden: off, displayTime: () => clock.now(), covered: () => layer.over() !== "nothing" });
+    const page = repaired ? undefined : failedPage(fallback, { state, session, hidden: () => off, displayTime: () => clock.now(), covered: () => layer.over() !== "nothing" });
     startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), layer, screensaver: inMemoryScreensaver(), page: idle, screen });
     return { screen, idle, page };
   };
@@ -379,11 +382,77 @@ test("in the kiosk, where dark powers the screen off and so hides the page, the 
   assert.deepEqual([...told, ...shown.screen.told], ["dark"]);
 });
 
+test("pages that open themselves again each minute through the night tell the kiosk session of dark once as the night begins, two minutes after a touch, and of awake once as it ends, and else that they are alive", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  const minute = 60_000;
+  const [evening, morning] = [Date.parse("2027-06-10T21:30:00-05:00"), Date.parse("2027-06-11T06:00:00-05:00")];
+  const settings = { ...defaultIdleSettings, nightHours: { from: "22:00", to: "06:00", timezone: "America/Chicago" } };
+  const touchedAt = evening + 5 * 60 * minute;
+  const [display, storage, session] = [inMemoryClock(evening), inMemoryStorage(), inMemoryStorage()];
+  const said: { kind: string; at: number }[] = [];
+  // A power-off hides the window first, and so the page, whether the screen then loses its power or a try has to be made again.
+  let [hidden, loads] = [false, 0];
+  /** Ends what the page before waits for, as the browser does with one that another takes the place of. */
+  let leave = () => {};
+  const open = (state: unknown = null) => {
+    const stops: (() => void)[] = [];
+    leave = () => { for (const stop of stops) stop(); };
+    const clock: Pick<typeof display, "now" | "wait"> = {
+      now: () => display.now(),
+      wait(time, ended) {
+        const stop = display.wait(time, ended);
+        stops.push(stop);
+        return stop;
+      },
+    };
+    const [layer, idle] = [inMemoryLayer(), inMemoryPage({ calendar: "none" })];
+    idle.follow(display, 0);
+    idle.setIdleSettings(settings);
+    if (hidden) idle.hide();
+    const page = failedPage(fallback, { state, session, hidden: () => hidden, displayTime: () => clock.now(), covered: () => layer.over() !== "nothing" });
+    const screen = kioskLink({
+      fragment: new URL(wallHandoverUrl("https://192.0.2.1")).hash, storage, session, clock, paired: true, idleSettings: () => settings,
+      async post({ kind }) { said.push({ kind, at: clock.now() }); return true; },
+    });
+    startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), layer, screensaver: inMemoryScreensaver(), page: idle, screen });
+    return { idle, page };
+  };
+  let shown = open();
+  const turn = (hide: boolean) => {
+    if (hidden === hide) return;
+    hidden = hide;
+    if (hide) shown.idle.hide();
+    else shown.idle.show();
+  };
+  while (display.now() < morning + 10 * minute) {
+    if (display.now() === touchedAt) turn(false);
+    const before = said.length;
+    display.advance(minute);
+    await settled();
+    const word = said.slice(before).filter(({ kind }) => kind !== "heartbeat").at(-1)?.kind;
+    if (word) turn(word === "dark");
+    shown.page.coverChanged();
+    await shown.page.advance(minute);
+    shown.page.requests.at(-1)?.reply();
+    await settled();
+    const next = shown.page.opened[0];
+    if (!next) continue;
+    loads++;
+    leave();
+    shown = open(next.state);
+    await settled();
+  }
+  assert.ok(loads > 450, `${loads} pages`);
+  assert.deepEqual(said.filter(({ kind }) => kind !== "heartbeat").map(({ kind, at }) => `${kind} ${new Date(at).toISOString()}`), [
+    { kind: "dark", at: evening + 30 * minute }, { kind: "dark", at: touchedAt + 2 * minute }, { kind: "awake", at: morning },
+  ].map(({ kind, at }) => `${kind} ${new Date(at).toISOString()}`));
+});
+
 test("a page that opens itself again while it is hidden leaves no mark, as the wall display's other pages leave none", async (t) => {
   const { fallback } = await calendarPage(t, views.month);
   for (const hidden of [true, false]) {
     const session = inMemoryStorage();
-    const page = failedPage(fallback, { session, hidden, displayTime: () => 5 });
+    const page = failedPage(fallback, { session, hidden: () => hidden, displayTime: () => 5 });
     await page.advance(calendarRetryInterval);
     page.requests[0].reply();
     await settled();
