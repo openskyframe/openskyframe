@@ -312,3 +312,26 @@ test("where a week's share cannot hold a date's number and its \"+N more\", the 
   assert.deepEqual(dates.map(({ more }) => more.hidden), [true, false]);
   assert.deepEqual(dates.map(({ counted }) => counted.at(-1)), [[0, 0], [3, 0]]);
 });
+
+test("a date is measured by the last line it draws of its entries and of its meals, so that a crowded one takes no more calls a round than another", () => {
+  const measured = (entries: number) => {
+    const { calendar, written } = monthCalendar();
+    const { date } = laidOutDate(Array(entries).fill(48), { meals: [[56, 50, 48]], written });
+    let calls = 0;
+    let rounds = 0;
+    const counted = <Part extends { getBoundingClientRect(): unknown }>(part: Part) => {
+      const measure = part.getBoundingClientRect.bind(part);
+      part.getBoundingClientRect = () => { calls++; return measure(); };
+      return part;
+    };
+    const cell = date.cell.getBoundingClientRect.bind(date.cell);
+    date.cell.getBoundingClientRect = () => { rounds++; return cell(); };
+    for (const part of [date.number, ...date.entries, ...date.meals, date.more!]) counted(part);
+    fitMonthWeeks({ calendar, weeks: 1, dates: [date], room: () => 288, neverScrolls: () => true, property: "--month-week-height", whenResized: () => {} });
+    return { calls, rounds };
+  };
+  for (const entries of [6, 30]) {
+    const { calls, rounds } = measured(entries);
+    assert.ok(calls <= 5 * rounds, `${calls} calls in ${rounds} rounds with ${entries} entries`);
+  }
+});

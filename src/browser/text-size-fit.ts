@@ -215,7 +215,9 @@ export function fitMonthWeeks({ calendar, weeks, dates, room, neverScrolls, prop
   /** How far below its cell's top a date's content needs, with room under it as above its number. */
   function needs({ cell, number, entries, meals, more }: MonthDate) {
     const top = cell.getBoundingClientRect().top;
-    const shown = [number, ...[...entries, ...meals, ...more ? [more] : []].filter(({ hidden }) => !hidden)];
+    // The lines of a list stand one under another, so the last that is drawn is the lowest. Measuring each of them would
+    // take a crowded date a square of its lines.
+    const shown = [number, ...[entries, meals, more ? [more] : []].flatMap((lines) => lines.filter(({ hidden }) => !hidden).slice(-1))];
     return Math.max(...shown.map((part) => part.getBoundingClientRect().bottom)) + number.getBoundingClientRect().top - 2 * top;
   }
   function layOut(laid: ReturnType<typeof monthSpacing>) {
