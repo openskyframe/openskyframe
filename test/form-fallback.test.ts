@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
+import { longestDeparture } from "../src/browser/wall-connection-timing.ts";
 import { stylesheetFirst } from "../src/page-shell.ts";
+import { calendarFallbackScript } from "../src/wall-view.ts";
 import { lesson, seriesHousehold } from "./series-fixture.ts";
 
 const disconnectedKey = "openskyframe.disconnectedCalendar.disconnected";
@@ -32,6 +34,7 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
   const requests: string[] = [];
   const waiting: (() => void)[] = [];
   const listeners: { type: string; listener: () => void }[] = [];
+  const timers: { action: () => void; delay: number }[] = [];
   const element = (more = {}) => ({
     hidden: true, textContent: "", dataset: {}, elements: {}, querySelector: () => null, querySelectorAll: () => [], closest: () => null,
     hasAttribute: () => false, getAttribute: () => null, addEventListener() {}, ...more,
@@ -64,7 +67,7 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
       locks: { request: (_name: string, action: () => unknown) => new Promise((resolve) => { waiting.push(() => resolve(action())); }) },
     },
     localStorage: kept, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    addEventListener: listen, setTimeout() {}, clearTimeout() {},
+    addEventListener: listen, setTimeout(action: () => void, delay: number) { timers.push({ action, delay }); }, clearTimeout() {},
     fetch(url: string) { requests.push(url); return new Promise(() => undefined); },
   };
   window.window = window;
@@ -79,6 +82,13 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
     },
     /** The browser has read the page to its end. */
     pageRead() { for (const { type, listener } of listeners) if (type === "DOMContentLoaded") listener(); },
+    /** The browser starts to leave the page while it is still arriving: it ends the page and says that it has read it. */
+    startLeaving() {
+      for (const { type, listener } of listeners) if (type === "beforeunload") listener();
+      this.pageRead();
+    },
+    /** The browser has not left the page after this long. */
+    stillThereAfter(delay: number) { for (const timer of timers) if (timer.delay <= delay) timer.action(); },
     /** The page is given its turn to clear the snapshot. */
     async giveLock() { for (const go of waiting.splice(0)) go(); await settled(); },
     /** The browser puts the page away and brings it back from its back-forward cache. */
@@ -125,6 +135,20 @@ test("an event form whose wall script never ran is shown once the page is read w
   assert.deepEqual([whole.requests, inPart.requests], [[], []]);
 });
 
+test("an event form's page shows nothing new while the browser leaves it before all of it arrived, and shows what it has when the browser stays after all", async (t) => {
+  const { fallback } = await deletionScripts(t);
+  for (const { wholeForm, shown } of [{ wholeForm: true, shown: [false, true] }, { wholeForm: false, shown: [true, false] }]) {
+    const page = openFormPage({ wholeForm });
+    page.run(fallback);
+    page.startLeaving();
+    page.stillThereAfter(longestDeparture - 1);
+    assert.deepEqual([page.form.hidden, page.status.hidden], [true, true], `whole form: ${wholeForm}, while the browser leaves the page`);
+    page.stillThereAfter(longestDeparture);
+    assert.deepEqual([page.form.hidden, page.status.hidden], shown, `whole form: ${wholeForm}, when the browser stays`);
+    assert.deepEqual(page.requests, []);
+  }
+});
+
 test("an event form whose wall script runs is shown only once the snapshot is cleared, however long after the page is read, and the fallback does nothing", async (t) => {
   const { fallback, wallScript } = await deletionScripts(t);
   const page = openFormPage();
@@ -138,13 +162,14 @@ test("an event form whose wall script runs is shown only once the snapshot is cl
   assert.deepEqual([page.status.hidden, page.requests], [true, []]);
 });
 
-test("the policy of an event form's page names its two inline scripts by hash, and allows no other inline script but the one of a calendar view that does nothing", async (t) => {
+test("the policy of an event form's page names its two inline scripts by hash, and allows no other inline script but the two in the head of a calendar view", async (t) => {
   const { send, wall, addresses } = await seriesHousehold(t);
   const response = await send(addresses(lesson, "2027-06-14").seriesDeletion, wall);
   const own = inlineScripts(await response.text());
   assert.equal(own.length, 2);
-  // Every wall page has the same policy, and a calendar view waits for its stylesheet with this script.
-  const hashes = [...own, stylesheetFirst].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+  // Every wall page has the same policy. A calendar view waits for its stylesheet with the first of these, and says with
+  // the second that its calendar is not shown.
+  const hashes = [...own, stylesheetFirst, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
   const sources = /(?:^|; )script-src ([^;]*)/.exec(response.headers.get("Content-Security-Policy") ?? "")?.[1].split(" ") ?? [];
   assert.deepEqual(sources.sort(), ["'self'", ...hashes].sort());
 });

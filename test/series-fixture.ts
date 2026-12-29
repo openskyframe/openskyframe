@@ -104,17 +104,20 @@ export function linksOf(page: string) {
 
 /** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */
 export function toolbarOf(page: string) {
-  return page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+  // What a calendar view's head holds for a script that fails has a header too.
+  const main = page.slice(page.indexOf("<main"));
+  return main.slice(main.indexOf("<header"), main.indexOf("</header>"));
 }
 
 /**
  * A wall page without its calendar-only switch's return address, which is the address the page was asked for
  * (spec #82), and without the calendar view its navigation bar carries to the other destinations, which is the view
- * that address names, with or without its date (the owner's ruling: follow today), so that two addresses of the one
- * calendar view can be compared.
+ * that address names, with or without its date (the owner's ruling: follow today), and without the address that the
+ * message of a script that failed opens again, so that two addresses of the one calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
   return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/g, "")
+    .replace(/<a class="retry" href="[^"]*">/, '<a class="retry">')
     .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 

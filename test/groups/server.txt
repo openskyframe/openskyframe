@@ -19,3 +19,4 @@ test/schema-version.test.ts
 test/server-address.test.ts
 test/sign-in-password-limit.test.ts
 test/source-contract.test.ts
+test/waiting-displays.test.ts

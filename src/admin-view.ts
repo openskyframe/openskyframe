@@ -3,6 +3,7 @@ import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/a
 import { idleMinutes, type IdleChoice, type IdleSettings } from "./browser/idle-settings.ts";
 import { aboutPath, wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
+import { shownPairingCode, type WaitingDisplays } from "./display-pairing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
 import { choresPaths } from "./chores.ts";
@@ -118,6 +119,35 @@ export const appearanceSavedParameter = "appearance";
 const themeLabels: Record<AppearanceTheme, string> = { light: "Light", dark: "Dark" };
 const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced: "Reduced" };
 
+/** The query parameter of Household administration that says which wall display was just approved: the display's id. */
+export const approvedParameter = "display";
+
+/**
+ * The fields that name the wall display to approve, by its pairing code: typed by the administrator, or carried by the
+ * button of the waiting display they chose. An approval names one display, in one of the two.
+ */
+export const approvalFields = { typed: "code", chosen: "chosenCode" } as const;
+
+/**
+ * The wall displays waiting to pair, each with its code as the wall shows it, the time it asked and a button of its
+ * own. Anyone who can reach the server can put a display here, so the page says to compare the code with the wall's, and
+ * when more are waiting than are listed it says how many, as the household's own display may be one of them.
+ */
+function waitingDisplays({ listed, more }: WaitingDisplays, timezone: string) {
+  const checkAgain = '<p><a href="/admin">Check for waiting displays</a></p>';
+  if (!listed.length) return `<p>No wall display is waiting to pair.</p>${checkAgain}`;
+  return `<p>Approve a wall display only when the wall shows the same code.</p>
+    ${more ? `<p>${more} more wall ${more === 1 ? "display is" : "displays are"} waiting to pair. If the wall shows a code that is not listed, type it under Pairing code.</p>` : ""}
+    <ul class="displays waiting">${listed.map(({ code, askedAt }) => `
+      <li><code>${shownPairingCode(code)}</code>
+        <span>Asked ${time(askedAt, timezone)}</span>
+        <form method="post" action="/admin/displays">
+          <input type="hidden" name="${approvalFields.chosen}" value="${shownPairingCode(code)}">
+          <button type="submit" aria-label="Approve the wall display showing ${shownPairingCode(code)}">Approve</button>
+        </form>
+      </li>`).join("")}</ul>${checkAgain}`;
+}
+
 /** Where the administrator posts a paired wall display's idle settings. */
 export const displayIdlePath = "/admin/displays/idle";
 
@@ -196,15 +226,16 @@ export function householdPage(
   displays: PairedDisplay[],
   calendar: CalendarSettings,
   {
-    error, approved, calendarSaved, appearanceSaved, idleSaved, refusedIdleSettings, backups = "", backupFailure = "", updates = "", restored = "",
+    error, waiting = { listed: [], more: 0 }, approved, calendarSaved, appearanceSaved, idleSaved, refusedIdleSettings, backups = "", backupFailure = "", updates = "", restored = "",
     wallLayout = "", version = applicationVersion,
   }: {
-    error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+    error?: PageError<FieldInError>; waiting?: WaitingDisplays; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
     refusedIdleSettings?: RefusedIdleSettings; backups?: string;
     backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
   const saved = displays.find(({ id }) => id === appearanceSaved);
+  const nowPaired = displays.find(({ id }) => id === approved);
   const savedIdle = displays.find(({ id }) => id === idleSaved);
   const fieldInError = error?.field;
   return adminPage("Household administration", `
@@ -225,15 +256,18 @@ export function householdPage(
       <button type="submit">Save calendar settings</button>
     </form>
     <h2>Wall displays</h2>
-    <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
-    ${approved ? '<p role="status">Wall display approved.</p>' : ""}
+    <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser. When it shows its pairing code, choose it under Waiting to pair, or type the code the wall shows.</p>
+    ${nowPaired ? `<p role="status">Wall display ${nowPaired.id} approved.</p>` : ""}
     ${saved ? `<p role="status">Appearance of wall display ${saved.id} saved: ${themeLabels[saved.appearance.theme].toLowerCase()} theme, ${effectsLabels[saved.appearance.effects].toLowerCase()} effects.</p>` : ""}
     ${savedIdle ? `<p role="status">Idle settings of wall display ${savedIdle.id} saved: ${idleSettingsInWords(savedIdle.idleSettings)}.</p>` : ""}
     <form method="post" action="/admin/displays">
-      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
+      <label>Pairing code<input name="${approvalFields.typed}" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(fieldInError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
-    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, error, refusedIdleSettings)).join("")}</ul>` : ""}
+    <h3>Waiting to pair</h3>
+    ${waitingDisplays(waiting, timezone)}
+    ${displays.length ? `<h3>Paired wall displays</h3>
+    <ul class="displays">${displays.map((display) => pairedDisplay(display, error, refusedIdleSettings)).join("")}</ul>` : ""}
     ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
