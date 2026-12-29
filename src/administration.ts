@@ -66,7 +66,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -167,7 +167,7 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
 /** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
