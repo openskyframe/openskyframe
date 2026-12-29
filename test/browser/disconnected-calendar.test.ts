@@ -295,3 +295,34 @@ test("a calendar page that takes longer than 4 seconds over a slow network repla
   assert.deepEqual(asked, [wallCalendarPath, "/wall/pairing-status", wallCalendarPath]);
   assert.equal(wall.url(), monthUrl);
 });
+
+// A lock given to a page that Firefox then freezes in its back-forward cache stays taken, and the live page after it
+// waits for the lock, hidden. The Firefox of these tests keeps no page there, so what is asserted is the asking.
+test("a disconnected calendar page that is left for the live one asks for no lock once it is put away, when Firefox also says that its visibility changed", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, display, origin } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired, origin + wallCalendarPath);
+  await wall.getByRole("link", { name: "Add event" }).waitFor();
+  await wall.addInitScript(() => {
+    if (!location.search.includes("disconnected")) return;
+    const seen: string[] = [];
+    const note = (what: string) => {
+      seen.push(what);
+      sessionStorage.setItem("seen-while-leaving", JSON.stringify(seen));
+    };
+    const request = navigator.locks.request.bind(navigator.locks) as (...asked: unknown[]) => Promise<unknown>;
+    navigator.locks.request = ((...asked: unknown[]) => {
+      note("asks for a lock");
+      return request(...asked);
+    }) as typeof navigator.locks.request;
+    addEventListener("pagehide", () => note("put away"));
+    document.addEventListener("visibilitychange", () => note("visibility changed"));
+  });
+  await display.setOffline(true);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await display.setOffline(false);
+  await wall.getByRole("link", { name: "Add event" }).waitFor({ timeout: 25_000 });
+
+  const seen: string[] = JSON.parse(await wall.evaluate(() => sessionStorage.getItem("seen-while-leaving")) ?? "[]");
+  assert.ok(seen.includes("asks for a lock"), "it asked while it was shown");
+  assert.deepEqual(seen.slice(seen.indexOf("put away")), ["put away", "visibility changed"]);
+});
