@@ -31,7 +31,7 @@ export interface IdleLinkAdapters {
   report?: (line: string) => void;
 }
 
-/** The largest body taken. The page's longest message is under 100 bytes. */
+/** The largest body taken. The page's longest message is under 200 bytes. */
 const largestMessage = 1024;
 
 /** The least time between two changes of the screen's power, so that a page that does not stop asking cannot flicker it. */
@@ -56,11 +56,17 @@ function idleSettingsOrRefusal(given: unknown): KioskIdleSettings | string {
   if (darkAfterMinutes !== null
     && !(typeof darkAfterMinutes === "number" && Number.isInteger(darkAfterMinutes) && darkAfterMinutes >= 1 && darkAfterMinutes <= longestIdleMinutes)) return `darkAfterMinutes is neither null nor a whole number from 1 to ${longestIdleMinutes}`;
   if (nightHours === null) return { darkAfterMinutes, nightHours };
-  const refusal = "nightHours is neither null nor two different times from 00:00 to 23:59, from and to";
+  const refusal = "nightHours is neither null nor two different times from 00:00 to 23:59, from and to, with their timezone";
   if (typeof nightHours !== "object" || nightHours === undefined) return refusal;
-  const { from, to } = nightHours as { from?: unknown; to?: unknown };
+  const { from, to, timezone } = nightHours as { from?: unknown; to?: unknown; timezone?: unknown };
   if (typeof from !== "string" || typeof to !== "string" || !clockTime.test(from) || !clockTime.test(to) || from === to) return refusal;
-  return { darkAfterMinutes, nightHours: { from, to } };
+  if (typeof timezone !== "string") return refusal;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    return "the timezone of nightHours is none that this client knows";
+  }
+  return { darkAfterMinutes, nightHours: { from, to, timezone } };
 }
 
 /** Idle settings as they were kept. Undefined when they are none. */
@@ -124,7 +130,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   }
 
   /**
-   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again a few times,
+   * Powers the screen up. The page says that it is awake until that is taken, and no longer, so a power-up that fails is tried again a few times,
    * for as long as the page says nothing newer and the page server is open. Returns false when the tries ended by either.
    */
   async function powerUp() {

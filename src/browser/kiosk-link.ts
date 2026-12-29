@@ -6,7 +6,7 @@
 // messages from here too.
 import { clientHandoverMark } from "./wall-addresses.ts";
 import type { IdleScreen } from "./idle-display.ts";
-import type { IdleSettings } from "./idle-settings.ts";
+import type { IdleSettings, NightHours } from "./idle-settings.ts";
 import type { WallClock, WallStorage } from "./wall-connection.ts";
 
 /** The packaged client's page server. The wall pages' policy lets them reach it, and nothing else beside their own server. */
@@ -18,8 +18,8 @@ export const kioskLinkPath = "/idle";
 export type KioskIdleSettings = {
   /** Minutes after the last touch. Null for a display that shows its screensaver only. */
   darkAfterMinutes: number | null;
-  /** Clock times such as 22:00, which differ and may cross midnight. */
-  nightHours: { from: string; to: string } | null;
+  /** Clock times such as 22:00 in the household's timezone, which differ and may cross midnight. */
+  nightHours: NightHours | null;
 };
 
 /** What the wall page says to the kiosk session. */
@@ -28,23 +28,33 @@ export type KioskMessage =
   | { kind: "heartbeat"; settings?: KioskIdleSettings }
   /** The page has gone dark. */
   | { kind: "dark" }
-  /** The page has left dark. */
+  /** The page has left dark. It is said until it is taken. */
   | { kind: "awake" }
   /** The display has no idle settings any more: its pairing was revoked. */
   | { kind: "no settings" };
 
 /** What of the display's own idle settings (#366) the kiosk session is told. The one place the session's are taken from. */
-export function kioskIdleSettings({ whenIdle, darkAfterMinutes }: IdleSettings): KioskIdleSettings {
-  return { darkAfterMinutes: whenIdle === "screensaver" ? null : darkAfterMinutes, nightHours: null };
+export function kioskIdleSettings({ whenIdle, darkAfterMinutes, nightHours }: IdleSettings): KioskIdleSettings {
+  return { darkAfterMinutes: whenIdle === "screensaver" ? null : darkAfterMinutes, nightHours: nightHours ?? null };
 }
 
 const openedByClientKey = "openskyframe.openedByClient";
 const heartbeatEvery = 60_000;
 
+/** Kept for the window while a word of awake has not been taken: a page can be replaced meanwhile. */
+const awakeUntakenKey = "openskyframe.wall.awakeUntaken";
+/** How soon a word of awake that was not taken is said again: later each time, up to the last. */
+const awakeAgainFirst = 2_000;
+const awakeAgainAtMost = 60_000;
+/** How long an answer to it is waited for: longer than the browser adapter waits, so that no two are under way. */
+const awakeAnswerWithin = 15_000;
+
 export type KioskLink = {
   /** The fragment of the page's address, with its "#", or "" when it has none. */
   fragment: string;
   storage: Pick<WallStorage, "getItem" | "setItem">;
+  /** What the browser keeps for this window alone. */
+  session: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
   clock: Pick<WallClock, "wait">;
   /** Whether the display is paired. One that is not has no idle settings. */
   paired: boolean;
@@ -59,7 +69,7 @@ export type KioskLink = {
  * for the pages after it. What it returns has the session told when the page goes dark and wakes. In any other browser
  * it says nothing, now or later, and returns nothing.
  */
-export function kioskLink({ fragment, storage, clock, paired, idleSettings, post }: KioskLink): IdleScreen | undefined {
+export function kioskLink({ fragment, storage, session, clock, paired, idleSettings, post }: KioskLink): IdleScreen | undefined {
   let opened = new URLSearchParams(fragment.slice(1)).get(clientHandoverMark.parameter) === clientHandoverMark.value;
   try {
     if (opened) storage.setItem(openedByClientKey, "1");
@@ -70,6 +80,29 @@ export function kioskLink({ fragment, storage, clock, paired, idleSettings, post
   async function say(message: KioskMessage) {
     try { return await post(message); } catch { return false; }
   }
+
+  /** Ends the wait for the next word of awake, and what the answer to the last would do. */
+  let stopAwake = () => {};
+  /** Says that the page is awake until that is taken: a screen that stays off for a lost word has nobody to touch it in the morning. */
+  function sayAwake(again = awakeAgainFirst) {
+    stopAwake();
+    const later = () => sayAwake(Math.min(again * 2, awakeAgainAtMost));
+    let stopWaiting = clock.wait(Math.max(again, awakeAnswerWithin), later);
+    let waits = true;
+    stopAwake = () => { waits = false; stopWaiting(); };
+    void say({ kind: "awake" }).then((wasTaken) => {
+      if (!waits) return;
+      if (wasTaken) return endAwake();
+      stopWaiting();
+      stopWaiting = clock.wait(again, later);
+    });
+  }
+  function endAwake() {
+    stopAwake();
+    try { session.removeItem(awakeUntakenKey); } catch { /* The next page may say it once more. */ }
+  }
+  // A page that is dark itself says so as it starts, before this.
+  try { if (session.getItem(awakeUntakenKey) !== null) stopAwake = clock.wait(awakeAgainFirst, () => sayAwake()); } catch { /* None is known of. */ }
 
   /** The settings the session has taken from this page, as they were sent. */
   let taken = "";
@@ -85,8 +118,14 @@ export function kioskLink({ fragment, storage, clock, paired, idleSettings, post
   else void say({ kind: "no settings" });
 
   return {
-    dark() { void say({ kind: "dark" }); },
-    awake() { void say({ kind: "awake" }); },
+    dark() {
+      endAwake();
+      void say({ kind: "dark" });
+    },
+    awake() {
+      try { session.setItem(awakeUntakenKey, "1"); } catch { /* This page alone says it again. */ }
+      sayAwake();
+    },
     revoked() {
       stopHeartbeat();
       void say({ kind: "no settings" });

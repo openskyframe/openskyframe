@@ -52,23 +52,37 @@ export function cameByItself({ clock, session }: ReplacementMark) {
 
 const darkSaidKey = "openskyframe.wall.darkSaid";
 
+/** What was so as the screen was told of dark. */
+export type DarkSaid = {
+  /** When that was, by the server's clock. */
+  at: number;
+  /** When the display had been touched last, by its own clock, and how long that was ago. */
+  lastTouch: number;
+  idleFor: number;
+  /** The idle settings by which it was due, as JSON. */
+  settings: string;
+};
+
 /**
- * That dark was the last thing the screen behind the page was told, so that its power is off, and when the display had
- * been touched last by then. It is kept for the window: a page that is hidden by that is replaced as its calendar changes,
- * and the one that comes counts as a touch of its own.
+ * That dark was the last thing the screen behind the page was told, so that its power is off, and what was so by then. It
+ * is kept for the window: a page that is hidden by that is replaced as its calendar changes, and the one that comes counts
+ * as a touch of its own.
  */
 export function keptDarkSaid(session: ReplacementMark["session"]) {
-  let touchedLast: number | undefined;
-  try { touchedLast = Number(session.getItem(darkSaidKey)) || undefined; } catch { /* This page knows of its own dark alone. */ }
+  let dark: DarkSaid | undefined;
+  try {
+    const kept = JSON.parse(session.getItem(darkSaidKey) ?? "null") as DarkSaid | null;
+    if (typeof kept?.settings === "string") dark = kept;
+  } catch { /* This page knows of its own dark alone. */ }
   return {
-    /** When the display had been touched last as dark was said, or undefined with that not the last word. */
-    read: () => touchedLast,
-    said(lastTouch: number) {
-      touchedLast = lastTouch;
-      try { session.setItem(darkSaidKey, String(lastTouch)); } catch { /* As above. */ }
+    /** Undefined with dark not the last word. */
+    read: () => dark,
+    said(now: DarkSaid) {
+      dark = now;
+      try { session.setItem(darkSaidKey, JSON.stringify(now)); } catch { /* As above. */ }
     },
     over() {
-      touchedLast = undefined;
+      dark = undefined;
       try { session.removeItem(darkSaidKey); } catch { /* As above. */ }
     },
   };

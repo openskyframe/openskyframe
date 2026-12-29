@@ -31,9 +31,15 @@
 //   - when the administrator changes the wall display to Screensaver only while its screen is off, the page says that it
 //     is awake, and with no input the display is on, the window shown and the page visible; the changed settings reach the
 //     client (#366, #405);
-//   - with still no input, and Firefox stopped, the backstop powers the display down again, by the remembered night hours,
-//     and a Firefox that the session starts in its place powers it up, as a touch does (#405). That the backstop goes by
-//     the remembered dark time and its margin too is left to the table of times, test/display-backstop.test.ts.
+//   - with night hours that the administrator gives the wall display, and no input, the page has the display powered down
+//     two idle minutes later, and as they end, by the household's clock, the hidden page has it powered up, with the
+//     window shown and the page visible (#367);
+//   - with still no input, and Firefox stopped, the backstop powers the display down again, by the remembered night hours
+//     in the timezone the page said, and not in the machine's own (#367). That the backstop goes by the remembered dark
+//     time and its margin too is left to the table of times, test/display-backstop.test.ts;
+//   - with Firefox stopped in the night, after the page went dark, the backstop powers the display up as the night hours
+//     end (#367), and what is on the screen then is reported; and a Firefox that the session starts in place of the
+//     stopped one powers the display up, as a touch does (#405).
 // Last, it reports whether a page's screen wake lock keeps the session from counting as idle, and whether it does once
 // the lock is released. That is a finding for ADR-0017, not a check: either answer passes.
 import { execFile } from "node:child_process";
@@ -479,6 +485,23 @@ async function goDark(wall: Page) {
   return { page: page.at, display };
 }
 
+/** The time that a clock of the timezone given shows at an instant, as night hours are written. */
+const clockTime = (at: number, timezone: string) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+
+/** Night hours that began an hour ago and end with the first minute that begins after the instant given. */
+function nightUntil(notBefore: number, timezone: string) {
+  const ends = Math.ceil(notBefore / 60_000) * 60_000;
+  return { ends, from: clockTime(Date.now() - 3_600_000, timezone), to: clockTime(ends, timezone) };
+}
+
+/** Waits, with no input, until the display is powered up as the night given ends, and resolves with the seconds since. */
+async function poweredUpAsNightEnds(ends: number) {
+  await until("the display being reported powered up as the night hours end", (ends - Date.now()) / 1_000 + 45, async () => (await displayPower()) === "on" ? true : undefined);
+  const late = (Date.now() - ends) / 1_000;
+  if (late < -1) throw new Error(`the display was powered up ${(-late).toFixed(0)} seconds before the night hours ended`);
+  return late;
+}
+
 /** What the session wrote since the time given that says its backstop powered the display down. */
 const byTheBackstop = async (since: number) => (await sessionJournal(since)).split("\n").find((line) => line.startsWith("kiosk-idle: no input for "));
 
@@ -691,7 +714,6 @@ try {
   await openMonth(wall);
   await goDark(wall);
   await until("the wall display's window being hidden", 5, async () => await windowMinimized() ? true : undefined);
-  const awakeSince = Math.floor(Date.now() / 1_000) - 1;
   const changedAt = Date.now();
   await setWallIdleSettings(admin, kioskDisplay, { whenIdle: "screensaver" });
   await until("the display being reported powered up with its window shown, with no input, after its idle settings changed to Screensaver only", 40, async () =>
@@ -706,21 +728,70 @@ try {
   // Waited for before the settings below, which the page's own would otherwise replace.
   await until("the changed idle settings being remembered by the client", 75, async () => (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: null }) ? true : undefined);
   report("Passed: the client remembers that the display is not to go dark, from the page's next heartbeat.");
-  // Night hours remembered, around now by the machine's clock, and Firefox stopped at once: one wait shows that the
-  // backstop acts again after a power-up with no input, on a page that is silent, by what the page sent last.
-  const [from, to] = (await inContainer(["sh", "-c", "date --date='1 hour ago' +%H:%M; date --date='1 hour' +%H:%M"])).trim().split("\n");
-  const night = { darkAfterMinutes: 360, nightHours: { from, to } };
+
+  // A night of the household's, which the administrator sets and which ends in 5 minutes. Nobody touches the display.
+  const timezone = await inPage<string>(wall, "reading the household's timezone", `document.querySelector("[data-household-timezone]").getAttribute("data-household-timezone")`);
+  const nightSince = Math.floor(Date.now() / 1_000) - 1;
+  const household = nightUntil(Date.now() + 270_000, timezone);
+  await setWallIdleSettings(admin, kioskDisplay, { nightHours: { from: household.from, to: household.to } });
+  await until("the display being reported powered down with its window hidden in the night hours", 200, async () =>
+    (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
+  const byBackstop = await byTheBackstop(nightSince);
+  if (byBackstop) throw new Error(`the backstop powered the display down in the night hours, and not the page: "${byBackstop}"`);
+  if (Date.now() >= household.ends) throw new Error("the display was powered down only as the night hours ended, which shows nothing of their end");
+  const pagesNight = JSON.stringify({ darkAfterMinutes: null, nightHours: { from: household.from, to: household.to, timezone } });
+  await until("the night hours being remembered by the client", 75, async () => (await rememberedSettings()) === pagesNight ? true : undefined);
+  report(`Passed: in the night hours the administrator set, until ${household.to} in ${timezone}, the page has the display powered down, and the client remembers them.`);
+  const wokenLate = await poweredUpAsNightEnds(household.ends);
+  const morningAt = Date.now();
+  const morningSince = Math.floor(morningAt / 1_000) - 1;
+  await until("the window being shown and the page visible after the night", 15, async () =>
+    !await windowMinimized() && await inPage<string>(wall, "reading the page's visibility", "document.visibilityState") === "visible" ? true : undefined);
+  const journal = await sessionJournal(nightSince);
+  if (!journal.includes("The wall page is awake, so the display is powered up.")) throw new Error("the display was powered up as the night hours ended, and the client's page server did not say that the page had it done");
+  if (journal.includes("the night hours are over")) throw new Error("the backstop powered the display up as the night hours ended, and not the page");
+  report(`Passed: ${wokenLate.toFixed(0)} seconds after the night hours ended, with no input, the hidden page has had the display powered up, with its window shown and the page visible.`);
+
+  // Night hours remembered, around now by the clock of another timezone, and Firefox stopped at once: one wait shows that
+  // the backstop acts again after a power-up with no input, on a page that is silent, by what the page sent last.
+  const { from, to } = nightUntil(Date.now() + 3_600_000, "Asia/Kolkata");
+  const night = { darkAfterMinutes: 360, nightHours: { from, to, timezone: "Asia/Kolkata" } };
   const nightPost = await postFromPage(wall, { kind: "heartbeat", settings: night });
   if (nightPost !== "answered 204") throw new Error(`the idle settings with night hours: ${nightPost}`);
   await until("the settings with night hours being remembered", 10, async () => (await rememberedSettings()) === JSON.stringify(night) ? true : undefined);
   const stopped = await kioskFirefox();
   await inContainer(["pkill", "--signal", "STOP", "--uid", account, "--exact", "firefox-esr"]);
-  const silentAfter = await poweredDownAfter(awakeAt, 225, 300);
-  const said = await byTheBackstop(awakeSince);
+  const silentAfter = await poweredDownAfter(morningAt, 225, 300);
+  const said = await byTheBackstop(morningSince);
   if (!said) throw new Error("with Firefox stopped, the display was powered down, and the backstop did not say that it did it");
   report(`Passed: with still no input, and Firefox stopped, the backstop powered the display down again ${silentAfter.toFixed(0)} seconds after it was powered up, by the remembered night hours: "${said}".`);
 
+  // A Firefox that hangs in the night, after the page has gone dark: the backstop ends that night in the page's place.
+  const everyFirefox = (signal: string) => inContainer(["pkill", "--signal", signal, "--uid", account, "--exact", "firefox-esr"]);
+  await everyFirefox("CONT");
+  await displayAwake();
+  await openMonth(wall);
+  const hung = nightUntil(Date.now() + 260_000, timezone);
+  await setWallIdleSettings(admin, kioskDisplay, { nightHours: { from: hung.from, to: hung.to } });
+  await goDark(wall);
+  await until("the hung night's hours being remembered by the client", 75, async () =>
+    (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: { from: hung.from, to: hung.to, timezone } }) ? true : undefined);
+  await everyFirefox("STOP");
+  const hungSince = Math.floor(Date.now() / 1_000) - 1;
+  if (await displayPower() !== "off") throw new Error("the display was powered up as Firefox was stopped in the night hours");
+  const endedLate = await poweredUpAsNightEnds(hung.ends);
+  if (!(await sessionJournal(hungSince)).includes("the night hours are over")) throw new Error("with Firefox stopped, the display was powered up as the night hours ended, and the backstop did not say that it did it");
+  report(`Passed: with Firefox stopped after the page went dark, the backstop powered the display up ${endedLate.toFixed(0)} seconds after the night hours ended, with no input.`);
+  // A finding, not a check: what a household then sees of a Firefox that hangs, which nothing starts again.
+  await pause(5_000);
+  const seen = await inSession(["sh", "-c", "grim -t ppm - | tail -c +18 | od -An -v -tx1 -w3 | sort | uniq -c | sort -rn | head -3"])
+    .then((lines) => lines.trim().split("\n").map((line) => line.trim()).join("; "), (error: unknown) => `not known (${error instanceof Error ? error.message : error})`);
+  report(`FINDING for #367, the screen lit in the morning with Firefox hung since the page went dark, its commonest colours and their pixels: ${seen}.`);
+  report(`::notice title=The morning after Firefox hung (#367)::${seen}`);
+
   // A Firefox that the session starts again is a touch: the display has power, and its idle time starts.
+  await inSession(["wlopm", "--off", "*"]);
+  if (await displayPower() !== "off") throw new Error("the display was not powered down for the client that is to be started again");
   const before = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
   const killedSince = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["kill", "-KILL", stopped]);

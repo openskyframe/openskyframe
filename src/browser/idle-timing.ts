@@ -53,6 +53,11 @@ export function idleShows({ now, lastTouch, hidden, settings, serverAhead = 0 }:
   return { shows: screensaverAt <= now ? "screensaver" : "calendar", ...until(screensaverAt, darkAt, night.ends) };
 }
 
+/** Whether it is within the display's night hours, by the server's clock. */
+export function isNight({ nightHours }: Pick<IdleSettings, "nightHours">, now: number) {
+  return nightHours !== undefined && nightsAround(now, nightHours).some(({ begins, ends }) => begins <= now && now < ends);
+}
+
 /** Whether a night of the display ended after one time and by another, both by the server's clock. */
 export function nightEnded({ nightHours }: IdleSettings, after: number, by: number) {
   return nightHours !== undefined && nightsAround(by, nightHours).some(({ ends }) => after < ends && ends <= by);

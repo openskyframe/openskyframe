@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
-import { answered, dark, idleWall, jump, lit, minutes, run } from "./idle-wall.ts";
+import { wallHandoverUrl, wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
+import { answered, dark, idleWall, jump, lit, minutes, run, turn } from "./idle-wall.ts";
+import { standInClient } from "./stand-in-client.ts";
 import { idleControls, pairedEditingWall, setWallIdleSettings, type HouseholdOptions } from "./support.ts";
 
 const hours = 60 * minutes;
@@ -115,6 +117,39 @@ test("a wall display whose own clock is an hour slow goes dark and comes back at
   }
 });
 
+test("night hours that the administrator empties again while the wall page is open are over for it: it is not black at the time they started", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, pass, until } = await nightWall(t);
+  const stated = () => wall.evaluate(() => Object.keys(document.documentElement.dataset).filter((name) => name.startsWith("night")).length);
+  await setWallIdleSettings(admin, 1, { nightHours });
+  await pass(16_000);
+  assert.equal(await stated(), 3);
+  await setWallIdleSettings(admin, 1, { nightHours: { from: "", to: "" } });
+  await pass(16_000);
+  assert.equal(await stated(), 0);
+  await until(chicago("10T22:00") + 5 * minutes);
+  assert.equal((await shows(wall)).black, 0);
+});
+
+test("a page without a calendar that takes the place of another in the night, on a wall display an hour slow, is black by the time it was served at, before the server has answered it anything", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, origin, pass, until, together } = await nightWall(t, { slow: hours });
+  await setWallIdleSettings(admin, 1, { nightHours });
+  await pass(16_000);
+  await wall.goto(origin + "/wall/lists");
+  await wall.getByLabel("List name").waitFor();
+  await together();
+  await until(chicago("10T22:30"));
+  await wall.locator(dark).waitFor();
+  let asked = 0;
+  await wall.route((url) => url.pathname === wallSnapshotPath, () => { asked++; });
+  // As the wall display does before it puts a page in the place of another.
+  await wall.evaluate(() => sessionStorage.setItem("openskyframe.wall.replacedAt", String(Date.now())));
+  await wall.reload();
+  await wall.getByLabel("List name").waitFor({ state: "attached" });
+  assert.equal(await wall.evaluate(() => document.querySelector(".calendar")), null);
+  assert.deepEqual(await shows(wall), black);
+  t.diagnostic(`${asked} requests held back`);
+});
+
 test("a wall display that lost the server in the evening is dark by its night hours all the same, and shows the disconnected calendar as they end, with no touch", { timeout: 120_000 }, async (t) => {
   const { wall, admin, pass, until, stopServer } = await nightWall(t);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
@@ -170,4 +205,52 @@ test("the administrator types a start and an end, is told why a start alone is r
   await save.click();
   await said.filter({ hasText: "360 minutes." }).waitFor();
   assert.deepEqual(await values(), ["", ""]);
+});
+
+test("a wall display of the packaged client tells it its night hours in the household's timezone, dark as they begin, and awake as they end by a page that has been hidden since its screen went off, again until the client takes it", { timeout: 150_000 }, async (t) => {
+  type Said = { kind: string; settings?: unknown };
+  const words = () => client.sent.map(({ body }) => JSON.parse(body) as Said);
+  const word = (kind: string) => words().filter((said) => said.kind === kind).length;
+  // The first word of awake is not taken.
+  const client = await standInClient(t, (_request, response) => { response.writeHead(word("awake") === 1 ? 500 : 204).end(); });
+  const { wall, admin, origin, pass, until, together } = await nightWall(t, { firefoxSettings: client.firefoxSettings });
+  await wall.goto(wallHandoverUrl(origin));
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  await together();
+  const hears = async (what: string, heard: () => boolean) => {
+    for (const deadline = Date.now() + 10_000; !heard(); await new Promise((resolve) => setTimeout(resolve, 50))) assert.ok(Date.now() < deadline, `${what}: ${JSON.stringify(words())}`);
+  };
+  await setWallIdleSettings(admin, 1, { nightHours });
+  await pass(16_000);
+  await pass(1 * minutes);
+  const settings = { darkAfterMinutes: 360, nightHours: { ...nightHours, timezone: "America/Chicago" } };
+  await hears("the night hours", () => words().some((said) => JSON.stringify(said.settings) === JSON.stringify(settings)));
+  await until(chicago("10T22:00") - 1000);
+  assert.equal(word("dark"), 0);
+  await until(chicago("10T22:00"));
+  await wall.locator(dark).waitFor();
+  await hears("dark", () => word("dark") === 1);
+
+  // Hidden, and so is the page that takes its place overnight, as the date changes and an event ends.
+  await turn(wall, true);
+  await wall.addInitScript(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); });
+  const replaced = wall.waitForEvent("domcontentloaded");
+  await until(chicago("11T04:00"));
+  await replaced;
+  await wall.locator("main:not([hidden]) .calendar").first().waitFor({ state: "attached" });
+  await together();
+  assert.equal(await wall.evaluate(() => document.hidden), true);
+  await until(chicago("11T06:00") - 1000);
+  assert.deepEqual([word("dark"), word("awake")], [1, 0]);
+  await pass(1000);
+  await hears("awake", () => word("awake") === 1);
+  // The page has its answer before the time moves on.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await pass(2000);
+  await hears("awake again", () => word("awake") === 2);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await pass(5 * minutes);
+  assert.deepEqual([word("dark"), word("awake")], [1, 2]);
+  await turn(wall, false);
+  assert.deepEqual(await shows(wall), calendar);
 });

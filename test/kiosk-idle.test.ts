@@ -14,13 +14,14 @@ import { idleLinkOf, linkState, rememberedSettings, watchNote, type LinkState } 
 import { kioskBackstop } from "../src/client/kiosk-idle.ts";
 
 const minutes = 60_000;
-const overnight = { from: "22:00", to: "06:30" };
+const overnight = { from: "22:00", to: "06:30", timezone: "America/Chicago" };
 
 /** A kiosk session that has just started, at the time of day given, with nobody touching it. */
 function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { settings?: KioskIdleSettings; savedIdleMinutes?: number; time?: string } = {}) {
   let now = 5 * 24 * 60 * minutes;
-  const [hour, minute] = time.split(":").map(Number) as [number, number];
-  let midnight = now - (hour * 60 + minute) * minutes;
+  /** What the machine's clock shows is this much more than the time since it started. */
+  const clockAt = (time: string) => Date.parse(`2027-06-10T${time}:00-05:00`) - now;
+  let clock = clockAt(time);
   const said: LinkState = {};
   const done: string[] = [];
   let watchers = 0;
@@ -41,8 +42,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     powerFails(now: boolean) { powerFails = now; },
     /** The machine's clock is set to the time given. */
     setClock(to: string) {
-      const [hours, minute] = to.split(":").map(Number) as [number, number];
-      midnight = now - (hours * 60 + minute) * minutes;
+      clock = clockAt(to);
     },
     /** swayidle ends, and does not start again. */
     watcherEnds() { fresh = false; tell("gone"); },
@@ -74,7 +74,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
   };
   const backstop = kioskBackstop({
     savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: (line) => { lines.push(line); }, noteWatched: (watched) => { noted = watched; },
-    clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
+    clock: { now: () => now, time: () => now + clock },
     async displayPower(command) {
       done.push(command);
       if (powerFails) throw new Error("wlopm has no display");
@@ -114,12 +114,74 @@ test("someone who goes on touching the display, or a page that holds a wake lock
   assert.deepEqual(kiosk.done, []);
 });
 
-test("a screen the page powered off is left alone, also long after the backstop's own time and after the night hours", async () => {
-  const kiosk = session({ settings: { darkAfterMinutes: 1, nightHours: overnight }, time: "21:00" });
-  await kiosk.pass(1 * minutes, { heard: true });
+test("a screen the page powered off on its idle time is left alone while the server is lost, long after the backstop's own time, for as long as no night hours have passed", async () => {
+  for (const nightHours of [null, overnight]) {
+    const kiosk = session({ settings: { darkAfterMinutes: 1, nightHours }, time: "07:00" });
+    await kiosk.pass(1 * minutes, { heard: true });
+    kiosk.wallPage.dark();
+    await kiosk.pass((nightHours ? 23 : 72) * 60 * minutes);
+    assert.deepEqual(kiosk.done, []);
+  }
+});
+
+for (const [name, time, dark] of [["in the night hours", "22:00", 2], ["on its idle time an hour before them", "20:00", 60]] as const) {
+  test(`a screen the page powered off ${name}, and says nothing of any more, has power again as they end, with no input, once, and its idle time counts from then`, async () => {
+    const kiosk = session({ settings: { darkAfterMinutes: 60, nightHours: overnight }, time });
+    await kiosk.pass(dark * minutes, { heard: true });
+    kiosk.wallPage.dark();
+    // Firefox hangs an hour later.
+    await kiosk.pass(60 * minutes, { heard: true });
+    const untilMorning = (time === "22:00" ? 8 * 60 + 30 : 10 * 60 + 30) - dark - 60;
+    await kiosk.pass(untilMorning * minutes - 5_000);
+    assert.deepEqual([kiosk.power(), kiosk.done], ["off", []]);
+    await kiosk.pass(10_000);
+    assert.deepEqual([kiosk.power(), kiosk.done], ["on", ["on", "show"]]);
+    assert.match(kiosk.lines.at(-1)!, /night hours are over.*wall page.*last heard \d+ seconds ago/);
+    await kiosk.pass(62 * minutes - 20_000);
+    assert.equal(kiosk.power(), "on");
+    await kiosk.pass(30_000);
+    assert.deepEqual([kiosk.power(), kiosk.done], ["off", ["on", "show", "off"]]);
+  });
+}
+
+test("a page that is heard to the end of the night hours and no more has its screen powered up a few minutes after them; one that is heard says so itself", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "22:00" });
+  await kiosk.pass(2 * minutes, { heard: true });
   kiosk.wallPage.dark();
-  await kiosk.pass(12 * 60 * minutes);
+  await kiosk.pass(8 * 60 * minutes + 28 * minutes, { heard: true });
   assert.deepEqual(kiosk.done, []);
+  await kiosk.pass(1 * minutes);
+  assert.deepEqual(kiosk.done, []);
+  await kiosk.pass(3 * minutes);
+  assert.deepEqual(kiosk.done, ["on", "show"]);
+});
+
+test("a power-up that fails as the night hours end is tried again at the next look", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "23:00" });
+  await kiosk.pass(1 * minutes);
+  kiosk.wallPage.dark();
+  await kiosk.pass(7 * 60 * minutes);
+  kiosk.powerFails(true);
+  await kiosk.pass(29 * minutes + 20_000).catch(() => undefined);
+  await kiosk.pass(20_000).catch(() => undefined);
+  assert.deepEqual([kiosk.power(), kiosk.done.at(-1)], ["off", "on"]);
+  kiosk.powerFails(false);
+  await kiosk.pass(1 * minutes);
+  assert.equal(kiosk.power(), "on");
+});
+
+test("the machine's clock set back or forward while the page is silent moves the end of the night hours with it, and lights the screen once", async () => {
+  for (const [to, off] of [["01:00", 5 * 60 + 25], ["09:00", 0]] as const) {
+    const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "23:00" });
+    await kiosk.pass(1 * minutes);
+    kiosk.wallPage.dark();
+    await kiosk.pass(4 * 60 * minutes);
+    kiosk.setClock(to);
+    await kiosk.pass(off * minutes);
+    assert.deepEqual(kiosk.done, []);
+    await kiosk.pass(10 * minutes);
+    assert.deepEqual(kiosk.done, ["on", "show"]);
+  }
 });
 
 test("after the page says it is awake, with no input, the watching of the input starts again, and with still no input the backstop powers the screen off by its time counted from then", async () => {

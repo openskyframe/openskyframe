@@ -6,14 +6,15 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
+import { defaultIdleSettings, idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
 import { kioskIdleSettings, kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { saveClientConfiguration } from "../src/client/client-configuration.ts";
 import { idleLinkOf } from "../src/client/idle-session.ts";
 import { startSetupScreen } from "../src/client/setup-screen.ts";
+import { householdTimezones } from "../src/household.ts";
 
 const server = "https://192.168.1.20:8443";
-const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
+const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30", timezone: "America/Chicago" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
 async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0 } = {}) {
@@ -156,15 +157,16 @@ test("a body that is none of the page's messages is refused, saves nothing and p
   const dark = (darkAfterMinutes: unknown) => JSON.stringify({ kind: "heartbeat", settings: { darkAfterMinutes, nightHours: null } });
   for (const body of [
     "", "dark", "null", "[]", '"dark"', "{}", '{"kind":"off"}', '{"kind":"heartbeat","settings":null}', '{"kind":"heartbeat","settings":{}}',
-    dark(0), dark(1441), dark(1.5), dark("360"), dark(-1), night("22:00"), night({ from: "22:00" }), night({ from: "22:00", to: "22:00" }),
-    night({ from: "24:00", to: "06:00" }), night({ from: "22:60", to: "06:00" }), night({ from: "9:00", to: "10:00" }), night(["22:00", "06:00"]),
+    dark(0), dark(1441), dark(1.5), dark("360"), dark(-1), night("22:00"), night(["22:00", "06:00"]),
+    ...[{ to: undefined }, { to: "22:00" }, { from: "24:00" }, { from: "22:60" }, { from: "9:00", to: "10:00" }, { timezone: undefined }, { timezone: "" }, { timezone: 1 }, { timezone: "Chicago" }, { timezone: "America/Chicago\n" }]
+      .map((wrong) => night({ from: "22:00", to: "06:00", timezone: "America/Chicago", ...wrong })),
   ]) assert.equal((await send({ body })).status, 400, body);
   assert.deepEqual(session, untouched);
 });
 
 test("only what the session knows is kept of the settings sent", async (t) => {
   const { session, says } = await clientPages(t);
-  assert.equal((await says({ kind: "heartbeat", settings: { ...settings, command: "off", nightHours: { ...settings.nightHours, zone: "UTC" } } })).status, 204);
+  assert.equal((await says({ kind: "heartbeat", settings: { ...settings, command: "off", nightHours: { ...settings.nightHours, date: "today" } } })).status, 204);
   assert.deepEqual(session.remembered, settings);
 });
 
@@ -385,7 +387,7 @@ test("a page that goes dark in the seconds in which the watching starts again ha
 
 test("Screensaver only with night hours is taken, and kept as it was sent", async (t) => {
   const { session, says } = await clientPages(t);
-  const nightOnly: KioskIdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30" } };
+  const nightOnly: KioskIdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30", timezone: "America/Chicago" } };
   assert.equal((await says({ kind: "heartbeat", settings: nightOnly })).status, 204);
   assert.deepEqual(session.remembered, nightOnly);
 });
@@ -399,7 +401,7 @@ test("idle settings that are refused are said in the log with the reason, once f
   assert.match(lines[0]!, /idle settings.*refused.*darkAfterMinutes.*kept before stay in force/);
   assert.doesNotMatch(lines[0]!, /98765/);
   // Another reason is another refusal.
-  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "SECRET\n", to: "06:00" } } })).status, 400);
+  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "SECRET\n", to: "06:00", timezone: "SECRET\n" } } })).status, 400);
   assert.equal(lines.length, 2);
   assert.match(lines[1]!, /nightHours/);
   assert.doesNotMatch(lines[1]!, /SECRET|\n/);
@@ -426,5 +428,10 @@ test("whatever idle settings the administrator can save, the client takes what t
     }
   }
   assert.equal(session.remembered?.darkAfterMinutes, idleMinutes.max);
-  assert.deepEqual(lines, []);
+  for (const timezone of householdTimezones) {
+    const said = kioskIdleSettings({ ...defaultIdleSettings, nightHours: { from: "23:59", to: "00:00", timezone } });
+    assert.equal((await send({ body: JSON.stringify({ kind: "heartbeat", settings: said }) })).status, 204, timezone);
+    assert.deepEqual(session.remembered?.nightHours, { from: "23:59", to: "00:00", timezone });
+  }
+    assert.deepEqual(lines, []);
 });

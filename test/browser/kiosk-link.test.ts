@@ -2,48 +2,14 @@
 // and that the page does without an answer. What it says and when is in test/kiosk-link.test.ts. The kiosk session itself,
 // where the page is at a private address and Firefox is Debian's, is checked in CI (kiosk-blanking.ts).
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
 import { pluginWall } from "./plugin-wall.ts";
+import { standInClient } from "./stand-in-client.ts";
 import { replaceWithNewPage, setWallIdleSettings } from "./support.ts";
-
-type Sent = { method?: string; host?: string; origin?: string; type?: string; cookie?: string; body: string };
-
-/** A page server in the client's place. Firefox takes it for the one at the client's fixed port, whatever else runs there. */
-async function standInClient(t: TestContext, answer = (_request: IncomingMessage, response: ServerResponse) => { response.writeHead(204).end(); }) {
-  const sent: Sent[] = [];
-  const server = createServer(async (request, response) => {
-    const { host, origin, cookie, "content-type": type } = request.headers;
-    const parts: Buffer[] = [];
-    for await (const part of request) parts.push(part as Buffer);
-    sent.push({ method: request.method, host, origin, type, cookie, body: Buffer.concat(parts).toString("utf8") });
-    if (origin) response.setHeader("Access-Control-Allow-Origin", origin);
-    answer(request, response);
-  });
-  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-  const close = () => {
-    server.closeAllConnections();
-    server.close();
-  };
-  t.after(close);
-  return {
-    close,
-    sent,
-    firefoxSettings: { "network.socket.forcePort": `47380=${(server.address() as AddressInfo).port}` },
-    async until(count: number) {
-      for (const deadline = Date.now() + 10_000; sent.length < count;) {
-        if (Date.now() > deadline) assert.fail(`The page sent ${sent.length} of ${count} messages: ${JSON.stringify(sent)}`);
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      return sent.map(({ body }) => JSON.parse(body) as unknown);
-    },
-  };
-}
 
 /** The month view of a paired wall display, opened as the packaged client opens it, its clock held, and what the kiosk check records in it. */
 async function handedOver(household: Awaited<ReturnType<typeof idleWall>>) {

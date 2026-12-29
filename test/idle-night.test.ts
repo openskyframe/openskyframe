@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
-import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { idleChoices, type IdleSettings } from "../src/browser/idle-settings.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
@@ -20,17 +20,19 @@ type Display = { clock: ReturnType<typeof inMemoryClock>; storage: ReturnType<ty
 const newDisplay = (now = evening): Display => ({ clock: inMemoryClock(now), storage: inMemoryStorage(), session: inMemoryStorage() });
 
 /** A page of a display with night hours from 22:00 to 6:00, opened at 21:00 unless the display is given. */
-function open({ display = newDisplay(), page = inMemoryPage(), layer = inMemoryLayer(), settings = {}, serverAhead = 0 }: {
-  display?: Display; page?: ReturnType<typeof inMemoryPage>; layer?: ReturnType<typeof inMemoryLayer>; settings?: Partial<IdleSettings>; serverAhead?: number;
+function open({ display = newDisplay(), page = inMemoryPage(), layer = inMemoryLayer(), settings = {}, serverAhead = 0, screensaver = inMemoryScreensaver() }: {
+  display?: Display; page?: ReturnType<typeof inMemoryPage>; layer?: ReturnType<typeof inMemoryLayer>; settings?: Partial<IdleSettings>; serverAhead?: number; screensaver?: ReturnType<typeof inMemoryScreensaver>;
 } = {}) {
-  const [inputs, screensaver] = [inMemoryInputs(), inMemoryScreensaver()];
+  const [inputs, screen] = [inMemoryInputs(), inMemoryScreen()];
   page.follow(display.clock, serverAhead);
   page.setIdleSettings({ nightHours, ...settings });
-  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver });
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver, screen });
   let released = 0;
   idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
   return {
     ...display, display, page, layer, idleness, inputs, released: () => released,
+    /** What the kiosk session was told since this was read last. */
+    told: () => screen.told.splice(0),
     sees: () => ({ picture: "screensaver", plugin: "plugin", "still calendar": "still calendar", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()],
     /** Time passes until this instant by the display's clock. */
     until(instant: number) { display.clock.advance(instant - display.clock.now()); },
@@ -253,4 +255,161 @@ test("a week of nights goes by with one wait at a time, each with its calendar i
     wall.clock.advance(6 * hour);
     assert.equal(wall.sees(), "dark");
   }
+});
+
+// The kiosk's screen (#405): its power goes with dark, which hides the page, and nothing but the page's word brings it back.
+const offFor = (wall: ReturnType<typeof open>) => { wall.page.hide(); return wall; };
+const hiddenPage = () => { const page = inMemoryPage(); page.hide(); return page; };
+
+test("a page whose screen the night powered off says once that it is awake as the night ends, hidden as it is, and not before; shown by that, it has the calendar for the whole of its times", () => {
+  const wall = open();
+  wall.until(evening + hour);
+  assert.deepEqual(wall.told(), ["dark"]);
+  offFor(wall);
+  wall.until(morning - 1);
+  assert.deepEqual(wall.told(), []);
+  wall.clock.advance(1);
+  assert.deepEqual(wall.told(), ["awake"]);
+  wall.page.show();
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+  assert.deepEqual(wall.told(), []);
+});
+
+test("a page that is black on a lit screen as the night ends says that it is awake too, once", () => {
+  const wall = open();
+  wall.until(morning - minute);
+  assert.equal(wall.sees(), "dark");
+  wall.told();
+  wall.until(morning + minute);
+  assert.deepEqual([wall.sees(), wall.told()], ["calendar", ["awake"]]);
+});
+
+test("a display that went dark on its idle time before the night has its calendar back as the night ends, and not a moment sooner", () => {
+  const wall = open({ settings: { darkAfterMinutes: 30 } });
+  wall.until(evening + 30 * minute);
+  assert.deepEqual(wall.told(), ["dark"]);
+  offFor(wall);
+  wall.until(morning - 1);
+  assert.deepEqual(wall.told(), []);
+  wall.clock.advance(1);
+  assert.deepEqual(wall.told(), ["awake"]);
+});
+
+test("a hidden page whose screen was never told of dark has it powered off within a minute of when the night has it dark, once, and on again as it ends", () => {
+  const wall = offFor(open());
+  wall.until(evening + hour - 1);
+  assert.deepEqual(wall.told(), []);
+  wall.until(evening + hour + minute);
+  assert.deepEqual(wall.told(), ["dark"]);
+  wall.until(morning - 1);
+  assert.deepEqual(wall.told(), []);
+  wall.clock.advance(1);
+  assert.deepEqual(wall.told(), ["awake"]);
+  // By day a hidden page has nothing due.
+  wall.until(morning + 12 * hour);
+  assert.deepEqual(wall.told(), []);
+});
+
+test("a page that is still on a lit screen though it said dark in the night says so again each minute, as when nothing watched for the touch that would wake it; one whose screen is off does not", () => {
+  const wall = open();
+  wall.until(evening + hour);
+  assert.deepEqual(wall.told(), ["dark"]);
+  // Every reply of the server has the page look.
+  const looks = (time: number) => { for (let passed = 0; passed < time; passed += second) { wall.clock.advance(second); wall.page.stateAppearanceAgain(); } };
+  looks(minute - second);
+  assert.deepEqual(wall.told(), []);
+  looks(second);
+  assert.deepEqual(wall.told(), ["dark"]);
+  // And with nothing that has it look but the time.
+  wall.clock.advance(3 * minute);
+  assert.deepEqual(wall.told(), ["dark", "dark", "dark"]);
+  offFor(wall);
+  wall.clock.advance(hour);
+  assert.deepEqual(wall.told(), []);
+});
+
+test("a hidden page that another takes the place of in the night leaves the screen off until the night ends, by either, or while the one goes and the other comes", () => {
+  for (const serverAhead of [0, hour]) {
+    for (const comesAt of [morning - 3 * hour, morning + 5 * second]) {
+      const before = offFor(open({ display: newDisplay(evening - serverAhead), serverAhead }));
+      before.until(evening + 2 * hour - serverAhead);
+      before.told();
+      before.until(morning - 4 * hour - serverAhead);
+      // Its last look is behind it, and it runs no more.
+      const display = { ...newDisplay(comesAt - serverAhead), storage: before.storage, session: before.session };
+      const wall = open({ display, page: hiddenPage(), serverAhead });
+      assert.deepEqual(wall.told(), comesAt < morning ? [] : ["awake"]);
+      wall.until(morning + minute - serverAhead);
+      assert.deepEqual(wall.told(), comesAt < morning ? ["awake"] : []);
+    }
+  }
+});
+
+test("a hidden page that comes after the display's clock was set back does not take dark for over: the screen stays off, by day until a touch and by night until the night ends, and other settings are judged by how long nobody had touched the display", () => {
+  const replaced = (before: ReturnType<typeof open>, setBack: number, serverAhead: number, settings: Partial<IdleSettings> = {}) => {
+    const display = { ...newDisplay(before.clock.now() - setBack), storage: before.storage, session: before.session };
+    return open({ display, page: hiddenPage(), serverAhead, settings });
+  };
+  // By night, with the server's clock right, and with one computer for both, whose clock went back into the evening.
+  for (const serverAhead of [3 * hour, 0]) {
+    const before = open();
+    before.until(evening + 2 * hour);
+    offFor(before);
+    const wall = replaced(before, 3 * hour, serverAhead);
+    assert.deepEqual(wall.told(), []);
+    wall.until(morning - serverAhead - 1);
+    assert.deepEqual(wall.told().filter((word) => word !== "dark"), []);
+    wall.clock.advance(1);
+    assert.deepEqual(wall.told(), ["awake"]);
+  }
+  // By day: dark after 30 minutes, and the clock is set back by an hour.
+  const byDay = { darkAfterMinutes: 30, nightHours: undefined };
+  const before = open({ settings: byDay });
+  before.until(evening + 30 * minute);
+  assert.deepEqual(before.told(), ["dark"]);
+  offFor(before);
+  assert.deepEqual(replaced(before, hour, 0, byDay).told(), []);
+  assert.deepEqual(replaced(before, hour, 0, { ...byDay, screensaverAfterMinutes: 5 }).told(), []);
+  assert.deepEqual(replaced(before, hour, 0, { ...byDay, darkAfterMinutes: 31 }).told(), ["awake"]);
+});
+
+test("a hidden page that comes at the household's 22:30 to a display whose clock is an hour slow leaves the screen off, with the settings that dark was said by and with others", () => {
+  for (const others of [{}, { screensaverAfterMinutes: 5 }]) {
+    const settings = { whenIdle: "screensaver" } as const;
+    const before = open({ display: newDisplay(evening - hour), serverAhead: hour, settings });
+    before.until(evening);
+    assert.deepEqual(before.told(), ["dark"]);
+    offFor(before);
+    before.until(evening + hour / 2);
+    before.told();
+    const wall = open({ display: before.display, page: hiddenPage(), serverAhead: hour, settings: { ...settings, ...others } });
+    assert.deepEqual(wall.told(), []);
+  }
+});
+
+test("a screensaver or a plugin that failed in the evening starts again the next day with no touch, as after one", () => {
+  const failing = inMemoryScreensaver({ fails: "start" });
+  const wall = open({ screensaver: failing });
+  wall.until(evening + 30 * minute);
+  assert.equal(wall.sees(), "calendar");
+  const tried = failing.told.length;
+  wall.until(morning + 10 * minute - 1);
+  assert.equal(failing.told.length, tried);
+  wall.clock.advance(1);
+  assert.ok(failing.told.length > tried);
+
+  const plugin = inMemoryPlugin();
+  const page = inMemoryPage();
+  const withPlugin = open({ page, layer: inMemoryLayer({ plugin }) });
+  withPlugin.clock.advance(10 * minute);
+  plugin.says({ status: "failed" });
+  assert.equal(withPlugin.sees(), "still calendar");
+  withPlugin.until(morning + 10 * minute - 1);
+  assert.equal(withPlugin.sees(), "calendar");
+  withPlugin.clock.advance(1);
+  plugin.answers();
+  assert.equal(withPlugin.sees(), "plugin");
 });

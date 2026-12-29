@@ -8,7 +8,7 @@
 // through adapters (clock, storage, input, page, the layer it draws on, and what has power over the screen) and touches
 // nothing else, so that Node tests can say what happens with the in-memory ones (idle-display-memory.ts) and read what
 // the household would see. Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
-import { idleShows, nightEnded } from "./idle-timing.ts";
+import { idleShows, isNight, nightEnded } from "./idle-timing.ts";
 import { cameByItself, keptDarkSaid, keptLastTouch } from "./last-touch.ts";
 import { stillPlace } from "./still-calendar.ts";
 import type { IdleSettings } from "./idle-settings.ts";
@@ -117,14 +117,14 @@ export type IdleLabel = { words: string; place: StillPlace };
  * Powering the screen off hides the page, and a page that is hidden is not dark any more, so that it is awake when it is
  * shown again. `awake` is not called for that, nor for being shown: in the kiosk, a touch gives the screen its power back,
  * and calling it as the page is hidden would do so at once. So whatever ends dark without a touch must call `awake` from a
- * page that is hidden and by then no longer dark here: `endDarkBehindHidden` does for idle settings that the
- * administrator changed (#366), and goes by what is kept of `dark` being the last word (last-touch.ts). The end of the
- * night hours is to do so too (#367).
+ * page that is hidden and by then no longer dark here: `endNight` does as the night hours end (#367), and
+ * `endDarkBehindHidden` for idle settings that the administrator changed (#366), by what is kept of `dark` being the last
+ * word (last-touch.ts).
  */
 export type IdleScreen = {
-  /** The page goes dark. */
+  /** The page goes dark. In the night hours it is told again while the page stays on screen, which it does not on one that is off. */
   dark(): void;
-  /** The page has left dark, by a touch, by other idle settings or for good. */
+  /** The page has left dark, by a touch, by the end of the night hours, by other idle settings or for good. */
   awake(): void;
   /** The pairing was revoked: the display has no idle settings any more, and the page is about to be left. */
   revoked(): void;
@@ -225,9 +225,9 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let dark = false;
   /** Gives a field the focus it lost as the page was covered. */
   let giveFocusBack = () => {};
-  /** No picture starts before the next touch: the last one failed, or what it showed may not be shown any more. */
+  /** No picture starts before the next touch or the end of a night: the last one failed, or what it showed may not be shown any more. */
   let awaitsTouch = false;
-  /** What shows in place of the display's plugin until the next touch: it failed, or the server did not send it. */
+  /** What shows in place of the display's plugin until then: it failed, or the server did not send it. */
   let inPlaceOfPlugin: "still calendar" | "built-in screensaver" | undefined;
   let serverLost = false;
   /** Whether the picture says so, since when it does or does not, and the wait until it may change that. */
@@ -259,14 +259,40 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     darkSaid.over();
   }
 
+  function sayDark() {
+    tellScreen("dark");
+    if (!screen) return;
+    const [now, touchedLast] = [clock.now(), lastTouch.read()];
+    darkSaid.said({ at: now + aheadNow(), lastTouch: touchedLast, idleFor: now - touchedLast, settings: JSON.stringify(settings) });
+  }
+
   /**
-   * Has the screen's power back if dark took it, which hid the page, and is not due any more by the settings now: only this
-   * says so, since a hidden page is dark no more. The page is awake once it is shown, and its times start then.
+   * Has the screen's power back if dark took it, which hid the page, and is over by now: only this says so, since a hidden
+   * page is dark no more. The page is awake once it is shown, and its times start then. By the settings it was said by,
+   * dark lasts until a night ends. By others it is judged anew, and the display has then been idle for at least as long as
+   * it had by then, however far its clock was set back since: without that, dark would seem not due yet.
    */
   function endDarkBehindHidden() {
-    const touchedLast = darkSaid.read();
-    if (!screen || touchedLast === undefined || !page.hidden()) return;
-    if (idleShows({ now: clock.now(), lastTouch: touchedLast, hidden: false, settings }).shows !== "dark") sayAwake();
+    const said = darkSaid.read();
+    if (!screen || !said || !page.hidden()) return;
+    const [now, ahead] = [clock.now(), aheadNow()];
+    const over = said.settings === JSON.stringify(settings) ? nightEnded(settings, said.at, now + ahead)
+      : idleShows({ now, lastTouch: Math.min(said.lastTouch, now - said.idleFor), hidden: false, settings, serverAhead: ahead }).shows !== "dark";
+    if (over) sayAwake();
+  }
+
+  /**
+   * Tells the screen of a night's dark that it does not follow: once behind a page that is hidden, which goes dark no more,
+   * and again each minute behind one that is dark and still on screen, as when nothing watched for the waking touch or the
+   * word was lost.
+   */
+  function keepNightDark() {
+    const now = clock.now() + aheadNow();
+    if (!screen || !isNight(settings, now)) return;
+    const said = darkSaid.read();
+    if (page.hidden()) {
+      if (!said && idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: false, settings, serverAhead: aheadNow() }).shows === "dark") sayDark();
+    } else if (dark && said && Math.abs(now - said.at) >= longestBetweenLooks) sayDark();
   }
 
   /** Whether the page is covered, by a picture or in black. */
@@ -289,10 +315,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (!holdsPage()) for (const listener of releaseListeners) listener();
   }
 
-  function touched() {
+  /** The display is touched, or its night ends, which counts as that: the times start again, and what failed may be tried again. */
+  function startAnew() {
     awaitsTouch = false;
     inPlaceOfPlugin = undefined;
     lastTouch.touched();
+  }
+
+  function touched() {
+    startAnew();
     // A look that waits for the calendar's end finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
   }
@@ -310,6 +341,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (dark && !settings.nightHours) return;
     const { shows, lookAgainIn } = showsNow();
     if (lookAgainIn !== undefined) stopWaiting = clock.wait(settings.nightHours ? Math.min(lookAgainIn, longestBetweenLooks) : lookAgainIn, look);
+    keepNightDark();
     if (dark) return;
     due = shows;
     if (shows === "dark") goDark();
@@ -324,14 +356,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /**
    * Has the calendar back as the night hours end, with nobody touching the display. The times count from now, as from a
    * touch: the next answer of the server can put its clock a moment back again, into the night. Returns whether that
-   * uncovered the page. One that is hidden is not covered, and is awake as it is shown; whatever took the screen's power
-   * from behind it is to be told here (#405).
+   * uncovered the page. One that is hidden is not covered, and is awake as it is shown: its screen is told, whatever took
+   * the power from it.
    */
   function endNight() {
     const [before, now] = [lookedAt, clock.now() + aheadNow()];
     lookedAt = now;
     if (!nightEnded(settings, before, now)) return false;
-    lastTouch.touched();
+    startAnew();
+    if (dark || page.hidden()) sayAwake();
     if (!covered()) return false;
     uncover();
     clearAway();
@@ -360,8 +393,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   function goDark() {
     // Before anything that can fail or take its time.
-    tellScreen("dark");
-    if (screen) darkSaid.said(lastTouch.read());
+    sayDark();
     letGoOfTouch();
     // A picture has taken the focus already.
     if (picture) picture.end();
