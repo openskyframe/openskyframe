@@ -272,14 +272,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /**
    * Has the screen's power back if dark took it, which hid the page, and is over by now: only this says so, since a hidden
    * page is dark no more. The page is awake once it is shown, and its times start then. By the settings it was said by,
-   * dark lasts until a night ends. By others it is judged anew, and the display has then been idle for at least as long as
-   * it had by then, however far its clock was set back since: without that, dark would seem not due yet.
+   * dark lasts until a night ends, or until the end of a later night that it was kept into. By others it is judged anew,
+   * and the display has then been idle for at least as long as it had by then, however far its clock was set back since:
+   * without that, dark would seem not due yet.
    */
   function endDarkBehindHidden() {
     const said = darkSaid.read();
     if (!screen || !said || !page.hidden()) return;
     const [now, ahead] = [clock.now(), aheadNow()];
-    const over = said.settings === JSON.stringify(settings) ? nightEnded(settings, said.at, now + ahead)
+    const over = said.settings === JSON.stringify(settings) ? nightEnded(settings, said.at, now + ahead) && !isNight(settings, now + ahead)
       : idleShows({ now, lastTouch: Math.min(said.lastTouch, now - said.idleFor), hidden: false, settings, serverAhead: ahead }).shows !== "dark";
     if (over) sayAwake();
   }
@@ -294,7 +295,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (!isNight(settings, now)) return;
     const said = darkSaid.read();
     if (page.hidden()) {
-      if ((!said || screen && said.untold) && idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: false, settings, serverAhead: aheadNow() }).shows === "dark") sayDark();
+      if ((!said || said.untold) && idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: false, settings, serverAhead: aheadNow() }).shows === "dark") sayDark();
     } else if (dark && said && Math.abs(now - said.at) >= longestBetweenLooks) sayDark();
   }
 

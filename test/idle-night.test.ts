@@ -466,6 +466,20 @@ test("a disconnected page that is touched, or shown as its screen is powered up,
   }
 });
 
+test("a dark that a hidden disconnected page has kept since the night before lights no room when a live page comes back in the next night; the screen comes on as that night ends", () => {
+  const live = offFor(open());
+  live.until(evening + 90 * minute);
+  // The backstop lights the screen in the morning, but the window stays hidden all day.
+  const disconnected = nextHidden(live, evening + 90 * minute, { screen: null });
+  const secondNight = morning + 20 * hour;
+  disconnected.until(secondNight);
+  const back = nextHidden(disconnected, secondNight);
+  back.until(morning + 24 * hour - 1);
+  assert.deepEqual(back.told().filter((word) => word === "awake"), []);
+  back.clock.advance(1);
+  assert.deepEqual(back.told(), ["awake"]);
+});
+
 test("a night that ended while no live page was there is over also for one that states its idle settings otherwise, as after an update of the server; with a night of theirs still on, once that ends", () => {
   const live = offFor(open());
   live.until(morning - minute);
