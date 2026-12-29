@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
@@ -100,6 +100,16 @@ async function wallPageOpened(start: string) {
   const reply = await fetch(start, { redirect: "manual" });
   assert.equal(reply.status, 303);
   return reply.headers.get("location");
+}
+
+/** Sends the client's page server a request with a path that fetch would refuse to send, and gives the answer's status line. */
+async function rawStatusLine(port: string, method: string, path: string, host: string) {
+  const socket = connect(Number(port), "127.0.0.1");
+  socket.setTimeout(5000, () => socket.destroy(new Error(`no answer to ${method} ${path}`)));
+  socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+  let reply = "";
+  for await (const chunk of socket) reply += String(chunk);
+  return reply.split("\r\n")[0];
 }
 
 /** Submits the setup screen's form, as Firefox sends it from the screen itself. */
@@ -220,6 +230,19 @@ test("the setup screen answers only its own address, and takes a change only fro
     const form = new FormData();
     form.set(setupScreenFields.serverAddress, "https://192.168.1.20:8443");
     assert.equal((await fetch(new URL("/setup", screen), { method: "POST", body: form, headers: { origin: "https://elsewhere.example" } })).status, 403);
+  });
+});
+
+test("a request with a path that cannot be read is answered with 400, whatever its method and Host, and the client keeps running", async () => {
+  const client = clientAccount();
+  await client.launch([], async (screen) => {
+    const { host, port } = new URL(screen);
+    for (const method of ["GET", "POST"]) {
+      for (const named of [host, "elsewhere.example"]) {
+        assert.equal(await rawStatusLine(port, method, "//[", named), "HTTP/1.1 400 Bad Request", `${method} with Host ${named}`);
+        assert.equal((await fetch(new URL("/setup", screen))).status, 200, `after ${method} with Host ${named}`);
+      }
+    }
   });
 });
 
