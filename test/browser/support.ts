@@ -164,7 +164,7 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await wall.locator("[data-paired-calendar]").waitFor();
 }
 

@@ -40,3 +40,15 @@ Not chosen:
 - **Catching errors in the wall script alone.** It covers a throw, and not a script whose end never arrived.
 - **A fallback at an address of its own.** The policy would stay as it is, but the fallback could fail to load just as what it stands in for.
 - **Serving the form shown, for a script to hide.** The form would be on screen until that script ran, and nothing would show it again after a throw.
+
+## Amendment: a calendar view whose wall script does not show it (#468)
+
+A calendar view is served with its centre hidden for the same reason as an event form, and stayed blank when the wall script failed: in Firefox, in the month, week, day and agenda views. The owner decided that such a page says so and offers to open the calendar again, and shows no calendar. A failed script has not found whether the page is older than a disconnection, and never asks the server again, so the calendar could be one that may no longer be shown, or go out of date without saying so.
+
+The fallback (`src/browser/calendar-fallback.ts`) works as that of an event form does: a script of its own, inline, named by its hash in the policy, which waits for `DOMContentLoaded` and does nothing when the wall script has taken it off the page. The wall script does that as soon as it has asked to keep the page's calendar. It stands in the page's head with a template of the message, so that it is there wherever the page was cut short after that. It takes the calendar and the regions around it off the page, since a region can hold events too, and puts the message in the centre, laid out as the header of the disconnected calendar page. The navigation bar stays. The button is a link to the page's own address.
+
+The wall script says the same itself when it cannot keep the calendar after it undertook to show it, as when the browser refuses the lock. It says so too when the calendar is on screen already, from a page that showed it for reading only: such a page never asks the server again. A lock that is never granted, and a connection that stalls without closing, still leave the page blank.
+
+Firefox ends a page that is still arriving as it begins to leave it, for a pressed link or a reload, tells it so with `beforeunload` and then `DOMContentLoaded`, and keeps it on screen until the next page is there. Nothing has failed then, so the fallback says nothing, unless the browser has not left the page 30 seconds later. This is the one time limit in it.
+
+A script that throws once the calendar is on screen leaves it there. A service worker hands over only whole pages, so a page cut short reaches the display only while it has none; otherwise the disconnected calendar page opens.

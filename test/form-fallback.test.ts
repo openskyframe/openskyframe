@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
 import { stylesheetFirst } from "../src/page-shell.ts";
+import { calendarFallbackScript } from "../src/wall-view.ts";
 import { lesson, seriesHousehold } from "./series-fixture.ts";
 
 const disconnectedKey = "openskyframe.disconnectedCalendar.disconnected";
@@ -138,13 +139,14 @@ test("an event form whose wall script runs is shown only once the snapshot is cl
   assert.deepEqual([page.status.hidden, page.requests], [true, []]);
 });
 
-test("the policy of an event form's page names its two inline scripts by hash, and allows no other inline script but the one of a calendar view that does nothing", async (t) => {
+test("the policy of an event form's page names its two inline scripts by hash, and allows no other inline script but the two in the head of a calendar view", async (t) => {
   const { send, wall, addresses } = await seriesHousehold(t);
   const response = await send(addresses(lesson, "2027-06-14").seriesDeletion, wall);
   const own = inlineScripts(await response.text());
   assert.equal(own.length, 2);
-  // Every wall page has the same policy, and a calendar view waits for its stylesheet with this script.
-  const hashes = [...own, stylesheetFirst].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+  // Every wall page has the same policy. A calendar view waits for its stylesheet with the first of these, and says with
+  // the second that its calendar is not shown.
+  const hashes = [...own, stylesheetFirst, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
   const sources = /(?:^|; )script-src ([^;]*)/.exec(response.headers.get("Content-Security-Policy") ?? "")?.[1].split(" ") ?? [];
   assert.deepEqual(sources.sort(), ["'self'", ...hashes].sort());
 });

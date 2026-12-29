@@ -1,9 +1,12 @@
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
+import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
 import type { FallbackSelectors } from "./browser/form-fallback.ts";
-import { hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
-import { pairingDurationMinutes } from "./display-pairing.ts";
+import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { longestDeparture } from "./browser/wall-connection-timing.ts";
+import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
+import { escapeHtml } from "./page-shell.ts";
 
 export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
   return adminPage("Connect this wall display", `
@@ -16,10 +19,9 @@ export function connectDisplayPage(error?: PageError<typeof wallFormFields.serve
 }
 
 export function waitingForDisplayApprovalPage(code: string) {
-  const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
   return adminPage("Pair this wall display", `
-    <p ${wallHooks.clearCalendarSnapshot}>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
-    <output ${wallHooks.pairingCode}><code>${formatted}</code></output>
+    <p ${wallHooks.clearCalendarSnapshot}>Approve this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <output ${wallHooks.pairingCode}><code>${shownPairingCode(code)}</code></output>
     <p>This page opens the calendar when the administrator approves the display.</p>
     <a href="${wallPairingPath}">Check approval</a>`, wallScriptPath);
 }
@@ -41,3 +43,30 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
 } satisfies FallbackSelectors)});\n`;
+
+/**
+ * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
+ * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is.
+ */
+export const calendarFallbackScript = linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
+  fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, longestDeparture,
+} satisfies CalendarFallbackPage)});\n`;
+
+/**
+ * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the
+ * disconnected calendar page's header is, and the script that puts it there. In a template nothing of it is on the page
+ * until then. `address` is the page's own, which its button opens again.
+ */
+export function calendarFallback(address: string) {
+  return `<template ${wallHooks.calendarNotShown}>
+    <header>
+      <div>
+        <h1>Calendar not shown</h1>
+        <p class="connection" role="status">This page did not load completely.</p>
+      </div>
+      <div>
+        <a class="retry" href="${escapeHtml(address)}">Open the calendar again</a>
+      </div>
+    </header>
+  </template><script ${wallHooks.calendarFallback}>${calendarFallbackScript}</script>`;
+}

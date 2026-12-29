@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, displayIdlePath, errorMessage, escapeHtml, householdPage,
-  idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, displayIdlePath, errorMessage,
+  escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
@@ -66,7 +66,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -167,7 +167,7 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
 /** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
@@ -613,7 +613,7 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
-      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+      error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
       refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
@@ -621,6 +621,7 @@ export function openAdministration({
     const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
+      waiting: store.displays.waiting(),
       version,
       backups: backupsSection(backups, household.timezone, backupNotice),
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
@@ -2325,10 +2326,22 @@ export function openAdministration({
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
     if (path === "/admin/displays") {
-      if (!store.displays.approve(form.get("code") ?? "")) {
+      const chosen = form.get(approvalFields.chosen);
+      if (chosen !== null) {
+        const namesOne = form.getAll(approvalFields.chosen).length === 1 && !form.has(approvalFields.typed);
+        const approved = namesOne ? store.displays.approve(chosen) : undefined;
+        if (approved === undefined) {
+          return administrationPage(household, {
+            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired." },
+          }, 400);
+        }
+        return redirect(`/admin?${approvedParameter}=${approved}`);
+      }
+      const approved = store.displays.approve(form.get(approvalFields.typed) ?? "");
+      if (approved === undefined) {
         return administrationPage(household, { error: { message: "That pairing code is invalid, expired, or already used.", field: "code" } }, 400);
       }
-      return redirect("/admin?display=approved");
+      return redirect(`/admin?${approvedParameter}=${approved}`);
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
@@ -2711,7 +2724,7 @@ export function openAdministration({
         const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
-            approved: url.searchParams.get("display") === "approved",
+            approved: Number(url.searchParams.get(approvedParameter)) || undefined,
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,
