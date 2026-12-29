@@ -14,19 +14,20 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts, its own timezone, and whether it has a touch screen. `firefoxSettings` are settings of Firefox itself, by name. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo">
+  & { textSize?: number; firefoxSettings?: Record<string, number | boolean> };
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, firefoxSettings, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
-  const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  const firefoxUserPrefs = { ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 }, ...firefoxSettings };
   // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
   // household's display, it does not.
   const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
@@ -168,21 +169,21 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
 
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
- * household profile is deleted, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * household profile is deleted, the text of the screensaver plugin the wall displays run, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
-export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin">
   & { prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -200,7 +201,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
-    admin, wall, origin, setupCode, display: contexts[1], wallProfile: join(directory, "wall"),
+    admin, wall, origin, setupCode, certificates, display: contexts[1], wallProfile: join(directory, "wall"),
     /** The running server's data directory, for a test that stores something directly in the household database. */
     dataDirectory: configuration.directory,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
