@@ -244,7 +244,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
       return screensaverNow({
-        householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt)) || undefined,
+        householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt) ?? root.dataset[hookDataKey(wallHooks.servedAt)]) || undefined,
         displayTimeAtRefresh: Number(calendarOnPage()?.getAttribute(displayTimeAtRefreshAttribute)) || displayTimeAtRefresh, displayTime: displayTime(),
       });
     },

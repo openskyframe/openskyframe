@@ -222,6 +222,30 @@ test("a plugin that is started again in its own place is told to stop, and one t
   assert.equal(await stopped(), 1);
 });
 
+test("a plugin that has frame alone draws, and is started again in its own place when the window's size changes, and nothing counts as a failure", { timeout: 90_000 }, async (t) => {
+  const { wall, leaveAlone, report, answers, heard, frame, still, passes, touch } = await pluginWall(t, `${reporting}
+    export function start({ canvas, size }) {
+      return { frame() { drawReport(canvas, { width: size.width }); } };
+    }`);
+  await leaveAlone();
+  assert.deepEqual(await report(), { width: 1920 });
+  assert.deepEqual([await heard("started"), await heard("failed")], [1, 0]);
+  await wall.setViewportSize({ width: 1600, height: 900 });
+  assert.deepEqual(await report<{ width: number }>(({ width }) => width === 1600), { width: 1600 });
+  // The run before is told to stop as the next is started. An error in that would have been heard by now.
+  await answers(await heard("done") + 2);
+  for (let more = 0; more < 5; more++) await passes();
+  assert.deepEqual([await heard("started"), await heard("failed"), await frame.count(), await still.count()], [2, 0, 1, 0]);
+  await touch();
+});
+
+test("a plugin without frame fails, whatever else it has: the still calendar shows", { timeout: 90_000 }, async (t) => {
+  const { leaveAlone, still, frame, heard } = await pluginWall(t, "export function start() { return { update() {}, clock() {}, resize() {}, theme() {}, stop() {} }; }");
+  await leaveAlone();
+  await still.waitFor();
+  assert.deepEqual([await heard("started"), await heard("failed"), await frame.count()], [0, 1, 0]);
+});
+
 test("a plugin that hangs is ended after 2 seconds, its frame leaves the page and the still calendar shows until a touch", { timeout: 90_000 }, async (t) => {
   const { wall, leaveAlone, answers, heard, frame, still, passes, touch } = await pluginWall(t, reports("", "clock() {},").replace("frames++;", "if (++frames === 3) for (;;);"));
   await leaveAlone();

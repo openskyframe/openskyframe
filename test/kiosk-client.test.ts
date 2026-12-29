@@ -164,6 +164,16 @@ test("a client whose window appears late but within the 60 seconds is left runni
   assert.deepEqual(session.journal(), []);
 });
 
+test("a client that hangs once it has shown its window is left running: nothing starts it again", async (t) => {
+  const session = kioskSession(t, { client: opensWindow });
+  await session.until("the windows being listed", () => session.notes().includes("listed"));
+  await pause(300);
+  const client = session.starts().clients[0]!;
+  process.kill(client, "SIGSTOP");
+  await pause(500);
+  assert.deepEqual([session.starts().clients, runs(client), session.journal()], [[client], true, []]);
+});
+
 test("a window that is minimized, as blanking the display leaves it, is not taken for a missing one, even when it was never seen shown", async (t) => {
   // wlrctl lists a minimized window as any other, and is not asked for the state of one: the stand-in refuses that.
   const session = kioskSession(t, { client: opensWindow });

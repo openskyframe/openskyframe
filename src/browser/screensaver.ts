@@ -150,10 +150,11 @@ export type RunningScreensaver = {
   /** The display's theme changed: takes the new colours without starting again. */
   theme?(theme: ScreensaverTheme): void;
   /**
-   * The run is over: lets go of what it holds. A plugin is told only when it is started again in its own place, for a
-   * change it has no call for. A touch, a key, dark, the still calendar and a page that is hidden end it without a word.
+   * The run is over: lets go of what it holds. A plugin need not have it, and is told only when it is started again in
+   * its own place, for a change it has no call for. A touch, a key, dark, the still calendar and a page that is hidden end
+   * it without a word.
    */
-  stop(): void;
+  stop?(): void;
 };
 
 export type Screensaver = { start(options: ScreensaverStart): RunningScreensaver };
