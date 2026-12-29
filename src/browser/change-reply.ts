@@ -9,7 +9,9 @@
  * `invalid`: the form failed validation. `message` says why.
  * `stale`: the event, or the series the occurrence belongs to, is at another revision. `message` is what the
  * stale page says, `currentEventHtml` the content of that page's current-event panel, and `revision` the revision
- * the form must carry next.
+ * the form must carry next. `message` says that another wall display made the change. `messageAfterLostAnswer`, when
+ * present, says the same without that, for a form that sent a save and never heard what became of it: the change may be
+ * its own (#453). The rename, item and meal slot forms carry it.
  * `missing`: there is no such event or occurrence, list or item. `message`, when present, says what is no longer
  * available where the form alone cannot tell: an item form whose list was deleted says the list is.
  * `not-permitted`: the calendar is read-only, event details are restricted, or the wall display is not paired.
@@ -20,7 +22,7 @@
 export type ChangeReply =
   | { outcome: "applied"; location: string }
   | { outcome: "invalid"; message: string }
-  | { outcome: "stale"; message: string; currentEventHtml: string; revision: string }
+  | { outcome: "stale"; message: string; messageAfterLostAnswer?: string; currentEventHtml: string; revision: string }
   | { outcome: "missing"; message?: string }
   | { outcome: "not-permitted" }
   | { outcome: "paused"; message: string };
@@ -38,7 +40,7 @@ export const changeReplyStatus = { applied: 200, invalid: 400, stale: 409, missi
 const changeReplyKeys = {
   applied: { location: true },
   invalid: { message: true },
-  stale: { message: true, currentEventHtml: true, revision: true },
+  stale: { message: true, messageAfterLostAnswer: "optional", currentEventHtml: true, revision: true },
   missing: { message: "optional" },
   "not-permitted": {},
   paused: { message: true },

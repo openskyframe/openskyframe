@@ -56,6 +56,9 @@ export interface ListEditDraft {
 
 export const staleRenameMessage = "Another wall display changed this list. Review the current name before saving your changes.";
 export const staleItemMessage = "Another wall display changed this list. Review the current item before saving your changes.";
+/** The same for a wall display that never heard what became of a save of its own, which may have made the change. */
+export const staleRenameMessageAfterLostAnswer = "This list has changed since you opened this form. Review the current name before saving your changes.";
+export const staleItemMessageAfterLostAnswer = "This list has changed since you opened this form. Review the current item before saving your changes.";
 /** The words a move or a removal from a page that held an older revision of the list is answered with. */
 export const listChangedMessage = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 export const invalidListRequestMessage = "The save request is invalid. Try saving again.";

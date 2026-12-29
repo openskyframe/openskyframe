@@ -28,6 +28,7 @@ test/upcoming-widget.test.ts
 test/walk-event-hours.test.ts
 test/wall-clock.test.ts
 test/wall-connection-about.test.ts
+test/wall-connection-changed-forms.test.ts
 test/wall-connection-chores.test.ts
 test/wall-connection-event-panel.test.ts
 test/wall-connection-event.test.ts

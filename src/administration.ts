@@ -93,11 +93,13 @@ import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, listsPageRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
-  renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft, type ListsBarState,
+  renameListPage, staleItemMessage, staleItemMessageAfterLostAnswer, staleRenameMessage, staleRenameMessageAfterLostAnswer,
+  type ListDraft, type ListEditDraft, type ListsBarState,
 } from "./lists-view.ts";
 import { isMealOverlayState, isMealSlot, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
 import {
-  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
+  changedSlotMessage, changedSlotMessageAfterLostAnswer, clearedSlotMessage, clearedSlotMessageAfterLostAnswer,
+  currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
   mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
 import { choresPaths, draftOf, householdAssigneeValue, isCompletionState, type ChoreDraft } from "./chores.ts";
@@ -1624,9 +1626,13 @@ export function openAdministration({
     const notPermitted = () => sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
     // The slot as it is now beside the draft, with its revision, so that the same form posted again saves.
     const stale = (name: MealSlotName, typed: string, current: MealSlotState) => {
-      const message = current.entry === undefined ? clearedSlotMessage : changedSlotMessage;
-      if (sentByScript) return changeReply({ outcome: "stale", message, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
-      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape }), 409);
+      const cleared = current.entry === undefined;
+      const message = cleared ? clearedSlotMessage : changedSlotMessage;
+      const messageAfterLostAnswer = cleared ? clearedSlotMessageAfterLostAnswer : changedSlotMessageAfterLostAnswer;
+      if (sentByScript) {
+        return changeReply({ outcome: "stale", message, messageAfterLostAnswer, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
+      }
+      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape, draftRefused: true }), 409);
     };
     if (!form) {
       const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
@@ -1649,7 +1655,7 @@ export function openAdministration({
       case "refused": {
         const message = entryRefusalMessage(result.refusal);
         if (sentByScript) return changeReply({ outcome: "invalid", message });
-        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, refused: true }), 400);
+        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, draftRefused: true }), 400);
       }
       case "saved":
       case "unchanged": {
@@ -1827,11 +1833,12 @@ export function openAdministration({
     const typed = form?.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
     const stale = (current: SharedList) => {
       const message = renaming ? staleRenameMessage : staleItemMessage;
+      const messageAfterLostAnswer = renaming ? staleRenameMessageAfterLostAnswer : staleItemMessageAfterLostAnswer;
       if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, draftRefused: true, stale: true }, 409);
       const currentItem = itemOf(current);
       if (!renaming && !currentItem) return changeReply({ outcome: "missing" });
       const panel = currentItem ? currentItemContent(currentItem) : currentNameContent(current);
-      return changeReply({ outcome: "stale", message, currentEventHtml: panel.trim(), revision: current.revision });
+      return changeReply({ outcome: "stale", message, messageAfterLostAnswer, currentEventHtml: panel.trim(), revision: current.revision });
     };
     if (!form) return sentByScript ? stale(list) : page(list, { revision: list.revision, typed: item?.text ?? list.name }, {});
 

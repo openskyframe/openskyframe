@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
+import { largestEntryLength } from "../../src/meal-plan.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates, unclaimedHousehold } from "./support.ts";
 
@@ -139,3 +140,97 @@ for (const [calendar, carried] of [
     assert.equal(await wall.getByText("Tacos").count(), 0);
   });
 }
+
+/** Presses the button of a form that the script sends as JSON, and waits until the server has answered with `status`. */
+async function sentByTheScript(wall: Page, button: string, status: number) {
+  const answered = wall.waitForResponse((response) => response.request().method() === "POST");
+  await wall.getByRole("button", { name: button }).click();
+  const response = await answered;
+  assert.equal(response.request().headers().accept, "application/json");
+  assert.equal(response.status(), status);
+}
+
+/** Opens the form of the plan's slot at `at`, from the plan. */
+async function openSlot(page: Page, origin: string, at: number) {
+  await page.goto(origin + "/wall/meals");
+  await page.locator(".meal-slots a").nth(at).click();
+  await page.getByLabel("Meal entry").waitFor();
+}
+
+test("on a wall display, a meal entry that is refused as the script sends it, because it is too long or because the slot changed, leaves its field described by the error before its help, invalid and with focus (#453)", { timeout: 90_000 }, async (t) => {
+  const { admin, wall, origin, setupCode, display } = await unclaimedHousehold(t);
+  await claimAndPairWall(admin, wall, origin, setupCode);
+  await openSlot(wall, origin, 2);
+  const entry = wall.getByLabel("Meal entry");
+  const entryState = () => entry.evaluate((field) => ({
+    describedBy: field.getAttribute("aria-describedby"), invalid: field.getAttribute("aria-invalid"), focused: document.activeElement === field,
+  }));
+  assert.deepEqual(await entryState(), { describedBy: "meal-entry-help", invalid: null, focused: false });
+  const inError = { describedBy: "page-error meal-entry-help", invalid: "true", focused: true };
+
+  await entry.fill("n".repeat(largestEntryLength + 1));
+  await sentByTheScript(wall, "Save meal", 400);
+  await wall.getByRole("alert").filter({ hasText: `Enter a meal entry of up to ${largestEntryLength} characters.` }).waitFor();
+  assert.deepEqual(await entryState(), inError);
+
+  // Another page of the household fills the slot meanwhile.
+  const other = await display.newPage();
+  await openSlot(other, origin, 2);
+  await other.getByLabel("Meal entry").fill("Curry");
+  await other.getByRole("button", { name: "Save meal" }).click();
+  await other.getByRole("link", { name: /Curry$/ }).waitFor();
+  await other.close();
+
+  await entry.fill("Pizza with salad");
+  await sentByTheScript(wall, "Save meal", 409);
+  await wall.getByRole("alert").filter({ hasText: "Another wall display changed this meal slot. Review the current meal entry before saving yours." }).waitFor();
+  assert.deepEqual(await entryState(), inError);
+  assert.equal(await entry.inputValue(), "Pizza with salad");
+});
+
+test("on a wall display, the rename form and a meal slot's form, each with a save that was stored and its answer lost, do not say that another wall display changed anything once the server answers again and the button is pressed (#453)", { timeout: 120_000 }, async (t) => {
+  const { admin, wall, origin, setupCode, display } = await unclaimedHousehold(t);
+  await claimAndPairWall(admin, wall, origin, setupCode);
+  for (const { path, draft, label, button, words, open } of [
+    {
+      path: "/wall/lists/rename", draft: "Weekly groceries", label: "List name", button: "Save name",
+      words: "This list has changed since you opened this form. Review the current name before saving your changes.",
+      async open() {
+        await wall.goto(origin + "/wall/lists");
+        await wall.getByLabel("List name").fill("Groceries");
+        await wall.getByRole("button", { name: "Create list" }).click();
+        await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+        await wall.getByRole("link", { name: "Rename list" }).click();
+        await wall.getByRole("button", { name: "Save name" }).waitFor();
+      },
+    },
+    {
+      path: "/wall/meals/slot", draft: "Pizza with salad", label: "Meal entry", button: "Save meal",
+      words: "This meal slot has changed since you opened this form. Review the current meal entry before saving yours.",
+      open: () => openSlot(wall, origin, 2),
+    },
+  ]) {
+    await open();
+    // The server is given the first save and stores it, and the wall display's connection drops before it hears so.
+    let lost: { status: number; outcome: string } | undefined;
+    await display.route((url) => url.pathname === path, async (route) => {
+      const request = route.request();
+      if (request.method() !== "POST" || lost) return route.continue();
+      const answer = await display.request.post(request.url(), { headers: await request.allHeaders(), data: request.postData() ?? "", ignoreHTTPSErrors: true });
+      lost = { status: answer.status(), outcome: (await answer.json()).outcome };
+      await route.abort();
+    });
+    await wall.getByLabel(label).fill(draft);
+    await wall.getByRole("button", { name: button }).click();
+    await wall.getByRole("status").filter({ hasText: "Server connection lost. Saving is paused." }).waitFor();
+    assert.deepEqual(lost, { status: 200, outcome: "applied" });
+
+    // The form asks the server again within 15 seconds, and its button can then be pressed.
+    await wall.locator("button[type=submit]:enabled").waitFor({ timeout: 25_000 });
+    await sentByTheScript(wall, button, 409);
+    await wall.getByRole("alert").filter({ hasText: /Review the current/ }).waitFor();
+    assert.doesNotMatch(await wall.locator("body").innerText(), /Another wall display/);
+    assert.equal(await wall.getByRole("alert").innerText(), words);
+    assert.equal(await wall.getByLabel(label).inputValue(), draft);
+  }
+});
