@@ -433,6 +433,7 @@ export const calendarNotShownParts = {
   message: hookSelector(wallHooks.calendarNotShown),
   regions: "body > " + hookSelector(wallHooks.region),
   centreId,
+  openedByItself: "calendar opened again by itself",
 } as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */

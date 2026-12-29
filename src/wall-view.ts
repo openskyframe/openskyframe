@@ -4,7 +4,7 @@ import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
 import type { FormFallbackPage } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
-import { longestDeparture } from "./browser/wall-connection-timing.ts";
+import { calendarRetryTimes, longestDeparture } from "./browser/wall-connection-timing.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 import { escapeHtml } from "./page-shell.ts";
 
@@ -51,7 +51,7 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
  * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is.
  */
 export const calendarFallbackScript = linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
-  fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, longestDeparture,
+  fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, ...calendarRetryTimes,
 } satisfies CalendarFallbackPage)});\n`;
 
 /**

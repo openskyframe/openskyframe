@@ -8,6 +8,7 @@ import {
   calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
+import { calendarRetryTimes } from "./wall-connection-timing.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   calendarNotShownParts, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
@@ -979,7 +980,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       }
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
-    sayCalendarNotShown() { putCalendarNotShown(browser.document as unknown as CalendarFallbackWindow["document"], calendarNotShownParts); },
+    sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },
     reveal() {
       if (form) {
         form.hidden = false;
