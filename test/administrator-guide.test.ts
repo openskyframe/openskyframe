@@ -15,6 +15,7 @@ import { runCommand } from "../src/command.ts";
 import { pairingDurationMinutes } from "../src/display-pairing.ts";
 import { largestProfileCount, profileNameLength } from "../src/household-profiles.ts";
 import { administratorPasswordLength } from "../src/household.ts";
+import type { LogEntry } from "../src/operational-log.ts";
 import { wallPinLength } from "../src/wall-pin.ts";
 import { administratorGuide } from "./documented-commands.ts";
 import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
@@ -304,9 +305,16 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
 
   const to = privateDataDirectory(t);
   const archive = join(destination(from), readdirSync(destination(from)).find((name) => name.endsWith(".age")) ?? "");
-  const restored = await runCommand(["restore", archive], { input: Readable.from([recoveryKey + "\n"]), environment: { OPENSKYFRAME_DATA_DIR: to } });
+  const [printed, logged]: [LogEntry[], LogEntry[]] = [[], []];
+  const restored = await runCommand(["restore", archive], {
+    input: Readable.from([recoveryKey + "\n"]), environment: { OPENSKYFRAME_DATA_DIR: to }, log: (entry) => printed.push(entry),
+  });
   assert.equal(restored.status, 0, restored.output);
-  const after = opened(t, to);
+  const after = opened(t, to, { log: (entry) => logged.push(entry) });
+  // The command's own lines hold the restore, and the log of the server started after it does not.
+  assert.ok(printed.some(({ step }) => step === "restore"));
+  assert.deepEqual([...new Set(logged.map(({ step }) => step))], ["start"]);
+  says("Diagnostics, logs and the version", "Two things are not in it: - The restore and update commands, with the backup taken before an update, write their lines to the terminal you run them in.");
   const heading = "Backups, restore and updates";
 
   assert.notEqual((await after.send("/admin", admin)).status, 200, "Expected the old sign-in to open nothing");

@@ -261,13 +261,13 @@ On the native server path, as root:
 journalctl --unit openskyframe.service
 ```
 
-The server's log has a line for each start and stop, each migration, and each backup the server writes by itself or when you ask for one in administration. Most lines carry the time in UTC and an outcome, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
+The server's log holds the time, in UTC, and the outcome of each start, stop and migration, and of each backup the server writes by itself or when you ask for one in administration, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you.
 
 Two things are not in it:
 
 - The restore and update commands, with the backup taken before an update, write their lines to the terminal you run them in. Copy those lines if you need them. **Diagnostics** keeps how the last update ended and when the household was last restored.
 - On the Compose path, the log belongs to the server's container. A restart keeps it. An update, a rollback or a changed setting in `.env` makes a new container, and the earlier lines are gone.
 
-OpenSkyframe never writes an event, a person's name, a password, a PIN, a pairing code, the setup code or the recovery key to its log.
+Neither the log nor those lines ever hold event content, the names of household profiles, passwords, the wall PIN, pairing or setup codes, recovery keys or tokens.
 
 To ask whether the server is working, [read its health reply](../installation/backup-restore-and-update.md#read-the-health-reply).
