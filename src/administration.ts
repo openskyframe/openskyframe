@@ -531,9 +531,9 @@ export function openAdministration({
    * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
    * nothing: the browser may hold the cookie of a newer session by then.
    */
-  function extendingSession(answer: (request: Request) => Promise<Response>) {
-    return async (request: Request) => {
-      const reply = await answer(request);
+  function extendingSession(answer: (request: Request, address: string | null) => Promise<Response>) {
+    return async (request: Request, address: string | null = "no connection") => {
+      const reply = await answer(request, address);
       const id = extendedBy.get(request);
       const session = id === undefined ? undefined : sessions.get(id);
       const token = cookieValue(request, sessionCookie);
@@ -2230,7 +2230,7 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
-  async function handleWall(request: Request, url: URL) {
+  async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
@@ -2313,7 +2313,9 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
       const token = randomBytes(32).toString("base64url");
-      store.displays.request(digest(token).toString("hex"));
+      if (!store.displays.request(digest(token).toString("hex"), address)) {
+        return wallHtml(connectDisplayPage({ message: "Too many wall displays are waiting to pair. Try again in a few minutes." }, origin), 429);
+      }
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
     return html(adminPage("Page unavailable", ""), 404);
@@ -2655,7 +2657,12 @@ export function openAdministration({
 
   return {
     get setupCode() { return setupCode; },
-    handle: extendingSession(async (request) => {
+    /**
+     * Answers a request. `address` is the one its connection comes from, by which waiting wall displays are counted. No
+     * forwarded-address header is read (ADR-0019). A connection that tells none is null, and gets no pairing code. Only a
+     * test, which has no connection, leaves it out: its requests count as from one address.
+     */
+    handle: extendingSession(async (request, address) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2666,7 +2673,7 @@ export function openAdministration({
       }
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
-      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
+      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url, address);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);

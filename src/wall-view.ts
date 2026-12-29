@@ -2,18 +2,19 @@ import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from ".
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
-import type { FallbackSelectors } from "./browser/form-fallback.ts";
+import type { FormFallbackPage } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { longestDeparture } from "./browser/wall-connection-timing.ts";
 import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
 import { escapeHtml } from "./page-shell.ts";
 
-export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
+/** The page a wall display asks to be paired from. `serverUrl` is the address its person already entered, once it was checked. */
+export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>, serverUrl?: string) {
   return adminPage("Connect this wall display", `
     <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error?.message)}
     <form method="post" action="${wallConnectPath}">
-      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
+      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${serverUrl === undefined ? "" : ` value="${escapeHtml(serverUrl)}"`}${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
       <button type="submit">Connect display</button>
     </form>`, wallScriptPath);
 }
@@ -42,7 +43,8 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   status: hookSelector(wallHooks.mutationStatus),
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
-} satisfies FallbackSelectors)});\n`;
+  longestDeparture,
+} satisfies FormFallbackPage)});\n`;
 
 /**
  * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
