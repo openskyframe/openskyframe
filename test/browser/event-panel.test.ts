@@ -243,7 +243,7 @@ test("without JavaScript an event is added, edited and deleted on pages of their
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await allowWallEditing(admin);
 
   const assertOwnPage = async (heading: string) => {

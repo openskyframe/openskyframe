@@ -5,7 +5,7 @@ import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
 import type { FallbackSelectors } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { longestDeparture } from "./browser/wall-connection-timing.ts";
-import { pairingDurationMinutes } from "./display-pairing.ts";
+import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
 import { escapeHtml } from "./page-shell.ts";
 
 export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
@@ -19,10 +19,9 @@ export function connectDisplayPage(error?: PageError<typeof wallFormFields.serve
 }
 
 export function waitingForDisplayApprovalPage(code: string) {
-  const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
   return adminPage("Pair this wall display", `
-    <p ${wallHooks.clearCalendarSnapshot}>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
-    <output ${wallHooks.pairingCode}><code>${formatted}</code></output>
+    <p ${wallHooks.clearCalendarSnapshot}>Approve this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <output ${wallHooks.pairingCode}><code>${shownPairingCode(code)}</code></output>
     <p>This page opens the calendar when the administrator approves the display.</p>
     <a href="${wallPairingPath}">Check approval</a>`, wallScriptPath);
 }
