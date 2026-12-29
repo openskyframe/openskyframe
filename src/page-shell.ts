@@ -48,11 +48,6 @@ export function statingAppearance(page: string, { theme, effects }: Appearance) 
   return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}">`);
 }
 
-/** The title of a page's document, as the browser has it. */
-export function pageTitle(title: string) {
-  return `${title} · OpenSkyframe`;
-}
-
 /**
  * A page. `layout` is the calendar that fills the frame, the sheet in the middle of it, or an event panel over the
  * calendar (event-panel.ts). `styles` is given only for
@@ -66,7 +61,7 @@ ${rootElement}
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${pageTitle(title)}</title>
+  <title>${title} · OpenSkyframe</title>
   ${styles === undefined ? `<link rel="stylesheet" href="${stylesheetPath}">` : `<style>${styles}</style>`}
   ${head}
 </head>

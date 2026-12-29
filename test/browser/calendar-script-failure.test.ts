@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { pairedEditingWall, replaceWithNewPage, tabTo, type HouseholdOptions } from "./support.ts";
+import { assertEveryControlIsTouchSized } from "./touch-target-walk.ts";
 
 const views = {
   month: "/wall/calendar?month=2027-06",
@@ -15,6 +16,9 @@ const views = {
 };
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const throwsKey = "test.throws";
+const refusesLockKey = "test.refusesLock";
+/** Set once any page of the display has said that the calendar is not shown. */
+const saidKey = "test.said";
 
 const notShown = (wall: Page) => wall.getByRole("heading", { name: "Calendar not shown", exact: true });
 const openAgain = (wall: Page) => wall.getByRole("link", { name: "Open the calendar again", exact: true });
@@ -28,7 +32,8 @@ const isMarked = (wall: Page, key: string) => wall.evaluate((key) => localStorag
 /**
  * A wall display with a visit to the dentist on June 9, 2027, on a blank page. Each calendar view it opens notes whether
  * it ever said that the calendar is not shown, and while the display is marked with `throwsKey` its script throws as it
- * opens the page, before it has asked to keep the calendar.
+ * opens the page, before it has asked to keep the calendar. While it is marked with `refusesLockKey` the browser refuses
+ * the lock under which the calendar is kept, as it says so: with a rejected promise.
  */
 async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
   const { wall: paired, origin, display } = await pairedEditingWall(t, options);
@@ -40,16 +45,22 @@ async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
   await adding.getByRole("button", { name: "Save event" }).click();
   await adding.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
   const wall = await replaceWithNewPage(adding);
-  await wall.addInitScript((throwsKey) => {
+  await wall.addInitScript(({ throwsKey, refusesLockKey, saidKey }) => {
     if (location.pathname !== "/wall/calendar") return;
     const noted = { notShown: false };
     Object.assign(globalThis, { noted });
     new MutationObserver(() => {
-      if (document.querySelector("h1")?.textContent === "Calendar not shown") noted.notShown = true;
+      if (document.querySelector("h1")?.textContent === "Calendar not shown") {
+        noted.notShown = true;
+        localStorage.setItem(saidKey, "");
+      }
     }).observe(document, { childList: true, subtree: true, attributes: true });
+    if (localStorage.getItem(refusesLockKey) !== null) {
+      navigator.locks.request = () => Promise.reject(new DOMException("made to refuse", "InvalidStateError"));
+    }
     if (localStorage.getItem(throwsKey) === null) return;
     Object.defineProperty(navigator, "serviceWorker", { get() { throw new Error("made to throw"); } });
-  }, throwsKey);
+  }, { throwsKey, refusesLockKey, saidKey });
   // A page of the display on which no wall script runs, to set and read what the display keeps.
   const other = await display.newPage();
   await other.goto(origin + "/styles.css");
@@ -148,7 +159,7 @@ test("a calendar view whose script throws before it shows the calendar says that
 
 test("a calendar view that arrives only in part says that the calendar is not shown, wherever it was cut short", { timeout: 120_000 }, async (t) => {
   const { wall, other, origin } = await wallWithDentist(t);
-  for (const [where, stopAt] of [["in the wall script", "function startWallPage("], ["in the calendar", "Dentist"], ["before the calendar", '<a class="skip-link"']]) {
+  for (const [where, stopAt] of [["in the wall script", "function startWallPage("], ["in the calendar", "Dentist"], ["before its centre", "Skip to main content</a>"]]) {
     await wall.goto("about:blank");
     await removeServiceWorker(other);
     const cut = stopCalendarAnswers(t, stopAt, "close");
@@ -156,6 +167,9 @@ test("a calendar view that arrives only in part says that the calendar is not sh
     await assert.rejects(wall.goto(origin + views.week), /NS_ERROR_NET_PARTIAL_TRANSFER/, where);
     await assertCalendarNotShown(wall, where);
     assert.equal(cut.stopped(), 1, where);
+    await tabTo(wall, wall.getByRole("link", { name: "Skip to main content" }));
+    await wall.keyboard.press("Enter");
+    assert.equal(await wall.evaluate(() => document.activeElement?.localName), "main", `${where}: the skip link leads to the message`);
     cut.restore();
   }
   await openAgain(wall).click();
@@ -196,7 +210,70 @@ test("a calendar view whose script arrives late, or waits for its turn to keep t
   assert.equal(await everSaidNotShown(wall), false);
 });
 
-test("the message of a calendar view whose script failed stays whole at 200% text, with a button of at least 44 px", { timeout: 90_000 }, async (t) => {
+test("a calendar view that is left or loaded again while it is still arriving, or while its script waits for the lock, does not say that the calendar is not shown", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t);
+  // The next page takes its time, and the one before it stays on screen meanwhile.
+  await wall.route("**/wall/lists*", async (route) => {
+    await wall.waitForTimeout(2_000);
+    await route.continue();
+  });
+  const pressLists = () => wall.locator(".navigation-bar").getByRole("link", { name: "Lists" }).click({ noWaitAfter: true });
+  const listsShown = () => wall.getByRole("heading", { name: "Lists", exact: true }).waitFor();
+  const ways = {
+    "a link pressed": { leave: pressLists, arrived: listsShown },
+    "loaded again": { leave: () => wall.evaluate(() => { setTimeout(() => location.reload()); }), arrived: () => dentist(wall).waitFor() },
+  };
+  for (const [way, { leave, arrived }] of Object.entries(ways)) {
+    await wall.goto("about:blank");
+    await removeServiceWorker(other);
+    const held = stopCalendarAnswers(t, "function startWallPage(", "hold");
+    await wall.goto(origin + views.month, { waitUntil: "commit" });
+    await wall.locator(".navigation-bar").waitFor();
+    assert.equal(held.stopped(), 1, way);
+    held.restore();
+    await leave();
+    await arrived();
+    held.release();
+    assert.equal(await isMarked(other, saidKey), false, way);
+  }
+
+  await wall.goto("about:blank");
+  await other.evaluate((key) => new Promise<void>((held) => {
+    void navigator.locks.request(key, () => {
+      held();
+      return new Promise<void>((release) => { Object.assign(globalThis, { release }); });
+    });
+  }), snapshotKey);
+  await wall.goto(origin + views.month);
+  await pressLists();
+  await listsShown();
+  await other.evaluate(() => (globalThis as unknown as { release(): void }).release());
+  assert.equal(await isMarked(other, saidKey), false, "waiting for the lock");
+});
+
+test("a calendar view whose browser refuses the lock to keep the calendar says that the calendar is not shown, also when the calendar was on screen already, and asks for nothing by itself", { timeout: 90_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t);
+  await setMark(other, refusesLockKey, true);
+  await wall.goto(origin + views.month);
+  await assertCalendarNotShown(wall, "hidden until then");
+
+  // The page comes in place of one that showed this calendar for reading only, and shows it from the start.
+  await wall.evaluate((url) => sessionStorage.setItem("openskyframe.wall.place", JSON.stringify({ url, top: 0, readOnly: true })), views.month);
+  const asked: string[] = [];
+  wall.on("request", (request) => { if (new URL(request.url()).pathname === "/wall/snapshot") asked.push(request.url()); });
+  await openAgain(wall).click();
+  await wall.waitForLoadState();
+  await assertCalendarNotShown(wall, "on screen already");
+  await wall.waitForTimeout(1_000);
+  assert.deepEqual(asked, []);
+  await assertEveryControlIsTouchSized(wall, "a calendar view whose browser refuses the lock");
+
+  await setMark(other, refusesLockKey, false);
+  await openAgain(wall).click();
+  await dentist(wall).waitFor();
+});
+
+test("the message of a calendar view whose script failed stays whole at 200% text, with every control touch sized", { timeout: 90_000 }, async (t) => {
   const { wall, other, origin } = await wallWithDentist(t, { textSize: 200 });
   await setMark(other, throwsKey, true);
   for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 800, height: 600 }]) {
@@ -205,8 +282,7 @@ test("the message of a calendar view whose script failed stays whole at 200% tex
     await wall.goto(origin + views.month);
     await assertCalendarNotShown(wall, size);
     assert.equal(await openAgain(wall).evaluate((link) => parseFloat(getComputedStyle(link).fontSize)), 36, `${size}: twice the 18 px of a button`);
-    const { width, height } = await openAgain(wall).evaluate((link) => link.getBoundingClientRect());
-    assert.ok(width >= 44 && height >= 44, `${size}: ${width} x ${height}`);
+    await assertEveryControlIsTouchSized(wall, `a calendar view whose script failed, ${size}`);
     assert.deepEqual(await wall.evaluate(() => {
       const reaching = Array.from(document.querySelectorAll("main h1, main p, main a")).filter((element) => {
         const { left, right } = element.getBoundingClientRect();

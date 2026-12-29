@@ -410,6 +410,11 @@ export type WallPage = {
    * (calendar-fallback.ts).
    */
   undertakeReveal(): void;
+  /**
+   * On a calendar view: says that its calendar is not shown and offers to open it again, with nothing of the calendar or
+   * the regions around it left on the page.
+   */
+  sayCalendarNotShown(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;

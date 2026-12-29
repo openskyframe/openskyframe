@@ -14,6 +14,7 @@ export function inMemoryStorage() {
   const entries = new Map<string, string>();
   let lastHolder: Promise<unknown> = Promise.resolve();
   let available = true;
+  let locksRefused = false;
   const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
   const whileAvailable = <T>(action: () => T) => {
     if (!available) throw new Error("This browser refuses storage");
@@ -24,6 +25,7 @@ export function inMemoryStorage() {
     setItem: (key, value) => whileAvailable(() => { entries.set(key, value); }),
     removeItem: (key) => whileAvailable(() => { entries.delete(key); }),
     lock(_name, action) {
+      if (locksRefused) return Promise.reject(new Error("This browser refuses the lock"));
       const held = lastHolder.then(action);
       lastHolder = held.catch(() => undefined);
       return held;
@@ -35,6 +37,8 @@ export function inMemoryStorage() {
     entries,
     /** The browser refuses every read and write from now on, as one with storage turned off does. */
     refuse() { available = false; },
+    /** The browser refuses every lock asked for from now on: the promise of the request is rejected. */
+    refuseLocks() { locksRefused = true; },
     /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
     changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
     /** Another of this display's pages clears everything kept at once: the browser reports that with no key. */
@@ -228,7 +232,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" on a calendar view.
+ * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" and "say not shown" on a calendar view.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
@@ -274,6 +278,7 @@ export function inMemoryPage(
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
   let revealUndertaken = false;
+  let notShown = false;
   let appearance = stated;
   let screen: DisconnectedScreen | undefined;
   let readOnly: ReadOnlyCalendar | undefined;
@@ -426,6 +431,7 @@ export function inMemoryPage(
     appearance: () => appearance,
     applyAppearance(applied) { appearance = applied; },
     undertakeReveal() { revealUndertaken = true; },
+    sayCalendarNotShown() { notShown = true; revealed = false; readOnly = undefined; tell("say not shown"); },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
@@ -472,6 +478,8 @@ export function inMemoryPage(
     readOnly: () => readOnly,
     /** Whether the household can see the view. */
     revealed: () => revealed,
+    /** Whether a calendar view says that its calendar is not shown, in place of the calendar. */
+    saysNotShown: () => notShown,
     /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself, and a calendar view say that its calendar is not shown. */
     revealUndertaken: () => revealUndertaken,
     /**

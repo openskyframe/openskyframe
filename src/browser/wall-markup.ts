@@ -423,6 +423,16 @@ export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
 }
 
+/** The id of a main screen's centre, which the skip link leads to. */
+export const centreId = "centre";
+
+/** What says that a calendar view's calendar is not shown finds the parts of the page by (calendar-fallback.ts). */
+export const calendarNotShownParts = {
+  message: hookSelector(wallHooks.calendarNotShown),
+  regions: "body > " + hookSelector(wallHooks.region),
+  centreId,
+} as const;
+
 /** The key under which an element's `dataset` holds a hook's value. */
 export function hookDataKey(hook: WallHook) {
   return hook.slice("data-".length).replace(/-([a-z])/g, (_dash: string, letter: string) => letter.toUpperCase());

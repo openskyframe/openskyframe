@@ -178,9 +178,12 @@ const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnec
 // Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
 // display's password check waits its turn, the health command's pause before it asks the server again, and the
 // backup scheduler's wait for its next check.
-const notTheBrowsers: Record<string, string[]> = {
+const allowedNames: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
+  // The browser's: the script that stands in for a wall script that failed, and so can be handed nothing by it. It waits
+  // for a browser that began to leave the page and may not leave it after all (#468).
+  "browser/calendar-fallback.ts": ["setTimeout"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
@@ -189,7 +192,7 @@ test("browser storage, timers, network requests and connectivity events are used
   for (const file of reachesBrowser) assert.notDeepEqual(uses(file), [], `${file} was expected to reach the browser`);
 
   const found = files.filter((file) => !reachesBrowser.includes(file)).flatMap((file) =>
-    uses(file).filter((name) => !notTheBrowsers[file]?.includes(name)).map((name) => `${file}: ${name}`));
+    uses(file).filter((name) => !allowedNames[file]?.includes(name)).map((name) => `${file}: ${name}`));
 
   assert.deepEqual(found, []);
 });

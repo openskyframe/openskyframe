@@ -1,6 +1,7 @@
 // The wall frame: how a main screen of the wall display is arranged inside the one page shell. It has a place for
 // the navigation bar at the top or the bottom, four places for regions around the centre, and the centre, which holds
 // the screen's own content: the calendar, or another part of OpenSkyframe. Its rules are in the one stylesheet.
+import { centreId } from "./browser/wall-markup.ts";
 import { pageDocument, revealedWithoutScripts, stylesheetFirst } from "./page-shell.ts";
 import type { RegionName } from "./wall-layout.ts";
 import { wallScript } from "./wall-view.ts";
@@ -21,9 +22,6 @@ export type WallFrame = {
   /** The stylesheet's whole text, given only for the disconnected calendar page (see `pageDocument`). */
   styles?: string;
 };
-
-/** The centre's id, which the skip link leads to. */
-export const centreId = "centre";
 
 /** What a frame holds, without the page and its skip link: the page's own, or the calendar behind an event panel. */
 export function wallFrameContents(

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
+import { longestDeparture } from "../src/browser/wall-connection-timing.ts";
 import { formFallbackScript } from "../src/wall-view.ts";
 import { seriesHousehold } from "./series-fixture.ts";
 
@@ -27,16 +28,20 @@ async function calendarPage(t: TestContext, address: string) {
 }
 
 /** Runs the fallback on a page with one region, whose centre is hidden, shown already or, cut short, not there. */
-function readPage(fallback: string, { centre, wallScriptUndertook = false }: { centre: "hidden" | "shown" | "missing"; wallScriptUndertook?: boolean }) {
+function readPage(fallback: string, { centre, wallScriptUndertook = false, leavesAfter }: {
+  centre: "hidden" | "shown" | "missing"; wallScriptUndertook?: boolean;
+  /** The browser starts to leave the page while it is still arriving, and has not left it after this long. */
+  leavesAfter?: number;
+}) {
   const element = (holds: string, hidden = false) => ({
-    holds, hidden, removed: false, remove() { this.removed = true; }, replaceChildren(...nodes: string[]) { this.holds = nodes.join(); },
+    holds, hidden, id: "", tabIndex: 0, removed: false, remove() { this.removed = true; }, replaceChildren(...nodes: unknown[]) { this.holds = nodes.join(); },
   });
   const main = element("the calendar", centre === "hidden");
   const region = element("a widget");
   const appended: ReturnType<typeof element>[] = [];
   const elements: Record<string, object | undefined> = {
     "[data-calendar-fallback]": wallScriptUndertook ? undefined : {},
-    "[data-calendar-not-shown]": { content: "the message" },
+    "[data-calendar-not-shown]": { content: { toString: () => "the message", querySelector: () => ({ textContent: "Calendar not shown" }) } },
     main: centre === "missing" ? undefined : main,
   };
   let pageRead = (): void => assert.fail("the fallback waits for the page to be read");
@@ -47,10 +52,20 @@ function readPage(fallback: string, { centre, wallScriptUndertook = false }: { c
     querySelectorAll: (selector: string) => selector === "body > [data-region]" ? [region] : [],
     addEventListener(type: string, listener: () => void) { if (type === "DOMContentLoaded") pageRead = listener; },
   };
-  runInNewContext(fallback, { document });
+  let aboutToLeave = (): void => undefined;
+  const timers: { action: () => void; delay: number }[] = [];
+  runInNewContext(fallback, {
+    document, setTimeout: (action: () => void, delay: number) => { timers.push({ action, delay }); },
+    addEventListener(type: string, listener: () => void) { if (type === "beforeunload") aboutToLeave = listener; },
+  });
   assert.deepEqual([main.holds, main.hidden, region.removed], ["the calendar", centre === "hidden", false], "nothing changes before the page is read");
+  // Firefox ends such a page there and then, and says that it has read it.
+  if (leavesAfter !== undefined) aboutToLeave();
   pageRead();
+  for (const { action, delay } of timers) if (delay <= (leavesAfter ?? 0)) action();
   const shown = centre === "missing" ? appended[0] : main;
+  // The skip link leads to the centre by its id, and gives it focus.
+  if (centre === "missing" && shown) assert.deepEqual([shown.id, shown.tabIndex], ["centre", -1]);
   return { shows: shown?.hidden === false ? shown.holds : "nothing", regionThere: !region.removed, title: document.title };
 }
 
@@ -65,12 +80,14 @@ test("each calendar view is served with a message that its calendar is not shown
   }
 });
 
-test("the fallback puts the message in place of the calendar and its regions once the page is read, also when the page was cut short before its centre, and leaves the page as it is when the wall script undertook to show the calendar or has shown it", async (t) => {
+test("the fallback puts the message in place of the calendar and its regions once the page is read, also when the page was cut short before its centre, and leaves the page as it is when the wall script undertook to show the calendar or has shown it, or while the browser leaves it", async (t) => {
   const { fallback } = await calendarPage(t, views.month);
   const said = { shows: "the message", regionThere: false, title: "Calendar not shown · OpenSkyframe" };
   const title = "June 2027 · OpenSkyframe";
   assert.deepEqual(readPage(fallback, { centre: "hidden" }), said);
   assert.deepEqual(readPage(fallback, { centre: "missing" }), said);
+  assert.deepEqual(readPage(fallback, { centre: "hidden", leavesAfter: longestDeparture - 1 }), { shows: "nothing", regionThere: true, title }, "while the browser leaves the page");
+  assert.deepEqual(readPage(fallback, { centre: "hidden", leavesAfter: longestDeparture }), said, "when the browser stays after all");
   assert.deepEqual(readPage(fallback, { centre: "hidden", wallScriptUndertook: true }), { shows: "nothing", regionThere: true, title });
   assert.deepEqual(readPage(fallback, { centre: "shown" }), { shows: "the calendar", regionThere: true, title });
 });
