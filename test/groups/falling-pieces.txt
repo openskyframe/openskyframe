@@ -1,3 +1,3 @@
+test/falling-motion.test.ts
 test/falling-pace.test.ts
 test/falling-pieces.test.ts
-test/falling-views.test.ts

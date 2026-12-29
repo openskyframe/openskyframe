@@ -534,7 +534,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     if (wanted.size > 0) brush.drawImage(layer.canvas, x, y, layer.canvas.width / size.pixelRatio, layer.canvas.height / size.pixelRatio);
   }
 
-  /** Draws a piece where it is: as it is in the month, and over that, by how loose it is, as a piece on its own. */
+  /** Draws a piece where it is: as it is in the month, and over that, by how loose it is, as a piece on its own. One that folds is that only once it has folded. */
   function drawPiece(on: typeof brush, piece: Piece, { x, y, angle, loose }: Pick<Pose, "x" | "y" | "angle" | "loose">) {
     const { month, scale, density, pieces } = scene;
     const sizes = sizesOf(piece, scale);
@@ -542,20 +542,21 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     on.save();
     on.translate(x, y);
     on.rotate(angle);
+    const onItsOwn = sizes.inPlace ? limited(loose * 2 - 1) : loose;
     // Its corners get rounder as it comes loose, so what it was goes once most of the capsule is there.
     const { globalAlpha } = on;
-    on.globalAlpha = globalAlpha * (1 - eased((loose - 0.5) / 0.5));
-    if (loose < 1) {
+    on.globalAlpha = globalAlpha * (1 - eased((onItsOwn - 0.5) / 0.5));
+    if (onItsOwn < 1) {
       // What there is of it on the page and is not folded away yet.
       const now = sizeAt(sizes, loose);
       const [across, down] = [Math.min(piece.width * scale, now.width), Math.min(piece.height * scale, now.height)];
       on.drawImage(pieces, piece.x * density, piece.y * density, across * size.pixelRatio, down * size.pixelRatio, -width / 2, -height / 2, across, down);
     }
-    if (loose > 0) {
+    if (onItsOwn > 0) {
       const sprite = scene.loose.get(piece) ?? month.loosePiece(piece, density);
       scene.loose.set(piece, sprite);
       const { canvas: { width: across, height: down }, room } = sprite;
-      on.globalAlpha = globalAlpha * loose;
+      on.globalAlpha = globalAlpha * onItsOwn;
       on.drawImage(sprite.canvas, -width / 2 - room * scale, -height / 2 - room * scale, across / size.pixelRatio, down / size.pixelRatio);
     }
     on.restore();

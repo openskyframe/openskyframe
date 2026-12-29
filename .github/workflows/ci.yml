@@ -25,7 +25,7 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         # The groups of package.json, each run by its script check:<group>, the household group after the typecheck;
         # test/check-groups.test.ts holds this list to them.
-        group: ["server", "packaging", "household", "wall", "falling-pieces"]
+        group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
         exclude:
           - { node: "22", runner: ubuntu-24.04-arm }
     steps:
@@ -174,7 +174,7 @@ jobs:
       matrix:
         node: ["24", "current"]
         # The groups of the checks job.
-        group: ["server", "packaging", "household", "wall", "falling-pieces"]
+        group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

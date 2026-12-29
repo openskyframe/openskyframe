@@ -41,7 +41,8 @@ export type CalendarEntry = {
   allDay: boolean;
   /**
    * In the week and day views, the minutes of its date that a block beside the hours stands for: one that crosses
-   * midnight has a part on each date. Null for what stands above the hours, and in the other views.
+   * midnight has a part on each date. Null for what stands above the hours, and in the other views. They are as the clocks
+   * show them: in the hour that an autumn night has twice, a block can end at the minute it begins or at an earlier one.
    */
   from: number | null;
   to: number | null;

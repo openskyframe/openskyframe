@@ -160,7 +160,7 @@ export function* flashesOf(falls: readonly Fall[], pieces: readonly FallingPiece
   const { counts, add } = flashCount(screen, roundLasts);
   for (const fall of falls) {
     const { width, height, inPlace } = pieces[fall.index];
-    /** The two sides that a piece draws in as it comes loose, or puts out as it comes home, each as a line on its way. */
+    /** The two sides that a piece draws in as it folds, or puts out as it unfolds, each as a line on its way. It lies still in its place meanwhile. */
     const sidesAt = (time: number) => {
       const { x, y, loose } = poseAt(fall, time);
       const size = sizeAt(pieces[fall.index], loose);

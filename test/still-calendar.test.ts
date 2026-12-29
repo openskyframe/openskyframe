@@ -6,7 +6,7 @@ import type { CalendarData, ScreensaverNow, ScreenSize } from "../src/browser/sc
 import { stillCalendarOn, stillPlace, type StillCalendar } from "../src/browser/still-calendar.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
 import { StandInCanvas, withEveryPixel, withWordsAlone } from "./stand-in-canvas.ts";
-import { otherViews, views } from "./view-calendars.ts";
+import { inWindow, otherViews, views } from "./view-calendars.ts";
 
 Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
 
@@ -208,3 +208,16 @@ for (const view of otherViews) {
     assert.ok(differ > 0 && differ / (wallScreen.width * wallScreen.height) < 0.03, `${differ}`);
   });
 }
+
+test("the still calendar of a week goes from one side of the screen to the other, however tall it is and however narrow its page has it", () => {
+  for (const size of [wallScreen, { width: 1280, height: 720, pixelRatio: 1 }]) for (const width of [1576, 700]) {
+    const { draw, words } = screen(size, { wordsAlone: true });
+    const { week } = views;
+    draw({ data: inWindow(week, { width: 1920 * width / 1576, height: 1080 }) });
+    const sizes = words().filter(({ text }) => /^\d+ [AP]M$/.test(text));
+    assert.ok(sizes[0].x < size.width * 0.08, `its hours at ${sizes[0].x} of ${size.width}`);
+    // The last of seven columns begins at six sevenths.
+    const last = words().filter(({ text }) => week.days[6].heading.startsWith(text)).at(-1);
+    assert.ok(last && last.x > size.width * 0.82 && last.x < size.width * 0.9, `its last date at ${last?.x} of ${size.width}`);
+  }
+});

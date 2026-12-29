@@ -119,10 +119,12 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     const top = ofWeek && entry.from === null ? timeRoom.top / 2 : timeRoom.top;
     // The page cuts the time of a short block. On its own it has less room above it instead.
     const above = inList ? 0 : isLoose ? Math.min(top, Math.max(0, box.height - tall - 8)) : top;
-    const [title, time] = [
-      { size: type.event, lines: inList ? onLines(entry.title, type.event, 600, room) : [fitted(entry.title, type.event, 600, room)], first: true },
-      { size: type.secondary, lines: inList ? onLines(entry.time, type.secondary, 600, room) : [fitted(entry.time, type.secondary, 600, Math.max(1, room - 24))], first: false },
-    ];
+    const timeLines = inList ? onLines(entry.time, type.secondary, 600, room) : [fitted(entry.time, type.secondary, 600, Math.max(1, room - 24))];
+    let titleLines = inList ? onLines(entry.title, type.event, 600, room) : [fitted(entry.title, type.event, 600, room)];
+    // On the page a card in a list is as tall as its title. A loose one has as many lines of it as there is room for.
+    const holds = Math.max(1, Math.floor((box.height - 14 - 1.25 * type.secondary * timeLines.length) / (1.25 * type.event)));
+    if (inList && isLoose && titleLines.length > holds) titleLines = [...titleLines.slice(0, holds - 1), fitted(titleLines.slice(holds - 1).join(" "), type.event, 600, room)];
+    const [title, time] = [{ size: type.event, lines: titleLines, first: true }, { size: type.secondary, lines: timeLines, first: false }];
     // A bar of the week's all-day region has its two lines in its middle.
     let y = inList ? 7 : ofWeek && entry.from === null ? Math.max(0, (box.height - tall) / 2) : 4;
     const lines = (inList ? [time, title] : [title, time]).flatMap(({ size, lines, first }, at) => {
@@ -258,8 +260,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     if (data.view === "agenda") for (const { row } of dates.slice(1)) brush.fillRect(0, Math.round(row.y + down), width, 1);
     if (data.view === "day" && places) {
       for (const { row } of dates) {
-        const words = fitted("All day", type.label, 600, hourAxis);
-        writeLine(brush, words, side + 1, row.y + row.height + down + gap + 12 + middleOf(1.45 * type.label, type.label), { size: type.label, weight: 600, colour: colours.secondary });
+        onLines("All day", type.label, 600, hourAxis).forEach((words, at) => writeLine(brush, words, side + 1, row.y + row.height + down + gap + 12 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label),
+          { size: type.label, weight: 600, colour: colours.secondary }));
       }
     }
     brush.fillStyle = colours.accent;

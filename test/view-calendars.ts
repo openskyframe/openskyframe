@@ -1,6 +1,7 @@
 // A week, a day and an agenda as a screensaver is given them, each laid out as the stylesheet lays its page out, for the
 // tests that draw them on a stand-in canvas. How Firefox itself lays them out is for test/browser/idle-views.test.ts.
-import type { CalendarData, CalendarDay, CalendarEntry, CalendarPlace, PlaceBox } from "../src/browser/screensaver.ts";
+import type { CalendarData, CalendarDay, CalendarEntry, CalendarPlace, PlaceBox, ScreenSize } from "../src/browser/screensaver.ts";
+import { widened } from "../src/browser/view-painting.ts";
 import { june } from "./june-calendar.ts";
 
 export type OtherView = "week" | "day" | "agenda";
@@ -96,6 +97,12 @@ export const views: Record<OtherView, CalendarData> = {
     { date: "2027-06-30", entries: [timed("Clarinet", 15.5, 16, ["Juno"])] },
   ]),
 };
+
+/** The same calendar on the page of another window: as much of its width as on a wall display, and down to as far above its end. */
+export function inWindow(data: CalendarData, { width, height }: Pick<ScreenSize, "width" | "height">): CalendarData {
+  const wide = widened(data, width / 1920);
+  return { ...wide, place: { ...wide.place, calendar: { ...wide.place.calendar, bottom: height - 1080 + calendar.bottom } } };
+}
 
 const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];
 /** The same views of a busy household: as many blocks beside the hours, bars above them and cards in a list as a page draws. */
