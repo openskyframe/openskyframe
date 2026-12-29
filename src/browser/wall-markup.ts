@@ -14,6 +14,11 @@ export const wallHooks = {
   // calendar page from the kept snapshot.
   appearanceTheme: "data-theme",
   appearanceEffects: "data-effects",
+  // Beside them, set again in the same way: the display's idle settings (idle-settings.ts), what it does when idle
+  // ("both", "screensaver" or "dark") and the two times, in minutes. A page without them has the default ones.
+  whenIdle: "data-when-idle",
+  screensaverAfter: "data-screensaver-after",
+  darkAfter: "data-dark-after",
   // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
   screensaverPlugin: "data-screensaver-plugin",
 

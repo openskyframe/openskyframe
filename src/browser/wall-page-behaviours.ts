@@ -8,6 +8,8 @@ import { eventDrafts } from "./event-drafts.ts";
 import { openEventPanel } from "./event-panel-browser.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
+import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { kioskLink } from "./kiosk-link.ts";
@@ -218,6 +220,7 @@ export function startWallPage(browser: WallPageWindow) {
       storage: browserStorage(browser),
       clock: browserClock(browser),
       paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+      idleSettings: () => statedIdleSettings(page) ?? defaultIdleSettings,
       post: (message) => postToClient(browser as unknown as Parameters<typeof postToClient>[0], message),
     }),
     displayTimeAtRefresh,

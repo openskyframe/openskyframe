@@ -2,7 +2,9 @@
 // Browser source (ADR-0013): the server links this into the wall scripts, and Node tests import it.
 import { isAppearance } from "./appearance.ts";
 import type { Appearance } from "./appearance.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import { calendarMonthPattern } from "./calendar-month.ts";
+import { isIdleSettings } from "./idle-settings.ts";
 import { calendarViewNamed } from "./wall-addresses.ts";
 
 export const snapshotKey = "openskyframe.disconnectedCalendar";
@@ -50,6 +52,8 @@ export type CalendarSnapshot = {
   householdTimezone?: string;
   /** The wall display's appearance. A snapshot kept before it was carried has none: light theme, full effects. */
   appearance?: Appearance;
+  /** The wall display's idle settings. A snapshot kept before they were carried has none: the default ones. */
+  idleSettings?: IdleSettings;
 };
 
 /** A kept snapshot. Its lifetime is measured on the wall display's own clock, from the start of its request. */
@@ -85,7 +89,8 @@ function validSnapshot(value: unknown): value is CalendarSnapshot {
     && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime
     && (snapshot.perimeterHtml === undefined || typeof snapshot.perimeterHtml === "string")
     && (snapshot.householdTimezone === undefined || typeof snapshot.householdTimezone === "string")
-    && (snapshot.appearance === undefined || isAppearance(snapshot.appearance));
+    && (snapshot.appearance === undefined || isAppearance(snapshot.appearance))
+    && (snapshot.idleSettings === undefined || isIdleSettings(snapshot.idleSettings));
 }
 
 export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies) {
@@ -211,10 +216,10 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
         }
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
-        const { version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance } = snapshot;
+        const { version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance, idleSettings } = snapshot;
         const checkedAt = Math.max(time, previous?.checkedAt ?? time);
         const kept: KeptSnapshot = {
-          version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance,
+          version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, householdTimezone, appearance, idleSettings,
           requestedAt, checkedAt,
         };
         storage.setItem(snapshotKey, JSON.stringify(kept));

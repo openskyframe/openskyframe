@@ -28,7 +28,9 @@
 //     told from a touch by what it recorded (page-record.ts);
 //   - an event created while the display was blank is shown with no touch beyond the waking one, and a second touch over
 //     the control activates it;
-//   - after the page says that it is awake, with no input, the display is on, the window shown and the page visible (#405);
+//   - when the administrator changes the wall display to Screensaver only while its screen is off, the page says that it
+//     is awake, and with no input the display is on, the window shown and the page visible; the changed settings reach the
+//     client (#366, #405);
 //   - with still no input, and Firefox stopped, the backstop powers the display down again, by the remembered night hours,
 //     and a Firefox that the session starts in its place powers it up, as a touch does (#405). That the backstop goes by
 //     the remembered dark time and its margin too is left to the table of times, test/display-backstop.test.ts.
@@ -43,7 +45,7 @@ import { firefox, type BrowserContext, type Locator, type Page } from "playwrigh
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
-import { approveShownPairingCode, launchTrustedFirefox, pairWall, signInTestAdministrator } from "../browser/support.ts";
+import { approveShownPairingCode, launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -574,6 +576,9 @@ try {
   await approveShownPairingCode(admin, wall);
   await displayAwake();
   await admin.goto(origin + "/admin");
+  const displays = await admin.locator(".display-name").allTextContents();
+  const kioskDisplay = Number(/^Wall display (\d+)$/.exec(displays[0]?.trim() ?? "")?.[1]);
+  if (displays.length !== 1 || !kioskDisplay) throw new Error(`the kiosk's wall display is not the one that is paired: administration lists ${displays.join(", ") || "none"}`);
   const otherBrowser = await launchTrustedFirefox(join(directory, "other-wall-display"), certificateAuthority);
   contexts.push(otherBrowser);
   const paired = await within(30, "opening the other wall display's page", otherBrowser.newPage());
@@ -681,14 +686,15 @@ try {
   await wall.getByLabel("Title").waitFor({ timeout: 15_000 });
   report("Passed: the touch that wakes the display leaves the control under it unactivated, and a second touch activates it.");
 
-  // Awake with no input, as at the end of the night hours (#367): nothing in the page ends dark so yet, so the post is made for it.
+  // Awake with no input: the administrator changes the wall display to Screensaver only while its screen is off, and the
+  // hidden page learns of it at its next check with the server.
   await openMonth(wall);
   await goDark(wall);
   await until("the wall display's window being hidden", 5, async () => await windowMinimized() ? true : undefined);
   const awakeSince = Math.floor(Date.now() / 1_000) - 1;
-  const awakePost = await postFromPage(wall, { kind: "awake" });
-  if (awakePost !== "answered 204") throw new Error(`the page's word that it is awake: ${awakePost}`);
-  await until("the display being reported powered up with its window shown, with no input", 15, async () =>
+  const changedAt = Date.now();
+  await setWallIdleSettings(admin, kioskDisplay, { whenIdle: "screensaver" });
+  await until("the display being reported powered up with its window shown, with no input, after its idle settings changed to Screensaver only", 40, async () =>
     (await displayPower()) === "on" && !await windowMinimized() ? true : undefined);
   const awakeAt = Date.now();
   await until("the page being visible", 10, async () => {
@@ -696,7 +702,10 @@ try {
     if (visibility === "visible") return true;
     throw new Error(`it is ${visibility}`);
   });
-  report("Passed: once the page says that it is awake, with no input, the display is powered up, the window shown and the page visible.");
+  report(`Passed: with the display dark and its idle settings changed to Screensaver only, with no input, the display is powered up, the window shown and the page visible, ${((awakeAt - changedAt) / 1_000).toFixed(0)} seconds after the change was begun.`);
+  // Waited for before the settings below, which the page's own would otherwise replace.
+  await until("the changed idle settings being remembered by the client", 75, async () => (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: null }) ? true : undefined);
+  report("Passed: the client remembers that the display is not to go dark, from the page's next heartbeat.");
   // Night hours remembered, around now by the machine's clock, and Firefox stopped at once: one wait shows that the
   // backstop acts again after a power-up with no input, on a page that is silent, by what the page sent last.
   const [from, to] = (await inContainer(["sh", "-c", "date --date='1 hour ago' +%H:%M; date --date='1 hour' +%H:%M"])).trim().split("\n");

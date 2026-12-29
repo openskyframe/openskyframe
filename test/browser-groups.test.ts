@@ -101,7 +101,9 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
-  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/kiosk-link.test.ts"]);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);
+  // The kiosk link has tests of plugins of its own, and was put where CI had the most room (run 52411793755, #405).
+  assert.equal(groupOf("test/browser/kiosk-link.test.ts"), groupOf("test/browser/screensaver-plugin.test.ts"));
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);

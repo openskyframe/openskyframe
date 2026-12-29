@@ -2,6 +2,7 @@
 // makes of it is in idle-link.test.ts, and what Firefox lets the page send in test/browser/kiosk-link.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultIdleSettings, idleChoices, idleMinutes, type IdleSettings } from "../src/browser/idle-settings.ts";
 import { kioskLink, type KioskMessage } from "../src/browser/kiosk-link.ts";
 import { wallHandoverUrl } from "../src/browser/wall-addresses.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
@@ -14,8 +15,9 @@ type Post = (message: KioskMessage) => Promise<boolean>;
 function page({ fragment = handover, storage = inMemoryStorage(), paired = true, post = (async () => true) as Post } = {}) {
   const clock = inMemoryClock(Date.UTC(2027, 5, 10, 17));
   const said: KioskMessage[] = [];
-  const screen = kioskLink({ fragment, storage, clock, paired, post: (message) => { said.push(message); return post(message); } });
-  return { clock, storage, said, screen, answered: () => new Promise((resolve) => setImmediate(resolve)) };
+  let own = defaultIdleSettings;
+  const screen = kioskLink({ fragment, storage, clock, paired, idleSettings: () => own, post: (message) => { said.push(message); return post(message); } });
+  return { clock, storage, said, screen, setOwn(settings: Partial<IdleSettings>) { own = { ...defaultIdleSettings, ...settings }; }, answered: () => new Promise((resolve) => setImmediate(resolve)) };
 }
 
 test("a wall page of the packaged client says its idle settings as it opens, and each minute that it is alive", async () => {
@@ -81,4 +83,20 @@ test("a post that is refused, fails, never ends or cannot be made is silent: the
     assert.deepEqual(wall.said, [{ kind: "heartbeat", settings }, { kind: "dark" }, { kind: "awake" }, { kind: "heartbeat", settings }], name);
   }
   assert.deepEqual(unhandled, []);
+});
+
+test("the display's own idle settings are read at each heartbeat and said as they change, once: its dark time, or none with Screensaver only", async () => {
+  const wall = page();
+  const said: unknown[] = [];
+  for (const changed of [{ darkAfterMinutes: idleMinutes.min }, {}, { darkAfterMinutes: idleMinutes.max }, ...idleChoices.map((whenIdle) => ({ whenIdle, darkAfterMinutes: 20 }))]) {
+    await wall.answered();
+    wall.setOwn(changed);
+    const before = wall.said.length;
+    wall.clock.advance(minute);
+    await wall.answered();
+    wall.clock.advance(minute);
+    assert.deepEqual(wall.said.at(-1), { kind: "heartbeat" });
+    said.push((wall.said[before] as { settings?: unknown }).settings);
+  }
+  assert.deepEqual(said, [1, 360, 1440, 20, null, 20].map((darkAfterMinutes) => ({ darkAfterMinutes, nightHours: null })));
 });

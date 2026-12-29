@@ -6,7 +6,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
+import { idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
+import { kioskIdleSettings, kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { saveClientConfiguration } from "../src/client/client-configuration.ts";
 import { startSetupScreen } from "../src/client/setup-screen.ts";
 
@@ -294,4 +295,18 @@ test("idle settings that are refused are said in the log with the reason, once f
   // A refused origin writes nothing.
   await send({ origin: "https://elsewhere.example", body: JSON.stringify(badTime) });
   assert.equal(lines.length, 3);
+});
+
+test("whatever idle settings the administrator can save, the client takes what the page says of them", async (t) => {
+  const { session, send, lines } = await clientPages(t);
+  for (const whenIdle of idleChoices) {
+    for (let darkAfterMinutes: number = idleMinutes.min; darkAfterMinutes <= idleMinutes.max; darkAfterMinutes += darkAfterMinutes < 5 ? 1 : 205) {
+      const said = kioskIdleSettings({ whenIdle, screensaverAfterMinutes: 1, darkAfterMinutes });
+      assert.equal((await send({ body: JSON.stringify({ kind: "heartbeat", settings: said }) })).status, 204, JSON.stringify(said));
+      assert.deepEqual(session.remembered, said);
+      assert.equal(said.darkAfterMinutes, whenIdle === "screensaver" ? null : darkAfterMinutes);
+    }
+  }
+  assert.equal(session.remembered?.darkAfterMinutes, idleMinutes.max);
+  assert.deepEqual(lines, []);
 });

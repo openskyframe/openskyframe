@@ -4,9 +4,9 @@
 // but where it comes from. The page waits for no answer, and does without one.
 // Browser source (ADR-0013). The browser adapter is in kiosk-link-browser.ts. The client takes the address and the
 // messages from here too.
-import { darkAfter } from "./idle-timing.ts";
 import { clientHandoverMark } from "./wall-addresses.ts";
 import type { IdleScreen } from "./idle-display.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { WallClock, WallStorage } from "./wall-connection.ts";
 
 /** The packaged client's page server. The wall pages' policy lets them reach it, and nothing else beside their own server. */
@@ -33,9 +33,9 @@ export type KioskMessage =
   /** The display has no idle settings any more: its pairing was revoked. */
   | { kind: "no settings" };
 
-/** The display's idle settings, as the page follows them. The one place the kiosk session's are taken from. */
-export function idleSettings(): KioskIdleSettings {
-  return { darkAfterMinutes: darkAfter / 60_000, nightHours: null };
+/** What of the display's own idle settings (#366) the kiosk session is told. The one place the session's are taken from. */
+export function kioskIdleSettings({ whenIdle, darkAfterMinutes }: IdleSettings): KioskIdleSettings {
+  return { darkAfterMinutes: whenIdle === "screensaver" ? null : darkAfterMinutes, nightHours: null };
 }
 
 const openedByClientKey = "openskyframe.openedByClient";
@@ -48,6 +48,8 @@ export type KioskLink = {
   clock: Pick<WallClock, "wait">;
   /** Whether the display is paired. One that is not has no idle settings. */
   paired: boolean;
+  /** The display's idle settings as they are now: the page can be told others while it is open. */
+  idleSettings(): IdleSettings;
   /** Sends a message. Resolves with whether it was taken, and may as well fail or never end. */
   post(message: KioskMessage): Promise<boolean>;
 };
@@ -57,7 +59,7 @@ export type KioskLink = {
  * for the pages after it. What it returns has the session told when the page goes dark and wakes. In any other browser
  * it says nothing, now or later, and returns nothing.
  */
-export function kioskLink({ fragment, storage, clock, paired, post }: KioskLink): IdleScreen | undefined {
+export function kioskLink({ fragment, storage, clock, paired, idleSettings, post }: KioskLink): IdleScreen | undefined {
   let opened = new URLSearchParams(fragment.slice(1)).get(clientHandoverMark.parameter) === clientHandoverMark.value;
   try {
     if (opened) storage.setItem(openedByClientKey, "1");
@@ -74,7 +76,7 @@ export function kioskLink({ fragment, storage, clock, paired, post }: KioskLink)
   let stopHeartbeat = () => {};
   function heartbeat() {
     stopHeartbeat = clock.wait(heartbeatEvery, heartbeat);
-    const settings = idleSettings();
+    const settings = kioskIdleSettings(idleSettings());
     const sent = JSON.stringify(settings);
     if (sent === taken) void say({ kind: "heartbeat" });
     else void say({ kind: "heartbeat", settings }).then((wasTaken) => { if (wasTaken) taken = sent; });

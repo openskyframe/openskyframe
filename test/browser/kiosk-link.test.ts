@@ -8,9 +8,9 @@ import { test, type TestContext } from "node:test";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
+import { answered, dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
 import { pluginWall } from "./plugin-wall.ts";
-import { replaceWithNewPage } from "./support.ts";
+import { replaceWithNewPage, setWallIdleSettings } from "./support.ts";
 
 type Sent = { method?: string; host?: string; origin?: string; type?: string; cookie?: string; body: string };
 
@@ -191,4 +191,50 @@ test("a calendar that changes while the display is blank has the hidden page loa
   assert.equal(reachedByTouch(itself), undefined, JSON.stringify(itself));
   await admin.goto(origin + "/admin");
   assert.match(reachedByTouch(await unheld.read()) ?? "", /^it went to .*\/admin \(navigate\)$/);
+});
+
+test("idle settings that the administrator changes reach the client with the page's next heartbeat, and end dark there by the page's word, with no touch, whether the page is shown or its screen's power is off", { timeout: 120_000 }, async (t) => {
+  const client = await standInClient(t);
+  const household = await idleWall(t, { firefoxSettings: client.firefoxSettings });
+  const { wall, errors } = await handedOver(household);
+  const { admin } = household;
+  type Said = { kind: string; settings?: unknown };
+  const words = () => client.sent.map(({ body }) => JSON.parse(body) as Said);
+  const changes = async (settings: Parameters<typeof setWallIdleSettings>[2]) => {
+    const before = client.sent.length;
+    await setWallIdleSettings(admin, 1, settings);
+    await jump(wall, 16_000);
+    await answered(wall);
+    return before;
+  };
+  /** What is said from then on, once the word waited for is among it. */
+  const saidSince = async (before: number, awaited: (said: Said) => boolean) => {
+    for (const deadline = Date.now() + 10_000; !words().slice(before).some(awaited);) {
+      assert.ok(Date.now() < deadline, JSON.stringify(words()));
+      await wall.waitForTimeout(50);
+    }
+    return words().slice(before);
+  };
+  const states = (darkAfterMinutes: number | null) => ({ settings }: Said) => JSON.stringify(settings) === JSON.stringify({ darkAfterMinutes, nightHours: null });
+  const notHeartbeats = (said: Said[]) => said.map(({ kind }) => kind).filter((kind) => kind !== "heartbeat");
+
+  const awake = await changes({ darkAfterMinutes: 1440 });
+  await jump(wall, minutes);
+  assert.deepEqual(notHeartbeats(await saidSince(awake, states(1440))), []);
+
+  for (const hidden of [false, true]) {
+    await changes({ whenIdle: "both", darkAfterMinutes: 360 });
+    await untilDark(wall);
+    await wall.locator(dark).waitFor();
+    if (hidden) await turn(wall, true);
+    const changed = await changes({ whenIdle: "screensaver" });
+    await saidSince(changed, ({ kind }) => kind === "awake");
+    await jump(wall, minutes);
+    assert.deepEqual(notHeartbeats(await saidSince(changed, states(null))), ["awake"], `hidden: ${hidden}`);
+    assert.equal(await wall.locator(dark).count(), 0);
+    if (hidden) await turn(wall, false);
+    else await wall.keyboard.press("Shift");
+    await jump(wall, 1000);
+  }
+  assert.deepEqual(errors, []);
 });

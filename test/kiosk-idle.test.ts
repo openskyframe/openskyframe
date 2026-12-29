@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { KioskIdleSettings } from "../src/browser/kiosk-link.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { kioskIdleSettings, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { idleLinkOf, linkState, rememberedSettings, watchNote, type LinkState } from "../src/client/idle-session.ts";
 import { kioskBackstop } from "../src/client/kiosk-idle.ts";
@@ -315,4 +316,36 @@ test("the note that the input is watched counts while it is fresh and the progra
   const { pid } = spawnSync("true");
   watchNote(runtime, () => now, pid).note(true);
   assert.equal(page.watched(), false);
+});
+
+test("with Screensaver only the backstop never powers the display off, with the page alive or silent, for a week and whatever the setup screen has; nor does it once the display is changed to that while the page is dark", async () => {
+  const screensaverOnly = kioskIdleSettings({ ...defaultIdleSettings, whenIdle: "screensaver", darkAfterMinutes: 1 });
+  for (const heard of [true, false]) {
+    const kiosk = session({ settings: screensaverOnly, savedIdleMinutes: 1 });
+    kiosk.touch();
+    await kiosk.pass(7 * 24 * 60 * minutes, { heard });
+    assert.deepEqual([kiosk.power(), kiosk.done], ["on", []]);
+  }
+  const changed = session({ settings: kioskIdleSettings({ ...defaultIdleSettings, darkAfterMinutes: 1 }) });
+  await changed.pass(1 * minutes, { heard: true });
+  changed.wallPage.dark();
+  await changed.pass(10 * minutes, { heard: true });
+  // The page's word on its settings comes up to a minute after its word that it is awake.
+  changed.wallPage.awake();
+  await changed.pass(1 * minutes, { heard: true });
+  changed.settings = screensaverOnly;
+  await changed.pass(24 * 60 * minutes, { heard: true });
+  assert.deepEqual([changed.power(), changed.done], ["on", []]);
+});
+
+test("settings that change while the client cannot hear of them leave the backstop with the ones it has, until the page is heard again", async () => {
+  const kiosk = session({ settings: kioskIdleSettings({ ...defaultIdleSettings, darkAfterMinutes: 5 }) });
+  await kiosk.pass(7 * minutes - 5_000);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(5_000);
+  assert.equal(kiosk.power(), "off");
+  kiosk.touch();
+  kiosk.settings = kioskIdleSettings({ ...defaultIdleSettings, whenIdle: "screensaver" });
+  await kiosk.pass(24 * 60 * minutes);
+  assert.equal(kiosk.power(), "on");
 });

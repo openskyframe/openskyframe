@@ -59,8 +59,12 @@ The unmoving picture of the month, with the time, that an idle **Wall display** 
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
-The state in which a **Wall display** nobody has touched for six hours shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
 _Avoid_: Sleep (for a dark display), standby (for a dark display)
+
+**Idle settings**
+What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, and how many minutes after the last touch each comes. The **Administrator** sets them for that display alone.
+_Avoid_: Power settings, sleep settings
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
