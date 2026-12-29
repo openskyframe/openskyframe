@@ -68,6 +68,7 @@ export async function assertNoWcagViolations(page: Page, screen: string) {
  */
 export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, readonly string[]> = new Map([
   ["/wall/events/edit", ["edit form with the current event", "an event form that arrived only in part"]],
+  ["/wall/calendar", ["a calendar view whose script failed"]],
 ]);
 
 /**

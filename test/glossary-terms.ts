@@ -1,5 +1,5 @@
 // The terms GLOSSARY.md says to avoid, for the checks that read the source (test/source-contract.test.ts) and the
-// administrator guide (test/administrator-guide.test.ts).
+// two guides (test/administrator-guide.test.ts and test/wall-display-guide.test.ts).
 import { readFileSync } from "node:fs";
 
 /**

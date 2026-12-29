@@ -13,6 +13,7 @@ import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey
 import {
   CertificateSetupRefused, certificateAuthorityFile, isServerAddress, renewServerCertificate, setUpCertificates, type CertificateLocations,
 } from "./certificates.ts";
+import { reportCrashes } from "./error-name.ts";
 import { healthPath, type HealthReply } from "./health.ts";
 import { administratorPasswordLength } from "./household.ts";
 import { keptSetupCode } from "./setup-code.ts";
@@ -805,6 +806,7 @@ export async function runCommand(args: readonly string[], options: CommandOption
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  reportCrashes("The command");
   const { status, output } = await runCommand(process.argv.slice(2), {
     nodeVersion: process.versions.node, input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
   });

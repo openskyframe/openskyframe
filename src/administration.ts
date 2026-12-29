@@ -2,13 +2,13 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, displayIdlePath, errorMessage, escapeHtml, householdPage,
-  idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, displayIdlePath, errorMessage,
+  escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { aboutPage, aboutPath, readNotices } from "./about-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
-import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime } from "./browser/idle-settings.ts";
+import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, type IdleSettings } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -67,7 +67,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -171,7 +171,7 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
 /** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
@@ -547,9 +547,9 @@ export function openAdministration({
    * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
    * nothing: the browser may hold the cookie of a newer session by then.
    */
-  function extendingSession(answer: (request: Request) => Promise<Response>) {
-    return async (request: Request) => {
-      const reply = await answer(request);
+  function extendingSession(answer: (request: Request, address: string | null) => Promise<Response>) {
+    return async (request: Request, address: string | null = "no connection") => {
+      const reply = await answer(request, address);
       const id = extendedBy.get(request);
       const session = id === undefined ? undefined : sessions.get(id);
       const token = cookieValue(request, sessionCookie);
@@ -629,7 +629,7 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
-      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+      error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
       refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
@@ -637,6 +637,7 @@ export function openAdministration({
     const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
+      waiting: store.displays.waiting(),
       version,
       backups: backupsSection(backups, household.timezone, backupNotice),
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
@@ -2249,7 +2250,7 @@ export function openAdministration({
     const idleSettings = store.displays.idleSettings(display);
     if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
     const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
-    return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
+    return new Response(statingIdleSettings(page, idleSettings, now()), { status: response.status, headers: response.headers });
   }
 
   /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
@@ -2259,7 +2260,7 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
-  async function handleWall(request: Request, url: URL) {
+  async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
@@ -2342,7 +2343,9 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
       const token = randomBytes(32).toString("base64url");
-      store.displays.request(digest(token).toString("hex"));
+      if (!store.displays.request(digest(token).toString("hex"), address)) {
+        return wallHtml(connectDisplayPage({ message: "Too many wall displays are waiting to pair. Try again in a few minutes." }, origin), 429);
+      }
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
     return html(adminPage("Page unavailable", ""), 404);
@@ -2355,10 +2358,22 @@ export function openAdministration({
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
     if (path === "/admin/displays") {
-      if (!store.displays.approve(form.get("code") ?? "")) {
+      const chosen = form.get(approvalFields.chosen);
+      if (chosen !== null) {
+        const namesOne = form.getAll(approvalFields.chosen).length === 1 && !form.has(approvalFields.typed);
+        const approved = namesOne ? store.displays.approve(chosen) : undefined;
+        if (approved === undefined) {
+          return administrationPage(household, {
+            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired." },
+          }, 400);
+        }
+        return redirect(`/admin?${approvedParameter}=${approved}`);
+      }
+      const approved = store.displays.approve(form.get(approvalFields.typed) ?? "");
+      if (approved === undefined) {
         return administrationPage(household, { error: { message: "That pairing code is invalid, expired, or already used.", field: "code" } }, 400);
       }
-      return redirect("/admin?display=approved");
+      return redirect(`/admin?${approvedParameter}=${approved}`);
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", `
@@ -2389,9 +2404,11 @@ export function openAdministration({
     const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
     // Its form is not on the page, and so an error about a field of it would be about nothing.
     if (!store.displays.list().some((display) => display.id === id)) return notPaired();
-    const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
+    const [whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo] = [
+      idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter, idleFields.nightFrom, idleFields.nightTo,
+    ].map((field) => form.get(field) ?? "");
     const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
-      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
+      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo },
     }, 400);
     const { min, max } = idleMinutes;
     // Digits alone: Number would take "1e2" and "0x10" too, which no one means as minutes.
@@ -2400,8 +2417,15 @@ export function openAdministration({
     if (!isIdleChoice(whenIdle)) return refused("whenIdle", "Choose what the wall display does when idle.");
     if (!isIdleTime(screensaverAfterMinutes)) return refused("screensaverAfter", `Enter the minutes until the screensaver as a whole number from ${min} to ${max}.`);
     if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
-    const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
+    const settings: IdleSettings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
     if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
+    if (nightFrom !== "" || nightTo !== "") {
+      const orNone = ", or leave both empty for no night hours.";
+      if (!isNightTime(nightFrom)) return refused("nightFrom", "Enter the time the night starts" + orNone);
+      if (!isNightTime(nightTo)) return refused("nightTo", "Enter the time the night ends" + orNone);
+      if (nightFrom === nightTo) return refused("nightTo", "The night must end at another time than it starts.");
+      settings.nightHours = { from: nightFrom, to: nightTo, timezone: household.timezone };
+    }
     if (!store.displays.setIdleSettings(id, settings)) return notPaired();
     return redirect(`/admin?${idleSavedParameter}=${id}`);
   }
@@ -2692,7 +2716,12 @@ export function openAdministration({
 
   return {
     get setupCode() { return setupCode; },
-    handle: extendingSession(async (request) => {
+    /**
+     * Answers a request. `address` is the one its connection comes from, by which waiting wall displays are counted. No
+     * forwarded-address header is read (ADR-0019). A connection that tells none is null, and gets no pairing code. Only a
+     * test, which has no connection, leaves it out: its requests count as from one address.
+     */
+    handle: extendingSession(async (request, address) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2704,7 +2733,7 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (request.method === "GET" && url.pathname === aboutPath) return about(request, url);
-      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
+      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url, address);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);
@@ -2762,7 +2791,7 @@ export function openAdministration({
         const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
-            approved: url.searchParams.get("display") === "approved",
+            approved: Number(url.searchParams.get(approvedParameter)) || undefined,
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,

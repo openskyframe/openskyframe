@@ -2,7 +2,7 @@
 
 This guide is for everyone in the household who uses the wall display. It describes OpenSkyframe v0.1. To see which version yours runs, tap **About** in the navigation bar, the bar at the bottom or top of the screen.
 
-Words in **bold** are words you see on the screen. "The administrator" is whoever holds the household's administrator password.
+Words in **bold** are words you see on the screen. "The administrator" is whoever holds the household's administrator password. The [administrator guide](administrator-guide.md) is for them.
 
 - [What is on the screen](#what-is-on-the-screen)
 - [Look at the calendar](#look-at-the-calendar)
@@ -167,11 +167,15 @@ Unless the administrator set it differently:
 
 Touch the screen to wake it. That first touch does nothing else, so tap again for what you want. Two quick taps count as one touch, so leave a moment between them.
 
+**At night,** a wall display that has night hours goes dark within 2 minutes after the last touch, without the moving picture first. A touch still wakes it, and when the night hours end the screen comes back by itself.
+
+The administrator sets [these times](administrator-guide.md#set-each-displays-theme-effects-and-idle-settings) and the [night hours](administrator-guide.md#night-hours) for each wall display. A new one has no night hours.
+
 **Connection lost** over the moving or still picture means only that the server cannot be reached now. The calendar may well still be there: touch the screen to see it.
 
 ## What you cannot do here, and who can
 
-The administrator does most of these in household administration. Those are the server's own pages, opened in a browser on another device and signed in to with the administrator password. The wall display has no link to them.
+The administrator does most of these in household administration. Those are the server's own pages, opened in a browser on another device and signed in to with the administrator password. The wall display has no link to them. The [administrator guide](administrator-guide.md) describes them.
 
 | You want to | Who can, and where |
 | --- | --- |
@@ -193,8 +197,8 @@ The administrator does most of these in household administration. Those are the 
 | A black screen | Touch it. If it stays black, tell the administrator. |
 | **Disconnected · Calendar read-only**, or **Connection lost** where the calendar was | See [When the connection is lost](#when-the-connection-is-lost). |
 | **Connection lost** over a moving or still picture of the calendar | The server cannot be reached now. Touch the screen to see the calendar. |
-| The middle of the screen stays empty, with only the navigation bar and the widgets | Tap **Calendar** in the navigation bar. If it is still empty, tell the administrator. |
+| **Calendar not shown** where the calendar was, without the widgets | The page did not load properly. Tap **Open the calendar again**. If the same words come back, tell the administrator. |
 | Someone's events are missing | Look above the calendar for a line that starts with **Hidden:**, and tap **Show everyone**. |
 | **The household is being updated. Nothing was changed. Try again in a few minutes.** | Wait a few minutes and try again. |
-| **Pair this wall display** and a code | This wall display is not connected to your household. The administrator has to approve the code. |
-| **Connect this wall display** or **Display access required** | This wall display is not connected to your household, or no longer is. Tell the administrator, who can connect it again. |
+| **Pair this wall display** and a code | This wall display is not connected to your household. The administrator has to approve the code before it expires. |
+| **Connect this wall display** or **Display access required** | This wall display is not connected to your household, or no longer is, or its code expired before it was approved. Tell the administrator. To connect it again, the **Server URL** has to be entered here once more, then **Connect display** tapped, and the administrator approves the new code. |

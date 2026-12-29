@@ -45,7 +45,6 @@ fresh=$INSTALL-fresh
 fresh_tls=$INSTALL-fresh-tls
 fresh_backup_dir=$INSTALL-fresh-backups
 fresh_project=$COMPOSE_PROJECT_NAME-fresh
-documentation=docs/installation/backup-restore-and-update.md
 event_title="Install check appointment"
 
 compose_in() { local directory=$1 project=$2; shift 2; (cd "$directory" && COMPOSE_PROJECT_NAME=$project docker compose "$@"); }
@@ -66,7 +65,8 @@ household_data() {
     }'
 }
 
-# The commands of a block of the backup, restore and update documentation (#104), as it shows them.
+# The commands of a block of the backup, restore and update documentation (#104) or of the administrator guide (#260),
+# as it shows them.
 documented_commands() { (cd "$checkout" && node test/documented-commands.ts "$1" "$2"); }
 
 # Runs a block of commands of the documentation as it shows them, as root in an installation directory, with the
@@ -76,7 +76,7 @@ documented() {
   local runner=$1 name=$2 directory=$3 commands
   shift 3
   commands=$(documented_commands "$runner" "$name")
-  printf '\n--- %s, as %s shows it, in %s with %s:\n%s\n' "$name" "$documentation" "$directory" "${*:-no variables}" "$commands" >&2
+  printf '\n--- %s, as the documentation shows it, in %s with %s:\n%s\n' "$name" "$directory" "${*:-no variables}" "$commands" >&2
   (cd "$directory" && $as_root env -u COMPOSE_PROJECT_NAME "$@" sh -e -c "$commands")
 }
 
@@ -120,6 +120,15 @@ install_path() {
 
   # Without the backup destination: the server starts and has none.
   compose up --detach --wait --wait-timeout 120 openskyframe
+
+  # The setup code and the server's log, as the administrator guide shows them. The log never holds the code.
+  local code server_log
+  code=$(documented compose setup-code "$INSTALL")
+  test -n "$code"
+  server_log=$(documented compose server-log "$INSTALL")
+  grep -F "is available at $origin/" <<<"$server_log"
+  if grep -qF "$code" <<<"$server_log"; then echo "The server's log holds the setup code"; exit 1; fi
+
   compose exec -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}" && test ! -e /var/lib/openskyframe-backups'
   compose run --rm --no-deps -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}"'
 
@@ -176,17 +185,19 @@ soak_rehearsal() {
   if [ "$status" -ne 1 ]; then echo "The soak rehearsal kept from recovering ended with exit status $status, not 1"; exit 1; fi
   tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (short network loss) was not recovered from within 30 s: " >/dev/null \
     || { echo "The soak rehearsal kept from recovering does not end naming the interruption:"; tail -n 1 "$prevented"; exit 1; }
-  # Both runs were against one household: each has titles of its own, and removes its events, the failed one as well (#440).
+  # Both runs were against one household, which the first claimed and set up: each has titles of its own, and removes its
+  # events, the failed one as well (#440).
   local run runs=()
   for run in "$log" "$prevented"; do
     grep -E ' changed: removed "Soak event [0-9]+(, moved)?" at the end of the run$' "$run" >/dev/null || { echo "A soak rehearsal removed no event at its end: $run"; exit 1; }
     if grep -E " could not (remove|turn|unpair) " "$run"; then echo "A soak rehearsal left something of its own in the household"; exit 1; fi
-    grep -F ' put back: turned "Allow wall editing" off again' "$run" >/dev/null || { echo "A soak rehearsal left wall editing on: $run"; exit 1; }
     grep -E ' put back: unpaired the wall displays the run paired: [0-9]+, [0-9]+$' "$run" >/dev/null || { echo "A soak rehearsal left its wall displays paired: $run"; exit 1; }
     runs+=("$(sed -n -E 's/.* changed: created "(Soak event [0-9]+)[0-9]{4}" .*/\1/p' "$run" | sort -u)")
   done
+  grep -F ' turned "Allow wall editing" on in the household it claimed' "$log" >/dev/null || { echo "The soak rehearsal did not set up the household it claimed"; exit 1; }
+  if grep -F 'turned "Allow wall editing"' "$prevented"; then echo "A soak rehearsal changed a setting of a household it did not claim"; exit 1; fi
   if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
-  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and put back what else they changed."
+  echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and unpaired their wall displays."
 }
 
 set_up_backups() {

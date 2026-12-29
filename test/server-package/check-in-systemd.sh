@@ -44,6 +44,7 @@ destination=/srv/openskyframe-backups
 
 log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
+. test/server-package/journal.sh
 # Each command in the container is given a limit, so that nothing waits for ever.
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
 # A command in the container that reads its standard input: docker exec passes the input on only with --interactive,
@@ -51,8 +52,9 @@ inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@";
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1//-/\~}"_*.deb)")"; }
 administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
-# Runs a block of commands of the backup, restore and update documentation (#104) as it shows them, as root in the
-# container's /root, with the shell variables given, which the documentation names, and this check's standard input:
+# Runs a block of commands of the backup, restore and update documentation (#104) or of the administrator guide (#260)
+# as it shows them, as root in the container's /root, with the shell variables given, which the documentation names,
+# and this check's standard input:
 # documented native <name> [<name>=<value>...].
 documented() {
   local runner=$1 block=$2 commands variable
@@ -60,7 +62,7 @@ documented() {
   commands=$(node test/documented-commands.ts "$runner" "$block")
   local settings=()
   for variable in "$@"; do settings+=(--env "$variable"); done
-  printf '\n--- %s, as docs/installation/backup-restore-and-update.md shows it, with %s:\n%s\n' "$block" "${*:-no variables}" "$commands" >&2
+  printf '\n--- %s, as the documentation shows it, with %s:\n%s\n' "$block" "${*:-no variables}" "$commands" >&2
   timeout --signal=TERM --kill-after=10s 600s docker exec --interactive --workdir /root "${settings[@]}" "$name" sh -e -c "$commands"
 }
 
@@ -120,7 +122,7 @@ log "a Debian 13 container with systemd as its init"
 docker build --quiet --tag "$image" - <<'DOCKERFILE'
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus ca-certificates
+RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus ca-certificates nftables
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 DOCKERFILE
@@ -148,9 +150,12 @@ log "the setup command prints the HTTPS address and the command that shows the s
 inside openskyframe-setup 127.0.0.1 | tee "$out/setup.txt"
 grep -F "OpenSkyframe is running at $origin/ and starts at boot." "$out/setup.txt"
 grep -F "openskyframe setup-code" "$out/setup.txt"
-code=$(inside openskyframe setup-code)
+code=$(documented native setup-code)
+test -n "$code" || fail "the setup-code command, as the administrator guide shows it, showed no code"
 if grep -qF "$code" "$out/setup.txt"; then fail "the setup command printed the setup code"; fi
-if inside journalctl --unit openskyframe.service --no-pager | grep -qF "$code"; then fail "the server's log holds the setup code"; fi
+server_log=$(documented native server-log)
+grep -F "is available at $origin/" <<<"$server_log"
+journal_lacks "$code" "the server's log holds the setup code"
 docker cp "$name:/etc/openskyframe/tls/ca.pem" "$ca"
 test "$(answering_version 30)" = "$first"
 
@@ -158,8 +163,25 @@ log "the install check with the service adapter"
 npm run install-check -- "$origin" --certificate-authority "$ca" --adapter service --through "docker exec $name"
 if inside test -e "$data/setup-code.txt"; then fail "the setup code file is still there after the first administrator was claimed"; fi
 if inside openskyframe setup-code; then fail "the setup-code command still shows a code"; fi
+journal_lacks "$code" "the server's log holds the setup code after the first administrator was claimed with it"
 installed_events=$(events)
 grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
+
+log "everyone but one device kept from the server, as the administrator guide shows it, and let in again"
+# This machine reaches the published port from the container network's gateway, so that is the device named. The first
+# block names another device, as a mistyped address does, and the second corrects it.
+this_machine=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$name")
+test -n "$this_machine" || fail "the container's network names no gateway"
+documented native block-others device=192.0.2.1 "port=$port"
+if answering_version 2; then fail "a device that is kept out still reaches the server"; fi
+if documented native block-others device= "port=$port"; then fail "the block was accepted without a device"; fi
+documented native block-others "device=$this_machine" "port=$port"
+inside systemctl restart openskyframe.service
+test "$(answering_version 30)" = "$first" || fail "the device the block names does not reach the server"
+documented native block-others device=192.0.2.1 "port=$port"
+if answering_version 2; then fail "a device that is kept out again still reaches the server"; fi
+documented native unblock-others
+test "$(answering_version 30)" = "$first"
 
 log "the server runs as the unprivileged service account, and no other account reads the data directory"
 pid=$(inside systemctl show --property MainPID --value openskyframe.service)

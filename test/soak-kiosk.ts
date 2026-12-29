@@ -155,10 +155,10 @@ export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, cl
   };
 }
 
-/** After how many idle minutes the wall page last told the client that it goes dark, or nothing when it told none. */
-async function darkAfterMinutes(shell: KioskShell) {
+/** The idle settings the wall page last told the client, or nothing when it told none. */
+async function idleSettings(shell: KioskShell) {
   const remembered = await rememberedIdleSettings(shell);
-  return remembered === undefined ? undefined : (JSON.parse(remembered) as KioskIdleSettings).darkAfterMinutes ?? undefined;
+  return remembered === undefined ? undefined : JSON.parse(remembered) as KioskIdleSettings;
 }
 
 /** The longest idle time, in minutes, that a run waits for at each blank and wake on a display whose settings it did not make. */
@@ -168,20 +168,23 @@ const settingsToldWithin = 30_000;
 
 /**
  * After how many idle minutes a wall display that kept its pairing goes dark, by the household's idle settings, which
- * the run leaves as they are. Fails when that is late or never, saying what to set and where, so that the run stops at
- * its start and not after hours at its first blank and wake.
+ * the run leaves as they are. Fails when that is late or never, or with night hours, saying what to set and where, so
+ * that the run stops at its start and not after hours at a blank and wake.
  */
-export async function darkTimeKept(read: () => Promise<number | undefined>, { clock = realClock }: { clock?: Clock } = {}) {
+export async function darkTimeKept(read: () => Promise<KioskIdleSettings | undefined>, { clock = realClock }: { clock?: Clock } = {}) {
   const deadline = clock.now() + settingsToldWithin;
   for (;;) {
-    const minutes = await read();
-    if (minutes !== undefined && minutes <= longestDarkTimeKept) return minutes;
+    const settings = await read();
+    const minutes = settings?.darkAfterMinutes ?? undefined;
+    const night = settings?.nightHours;
+    if (minutes !== undefined && minutes <= longestDarkTimeKept && !night) return minutes;
     if (clock.now() >= deadline) {
       throw new Error(`the wall display kept its pairing and the household's idle settings: ${minutes === undefined
         ? "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"
-        : `it goes dark ${minutes} min after its last touch, and every blank and wake would wait that long`}. `
+        : minutes > longestDarkTimeKept || !night ? `it goes dark ${minutes} min after its last touch, and every blank and wake would wait that long`
+        : `it has night hours from ${night.from} to ${night.to}, in which it goes dark at another time, and as they end it is powered up with no touch`}. `
         + "The run leaves the household's idle settings as they are. In Household administration, under \"Wall displays\", set \"When idle\" of this wall display "
-        + "to \"Dark only\" and \"Dark after\" to 1 minute, start the run again, and set them back after it");
+        + "to \"Dark only\" and \"Dark after\" to 1 minute, leave \"Night starts\" and \"Night ends\" empty, start the run again, and set them back after it");
     }
     await clock.pause(1_000);
   }
@@ -191,7 +194,7 @@ export async function darkTimeKept(read: () => Promise<number | undefined>, { cl
 export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay {
   return {
     async idleSeconds() {
-      const minutes = await darkAfterMinutes(shell);
+      const minutes = (await idleSettings(shell))?.darkAfterMinutes ?? undefined;
       return minutes === undefined ? undefined : minutes * 60;
     },
     power: () => displayPower(shell),
@@ -323,8 +326,8 @@ export interface KioskAdapter {
   wallDisplay: WallDisplayBrowser;
   sampler: Sampler;
   blankAndWake(page: () => Page, options: { keptFromWaking: boolean }): Cause;
-  /** After how many idle minutes the wall display goes dark, as its page last told the client, or nothing when it told none. */
-  darkAfterMinutes(): Promise<number | undefined>;
+  /** The wall display's idle settings, as its page last told the client, or nothing when it told none. */
+  idleSettings(): Promise<KioskIdleSettings | undefined>;
   /** Present when asked for: the wall display's machine, rebooted and its kiosk session waited for. */
   machine?: ReturnType<typeof rebootingMachine>;
 }
@@ -335,7 +338,7 @@ export function kioskAdapter(through: readonly string[], launcher: string, { res
     wallDisplay: kioskWallDisplay(launcher, shell),
     sampler: kioskSampler(shell),
     blankAndWake: (page, options) => blankAndWake(kioskDisplay(shell, page), options),
-    darkAfterMinutes: () => darkAfterMinutes(shell),
+    idleSettings: () => idleSettings(shell),
     ...(restartMachine ? { machine: rebootingMachine(shell) } : {}),
   };
 }

@@ -3,19 +3,27 @@
 // it uses no term the glossary avoids. The steps that change something are followed as the guide gives them, on a made-up
 // household, and its numbers and the statements that would mislead somebody are held to what the application does.
 // Whether the rest is right and clear is for a person at a wall display to say.
+//
+// Rewording a passage that a test here covers breaks that test on purpose, also when the new words are right: somebody
+// then compares them with what the application does. If the guide still tells the truth, change the words the test looks
+// for. If the application has changed, change the guide with it. Never take a check away to have the test pass.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { wallDisplayGuide } from "../src/about-view.ts";
 import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
-import { draftLifetime } from "../src/browser/event-drafts.ts";
+import { draftLifetime, eventDrafts } from "../src/browser/event-drafts.ts";
+import { openEventPanel, type PanelWindow } from "../src/browser/event-panel-browser.ts";
 import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { idleShows } from "../src/browser/idle-timing.ts";
+import { inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { writePauseMessage } from "../src/updates.ts";
+import { pairingDurationMinutes } from "../src/display-pairing.ts";
 import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
 import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 import { householdWith } from "./profiles-fixture.ts";
-import { datesShowing, lesson, linksOf, minute, password, postedBy, withFields } from "./series-fixture.ts";
+import { datesShowing, lesson, linksOf, minute, origin, password, postedBy, withFields } from "./series-fixture.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
@@ -55,11 +63,16 @@ test("every word the wall display guide quotes from a screen is on a page as it 
 });
 
 test("the wall display guide's links lead to its own headings or to files of the repository", () => {
-  const headings = Array.from(guide.matchAll(/^#+ (.+)$/gm), ([, heading]) => `#${heading.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s/g, "-")}`);
+  const headingsOf = (markdown: string) => Array.from(markdown.matchAll(/^#+ (.+)$/gm), ([, heading]) => heading.toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s/g, "-"));
   const links = Array.from(guide.matchAll(/\]\(([^)]+)\)/g), ([, address]) => address);
   assert.ok(links.length > 0);
-  assert.deepEqual(links.filter((address) => address.startsWith("#") ? !headings.includes(address)
-    : !existsSync(new URL(address.split("#")[0], new URL(wallDisplayGuide, root)))), []);
+  assert.deepEqual(links.filter((address) => {
+    const [path, heading] = address.split("#");
+    const file = new URL(path, new URL(wallDisplayGuide, root));
+    return !existsSync(file) || heading !== undefined && !headingsOf(readFileSync(file, "utf8")).includes(heading);
+  }), []);
+  assert.ok(links.includes("administrator-guide.md"));
+  assert.match(read("docs/guides/administrator-guide.md"), /\]\(wall-display\.md\)/);
 });
 
 test("the wall display guide names the release it describes, the one the package manifest is at", () => {
@@ -295,4 +308,78 @@ test("the wall display guide says truly that the pages without a calendar get no
   assert.ok(await hasCalendar(month));
   for (const path of ["/wall/chores", "/wall/lists", "/wall/meals"]) assert.ok(!await hasCalendar(path), path);
   assert.match(passage("**After 10 minutes,**"), /Pages without a calendar, such as \*\*Chores\*\*, \*\*Lists\*\* and \*\*Meals\*\*, get no picture/);
+});
+
+test("the wall display guide's steps add an event, and Cancel and a tap outside the form do with what was typed what it says", async (t) => {
+  const home = await householdWith(t, "Robin");
+  const steps = guide.split("\n## Add an event\n")[1].split("\n## ")[0].split("\n").filter((line) => /^\d\. /.test(line));
+  const [add, ...rest] = steps;
+  const [save, receipt] = inBold(rest.pop() ?? "");
+  const form = await opened(home, linksOf(await opened(home, month)).find(({ name }) => name === inBold(add)[0])?.href ?? "");
+  for (const field of rest.flatMap(inBold)) assert.ok(shownText(form).includes(field), `Expected “${field}” on the form`);
+  const saved = await press(home, form, save, { typed: { title: "Dentist" } });
+  assert.equal(datesShowing(saved.page, "Dentist").length, 1);
+  assert.ok(shownText(saved.page).includes(receipt));
+
+  // The panel's own listeners, on a page that has only its parts.
+  type Listener = (event: object) => void;
+  const part = (more: object = {}) => {
+    const listeners: Record<string, Listener> = {};
+    return {
+      hidden: true, textContent: "", setAttribute() {}, hasAttribute: () => false, querySelector: () => null, ...more,
+      addEventListener(type: string, listener: Listener) { listeners[type] = listener; },
+      tell(type: string, event: object = {}) { listeners[type]?.({ preventDefault() {}, ...event }); },
+    };
+  };
+  const [outside, cancel] = [part(), part()];
+  const box = { left: 100, top: 100, right: 200, bottom: 200 };
+  const parts: Record<string, object> = {
+    section: part({ getBoundingClientRect: () => box }), h1: part(), "a.cancel": cancel,
+    "form[data-event-mutation]": part({ elements: [] }), "[data-draft-restored]": part(),
+  };
+  const page = part({ closest: () => outside, querySelector: (selector: string) => parts[selector] ?? null, getBoundingClientRect: () => box });
+  const panel = openEventPanel({ document: { querySelector: () => page }, addEventListener() {} } as unknown as PanelWindow,
+    eventDrafts({ session: inMemoryStorage(), clock: { now: () => 0 } }));
+  const closed: string[] = [];
+  panel?.start().onDismiss((how) => { closed.push(how); });
+  cancel.tell("click");
+  outside.tell("pointerdown", { target: outside });
+  outside.tell("click", { target: outside, clientX: 10, clientY: 10 });
+  assert.deepEqual(closed, ["discards the draft", "keeps the draft"]);
+  assert.match(passage("**Cancel** closes the form"), /^\*\*Cancel\*\* closes the form and discards what you typed\. A tap outside the form also closes it, but keeps what you typed /);
+});
+
+test("the wall display guide says truly what a wall display with night hours does", () => {
+  const night = { from: "22:00", to: "06:00", timezone: "America/Chicago" };
+  const settings = { ...defaultIdleSettings, nightHours: night };
+  const lastTouch = Date.parse("2027-06-16T23:00-05:00");
+  const touched = idleShows({ now: lastTouch, lastTouch, hidden: false, settings });
+  const wait = touched.lookAgainIn ?? 0;
+  assert.equal(touched.shows, "calendar");
+  assert.equal(idleShows({ now: lastTouch + wait, lastTouch, hidden: false, settings }).shows, "dark");
+  assert.equal(idleShows({ now: Date.parse("2027-06-17T06:00-05:00"), lastTouch, hidden: false, settings }).shows, "calendar");
+  const said = passage("**At night,**");
+  assert.match(said, new RegExp(`goes dark within ${wait / minute} minutes after the last touch, without the moving picture first\\.`));
+  assert.match(said, /A touch still wakes it, and when the night hours end the screen comes back by itself\./);
+  assert.equal(defaultIdleSettings.nightHours, undefined);
+  assert.match(passage("The administrator sets [these times]"), /A new one has no night hours\./);
+});
+
+test("the wall display guide says truly what a wall display shows before it is approved, and once its pairing code has expired", async (t) => {
+  const home = await householdWith(t);
+  const waiting = (await home.post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0] ?? "";
+  const [pairing] = inBold(passage("| **Pair this wall display**"));
+  const connect = passage("| **Connect this wall display**");
+  assert.ok(shownText(await opened(home, "/wall", waiting)).includes(pairing));
+  home.pass(pairingDurationMinutes * minute);
+  const expired = await opened(home, "/wall", waiting);
+  const [screen, , url, button] = inBold(connect);
+  assert.ok(shownText(expired).includes(screen));
+  // The address is not kept: the field is empty, and a new code comes only once it is entered again.
+  assert.match(expired, new RegExp(`${url}<input(?![^>]* value="[^"])[^>]* required`));
+  assert.ok(expired.includes(`>${button}</button>`));
+  const { path, fields } = postedBy(expired);
+  const again = (await home.post(path, withFields(fields, { serverUrl: origin }), waiting)).headers.get("set-cookie")?.split(";")[0] ?? "";
+  assert.ok(shownText(await opened(home, "/wall", again)).includes(pairing));
+  assert.match(connect, /or its code expired before it was approved\./);
 });
