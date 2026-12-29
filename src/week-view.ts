@@ -15,6 +15,8 @@ import {
   allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type ClockPart, type Occurrence, type Period,
 } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
@@ -82,8 +84,13 @@ function continuesOutside(startsBefore: boolean, endsAfter: boolean) {
  * timed regions share one set of hours. Today is the household date the request read; with `linksBackTo` the
  * full-detail blocks and entries link to their details, and each date's heading to its day view. It draws the
  * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
+ *
+ * With `meals`, the meal overlay is shown: each date's filled meal slots are the last of its all-day region, after its
+ * all-day entries, in a list of their own that takes no lane and that "N more" does not count, as in the month view.
  */
-export function wallWeek(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+export function wallWeek(
+  period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
+) {
   const timezone = period.householdTimezone;
   const sunday = dayOf(firstDateOfWeek(period.firstDate));
   const days = Array.from({ length: dayOf(period.lastDate) - dayOf(period.firstDate) + 1 }, (_, index) => dayOf(period.firstDate) + index);
@@ -148,7 +155,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
     const shown = `<time datetime="${date}"${current}><span class="full-date">${shownDate}</span><span class="short-date">${shortDate}</span></time>`;
     return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}">${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
-          ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}
+          ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}${meals ? mealOverlayLines(meals, date, linksBackTo) : ""}
           <ol class="blocks" ${wallHooks.firstHour}="${hours.first}" aria-label="Timed events, ${shownDate}">${blocks.join("")}</ol></li>`;
   });
 
@@ -171,6 +178,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
   const calendarRevision = calendarRevisionOf({
     view: "week", period: [period.firstDate, period.lastDate], today, timezone, canEdit: calendar.canEdit,
     events: occurrences.map(({ event }) => event), ...filterRevision(calendar, filtered),
+    ...(meals ? { meals } : {}),
   });
   return { heading, calendarHtml, calendarRevision };
 }

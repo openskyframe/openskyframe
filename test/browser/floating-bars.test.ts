@@ -65,7 +65,7 @@ async function eventsKeptUnder(page: Page) {
       const edge = bar.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_PRECEDING ? bar.getBoundingClientRect().top : innerHeight;
       if (bottom > edge + 0.5) findings.push(`${says}: its foot, ${bottom}, stays under the navigation bar's top, ${edge}`);
     }
-    document.querySelectorAll("html, main, .week-view, .timed-region").forEach((scroller) => { scroller.scrollTop = 0; });
+    document.querySelectorAll("html, main, .week-view, .timed-region, .meals-and-hours").forEach((scroller) => { scroller.scrollTop = 0; });
     return { events: events.length, findings };
   });
 }

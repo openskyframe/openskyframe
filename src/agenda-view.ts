@@ -10,6 +10,8 @@ import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import { householdPeriod, inDayOrder, type Period } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 
 /**
@@ -26,8 +28,13 @@ function agendaPeriod(view: CalendarViewAddress, householdTimezone: string) {
  * occurrence, and for today when the period contains it. Today is the household date the request read. With
  * `linksBackTo` the occurrences link to their details and each date's heading to its day view. It lists the
  * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
+ *
+ * With `meals`, the meal overlay is shown: each date's filled meal slots follow its events in a list of their own, and
+ * a date with meals and no event has a section too. Today's still says when nothing is scheduled: a meal is no event.
  */
-export function wallAgenda(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+export function wallAgenda(
+  period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
+) {
   const filtered = filteredOccurrences(calendar, period);
   const { occurrences } = filtered;
   const profiles = calendar.profiles ?? [];
@@ -36,12 +43,13 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     const date = dateOf(day);
     const listed = inDayOrder(occurrences.filter(({ dates }) => dates.includes(date)));
     const isToday = date === today;
-    if (!listed.length && !isToday) continue;
+    const mealLines = meals ? mealOverlayLines(meals, date, linksBackTo) : "";
+    if (!listed.length && !mealLines && !isToday) continue;
     const cards = listed.map((occurrence) =>
       eventCard(occurrence, { date, returnView: linksBackTo, profiles }, { allDayDates: true }));
     const shown = `<time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateWithWeekday(date)}</time>`;
     sections.push(`<li><h2>${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
-        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
+        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : isToday ? '<p class="nothing-scheduled">Nothing scheduled today.</p>' : ""}${mealLines}</li>`);
   }
   const heading = dateRangeText(period.firstDate, period.lastDate);
   const calendarHtml = `${filterStatus(calendar)}
@@ -50,6 +58,7 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
   const calendarRevision = calendarRevisionOf({
     view: "agenda", period: [period.firstDate, period.lastDate], today, timezone: period.householdTimezone,
     canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event), ...filterRevision(calendar, filtered),
+    ...(meals ? { meals } : {}),
   });
   return { heading, calendarHtml, calendarRevision };
 }

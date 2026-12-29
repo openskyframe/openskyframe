@@ -160,6 +160,20 @@ test("a screensaver is given no location, note, meal, link or identifier of an e
   }
 });
 
+test("the meals of a week, a day and an agenda are none of what a screensaver is given, and stand apart from the entries it reads", () => {
+  for (const name of ["week-view-with-meals", "day-view-with-meals", "agenda-view-with-meals"]) {
+    const calendar = calendarOf(pages[name]);
+    const entries = Array.from(calendar.querySelectorAll(".meals .meal-entry"), ({ textContent }) => textContent);
+    assert.ok(entries.length >= 2, `${name} was expected to hold meals`);
+    for (const word of [...entries, "Dinner", "Snack"]) assert.ok(!JSON.stringify(read(name)).includes(word), `${name}: ${word}`);
+    // The reader takes an entry from a date's events by its title. No meal is in such a list or has such a title.
+    assert.ok(Array.from(calendar.querySelectorAll(".event-title")).length > 0, `${name} was expected to hold events`);
+    for (const inside of [".events .meals", ".events .meal-entry", ".meals .event-title", ".meals .events"]) {
+      assert.equal(Array.from(calendar.querySelectorAll(inside)).length, 0, `${name}: ${inside}`);
+    }
+  }
+});
+
 test("an entry keeps its identifier while it does not change, and two alike on one date have their own", () => {
   const once = read("month-view-with-profiles").days.flatMap(({ events }) => events.map(({ id }) => id));
   const again = read("month-view-with-profiles").days.flatMap(({ events }) => events.map(({ id }) => id));

@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import type { IdleSettings } from "../src/browser/idle-settings.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
 import { snapshotKey, snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
@@ -401,7 +403,11 @@ async function idleDisplay({ rendered = monthView, ...given }: { rendered?: Rend
     // A form is shown in its state anew with every reply.
     if (told !== "show form") seen.push(`${told} under ${layer.over()}`);
   });
-  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: idlePage, layer, screensaver });
+  const idleness = startIdleDisplay({
+    clock, storage, session: inMemoryStorage(), inputs, layer, screensaver,
+    // One page: what the connection module has it state is what the idle module reads.
+    page: { ...idlePage, idleSettings: () => page.idleSettings() ?? defaultIdleSettings },
+  });
   connectWallDisplay({ storage, clock, network, page, idleness });
   await settled();
   const answered = async (status: number, body?: unknown) => {
@@ -534,6 +540,48 @@ test("a dark display stays dark through hours of changed calendars, another appe
   assert.equal(told.length, before);
   assert.deepEqual(await tap(), ["reload under clear layer"]);
 });
+
+test("idle settings saved for a dark display that leave it a picture have one start at its next check, with no touch and no page loaded, of the calendar as that reply has it", async () => {
+  const { layer, seen, told, checks, tap } = await darkDisplay();
+  told.length = 0;
+  await checks(1, reply({ calendarHtml: calendarWith("Swimming"), revision: "revision-2", idleSettings: { ...defaultIdleSettings, whenIdle: "screensaver" } }));
+  assert.equal(layer.over(), "picture");
+  assert.deepEqual([told[0].split(" ")[0], told.at(-1)], ["start", "update June 2027: Swimming"]);
+  assert.deepEqual(seen, ["show read-only June 2027 under picture"]);
+  assert.deepEqual(await tap(), ["reload under clear layer"]);
+});
+
+test("idle settings saved for a display under a picture that leave it neither show the calendar at its next check, with no touch, and a page that was held is loaded then", async () => {
+  for (const held of [false, true]) {
+    const { layer, seen, checks, page } = await idleDisplay();
+    if (held) await checks(1, reply({ calendarHtml: calendarWith("Swimming"), revision: "revision-2" }));
+    seen.length = 0;
+    await checks(1, reply({
+      calendarHtml: held ? calendarWith("Swimming") : "[]", revision: held ? "revision-2" : "revision-1", idleSettings: { ...defaultIdleSettings, whenIdle: "dark" },
+    }));
+    assert.equal(seen.filter((told) => told.startsWith("reload")).length, held ? 1 : 0, seen.join());
+    if (!held) assert.deepEqual([layer.over(), page.readOnly()], ["nothing", undefined]);
+    else assert.equal(page.readOnly()?.calendarHtml, calendarWith("Swimming"));
+  }
+});
+
+for (const [over, opened, elsewhere] of [["black", darkDisplay, {}], ["picture", idleDisplay, {}], ["black", darkDisplay, { rendered: eventDetails, eventState: "current" }]] as const) {
+  const what = `${"rendered" in elsewhere ? "event details" : "a calendar"} under ${over === "black" ? "a dark display" : "a picture"}`;
+  test(`a server lost under ${what} that is back with idle settings by which nothing is due any more has the display go to the live calendar, with no touch, and not to the disconnected one`, async () => {
+    for (const revision of ["revision-1", "revision-2"]) {
+      const { layer, network, snapshots, seen, pass, answered } = await opened(elsewhere);
+      seen.length = 0;
+      await pass(15_000);
+      network.requests.at(-1)?.fail();
+      await pass(0);
+      assert.deepEqual([layer.over(), snapshots.wasDisconnected()], [over, true]);
+      await pass(15_000);
+      await answered(200, reply({ ...elsewhere, revision, idleSettings: { ...defaultIdleSettings, whenIdle: "screensaver", screensaverAfterMinutes: 1440 } }));
+      assert.deepEqual(seen.filter((told) => /go to|reload/.test(told)).map((told) => told.split(" under ")[0]), ["go to /wall/calendar?month=2027-06"]);
+      assert.equal(snapshots.wasDisconnected(), false);
+    }
+  });
+}
 
 test("an unchanged calendar is on screen again as a dark display is touched, and is not loaded anew", async () => {
   const { layer, checks, tap } = await darkDisplay();
@@ -868,11 +916,11 @@ test("a picture that goes on without the server, whose calendar another window h
  * A disconnected calendar page that a display went to by itself, with the snapshot of June kept, the idle module and the
  * connection module on it. The server answers nothing until it is told to.
  */
-async function disconnectedDisplay({ less = false, kept = true } = {}) {
+async function disconnectedDisplay({ less = false, kept = true, idleSettings }: { less?: boolean; kept?: boolean; idleSettings?: IdleSettings } = {}) {
   const [storage, session, clock] = [inMemoryStorage(), inMemoryStorage(), inMemoryClock(noon)];
   const [network, inputs, layer, screensaver] = [inMemoryNetwork(clock), inMemoryInputs(), inMemoryLayer(), inMemoryScreensaver()];
   const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
-  if (kept) await snapshots.keep(reply({ calendarHtml: calendarWith("Dentist") }), noon);
+  if (kept) await snapshots.keep(reply({ calendarHtml: calendarWith("Dentist"), idleSettings }), noon);
   clock.advance(1000);
   const idlePage = inMemoryIdlePage(kept ? {} : { calendar: "none" });
   idlePage.setLessMotion(less);
@@ -881,7 +929,11 @@ async function disconnectedDisplay({ less = false, kept = true } = {}) {
     if (/Connection lost|Reconnecting/.test(told)) idlePage.hideCalendar();
     seen.push(told);
   });
-  const idleness = startIdleDisplay({ clock, storage, session, inputs, page: idlePage, layer, screensaver });
+  const idleness = startIdleDisplay({
+    clock, storage, session, inputs, layer, screensaver,
+    // One page: what the connection module has it state is what the idle module reads.
+    page: { ...idlePage, idleSettings: () => page.idleSettings() ?? defaultIdleSettings },
+  });
   connectWallDisplay({ storage, clock, network, page, idleness });
   await settled();
   const answered = async (status: number, body?: unknown) => {
@@ -941,6 +993,38 @@ for (const less of [false, true]) {
     assert.deepEqual([layer.over(), seen], ["nothing", [showsJune]]);
   });
 }
+
+test("a disconnected calendar page keeps the display's own times: with 3 and 5 minutes its screensaver starts after 3 and it is dark after 5, both from the last touch", async () => {
+  const { layer, pass, inputs } = await disconnectedDisplay({ idleSettings: { whenIdle: "both", screensaverAfterMinutes: 3, darkAfterMinutes: 5 } });
+  // Opened, and then touched a minute later.
+  await pass(minute);
+  inputs.press().lift();
+  await pass(3 * minute - 1);
+  assert.equal(layer.over(), "nothing");
+  await pass(1);
+  assert.equal(layer.over(), "picture");
+  await pass(2 * minute - 1);
+  assert.equal(layer.over(), "picture");
+  await pass(1);
+  assert.equal(layer.over(), "black");
+});
+
+test("a server that is back with other idle settings while the disconnected calendar page is dark has the display follow them with no touch: a picture, or the live calendar when nothing is due", async () => {
+  for (const [idleSettings, over] of [[{ ...defaultIdleSettings, screensaverAfterMinutes: 3 }, "picture"], [defaultIdleSettings, "nothing"]] as const) {
+    const { layer, network, pass, seen, answered, asks } = await disconnectedDisplay({ idleSettings: { whenIdle: "dark", screensaverAfterMinutes: 3, darkAfterMinutes: 5 } });
+    await pass(5 * minute + 5000);
+    assert.equal(layer.over(), "black");
+    await asks(8000);
+    await answered(200);
+    assert.equal(network.requests.at(-1)?.url, "/wall/snapshot?month=2027-06");
+    await answered(200, reply({ calendarHtml: calendarWith("Swimming"), refreshedAt: noon + 6 * minute, expiresAt: noon + 6 * minute + day, idleSettings }));
+    assert.equal(layer.over(), over);
+    if (over === "picture") continue;
+    await asks(20_000);
+    await answered(200);
+    assert.equal(seen.at(-1), "go to /wall/calendar?month=2027-06");
+  }
+});
 
 test("a server that is back while a picture covers the disconnected calendar page does not have it replaced: the picture gets the calendar of now without the label, and a touch opens the live calendar", async () => {
   const { layer, told, seen, network, answered, asks, pass, inputs, snapshots } = await idleDisconnected();
