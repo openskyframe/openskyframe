@@ -1,6 +1,6 @@
 // The picture of an idle wall display has the page's month as the page itself lays it out, in Firefox: at larger text,
 // whose lines the page alone can measure, and with meals, which take room from the dates' events. As it starts, and after
-// a change, whose calendar the page lays out for the picture without showing it (monthLaidOut).
+// a change, whose calendar the page lays out for the picture without showing it (calendarLaidOut).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";

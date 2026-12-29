@@ -5,7 +5,8 @@ import { paintWash } from "../src/browser/glass-painting.ts";
 import type { CalendarData, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace, type StillCalendar } from "../src/browser/still-calendar.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
-import { StandInCanvas, withWordsAlone } from "./stand-in-canvas.ts";
+import { StandInCanvas, withEveryPixel, withWordsAlone } from "./stand-in-canvas.ts";
+import { otherViews, views } from "./view-calendars.ts";
 
 Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
 
@@ -16,7 +17,7 @@ const titles = Object.values(entries).flat().map(([title]) => title);
 
 /** With `wordsAlone` it has no pixels, which take nearly all of the time, for where the words are. */
 function screen(size = wallScreen, { wordsAlone = false } = {}) {
-  const kept = <Result>(work: () => Result) => wordsAlone ? withWordsAlone(work) : work();
+  const kept = <Result>(work: () => Result) => wordsAlone ? withWordsAlone(work) : withEveryPixel(work);
   const canvas = kept(() => new StandInCanvas(size.width * size.pixelRatio, size.height * size.pixelRatio));
   const draw = stillCalendarOn(canvas);
   return {
@@ -74,7 +75,7 @@ test("the weeks of the still calendar share its own room, wherever the page has 
 test("no part of the still calendar reaches the edge of the window, at any of its places", () => {
   for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }, { width: 800, height: 480, pixelRatio: 1.5 }]) {
     const { canvas, draw } = screen(size);
-    const ground = new StandInCanvas(canvas.width, canvas.height);
+    const ground = withEveryPixel(() => new StandInCanvas(canvas.width, canvas.height));
     const brush = ground.getContext();
     brush.scale(size.pixelRatio, size.pixelRatio);
     paintWash(brush, size, themeOf("light"));
@@ -177,3 +178,33 @@ test("a minute has a place of its own on any clock, one before 1970 too", () => 
     assert.notDeepEqual(stillPlace(minute + 1), { x, y });
   }
 });
+
+for (const view of otherViews) {
+  test(`the still calendar has the ${view} view too: its name, its dates, its entries and its hours, all on the screen, and the time beside its name`, () => {
+    const data = views[view];
+    for (const size of [wallScreen, { width: 1080, height: 1920, pixelRatio: 1 }]) {
+      const { draw, words } = screen(size, { wordsAlone: true });
+      for (const place of [{ x: -8, y: -7 }, { x: 8, y: 7 }]) {
+        draw({ data, place });
+        const shown = words();
+        const at = (text: string) => shown.find((each) => each.text === text) ?? assert.fail(`${text} is not on the screen`);
+        const [name, time] = [at(data.title), at(noon.time)];
+        assert.ok(name.x < time.x - 100, "The time stands on the view's name");
+        for (const { heading, events } of data.days) {
+          if (view === "agenda" && !shown.some(({ text }) => text === heading)) continue;
+          assert.ok(shown.some(({ text }) => heading.startsWith(text)), heading);
+          for (const { title } of events) assert.ok(shown.some(({ text }) => text === title || text.endsWith("…") && title.startsWith(text.slice(0, -1))), title);
+        }
+        for (const label of data.hours?.labels ?? []) at(label);
+        for (const { text, x, y } of shown) assert.ok(x > 0 && x < size.width && y > 0 && y < size.height, `${text} is at ${x}, ${y}`);
+      }
+    }
+    // A theme and an entry's words are all that is told by its colours: nobody it is for fills it.
+    const [plain, whole] = [screen(), screen()];
+    plain.draw({ data: { ...data, days: data.days.map((day) => ({ ...day, events: day.events.map((event) => ({ ...event, profiles: [] })) })) } });
+    whole.draw({ data });
+    let differ = 0;
+    for (let index = 0; index < whole.canvas.pixels.length; index += 4) if (whole.canvas.pixels[index] !== plain.canvas.pixels[index]) differ++;
+    assert.ok(differ > 0 && differ / (wallScreen.width * wallScreen.height) < 0.03, `${differ}`);
+  });
+}

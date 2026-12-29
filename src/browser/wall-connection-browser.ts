@@ -548,13 +548,20 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null, release: ((
   }
 }
 
+/** Keeps the headings of a week whole for once, on a calendar that is gone before any of them can change its size. */
+function fitWeekHeadingsNow(within: PageElement) {
+  const week = within.querySelector(".week-view") as Sized | null;
+  if (week) keepWeekHeadingsWhole({ headings: Array.from(within.querySelectorAll(".week h2 > :first-child")) as Sized[], week, property: weekHeadingProperty, outline: focusOutlineRoom, whenResized: () => {} });
+}
+
 /**
- * Has the page lay out the month of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
- * that; without a reply, the month it shows, fitted anew. The reply's calendar takes the place of the page's own for as
- * long as this takes, in which the browser draws nothing: how many entries a date has room for depends on the text size,
- * the display's fonts and the date's meals, which the page alone can measure.
+ * Has the page lay out the calendar of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
+ * that; without a reply, the calendar it shows, a month fitted anew. The reply's calendar takes the place of the page's own
+ * for as long as this takes, in which the browser draws nothing: how many entries a date has room for, and where each of
+ * them is, depends on the text size, the display's fonts and the date's meals, which the page alone can measure. The hours
+ * of a week and of a day are scrolled as the page has them.
  */
-export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
+export function calendarLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
   const place = placeOf(browser);
   const centre = calendar.closest("main");
   const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
@@ -575,7 +582,12 @@ export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, cal
     calendar.hidden = true;
     reply.hidden = false;
     if (centre) centre.hidden = false;
+    fitWeekHeadingsNow(reply);
     fitMonthNow(reply);
+    for (const [index, [left, top]] of (place.within ?? []).entries()) {
+      const scroller = reply.querySelector(scrollers[index]);
+      if (scroller && top > 0) Object.assign(scroller, { scrollLeft: left, scrollTop: top });
+    }
     return read(reply);
   } finally {
     reply?.remove();
@@ -771,7 +783,7 @@ const placeKey = "openskyframe.wall.place";
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
 /** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
+const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 

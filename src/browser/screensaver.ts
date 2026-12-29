@@ -39,7 +39,10 @@ export type CalendarEntry = {
   /** As the view writes it: "9:00 AM – 9:30 AM", "All day". */
   time: string;
   allDay: boolean;
-  /** Minutes of the day in the week and day views; null in the others. */
+  /**
+   * In the week and day views, the minutes of its date that a block beside the hours stands for: one that crosses
+   * midnight has a part on each date. Null for what stands above the hours, and in the other views.
+   */
   from: number | null;
   to: number | null;
   /** The `id` of each profile it is for. */
@@ -54,8 +57,12 @@ export type CalendarDay = {
   weekend: boolean;
   today: boolean;
   events: CalendarEntry[];
-  /** The count of the date's "+N more", or 0. */
+  /** How many entries the date counts and does not draw, by its "+N more", or 0. */
   more: number;
+  /** In the week and day views, where a date can have several, each "N more" on its own, with the minutes of the date that it stands for beside the hours, or null above them. */
+  counts?: { more: number; from: number | null; to: number | null }[];
+  /** What the agenda says of a date with nothing on it: "Nothing scheduled today."; only where it says it. */
+  nothing?: string;
 };
 
 /** The calendar view on screen: what it shows of its events, and nothing that it does not show. */
@@ -65,13 +72,19 @@ export type CalendarData = {
   title: string;
   /** The month view's column headings; empty in the others. */
   weekdays: string[];
+  /** Every date of a month's weeks, of a week or of a day, and in the agenda each that is listed. */
   days: CalendarDay[];
+  /** In the week and day views, the first hour that they show, counted from midnight, and what each is called: nothing for one that the clocks skip. */
+  hours?: { first: number; labels: string[] };
   /** Whoever the entries are for. `colour` names a key of the theme's colours. */
   profiles: { id: string; name: string; colour: string }[];
-  /** What a month with nothing in it says of that: "No events this month."; empty in any other. */
+  /** What a view with nothing in it says of that: "No events this month."; empty in any other. */
   empty: string;
   place: CalendarPlace;
 };
+
+/** A place on the page and its size, in CSS px. */
+export type PlaceBox = { x: number; y: number; width: number; height: number };
 
 /** Where the page has the calendar and its heading, in CSS px from the window's corner, and the size of its text. */
 export type CalendarPlace = {
@@ -85,10 +98,20 @@ export type CalendarPlace = {
     entries?: number;
     /** How tall each date's "+N more" is, whose words take two lines where the date is narrow for them; 0 for a date without. */
     more?: number[];
+    /**
+     * In the week, day and agenda views, where the page has each of the `days`, from the calendar's corner: the heading's cell
+     * of a week or of a day, or the row of an agenda; its date, with the short form that a narrow column shows of it; and each
+     * of its `events` and `counts`. What stands beside the hours is where it is with the hours scrolled to their start.
+     * Left out where no page has laid them out.
+     */
+    dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; events: PlaceBox[]; counts: PlaceBox[] }[];
+    /** Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page has them scrolled, under what stands above them. */
+    hours?: { y: number; height: number; scrolled: number };
   };
-  title: { x: number; y: number };
+  /** Where the words of the heading begin, and what they are where the page has room only for a shorter form of `title`. */
+  title: { x: number; y: number; shown?: string };
   /** The capsule of glass that the page has its heading on, if it has one. */
-  heading?: { x: number; y: number; width: number; height: number };
+  heading?: PlaceBox;
 };
 
 export type ScreensaverStart = {

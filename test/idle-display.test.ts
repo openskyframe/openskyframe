@@ -11,6 +11,7 @@ import type { CalendarData, CalendarDay, Screensaver } from "../src/browser/scre
 import { stillPlace } from "../src/browser/still-calendar.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallScript } from "../src/wall-view.ts";
+import { views } from "./view-calendars.ts";
 
 const { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreensaver } = inMemoryAdapters;
 const second = 1000;
@@ -699,6 +700,22 @@ test("a running screensaver is given a changed calendar, once for each change, a
   assert.equal(starts(wall.told), 1);
   assert.equal(wall.sees(), "screensaver");
 });
+
+for (const view of ["week", "day", "agenda"] as const) {
+  test(`ten minutes without a touch bring the screensaver over the ${view} view too, with that view's calendar; a reply changes it, and one of another view does not`, () => {
+    const page = inMemoryPage({ calendar: { ...views[view], days: [dayWith("Choir")] } });
+    const wall = idle({ page });
+    assert.equal(wall.told[0], `start ${views[view].title} 12:10 PM`);
+    const reply = (kind: string, title: string) => ({ ...replyWith([dayWith("Dentist")], title), month: undefined, view: kind, date: "2027-06-10" });
+    const before = wall.told.length;
+    wall.idleness.showCalendar(reply(view, "The next"));
+    wall.idleness.showCalendar(reply(view === "day" ? "week" : "day", "Another view"));
+    wall.idleness.showCalendar(replyWith([dayWith("Swimming")]));
+    assert.deepEqual(wall.told.slice(before), ["update The next: Dentist"]);
+    wall.inputs.press().lift();
+    assert.equal(wall.sees(), "calendar");
+  });
+}
 
 test("a calendar that arrives with no screensaver running starts none and is told to none", () => {
   const wall = open();

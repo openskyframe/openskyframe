@@ -78,7 +78,9 @@ test("the CI job of the group that opens a backup archive with age installs it",
 
 test("what a wall display shows and does runs in a group of its own, apart from the household's events, lists, meals, chores and profiles and their views, so that each stays well under the limit", () => {
   const inGroup = (group: string, file: string) => assert.ok(listedFiles(group).includes(file), `Expected ${file} in the group ${group}`);
-  for (const file of suiteFiles.filter((name) => /^test\/(wall|idle|falling|screensaver)-/.test(name))) inGroup("wall", file);
+  for (const file of suiteFiles.filter((name) => /^test\/(wall|idle|screensaver)-/.test(name))) inGroup("wall", file);
+  // What Falling pieces draws and how it moves takes as long as all the rest of a wall display (#361).
+  for (const file of suiteFiles.filter((name) => /^test\/falling-/.test(name))) inGroup("falling-pieces", file);
   for (const file of ["still-calendar", "served-scripts", "stylesheet", "layout-editor", "chores-widget", "lists-widget"]) inGroup("wall", `test/${file}.test.ts`);
   for (const file of ["native-calendar", "series-editing", "event-panel", "shared-lists", "meal-plan", "household-profiles", "day-view", "week-view", "agenda-view", "month-view"]) inGroup("household", `test/${file}.test.ts`);
 });

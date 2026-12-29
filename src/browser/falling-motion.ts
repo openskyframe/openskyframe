@@ -12,6 +12,8 @@ export const dealtFrom = heapFrom + roundParts.heap;
 /** Paper falls slower than lead, in px/s², and no faster than the air lets it, in px/s: a card that shot past would flash. */
 const gravity = 340;
 const fastest = 130;
+/** How fast the ends of a piece may turn about each other as it falls, in px/s. */
+const quickestTurn = 600;
 /** How long a piece that has landed hops and rocks before it lies still. */
 const settlesIn = 2;
 
@@ -20,14 +22,18 @@ const manners = ["tumble", "leaves", "tumble", "people"] as const;
 
 export type Spot = { x: number; y: number };
 
-/** What the motion needs to know of a piece: its middle in the month it leaves and in the one it is dealt back to. */
+/** What the motion needs to know of a piece: its size, and its places in the calendar it leaves and in the one it is dealt back to. */
 export type FallingPiece = {
   /** The same for a piece that has not changed. */
   id: string;
   kind: "date" | "entry" | "more";
   dayIndex: number;
+  /** Its size once it is loose. */
   width: number;
   height: number;
+  /** Its size in its place, where that is another. It becomes smaller towards its upper left corner, by which it then hangs. */
+  inPlace?: { width: number; height: number };
+  /** The middle of what it is once loose, where it leaves its place and where it comes back to it. */
   from: Spot;
   to: Spot;
   /** The place among the profiles of whom it is for first. Undefined when it is for nobody. */
@@ -44,6 +50,12 @@ export type Pose = Spot & {
 
 export function limited(value: number, least = 0, most = 1) {
   return Math.min(most, Math.max(least, value));
+}
+
+/** The size of a piece by how loose it is: it has that of a loose one by the time it is half loose. */
+export function sizeAt({ width, height, inPlace }: Pick<FallingPiece, "width" | "height" | "inPlace">, loose: number) {
+  const share = inPlace ? eased(loose * 2) : 1;
+  return { width: between(inPlace?.width ?? width, width, share), height: between(inPlace?.height ?? height, height, share) };
 }
 
 export function between(from: number, to: number, share: number) {
@@ -359,14 +371,15 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     }
     const { width, height, from, to } = piece;
     // It hangs by its top left corner or its top right one.
-    const side = next() < 0.5 ? -1 : 1;
+    const either = next() < 0.5 ? -1 : 1;
+    const side = piece.inPlace ? -1 : either;
     const pinned = { x: side * (width / 2 - 8), y: 8 - height / 2 };
     const swing: Swing = {
       pinned, from,
       // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
       down: Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x),
-      // A date is small and swings quicker.
-      rate: (piece.kind === "date" ? 4.4 : 2.9) * (0.9 + next() * 0.2),
+      // A date of a month is small and swings quicker.
+      rate: (piece.kind === "date" && width < 200 ? 4.4 : 2.9) * (0.9 + next() * 0.2),
       damping: 0.85 + next() * 0.3,
     };
     const hangsAt = from.y + pinned.y + Math.hypot(pinned.x, pinned.y);
@@ -393,9 +406,13 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     // Not much longer than another: pieces that let go together, and fall past one place, would flash.
     const hangsFor = 3.5 + next() * 0.3;
     const letGo = swingAt(swing, hangsFor);
-    const leaf = manner !== "tumble";
+    // A long piece with a short way down would whip round as it lands, so it is let down like a leaf.
+    const whips = Math.abs(rest.angle - letGo.angle) * width / fallTime(letGo, rest, false).fallsFor > quickestTurn;
+    const leaf = manner !== "tumble" || whips;
     const { drifts, fallsFor } = fallTime(letGo, rest, leaf);
-    const spin = next() < 0.16 && !drifts ? -side * Math.PI * 2 : 0;
+    // A whole turn on the way down, where that takes long enough for so long a piece: its ends would else race.
+    const turns = next() < 0.16 && !drifts && fallsFor > width / 170;
+    const spin = turns ? -side * Math.PI * 2 : 0;
     const late = next();
     const fall: Fall = {
       id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, spin, late,
