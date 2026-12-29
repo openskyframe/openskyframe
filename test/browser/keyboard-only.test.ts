@@ -50,10 +50,14 @@ test("a keyboard alone, with no pointer, claims the installation, signs in, appr
   await wall.keyboard.press("Enter");
   await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
   const code = (await wall.locator("code").innerText()).trim();
-  await tabTo(admin, admin.getByLabel("Pairing code"));
-  await admin.keyboard.type(code);
+  // The administrator chooses the display by the code it shows, typing none of it.
+  await tabTo(admin, admin.getByRole("link", { name: "Check for waiting displays" }));
   await admin.keyboard.press("Enter");
-  await admin.getByRole("status").filter({ hasText: "Wall display approved." }).waitFor();
+  const approve = admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true });
+  await approve.waitFor();
+  await tabTo(admin, approve);
+  await admin.keyboard.press("Enter");
+  await admin.getByRole("status").filter({ hasText: "Wall display 1 approved." }).waitFor();
   await tabTo(admin, admin.getByRole("checkbox", { name: "Allow wall editing" }));
   await admin.keyboard.press("Space");
   await tabTo(admin, admin.getByRole("button", { name: "Save calendar settings" }));

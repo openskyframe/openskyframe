@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { dateOf, dayOf } from "../../src/browser/calendar-date.ts";
-import { calendarViewUrl } from "../../src/browser/wall-addresses.ts";
+import type { PluginCall } from "../../src/browser/screensaver-plugin.ts";
+import { calendarViewUrl, wallScreensaverFramePath } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
 import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, written } from "./idle-wall.ts";
@@ -24,8 +25,8 @@ function instantOf(date: string, hour: number, minute = 0) {
  * A wall display whose clock the test alone moves, on a view of a household with entries of each kind. Nothing is on
  * today: an event that ends as the test runs would have the page opened anew.
  */
-async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false, allDayEvents = 0, textSize = 100 }: { meals?: boolean; allDayEvents?: number; textSize?: 100 | 150 | 200 } = {}) {
-  const household = await idleWall(t, { hasTouch: true, textSize });
+async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false, allDayEvents = 0, textSize = 100, screensaverPlugin }: { meals?: boolean; allDayEvents?: number; textSize?: 100 | 150 | 200; screensaverPlugin?: string } = {}) {
+  const household = await idleWall(t, { hasTouch: true, textSize, ...screensaverPlugin !== undefined && { screensaverPlugin } });
   const today = inHousehold({}).format(householdNow());
   const sunday = dayOf(today) - new Date(today).getUTCDay();
   const others = Array.from({ length: 7 }, (_, index) => dateOf(sunday + index)).filter((date) => date !== today);
@@ -200,5 +201,51 @@ for (const [view, theme, meals, options] of [
     // No picture has the planned meals: it keeps their room empty.
     await wall.evaluate(() => { for (const meal of document.querySelectorAll<HTMLElement>(".meals > *")) meal.style.visibility = "hidden"; });
     await pictureIsThePage(t, wall, admin, { cards: 2 });
+  });
+}
+
+// The pictures above differ from the page by less than their limit without it: only the shading and the lines between dates depend on it.
+for (const [view, options] of [["day", { allDayEvents: 26 }], ["week", { allDayEvents: 3, textSize: 200 }]] as const) {
+  test(`a screensaver is told how much of what scrolls with the hours of the ${view} view its all-day events are, and nothing of them once they stay in place`, { timeout: 90_000 }, async (t) => {
+    const { wall, display, dataDirectory } = await idleView(t, view, "light", { ...options, screensaverPlugin: "export function start() { return { frame() {}, update() {}, stop() {} }; }" });
+    // What the wall page sends the plugin's frame, as the frame's window is told it.
+    await display.addInitScript(() => {
+      if (parent === window) return;
+      const sent: unknown[] = [];
+      Object.assign(globalThis, { sent });
+      addEventListener("message", ({ data }) => { sent.push(data); });
+    });
+    const onPage = await wall.evaluate(() => {
+      const top = Math.min(...[...document.querySelectorAll(".all-day-region, .lanes > li")].map((each) => each.getBoundingClientRect().top));
+      return { scrolls: document.querySelector("[data-all-day-scrolls]") !== null, allDay: document.querySelector(".hours > li")!.getBoundingClientRect().top - top };
+    });
+    assert.ok(onPage.scrolls && onPage.allDay > 100, JSON.stringify(onPage));
+    await jump(wall, 10 * minutes);
+    /** The hours in the latest call of this name, once there is one. */
+    const hoursIn = async (call: "start" | "update") => {
+      for (let waits = 0; waits < 200; waits++) {
+        const hours = await wall.frames().find((opened) => opened.url().endsWith(wallScreensaverFramePath))?.evaluate((call) => {
+          const last = (globalThis as unknown as { sent: PluginCall[] }).sent.filter((message) => message.call === call).at(-1);
+          return (last?.call === "start" ? last.options.data : last?.call === "update" ? last.data : undefined)?.place?.calendar.hours;
+        }, call);
+        if (hours) return hours;
+        await run(wall, 40);
+        await wall.waitForTimeout(20);
+      }
+      assert.fail(`The plugin was sent no hours in "${call}"`);
+    };
+    const scrolling = await hoursIn("start");
+    t.diagnostic(JSON.stringify({ onPage, scrolling }));
+    assert.ok(Math.abs((scrolling.allDay ?? 0) - onPage.allDay) < 1, `${scrolling.allDay} px, and ${onPage.allDay} on the page`);
+    assert.equal(scrolling.above, scrolling.allDay);
+
+    // The next reply has few enough of them.
+    await answered(wall);
+    withDatabase(dataDirectory, (database) => { database.exec("DELETE FROM native_calendar_events WHERE title LIKE 'Trip %'"); });
+    await jump(wall, 20_000);
+    await answered(wall);
+    const inPlace = await hoursIn("update");
+    t.diagnostic(JSON.stringify(inPlace));
+    assert.deepEqual([Object.hasOwn(inPlace, "allDay"), inPlace.above], [false, 0]);
   });
 }

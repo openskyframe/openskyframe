@@ -156,6 +156,23 @@ export async function connectAndApproveWall(admin: Page, wall: Page, origin: str
 }
 
 /**
+ * Asks for pairing codes as other wall displays at the browser's address would, until one is refused, so that as many
+ * wait from that address as may. `page` is open on a page of the server, and keeps the cookies it had.
+ */
+export async function takeEveryWaitingPlace(page: Page, origin: string) {
+  const answers = await page.evaluate(async (serverUrl) => {
+    const statuses: number[] = [];
+    while (statuses.length < 20 && statuses.at(-1) !== 429) {
+      // A code is given with a redirect, which is not followed and tells no status: 0.
+      const reply = await fetch("/wall/connect", { method: "POST", credentials: "omit", redirect: "manual", body: new URLSearchParams({ serverUrl }) });
+      statuses.push(reply.status);
+    }
+    return statuses;
+  }, origin);
+  assert.deepEqual(answers.filter((status) => status !== 0), [429], "Expected codes until every place was taken, and then a refusal");
+}
+
+/**
  * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
  * the code in administration and waits for the calendar.
  */
@@ -164,7 +181,7 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await wall.locator("[data-paired-calendar]").waitFor();
 }
 

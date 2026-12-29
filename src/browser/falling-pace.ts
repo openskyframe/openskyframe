@@ -18,7 +18,7 @@ export const mostInASecond = 1.75;
 export const mostInOtherViews = 1.4;
 /** The same for the opening, in which all letters are on their way at once, and the entries take on their colours. */
 export const mostInOpening = 1.6;
-/** The same where the all-day events of a week or a day scroll away with its hours: the fullest of those openings came to a fifth more than their count. */
+/** The same where the all-day events of a week or a day scroll away with its hours. Coarse samples had those openings at a fifth more than their count; finer ones do not, so it is lower than it needs to be (ADR-0025). */
 export const mostInTallOpening = 1.45;
 /** The moments of a round are looked at in bins of so many seconds. */
 export const bin = 1 / 8;

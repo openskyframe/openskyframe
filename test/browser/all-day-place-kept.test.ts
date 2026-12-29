@@ -1,5 +1,5 @@
 // Where a day view or a week view with all-day events is scrolled to on the next page (#473): at its place after the
-// browser loads it again or goes back to it, live and disconnected, for the dates it was scrolled at; and without
+// browser loads it again or goes back to it, live and disconnected, also from a page that could not show its calendar, for the dates it was scrolled at; and without
 // scripts. What happens while it is on screen is in all-day-place.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -61,6 +61,23 @@ test("a day that was scrolled is at its place after the browser loads the page a
   for (const place of [300, 0]) {
     await scrollTo(wall, place);
     assert.equal(await reload(), place, `loaded again at ${place}`);
+  }
+  // A page that says that its calendar is not shown, as its script failed or cannot keep the calendar, leaves the place as it was.
+  await wall.addInitScript(() => {
+    const fails = localStorage.getItem("test.fails");
+    if (fails === "throws") Object.defineProperty(navigator, "serviceWorker", { get() { throw new Error("made to throw"); } });
+    if (fails === "no lock") navigator.locks.request = () => Promise.reject(new DOMException("made to refuse", "InvalidStateError"));
+  });
+  for (const fails of ["throws", "no lock"]) {
+    await scrollTo(wall, 300);
+    await wall.evaluate((fails) => { localStorage.setItem("test.fails", fails); }, fails);
+    // Loaded again twice, so that the page which says so is itself left by that.
+    for (let times = 0; times < 2; times++) {
+      await wall.reload();
+      await wall.getByRole("heading", { name: "Calendar not shown", exact: true }).waitFor();
+    }
+    await wall.evaluate(() => { localStorage.removeItem("test.fails"); });
+    assert.equal(await reload(), 300, `loaded again where the calendar was not shown: ${fails}`);
   }
   // A browser whose storage takes nothing more has no place for it, and not the one of the time before.
   await scrollTo(wall, 300);

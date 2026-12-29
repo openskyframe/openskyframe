@@ -32,6 +32,12 @@ export const wallHooks = {
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
 
+  // In the head of a calendar view's page: the script that says the calendar is not shown should the wall script not get
+  // as far as showing it (calendar-fallback.ts), which the wall script takes off the page as it undertakes to show the
+  // calendar itself, and the template of what it says.
+  calendarFallback: "data-calendar-fallback",
+  calendarNotShown: "data-calendar-not-shown",
+
   // On the page of an event form or an event's details: the frame of the calendar view the page leads back to, which the
   // server draws behind the panel that holds them. Its value names the view as `pairedCalendar` does, and so does that of the same hook
   // on the calendar element in it, which has the hooks above beside it. Nothing in it can be used.
@@ -436,6 +442,16 @@ export const choreFormFields = {
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
 }
+
+/** The id of a main screen's centre, which the skip link leads to. */
+export const centreId = "centre";
+
+/** What says that a calendar view's calendar is not shown finds the parts of the page by (calendar-fallback.ts). */
+export const calendarNotShownParts = {
+  message: hookSelector(wallHooks.calendarNotShown),
+  regions: "body > " + hookSelector(wallHooks.region),
+  centreId,
+} as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */
 export function hookDataKey(hook: WallHook) {

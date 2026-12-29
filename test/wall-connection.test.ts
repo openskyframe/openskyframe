@@ -221,6 +221,56 @@ test("a month view older than the disconnection is never revealed and goes to th
   assert.equal(display.snapshots.wasDisconnected(), true);
 });
 
+test("a calendar view's page is told that it will be shown as soon as the module has asked to keep its calendar, also when it then leaves for the disconnected calendar, and never when the module throws before that", async () => {
+  const display = wallDisplay(noon - 60_000);
+  const shown = display.openMonthView().page;
+  assert.deepEqual([shown.revealUndertaken(), shown.revealed()], [true, false]);
+  await settled();
+  assert.equal(shown.revealed(), true);
+
+  display.clock.advance(60_000);
+  display.snapshots.markDisconnected();
+  const older = display.openMonthView({ requestedAt: noon - 45_000 });
+  assert.deepEqual([older.page.revealUndertaken(), older.page.revealed()], [true, false]);
+
+  const rendered: CalendarView = {
+    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: privateJune, householdTimezone: "America/Chicago",
+    refreshedAt: noon, revision: "revision-1", requestedAt: noon, perimeterHtml: "",
+  };
+  const { storage, clock } = display;
+  const page = inMemoryPage(rendered);
+  const whenDisconnectedPageReady = () => { throw new Error("made to throw"); };
+  assert.throws(() => connectWallDisplay({ storage, clock, network: { ...inMemoryNetwork(clock), whenDisconnectedPageReady }, page }), /made to throw/);
+  await settled();
+  assert.deepEqual([page.revealUndertaken(), page.revealed()], [false, false]);
+});
+
+test("a calendar view says that its calendar is not shown when the browser refuses the lock under which it is kept, also one that is on screen already or is older than a disconnection, and asks for nothing", async () => {
+  for (const { name, followsReadOnly, disconnected } of [
+    { name: "hidden until then", followsReadOnly: false, disconnected: false },
+    { name: "after a page for reading only", followsReadOnly: true, disconnected: false },
+    { name: "older than a disconnection", followsReadOnly: false, disconnected: true },
+  ]) {
+    const { storage, clock, snapshots } = wallDisplay();
+    const requestedAt = clock.now();
+    clock.advance(1_000);
+    if (disconnected) snapshots.markDisconnected();
+    // As the browser does: the promise of a request that it refuses is rejected.
+    storage.refuseLocks();
+    const network = inMemoryNetwork(clock);
+    const page = inMemoryPage({
+      kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: privateJune, householdTimezone: "America/Chicago",
+      refreshedAt: noon, revision: "revision-1", requestedAt, perimeterHtml: "",
+    }, undefined, undefined, { followsReadOnly });
+    connectWallDisplay({ storage, clock, network, page });
+    await settled();
+    assert.deepEqual([page.saysNotShown(), page.revealed()], [true, false], name);
+    clock.advance(60_000);
+    await settled();
+    assert.deepEqual([network.requests.length, page.saysNotShown(), snapshots.wasDisconnected()], [0, true, disconnected], name);
+  }
+});
+
 test("a month view starts asking only when the browser can open the disconnected calendar page without the server", async () => {
   const display = wallDisplay();
   const { network, page } = display.openMonthView({}, { disconnectedPage: "installing" });

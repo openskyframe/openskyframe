@@ -1,5 +1,6 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { putCalendarNotShown, type CalendarFallbackWindow } from "./calendar-fallback.ts";
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
@@ -10,7 +11,7 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  allDayHeightProperty, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
+  allDayHeightProperty, calendarNotShownParts, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
   monthWeekProperty, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
@@ -1244,7 +1245,8 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     applyIdleSettings(settings) {
       for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
     },
-    undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
+    undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
+    sayCalendarNotShown() { putCalendarNotShown(browser.document as unknown as CalendarFallbackWindow["document"], calendarNotShownParts); },
     reveal() {
       if (form) {
         form.hidden = false;

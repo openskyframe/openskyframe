@@ -458,7 +458,8 @@ test("the wall script contains the behaviour that keeps an all-day event's lengt
 
 test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
   const served = await servedToWallDisplay(t);
-  const [, monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
+  // Before it, the script that waits for the stylesheet and the one that says the calendar is not shown.
+  const [, , monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
   const [disconnectedPageScript, ...otherDisconnectedPageScripts] = inlineScripts(served.disconnectedPage);
   assert.deepEqual([otherMonthViewScripts, otherDisconnectedPageScripts], [[], []]);
   // The month view as the server rendered it a second and a half ago, on a wall display whose browser can install

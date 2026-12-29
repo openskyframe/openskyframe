@@ -83,10 +83,10 @@ function requestsOf(wall: Page) {
 }
 
 /**
- * Has every answer to a posted event form stop where `stopAt` is found in it: for good, with the connection closed, or
- * until the function returned is called.
+ * Has every answer to a posted event form, or to a request for one, stop where `stopAt` is found in it: for good, with
+ * the connection closed, or until the function returned is called.
  */
-function stopPostedAnswers(t: TestContext, stopAt: string, then: "close" | "hold") {
+function stopAnswers(t: TestContext, stopAt: string, then: "close" | "hold", method: "POST" | "GET" = "POST") {
   type Write = (chunk: Uint8Array | string, ...rest: unknown[]) => boolean;
   const own = ServerResponse.prototype.write as Write;
   let released = (): void => undefined;
@@ -95,7 +95,7 @@ function stopPostedAnswers(t: TestContext, stopAt: string, then: "close" | "hold
   t.after(() => { ServerResponse.prototype.write = own as typeof ServerResponse.prototype.write; });
   ServerResponse.prototype.write = function (this: ServerResponse, chunk: Uint8Array | string, ...rest: unknown[]) {
     const text = Buffer.from(chunk as Uint8Array).toString("utf8");
-    const at = this.req.method === "POST" && this.req.url?.startsWith("/wall/events") ? text.indexOf(stopAt) : -1;
+    const at = this.req.method === method && this.req.url?.startsWith("/wall/events") ? text.indexOf(stopAt) : -1;
     if (at === -1) return own.call(this, chunk, ...rest);
     stopped += 1;
     const before = text.slice(0, at + stopAt.length);
@@ -182,14 +182,14 @@ test("the series review and the series deletion confirmation show their form and
 
 test("a series review that arrives only in part shows its form when all of the form is there, and otherwise the way back to the calendar", { timeout: 120_000 }, async (t) => {
   const { wall } = await wallWithCancelledLesson(t);
-  const inScript = stopPostedAnswers(t, "function startWallPage(", "close");
+  const inScript = stopAnswers(t, "function startWallPage(", "close");
   await sendEditToReview(wall);
   await assertReviewShown(wall, "cut in the script");
   assert.equal(inScript.stopped(), 1);
   inScript.restore();
   await cancelReturnsToDraft(wall, "cut in the script");
 
-  const inForm = stopPostedAnswers(t, 'name="password"', "close");
+  const inForm = stopAnswers(t, 'name="password"', "close");
   await passwordField(wall).fill(testAdministratorPassword);
   await wall.getByRole("button", { name: "Save series", exact: true }).click({ noWaitAfter: true });
   await wall.getByRole("status").filter({ hasText: "This page did not load completely." }).waitFor({ timeout: 5_000 });
@@ -216,7 +216,7 @@ test("a form whose script arrives late, or waits for its turn to clear the snaps
   const isMarked = () => other.evaluate((key) => localStorage.getItem(key + ".disconnected") !== null, snapshotKey);
   const form = wall.locator("form[data-event-mutation]");
 
-  const late = stopPostedAnswers(t, "function startWallPage(", "hold");
+  const late = stopAnswers(t, "function startWallPage(", "hold");
   await sendEditToReview(wall);
   await holdSnapshot();
   await wall.waitForTimeout(3_000);
@@ -285,4 +285,72 @@ test("a draft that was given back to a form whose script then threw is gone once
     await saved.waitFor();
   }
   await wall.getByRole("link", { name: "Dentist, checked" }).waitFor();
+});
+
+// Firefox ends a page that is still arriving as it begins to leave it, and says then that it has read it to its end (#498).
+test("an event form's page that is left while it is still arriving, by a link, by a form that is sent or by loading it again, shows neither the form nor that it did not load completely", { timeout: 150_000 }, async (t) => {
+  const { wall: paired, origin, display } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired);
+  // Each page of an event form notes what it shows of itself, and when it is gone.
+  await wall.addInitScript(() => {
+    if (!location.pathname.startsWith("/wall/events")) return;
+    const note = (what: string) => {
+      const notes = JSON.parse(localStorage.getItem("test.notes") ?? "[]") as object[];
+      localStorage.setItem("test.notes", JSON.stringify([...notes, { page: performance.timeOrigin, what }]));
+    };
+    const shown = new Set<string>();
+    new MutationObserver(() => {
+      const visible = {
+        form: document.querySelector<HTMLElement>("form[data-event-mutation]")?.hidden === false,
+        message: document.querySelector("[data-mutation-status]:not([hidden])")?.textContent?.includes("did not load completely"),
+      };
+      for (const [what, isVisible] of Object.entries(visible)) if (isVisible && !shown.has(what)) { shown.add(what); note(what); }
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+    addEventListener("beforeunload", () => note("leaving"));
+    addEventListener("pagehide", () => note("gone"));
+  });
+  // A page of the display on which no wall script runs.
+  const other = await display.newPage();
+  await other.goto(origin + "/styles.css");
+  /** The service worker hands over only whole pages, but is not asked about the answer to a posted event form. */
+  const removeServiceWorker = () => other.evaluate(async () => {
+    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+  });
+  const addForm = "/wall/events/new?month=2027-06";
+  // Nothing of the page can be pressed while it arrives, so these are pressed by script.
+  const ways = {
+    "a link": () => document.querySelector<HTMLElement>("[data-return-to-calendar]")?.click(),
+    "a form that is sent": () => document.querySelector<HTMLFormElement>("form[data-event-mutation]")?.submit(),
+    "loaded again": () => location.reload(),
+  };
+  // The form shows on a page that has all of it, and the message on one that has not.
+  const cases = [
+    { stopAt: "function startWallPage(", method: "POST", way: "a link" },
+    { stopAt: "function startWallPage(", method: "POST", way: "a form that is sent" },
+    // Firefox asks first whether it may send a form again, so this page was not the answer to one.
+    { stopAt: "function startWallPage(", method: "GET", way: "loaded again" },
+    { stopAt: 'name="title"', method: "POST", way: "a link" },
+  ] as const;
+  for (const { stopAt, method, way } of cases) {
+    const name = `${way}, cut at ${stopAt}`;
+    await wall.goto("about:blank");
+    await removeServiceWorker();
+    if (method === "POST") {
+      await wall.goto(origin + addForm);
+      await wall.getByLabel("Title").waitFor();
+    }
+    const held = stopAnswers(t, stopAt, "hold", method);
+    if (method === "POST") await wall.evaluate(() => { setTimeout(() => document.querySelector<HTMLFormElement>("form[data-event-mutation]")?.submit()); });
+    else await wall.goto(origin + addForm, { waitUntil: "commit" });
+    await wall.waitForFunction((method) => document.readyState === "loading" && document.querySelector("form[data-event-mutation]") !== null
+      && (method === "GET" || document.querySelector("[role=alert]:not([hidden])") !== null), method);
+    assert.equal(held.stopped(), 1, name);
+    const left = await wall.evaluate(() => performance.timeOrigin);
+    held.restore();
+    await wall.evaluate(`setTimeout(${ways[way].toString()})`);
+    await wall.waitForFunction((left) => performance.timeOrigin !== left && document.readyState === "complete", left);
+    held.release();
+    const notes = await other.evaluate(() => JSON.parse(localStorage.getItem("test.notes") ?? "[]") as { page: number; what: string }[]);
+    assert.deepEqual(notes.filter(({ page }) => page === left).map(({ what }) => what), ["leaving", "gone"], name);
+  }
 });

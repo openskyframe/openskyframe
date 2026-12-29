@@ -16,8 +16,8 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, testAdministratorPassword,
-  unclaimedHousehold, type BrowserPreferences,
+  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
+  testAdministratorPassword, unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -522,6 +522,22 @@ const entries: Entry[] = [
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  // A wall display waiting to pair, which asked from a page of the administrator's browser. Its cookie is dropped, so
+  // that the entries of an unpaired browser at the end of the walk still open on one.
+  { screen: "household administration with a wall display waiting to pair", async arrive({ admin, origin }) {
+    const waiting = await admin.context().newPage();
+    await waiting.goto(origin + "/wall");
+    await waiting.getByLabel("Server URL").fill(origin);
+    await waiting.getByRole("button", { name: "Connect display" }).click();
+    await waiting.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    const code = (await waiting.locator("output code").innerText()).trim();
+    await waiting.close();
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await admin.goto(origin + "/admin");
+    await admin.getByRole("listitem").filter({ hasText: code }).waitFor();
+    assertTouchSized(await target(admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true })));
     return admin;
   } },
   // The layout editor, as opened, and with a draft whose every region is on and offers a widget to add. Nothing is
@@ -1641,6 +1657,19 @@ const entries: Entry[] = [
     await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
     return unpaired;
   } },
+  // The connect page again for a wall display that is refused a code, as many as may wait from its address already.
+  { screen: "connect refused while too many wall displays wait", async arrive({ admin, unpaired, origin }) {
+    assert.ok(unpaired);
+    // Away from the pairing code page first, which would leave by itself once its cookie is gone.
+    await unpaired.goto("about:blank");
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await unpaired.goto(origin + "/wall");
+    await takeEveryWaitingPlace(unpaired, origin);
+    await unpaired.getByLabel("Server URL").fill(origin);
+    await unpaired.getByRole("button", { name: "Connect display" }).click();
+    await unpaired.getByRole("alert").filter({ hasText: "Too many wall displays are waiting to pair." }).waitFor();
+    return unpaired;
+  } },
 ];
 
 /**
@@ -1666,7 +1695,8 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
   "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
-  "household administration with a status message", "household administration with an error", "layout editor",
+  "household administration with a status message", "household administration with an error",
+  "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
   "household administration with a saved appearance", "household administration with an error in idle settings",
   "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
