@@ -48,7 +48,8 @@ export type DraftSubject = { event?: string; occurrence?: string; scope?: string
 
 export type DraftKeeping = { clock: Pick<WallClock, "now">; session: Pick<WallStorage, "getItem" | "setItem" | "removeItem"> };
 
-type KeptDraft = Draft & { keptAt: number; sent: boolean };
+/** `answerLost`: a save of it was sent, and nobody has heard what became of that. One that an earlier build kept does not say. */
+type KeptDraft = Draft & { keptAt: number; sent: boolean; answerLost?: boolean };
 
 const timingUnit = "timing";
 const unitOfField = new Map<string, string>([
@@ -62,7 +63,7 @@ const unitOf = ({ name }: DraftField) => unitOfField.get(name) ?? name;
 /** What a form says of where it leads back to and what it is about, which the form that is given the draft says for itself. */
 const statedByForm: ReadonlySet<string> = new Set([
   wallFormFields.month, wallFormFields.view, wallFormFields.viewDate, wallFormFields.event, wallFormFields.occurrence, wallFormFields.scope,
-  seriesFormFields.password,
+  seriesFormFields.password, seriesFormFields.answerLost,
 ]);
 /** The two hidden fields that belong to a draft: the state of the event it was made on, and the identity its one save has. */
 const hiddenInDraft: ReadonlySet<string> = new Set([wallFormFields.revision, "requestId"]);
@@ -258,12 +259,26 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
   }
 
   return {
-    kept(subject: DraftSubject): Draft | undefined {
+    kept(subject: DraftSubject): Draft & { answerLost?: boolean } | undefined {
       return read().get(keyOf(subject));
     },
-    /** `sent`: the browser is sending the form, and the page that answers says whether it was saved. */
-    keep(subject: DraftSubject, draft: Draft, sent = false) {
-      write(read().set(keyOf(subject), { ...draft, keptAt: clock.now(), sent }));
+    /**
+     * `sent`: the browser is sending the form, and the page that answers says whether it was saved. `answerLost`: a save
+     * of the draft was sent, that one or an earlier one, whose answer has not come.
+     */
+    keep(subject: DraftSubject, draft: Draft, sent = false, answerLost = false) {
+      write(read().set(keyOf(subject), { ...draft, keptAt: clock.now(), sent, answerLost }));
+    },
+    /**
+     * The server answered the form about this with a page, which holds what was sent at this revision. When the draft is
+     * on another revision, that page alone shows what changed, and whoever leaves it otherwise than by closing the panel
+     * finds the draft as it was: nobody knows yet who made that change.
+     */
+    answered(subject: DraftSubject, revision: string | undefined) {
+      const drafts = read();
+      const draft = drafts.get(keyOf(subject));
+      if (!draft || !draft.entries.some(([name, value]) => name === wallFormFields.revision && value === revision)) return;
+      write(drafts.set(keyOf(subject), { ...draft, answerLost: false }));
     },
     forget(subject: DraftSubject) {
       const drafts = read();

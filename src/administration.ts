@@ -1134,13 +1134,15 @@ export function openAdministration({
    */
   interface CurrentEventShown {
     message: string;
+    /** The same without saying who made the change, for a form that never heard what became of its own save (#456). */
+    messageAfterLostAnswer?: string;
     panel: string;
     revision: string;
   }
 
   /** What the wall display's script is told of the event as it is now: what a change at another revision is answered with. */
-  function currentEventReply({ message, panel, revision }: CurrentEventShown) {
-    return changeReply({ outcome: "stale", message, currentEventHtml: panel.trim(), revision });
+  function currentEventReply({ message, messageAfterLostAnswer, panel, revision }: CurrentEventShown) {
+    return changeReply({ outcome: "stale", message, ...(messageAfterLostAnswer ? { messageAfterLostAnswer } : {}), currentEventHtml: panel.trim(), revision });
   }
 
   /** The answer to a request that sends no change: the page, or to the wall display's script the event as it is now. */
@@ -1335,7 +1337,8 @@ export function openAdministration({
     const { display, timezone, id, form, respondWithReceipt } = opened;
     const { event, occurrence } = current;
     const message = "Another wall display changed this series. Review the current occurrence before saving your changes.";
-    const occurrenceShown = (view: OccurrenceView) => ({ message, panel: currentOccurrencePanel(view), revision: view.event.revision });
+    const messageAfterLostAnswer = "This series has changed since you opened this form. Review the current occurrence before saving your changes.";
+    const occurrenceShown = (view: OccurrenceView) => ({ message, messageAfterLostAnswer, panel: currentOccurrencePanel(view), revision: view.event.revision });
     if (!form) return showForm(opened, occurrenceShown(current), () => editOccurrencePage(occurrenceFields(current), current));
 
     const fields = { ...readEventFields(form, timezone), kind: event.kind, timezone: event.timezone ?? timezone };
@@ -1405,6 +1408,8 @@ export function openAdministration({
 
     const fields = readRepeatingEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
+    // The change may be this form's own, when it never heard what became of an earlier save.
+    const answerLost = form.has(seriesFormFields.answerLost);
     const staleRevision = (changed: SeriesView) => {
       const subject = changed.event.recurrence ? "series" : "event";
       // The form that makes a single event repeat names no occurrence. When the event has become a series, what is
@@ -1413,7 +1418,10 @@ export function openAdministration({
       const reached = changed.event.recurrence && !changed.occurrence
         ? { ...changed, occurrence: reachedFrom(changed.event, firstOccurrenceDate(changed.event, timezone)) } : withOccurrenceNow(changed);
       return wallHtml(editSeriesPage(fields, reached, {
-        error: { message: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.` },
+        error: {
+          message: `${answerLost ? `This ${subject} has changed since you opened this form` : `Another wall display changed this ${subject}`
+          }. Review the current ${subject} before saving your changes.`,
+        },
         showCurrent: true,
       }), 409);
     };
@@ -1469,7 +1477,8 @@ export function openAdministration({
   const editWallEvent = changingWallEvent((opened, current) => {
     const { display, timezone, form, sentByScript, respondWithReceipt } = opened;
     const message = "Another wall display changed this event. Review the current event before saving your changes.";
-    const eventShown = (view: EventView) => ({ message, panel: currentEventPanel(view), revision: view.event.revision });
+    const messageAfterLostAnswer = "This event has changed since you opened this form. Review the current event before saving your changes.";
+    const eventShown = (view: EventView) => ({ message, messageAfterLostAnswer, panel: currentEventPanel(view), revision: view.event.revision });
     if (!form) return showForm(opened, eventShown(current), () => editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);

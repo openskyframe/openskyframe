@@ -70,6 +70,8 @@ type Form = {
   details: string;
   /** What the stale page says. */
   staleMessage: string;
+  /** What the stale reply gives the form to say in its place after the answer to its own save was lost. */
+  afterLostAnswer?: string;
   /** What the current-event panel names. */
   shows: RegExp;
   /** A change that validation refuses, for a form that has fields to validate. */
@@ -90,6 +92,7 @@ const forms: Form[] = [
     name: "a single event's edit form", path: `/wall/events/edit?${picnicAbout}`, missingPath: `/wall/events/edit?event=${noSuchEvent}&month=2027-05`,
     details: `/wall/events/view?${picnicAbout}`,
     staleMessage: "Another wall display changed this event. Review the current event before saving your changes.",
+    afterLostAnswer: "This event has changed since you opened this form. Review the current event before saving your changes.",
     shows: /<h2>Current event<\/h2>[\s\S]*Family picnic/, invalid: { title: "" }, change: { title: "Picnic by the lake" }, receiptMonth: "2027-05",
   },
   {
@@ -102,6 +105,7 @@ const forms: Form[] = [
     name: "the occurrence form", path: `/wall/events/edit?${occurrenceAbout}`, missingPath: `/wall/events/edit?${noOccurrenceAbout}`,
     details: occurrenceDetails,
     staleMessage: "Another wall display changed this series. Review the current occurrence before saving your changes.",
+    afterLostAnswer: "This series has changed since you opened this form. Review the current occurrence before saving your changes.",
     shows: /<h2>Current occurrence<\/h2>[\s\S]*Piano lesson/, invalid: { title: "" }, change: { title: "Recital" }, receiptMonth: "2027-06",
   },
   {
@@ -111,6 +115,10 @@ const forms: Form[] = [
     shows: /<h2>Piano lesson<\/h2>[\s\S]*This removes only this occurrence\./, change: {}, receiptMonth: "2027-06",
   },
 ];
+
+/** What the stale reply to a form says of the change. A deletion's says nothing of a lost answer. */
+const staleWords = ({ staleMessage, afterLostAnswer }: Form) =>
+  ({ outcome: "stale", message: staleMessage, ...(afterLostAnswer ? { messageAfterLostAnswer: afterLostAnswer } : {}) });
 
 for (const form of forms) {
   test(`${form.name} posted asking for JSON is answered with a change reply for each outcome it can have, with that outcome's status and a JSON content type, and nothing is stored unless the change was applied`, async (t) => {
@@ -130,7 +138,7 @@ for (const form of forms) {
     // and the revision the event has now.
     const stalePage = await page(await send(household, form.path, outOfDate, { accept: "" }), 409, "the stale page");
     const stale = await changeReply(await send(household, form.path, outOfDate), "stale", "stale");
-    assert.deepEqual(stale, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
+    assert.deepEqual(stale, { ...staleWords(form), currentEventHtml: currentEventPanel(stalePage), revision });
     assert.ok(stalePage.includes(`<p class="error" role="alert" id="page-error" data-mutation-error>${form.staleMessage}</p>`));
     assert.match(stale.currentEventHtml, form.shows);
     assert.deepEqual(stored(household), before, "stale");
@@ -354,7 +362,7 @@ for (const form of forms) {
     // What the stale page shows for the same event: its error line and the content of its current-event panel.
     const stalePage = await page(await send(household, form.path, withFields(fields, { ...form.change, revision: "out-of-date" }), { accept: "" }), 409, "the stale page");
     assert.ok(stalePage.includes(`<p class="error" role="alert" id="page-error" data-mutation-error>${form.staleMessage}</p>`));
-    assert.deepEqual(reply, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
+    assert.deepEqual(reply, { ...staleWords(form), currentEventHtml: currentEventPanel(stalePage), revision });
     assert.match(reply.currentEventHtml, form.shows);
     assert.deepEqual(stored(household), before);
     assert.equal(await revisionNow(household, form.details), revision);

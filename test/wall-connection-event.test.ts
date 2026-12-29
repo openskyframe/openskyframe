@@ -344,6 +344,105 @@ test("pressing \"Review current occurrence\" on an occurrence cancellation asks 
   assert.deepEqual(deletionRequests(), []);
 });
 
+for (const { name, about, changed, stale, gone } of [
+  {
+    name: "a delete confirmation", about: {}, changed: "Another wall display changed this event.",
+    stale: "Another wall display changed this event. Review the current event before confirming deletion.", gone: "Event no longer available.",
+  },
+  {
+    name: "an occurrence cancellation", about: { occurrence: "2027-06-17", scope: "occurrence" }, changed: "Another wall display changed this occurrence or its series.",
+    stale: "Another wall display changed this series. Review the current occurrence before confirming deletion.", gone: "Occurrence no longer available.",
+  },
+]) {
+  /**
+   * The confirmation after a review, which shows the event at revision 2, with the reply to a snapshot request from before
+   * the review, at revision 1, still to come. `answer` answers the last request as the server does whose event is at the
+   * revision given: a deletion at any other is refused and deletes nothing.
+   */
+  async function reviewedWithLateReply() {
+    const { display, network, page, form, deletionRequests } = openPage(wallDisplay(), {
+      kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", ...about },
+    }, {});
+    let deletions = 0;
+    const last = () => network.requests[network.requests.length - 1];
+    async function answer(stored: string) {
+      const request = last();
+      const asked = new URL(request.url, "https://wall.test").searchParams.get("revision");
+      if (request.method === "GET" && !request.asksForJson) {
+        request.reply(200, snapshotReply({ eventState: asked === stored ? "current" : "changed" }, display.clock.now()));
+      } else if (request.form !== undefined && new URLSearchParams(request.form).get("revision") === stored) {
+        deletions++;
+        request.reply(200, changeReply({ outcome: "applied", location: "/wall/calendar?month=2027-06&deleted=1" }));
+      } else request.reply(409, changeReply({ outcome: "stale", message: stale, currentEventHtml: `<h2>${stored}</h2>`, revision: stored }));
+      await settled();
+    }
+    const wait = async () => {
+      display.clock.advance(15_000);
+      await settled();
+    };
+    const press = async () => {
+      page.pressSubmit();
+      await settled();
+    };
+    await settled();
+    await answer("revision-1");
+    await wait();
+    await answer("revision-2");
+    assert.equal(form.shown?.message, changed);
+    await wait();
+    const late = last();
+    assert.match(late.url, /revision=revision-1/);
+    await press();
+    await answer("revision-2");
+    assert.deepEqual([form.shown, form.currentEvent], [{ ...deletingAllowed, error: stale }, "<h2>revision-2</h2>"]);
+    return {
+      form, answer, wait, press, deletionRequests, deletions: () => deletions,
+      async answerLate(eventState: SnapshotEventState) {
+        late.reply(200, snapshotReply({ eventState }, display.clock.now()));
+        await settled();
+      },
+    };
+  }
+
+  test(`${name} that was reviewed goes on showing the event when a snapshot reply that was asked for before the review says that it was changed, and the next press deletes it (#456)`, async () => {
+    const { form, answer, press, answerLate, deletions } = await reviewedWithLateReply();
+    await answerLate("changed");
+    assert.deepEqual([form.shown, form.currentEvent], [{ ...deletingAllowed, error: stale }, "<h2>revision-2</h2>"]);
+    await press();
+    await answer("revision-2");
+    await answer("revision-2");
+    assert.equal(deletions(), 1);
+  });
+
+  test(`${name} that ignored a late snapshot reply deletes nothing that another wall display changed after the review, and shows that change for review (#456)`, async () => {
+    // The change is met by a press before the next snapshot request, and then by that request.
+    const { form, answer, wait, press, answerLate, deletions, deletionRequests } = await reviewedWithLateReply();
+    await answerLate("changed");
+    await press();
+    await answer("revision-3");
+    await answer("revision-3");
+    assert.deepEqual(deletionRequests().map((request) => new URLSearchParams(request.form).get("revision")), ["revision-2"]);
+    assert.equal(deletions(), 0);
+    assert.deepEqual([form.shown, form.currentEvent], [{ ...deletingAllowed, error: stale }, "<h2>revision-3</h2>"]);
+
+    await wait();
+    await answer("revision-4");
+    assert.deepEqual([form.shown?.message, form.shown?.showsCurrentEvent], [changed, false]);
+    await press();
+    await answer("revision-4");
+    assert.equal(form.currentEvent, "<h2>revision-4</h2>");
+    assert.equal(deletions(), 0);
+  });
+
+  test(`${name} that was reviewed cannot be pressed once a late snapshot reply says that the event is gone (#456)`, async () => {
+    const { form, press, answerLate, deletionRequests } = await reviewedWithLateReply();
+    await answerLate("missing");
+    assert.deepEqual([form.shown?.message, form.shown?.canSubmit, form.shown?.showsCurrentEvent], [gone, false, false]);
+    await press();
+    assert.deepEqual(deletionRequests(), []);
+  });
+}
+
 test("a reply saying the event is gone disables deleting, hides the reviewed event and offers the way back to the calendar", async () => {
   const { page, network, form, asked, deletionRequests } = await askingDeleteConfirmation();
 
@@ -548,6 +647,22 @@ test("when a deletion that reached the server was sent as the connection dropped
 
   assert.deepEqual(form.shown, eventGone);
   assert.equal(deletionRequests().length, 1);
+});
+
+test("a deletion that was stored and answered with a server error by something in front of the server pauses deleting, does not say that it was refused, and the next reply says that the event is gone (#456)", async () => {
+  for (const status of [500, 502, 504]) {
+    const { display, network, deletion, form, deletionRequests } = await deletingConfirmation();
+    deletion.reply(status, "<h1>Bad gateway</h1>");
+    await settled();
+    assert.deepEqual(form.shown, { ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false });
+
+    display.clock.advance(15_000);
+    await settled();
+    network.requests[3].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+    await settled();
+    assert.deepEqual(form.shown, eventGone);
+    assert.equal(deletionRequests().length, 1);
+  }
 });
 
 test("a deletion with no reply after 4 seconds shows the connection as lost and is not sent again", async () => {

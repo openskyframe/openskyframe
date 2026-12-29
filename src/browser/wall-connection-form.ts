@@ -20,11 +20,21 @@ import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsState } from "./wall-connection-live-page.ts";
 import type { EventFormSubject, FormState, FormView, WallDisplayAdapters } from "./wall-connection.ts";
 
-/** What a form's messages call the event it changes: a single event, one occurrence of a series, or an entire series. */
+/**
+ * What a form's messages call the event it changes: a single event, one occurrence of a series, or an entire series.
+ * `sinceOpened` says that it changed without saying who changed it.
+ */
 function eventNamesOf(subject: EventFormSubject) {
-  if (subject.scope === changeScopes.series) return { name: "series", changed: "this series", missing: "Series" };
-  if (subject.occurrence !== undefined) return { name: "occurrence", changed: "this occurrence or its series", missing: "Occurrence" };
-  return { name: "event", changed: "this event", missing: "Event" };
+  const sinceOpened = " has changed since you opened this form.";
+  if (subject.scope === changeScopes.series) {
+    return { name: "series", changed: "this series", sinceOpened: "This series" + sinceOpened, missing: "Series" };
+  }
+  if (subject.occurrence !== undefined) {
+    return {
+      name: "occurrence", changed: "this occurrence or its series", sinceOpened: "This occurrence or its series" + sinceOpened, missing: "Occurrence",
+    };
+  }
+  return { name: "event", changed: "this event", sinceOpened: "This event" + sinceOpened, missing: "Event" };
 }
 
 /** What a form's messages say about the server, by its subject: the calendar's server, or the server as a whole. */
@@ -96,20 +106,37 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let error = view.renderedError;
   // The field that refusal is about, marked in error for as long as the error line says so.
   let fieldInError = view.renderedFieldInError;
+  // The panel a form about an event is in, and the calendar behind it.
+  const { panel } = view;
+  const behind = panel && returnView && calendarBehind(panel, returnView, adapters.clock, () => live.isHeld());
+  // A deletion that was stored leaves nothing that could have changed: what it is told of is another wall display's change.
+  const deletes = view.action === "Deleting";
   // Whether the answer to a save was lost and the form has shown no change since. The change it shows next may be that
-  // save's own, so it does not say who made it.
-  let answerLost = false;
+  // save's own, so it does not say who made it. On a form about an event a later save that is
+  // refused as invalid or during a pause ends it too: the server looks at the revision before either, so nothing had
+  // changed. Whether the event is there and the calendar may be changed it looks at first: those answers end nothing. The
+  // draft the form was opened with may have been kept after such a save.
+  let answerLost = panel?.draftAfterLostAnswer ?? false;
+  // On a form about a saved event: the revision the last snapshot request asked about, and the one the form holds since. A
+  // review can put a newer one into the form while that request is on its way: what its reply then says of a change is
+  // about what the household has just been shown.
+  let askedRevision: string | undefined;
+  let heldRevision: string | undefined;
+  // Whether a save is on its way whose answer may still come.
+  let awaitsAnswer = false;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
   // Whether the button asks for the current event, which another wall display changed, in place of sending the change.
   let asksForCurrentEvent = false;
-  // The panel a form about an event is in, and the calendar behind it.
-  const { panel } = view;
-  const behind = panel && returnView && calendarBehind(panel, returnView, adapters.clock, () => live.isHeld());
   // Whether the browser is sending the form: until its answer comes, or the server has said something else.
   let sentNatively = false;
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain = (): void => undefined;
+
+  /** Keeps the draft for the next time the form is opened, which then knows whether a save of it was never answered. */
+  function keepDraft() {
+    panel?.keepDraft(answerLost || awaitsAnswer);
+  }
 
   /** Puts this on the error line, with the field it is about. A line about no field marks none. */
   function setError(message: string, field?: string) {
@@ -215,8 +242,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
       // A form about an entire series says that it is: its series is there whatever became of that occurrence.
+      const revision = String(view.revision());
+      askedRevision = heldRevision = revision;
       return {
-        ...calendarViewParameters(returnView), event: event.event, revision: String(view.revision()),
+        ...calendarViewParameters(returnView), event: event.event, revision,
         ...(event.occurrence === undefined ? {} : { [occurrenceParameter]: event.occurrence }),
         ...(event.scope === changeScopes.series ? { [scopeParameter]: event.scope } : {}),
       };
@@ -243,19 +272,21 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
       sentNatively = false;
       const names = eventNamesOf(event);
-      const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
-      if (reply.eventState === "restricted") {
+      // A change since the review is told by the next reply, which is asked for at the revision the form holds now.
+      const eventState = reply.eventState === "changed" && askedRevision !== heldRevision ? "current" : reply.eventState;
+      const panels = { showsDraft: eventState !== "missing", showsCurrentEvent: eventState === "current" };
+      if (eventState === "restricted") {
         panel?.discardDraft("not shown");
         return { goTo: calendarViewUrl(returnViewOf(event)) };
       }
       behind?.follow(reply);
-      if (reply.eventState === "missing") {
+      if (eventState === "missing") {
         panel?.discardDraft("gone");
         show(names.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {
         show("Calendar is read-only. " + view.action + " is unavailable.", panels);
-      } else if (reply.eventState === "changed") {
-        show("Another wall display changed " + names.changed + ".", {
+      } else if (eventState === "changed") {
+        show(answerLost ? names.sinceOpened : "Another wall display changed " + names.changed + ".", {
           ...panels, canSubmit: true, buttonReads: "Review current " + names.name, checksRequiredFields: false,
         });
       } else {
@@ -276,7 +307,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       sentNatively = false;
       if (event !== undefined) {
         // The page goes and the draft does not: the form has it again once it is opened again.
-        if (event.returnView !== undefined) panel?.keepDraft();
+        if (event.returnView !== undefined) keepDraft();
         if (event.returnView !== undefined) return { goTo: disconnectedCalendarViewUrl(event.returnView) };
         show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
         return "stay";
@@ -341,6 +372,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   async function requestChangeReply(request: { form: string } | { asksForJson: true }) {
     const { requestFailed } = live.sendingRequest();
     const sendsChange = "form" in request;
+    const saves = sendsChange && !deletes;
+    awaitsAnswer = saves;
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, ...request });
       const change = readChangeReply(await reply.text());
@@ -349,14 +382,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // The server answered, but not with a change reply. With a status that says the request succeeded it may
         // have applied the change, and so it may with a server error, which something in front of the server can answer
         // with once the change is stored: the next reply tells the household. With any other it did not.
-        const succeeded = reply.status >= 200 && reply.status <= 299;
-        const failed = reply.status >= 500;
-        if (sendsChange && (succeeded || failed)) answerLost = true;
-        if (succeeded || (failed && event === undefined)) showServerUnavailable();
+        const mayBeStored = (reply.status >= 200 && reply.status <= 299) || reply.status >= 500;
+        if (saves && mayBeStored) answerLost = true;
+        if (mayBeStored) showServerUnavailable();
         else if (asksAfresh) showAskedInVain("");
         else showRefusal(words.notAccepted);
       } else if (change.outcome === "applied") {
-        if (view.action === "Deleting") panel?.discardDraft("gone");
+        if (deletes) panel?.discardDraft("gone");
         else panel?.discardDraft();
         // The calendar is there again at once, and with the change as the next page comes.
         live.leave(change.location, panel && true, panel?.close);
@@ -374,6 +406,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // revision the form holds nothing changed, and there is nothing to say (#453).
         const unchanged = !sendsChange && view.subject.about === "stored" && change.revision === view.revision();
         view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
+        heldRevision = change.revision;
         holdsCurrent = true;
         const showCurrent = () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
         if (unchanged) {
@@ -388,11 +421,14 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else {
         showRefusal(change.message);
       }
+      if (saves && event !== undefined && (change?.outcome === "invalid" || change?.outcome === "paused")) answerLost = false;
     } catch {
       // The change may or may not have reached the server, or the current event was not told. The next snapshot
       // reply tells the household.
-      if (sendsChange) answerLost = true;
+      if (saves) answerLost = true;
       requestFailed();
+    } finally {
+      awaitsAnswer = false;
     }
   }
 
@@ -421,9 +457,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       if (!mayChange || !canSubmit || live.isLeaving()) return;
       if (sentByBrowser) {
         sentNatively = true;
+        const lostBefore = answerLost;
+        // The page that answers replaces this one: while this one is here, nobody has heard what became of the save. The
+        // press of the review saves nothing, as the server has said that the form is out of date.
+        if (!asksForCurrentEvent && !deletes) answerLost = true;
         // Should the answer never come, the draft is there with the identity of its one save.
-        panel?.keepDraft("sent");
-        view.submitNatively();
+        panel?.keepDraft(answerLost, "sent");
+        view.submitNatively(lostBefore);
       } else await sendChange();
     } finally {
       saving = false;
@@ -433,7 +473,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // A change that is on its way is not closed over: what became of it is told on the panel.
   panel?.onDismiss((dismissal) => {
     if (saving || sentNatively || live.isLeaving() || returnView === undefined) return;
-    if (dismissal === "keeps the draft") panel.keepDraft();
+    if (dismissal === "keeps the draft") keepDraft();
     else panel.discardDraft();
     live.leave(calendarViewUrl(returnView), true, panel.close);
   });

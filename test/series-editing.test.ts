@@ -620,6 +620,36 @@ test("Cancel on the series review returns to the series form with the draft kept
   assert.equal(lessonRow(directory)?.title, "Cello lesson");
 });
 
+test("a series form that is out of date and posted by a script that never heard the answer to an earlier save is answered without saying who changed it, and its page says nothing of a lost answer to the next post (#456)", async (t) => {
+  const household = await seriesHousehold(t);
+  const { post, wall, openSeriesForm } = household;
+  const { path, fields } = await openSeriesForm("2027-06-24");
+  const draft = withFields(fields, { title: "Cello lesson", password });
+  assert.equal((await post(path, draft, wall)).status, 303);
+
+  const stale = await post(path, withFields(draft, { answerLost: "yes" }), wall);
+  assert.equal(stale.status, 409);
+  const page = await stale.text();
+  // The page's scripts have the words of the event forms in them.
+  assert.doesNotMatch(page.replace(/<script[\s\S]*?<\/script>/g, ""), /Another wall display/);
+  assert.match(page, /data-mutation-error>This series has changed since you opened this form\. Review the current series before saving your changes\.<\/p>/);
+  assert.match(page, /<h2>Current series<\/h2>/);
+  assert.deepEqual(fieldValues(postedBy(page).fields, "answerLost"), []);
+
+  // The form that makes a single event repeat names the event.
+  const repeat = await household.open(`/wall/events/edit?event=${picnic}&month=2027-05&scope=series`);
+  const event = await post(repeat.path, withFields(repeat.fields, { revision: "out-of-date", answerLost: "yes" }), wall);
+  assert.equal(event.status, 409);
+  assert.match(await event.text(), /data-mutation-error>This event has changed since you opened this form\. Review the current event before saving your changes\.<\/p>/);
+
+  // The save whose answer was lost made the event a series: the next post of the same form is answered about the series.
+  const weekly = withFields(repeat.fields, { repeats: "weekly", password });
+  assert.equal((await post(repeat.path, weekly, wall)).status, 303);
+  const series = await post(repeat.path, withFields(weekly, { answerLost: "yes" }), wall);
+  assert.equal(series.status, 409);
+  assert.match(await series.text(), /data-mutation-error>This series has changed since you opened this form\. Review the current series before saving your changes\.<\/p>/);
+});
+
 test("Cancel on a series review that is out of date returns to the series form with the draft and the current series, as a stale save does, and on one whose series is gone it is answered as missing", async (t) => {
   const household = await lessonWithExceptions(t);
   const { post, wall, pairWall, openSeriesForm, addresses, open, directory } = household;

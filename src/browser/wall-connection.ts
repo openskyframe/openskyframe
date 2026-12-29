@@ -236,8 +236,11 @@ export type FormView = {
   putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
-  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
-  submitNatively(): void;
+  /**
+   * Has the browser send the form its own way, as if the button had been pressed. That replaces the page. `answerLost`: the
+   * answer to an earlier save of the form never came, which a form about an entire series tells the server.
+   */
+  submitNatively(answerLost: boolean): void;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
   panel?: EventPanel;
 };
@@ -252,11 +255,13 @@ export type EventPanel = {
   showCalendar(calendar: ReadOnlyCalendar): void;
   /** Leaves nothing of the calendar behind the panel. */
   hideCalendar(): void;
+  /** Whether the draft the form was opened with was kept after a save whose answer never came. */
+  draftAfterLostAnswer: boolean;
   /**
-   * Keeps what was typed for the next time the form is opened, if anything was. `sent` says that the form is being sent:
-   * it is forgotten when a calendar view says it was saved.
+   * Keeps what was typed for the next time the form is opened, if anything was. `answerLost`: a save of it was sent whose
+   * answer has not come. `sent` says that the form is being sent: it is forgotten when a calendar view says it was saved.
    */
-  keepDraft(sent?: "sent"): void;
+  keepDraft(answerLost: boolean, sent?: "sent"): void;
   /**
    * Forgets what was typed. When what the panel is about is gone, so is whatever was typed into any form about it: an
    * occurrence's, or the whole series'. When the event may not be shown any more, that is every form about the event.
