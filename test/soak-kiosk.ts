@@ -1,9 +1,9 @@
 // The soak test's kiosk adapter (#400): the wall display is the kiosk session of ADR-0017, whose display only it can
 // power off (ADR-0025), and the adapter blanks and wakes it as a household's display is blanked and woken. It blanks
 // it through the session's own idle path: after a move of the session's pointer over "Add event", no input reaches the
-// session until kiosk-idle's swayidle runs `display-power off` and wlopm reports the display off. Calling
-// `display-power off` itself would not do: swayidle runs its resume command only after its own timeout fired, so such a
-// blank would not wake on a touch. After the time the schedule gives, a touch made through the compositor with
+// session until the wall page goes dark by its idle settings and has the client power the display off (#405), or the
+// session's backstop does it for a silent page, and wlopm reports the display off. Calling `display-power off` itself
+// would not do: it would leave the page live under a display that is off. After the time the schedule gives, a touch made through the compositor with
 // wlrctl's virtual pointer wakes the display, and must reach no page; the watcher then reads the wall page with no
 // further touch. With --restart-client-machine it also restarts the wall display's machine.
 //
@@ -15,10 +15,11 @@
 // for the run on the reference wall display, and removed after it. A household's machine opens no such port.
 import { join } from "node:path";
 import { firefox, type Page } from "playwright-core";
+import type { KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 import {
   commandFailure, displayAwake, displayPower, kioskAccount, kioskSessionUnit, kioskWindowLoaded, oneKioskWindow, pointAt, recordPressesAcrossPages,
-  runningIdleTimeout, until, windowMinimized, type KioskShell,
+  rememberedIdleSettings, until, windowMinimized, type KioskShell,
 } from "./client-package/kiosk-display.ts";
 import { bootIdFile, bootIdOf, realClock, type Clock, type WallDisplayBrowser } from "./install-check.ts";
 import { runProgram, type CommandOptions } from "./run-program.ts";
@@ -58,7 +59,7 @@ export function kioskShell(through: readonly string[], { run = runWithInput }: {
 
 /** What a blank and wake reads of the kiosk session and does in it. */
 export interface KioskDisplay {
-  /** The idle time of the session's running idle watcher, in seconds, or nothing when none runs. */
+  /** After how many seconds without input the display goes dark, or nothing when it is not set to, or the client was not told. */
   idleSeconds(): Promise<number | undefined>;
   /** The display's power as wlopm reports it: "on", "off", or each output's when they differ. */
   power(): Promise<string>;
@@ -75,13 +76,13 @@ export interface KioskDisplay {
   recordPresses(): Promise<() => Promise<string[]>>;
   /** A touch where the pointer is, made through the compositor. */
   touch(): Promise<void>;
-  /** Stops the session's idle watcher, so that no input wakes the display, or lets it go on. */
+  /** Stops the session's idle watcher, which sees the input, so that no input wakes the display, or lets it go on. */
   holdIdleWatcher(held: boolean): Promise<void>;
 }
 
 /** The control the waking touch falls on: one that a touch reaching the page would activate. */
 const wakingControl = "Add event";
-/** How long after the idle time the idle watcher has to blank the display, and how much earlier than it it may. */
+/** How long after the idle time the display has to be blanked, and how much earlier than it it may be. The backstop acts 2 minutes after it, later than this. */
 const blankMargin = 60;
 const earliestBefore = 5;
 /** How long the display has to be powered up after the waking touch, and its window to be shown again. */
@@ -89,7 +90,7 @@ const powersUpWithin = 15;
 const shownWithin = 20;
 
 /**
- * The blank and wake interruption: the display blanked by the session's idle watcher once the idle time passes with no
+ * The blank and wake interruption: the display blanked by the wall page's going dark once the idle time passes with no
  * input, the household's events changed while it is blank, and after the time the schedule gives, a touch over
  * "Add event" that wakes it and reaches no page. Kept from waking, the idle watcher is held before the touch, so that
  * the display stays dark, and the interruption fails; the watcher is let go on after.
@@ -107,7 +108,7 @@ export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, cl
   }
   return async ({ lasts = 0, during }) => {
     const idle = await display.idleSeconds();
-    if (idle === undefined) throw new Error("the kiosk session runs no idle watcher, so it never blanks the display: its idle time is 0");
+    if (idle === undefined) throw new Error("the wall display is not set to go dark when idle, or its page has not told the kiosk session, so nothing blanks the display in time");
     await display.pointAt(wakingControl);
     const lastInput = clock.now();
     const presses = await display.recordPresses();
@@ -154,10 +155,19 @@ export function blankAndWake(display: KioskDisplay, { keptFromWaking = false, cl
   };
 }
 
+/** After how many idle minutes the wall page last told the client that it goes dark, or nothing when it told none. */
+async function darkAfterMinutes(shell: KioskShell) {
+  const remembered = await rememberedIdleSettings(shell);
+  return remembered === undefined ? undefined : (JSON.parse(remembered) as KioskIdleSettings).darkAfterMinutes ?? undefined;
+}
+
 /** The kiosk session's display, on its machine reached through the shell, with the wall display's page Playwright drives. */
 export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay {
   return {
-    idleSeconds: () => runningIdleTimeout(shell),
+    async idleSeconds() {
+      const minutes = await darkAfterMinutes(shell);
+      return minutes === undefined ? undefined : minutes * 60;
+    },
     power: () => displayPower(shell),
     windowHidden: () => windowMinimized(shell),
     async pointAt(control) {
@@ -287,6 +297,8 @@ export interface KioskAdapter {
   wallDisplay: WallDisplayBrowser;
   sampler: Sampler;
   blankAndWake(page: () => Page, options: { keptFromWaking: boolean }): Cause;
+  /** After how many idle minutes the wall display goes dark, as its page last told the client, or nothing when it told none. */
+  darkAfterMinutes(): Promise<number | undefined>;
   /** Present when asked for: the wall display's machine, rebooted and its kiosk session waited for. */
   machine?: ReturnType<typeof rebootingMachine>;
 }
@@ -297,6 +309,7 @@ export function kioskAdapter(through: readonly string[], launcher: string, { res
     wallDisplay: kioskWallDisplay(launcher, shell),
     sampler: kioskSampler(shell),
     blankAndWake: (page, options) => blankAndWake(kioskDisplay(shell, page), options),
+    darkAfterMinutes: () => darkAfterMinutes(shell),
     ...(restartMachine ? { machine: rebootingMachine(shell) } : {}),
   };
 }

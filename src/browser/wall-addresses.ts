@@ -16,9 +16,12 @@ export const wallConnectPath = wallRootPath + "/connect";
  */
 export const connectHandoverParameter = "connect";
 
-/** The wall page of the server at `origin`, opened with `origin` handed over to its connect page. */
+/** The fragment parameter, and its value, that tell the wall page it is opened by the packaged client (kiosk-link.ts). */
+export const clientHandoverMark = { parameter: "client", value: "packaged" } as const;
+
+/** The wall page of the server at `origin`, opened by the packaged client with `origin` handed over to its connect page. */
 export function wallHandoverUrl(origin: string) {
-  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin });
+  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin, [clientHandoverMark.parameter]: clientHandoverMark.value });
 }
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
 export const wallPairingStatusPath = wallRootPath + "/pairing-status";
@@ -31,6 +34,9 @@ export const wallScriptPath = wallRootPath + "/client.js";
  * It is outside the wall's addresses because it is served to both.
  */
 export const aboutPath = "/about";
+/** The page of the frame that a screensaver plugin runs in, and the plugin's text, which the wall page posts into it. */
+export const wallScreensaverFramePath = wallRootPath + "/screensaver/frame";
+export const wallScreensaverPluginPath = wallRootPath + "/screensaver/plugin";
 export const wallEventsPath = wallRootPath + "/events";
 export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
@@ -261,6 +267,40 @@ export function wallListItemEditUrl(listId: string, itemId: string, view?: Carri
 }
 /** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
 export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
+export const wallProfileFilterPath = wallRootPath + "/profile-filter";
+
+const nothingSaved = "Nothing was saved.";
+/**
+ * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when the
+ * post could not reach the server. The service worker answers a post to one of them with that page, and nothing is
+ * queued or sent again. A new one-press control joins by being added here. The confirmation that removes a list's
+ * checked items is among them: it holds no draft, and is pressed once. A form that holds a draft or takes a password is
+ * not: the layout editor's, a series edit's and the deletion of a list are left to the browser.
+ */
+export const onePressPosts: Readonly<Record<string, string>> = {
+  [wallListItemCheckPath]: nothingSaved,
+  [wallListItemUncheckPath]: nothingSaved,
+  [wallListItemMoveUpPath]: nothingSaved,
+  [wallListItemMoveDownPath]: nothingSaved,
+  [wallListItemRemovePath]: nothingSaved,
+  [wallListRemoveCheckedPath]: nothingSaved,
+  [wallChoreCompletionPath]: "Nothing was recorded.",
+  [wallMealOverlayPath]: nothingSaved,
+  [wallCalendarOnlyPath]: nothingSaved,
+  [wallProfileFilterPath]: nothingSaved,
+};
+
+/**
+ * What the disconnected calendar page at this address says of the one-press post it answers, or undefined when it
+ * answers none. The confirmation that removes the checked items is opened at the path it is posted to: the address it
+ * is opened at names its list, while a post names it in the form.
+ */
+export function nothingSavedWords(path: string, query: string) {
+  if (!Object.hasOwn(onePressPosts, path) || new URLSearchParams(query).has(listParameter)) return undefined;
+  return onePressPosts[path];
+}
+
 /**
  * The layout editor at the wall display, which the navigation bar offers while a wall PIN is set: read it for the
  * editor, post to it for a draft step or a Save that carries the PIN.

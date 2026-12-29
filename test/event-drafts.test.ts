@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draftIn, draftLifetime, eventDrafts, putDraft, type Draft, type DraftField } from "../src/browser/event-drafts.ts";
+import { openEventPanel, type PanelWindow } from "../src/browser/event-panel-browser.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const text = (name: string, defaultValue = "", value = defaultValue): DraftField => ({ name, type: "text", value, defaultValue });
@@ -358,4 +359,120 @@ test("a draft of a saved event is put into the fields it names, with the revisio
   });
   assert.deepEqual(fields.map(({ type, value, checked }) => type === "checkbox" ? checked : value),
     ["2027-07", "r1", "Typed", "Here", "2027-06-09T11:00", "2027-06-09T12:00", true, false, ""]);
+});
+
+/**
+ * The page of an event form whose wall script threw once the panel had its draft back: nothing was started, and the
+ * browser sends the form (#417). `editor`: whether the form holds a draft, as every one but a deletion's does.
+ */
+function openedPanel(drafts: ReturnType<typeof eventDrafts>, fields: DraftField[], { editor = true } = {}) {
+  type Listener = (event: object) => void;
+  const listeners: { on: unknown; type: string; listener: Listener }[] = [];
+  const element = (more: object = {}) => ({ hidden: true, textContent: "", setAttribute() {}, addEventListener() {}, hasAttribute: () => false, querySelector: () => null, ...more });
+  const form = element({ elements: fields, querySelector: (selector: string) => editor && selector === "[data-event-draft]" ? element() : null });
+  const parts: Record<string, object> = { section: element(), h1: element(), "form[data-event-mutation]": form, "[data-draft-restored]": element() };
+  const cancel = element({ addEventListener(type: string, listener: Listener) { listeners.push({ on: cancel, type, listener }); } });
+  parts["a.cancel"] = cancel;
+  const page = element({ closest: () => element(), querySelector: (selector: string) => parts[selector] ?? null });
+  const browser = {
+    document: { querySelector: () => page },
+    addEventListener(type: string, listener: Listener) { listeners.push({ on: browser, type, listener }); },
+  };
+  const panel = openEventPanel(browser as unknown as PanelWindow, drafts);
+  /** Tells what is on the target of an event, then what is on the window, as the event comes by them. */
+  function tell(type: string, target: object, more: object) {
+    const event = { target, defaultPrevented: false, ...more, preventDefault() { event.defaultPrevented = true; } };
+    for (const on of [target, browser]) for (const each of listeners) if (each.on === on && each.type === type) each.listener(event);
+    return event;
+  }
+  return {
+    /** A form of the page is submitted, by the browser itself unless a script `prevented` that. */
+    submit({ prevented = false, target = form as object } = {}) { tell("submit", target, { defaultPrevented: prevented }); },
+    /** Cancel is pressed. Returns whether the browser follows the link itself. */
+    pressCancel: (more: object = {}) => !tell("click", cancel, { button: 0, ...more }).defaultPrevented,
+    /** What the page's script does when it does not throw: `dismissed` is told how the panel is closed. */
+    start: (dismissed: (dismissal: string) => void) => { panel?.start().onDismiss(dismissed); },
+    /** What the connection module does as it has the form sent, and as it is not: it keeps the draft, saying what it knows. */
+    keepDraft: (answerLost: boolean, sent?: "sent") => { panel?.start().keepDraft(answerLost, sent); },
+  };
+}
+
+test("a draft in a form that the browser sends, its script having thrown, is forgotten once the calendar says it was saved, and kept until then", () => {
+  const editForm = () => [hidden("event", "7"), hidden("revision", "2"), text("title", "Dentist"), text("location")];
+  for (const [subject, form] of [[{}, () => addForm("2027-06-01").fields], [{ event: "7" }, editForm]] as const) {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    const refused = openedPanel(drafts, form());
+    refused.submit();
+    assert.deepEqual(drafts.kept(subject)?.entries.filter(([name]) => name === "title"), [["title", "Typed before"]]);
+    // The answer is a form again, so nothing was saved; a calendar that is opened then says nothing of this draft.
+    const again = openedPanel(drafts, form());
+    drafts.forgetSent();
+    assert.ok(drafts.kept(subject), "refused");
+    // A submission that the script takes over, and one of another form of the page, are not this form's.
+    again.submit({ prevented: true });
+    again.submit({ target: {} });
+    drafts.forgetSent();
+    assert.ok(drafts.kept(subject), "not sent");
+    again.submit();
+    drafts.forgetSent();
+    assert.equal(drafts.kept(subject), undefined, "saved");
+  }
+});
+
+test("whether the answer to a save was lost stays in the draft as the connection module kept it when the browser then sends the form, and is not known of a form the browser sends by itself (#417, #456)", () => {
+  const editForm = () => [hidden("event", "7"), hidden("revision", "2"), text("title", "Dentist")];
+  const subject = { event: "7" };
+  const sentWith = (before: (panel: ReturnType<typeof openedPanel>) => void) => {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    const panel = openedPanel(drafts, editForm());
+    before(panel);
+    panel.submit();
+    return drafts.kept(subject)?.answerLost;
+  };
+  // A save, whose answer may be lost: the module keeps the draft so, and has the browser send the form at once.
+  assert.equal(sentWith((panel) => panel.keepDraft(true, "sent")), true);
+  // The review of a series edit, which saves nothing.
+  assert.equal(sentWith((panel) => panel.keepDraft(false, "sent")), false);
+  // The page's script threw: nobody hears what becomes of the save.
+  assert.equal(sentWith(() => {}), true);
+  // Nor of a later one that the browser sends by itself after one the module knew of.
+  assert.equal(sentWith((panel) => { panel.keepDraft(false, "sent"); panel.submit(); }), true);
+});
+
+test("a deletion that the browser sends, its script having thrown, takes the drafts about the event with it once the calendar says it was done", () => {
+  const { drafts } = display();
+  drafts.keep({ event: "7" }, titled("Typed"));
+  drafts.keep({}, titled("New"));
+  const deletion = openedPanel(drafts, [hidden("event", "7"), hidden("revision", "2")], { editor: false });
+  assert.ok(drafts.kept({ event: "7" }));
+  deletion.submit();
+  drafts.forgetSent();
+  assert.deepEqual([drafts.kept({ event: "7" }), titleOf(drafts.kept({}))], [undefined, "New"]);
+});
+
+test("Cancel discards the draft that was given back also when the script then threw, and not when it opens the link elsewhere", () => {
+  for (const [subject, form] of [[{}, addForm("2027-06-01").fields], [{ event: "7" }, [hidden("event", "7"), text("title", "Dentist")]]] as const) {
+    const { drafts } = display();
+    drafts.keep(subject, titled("Typed before"));
+    drafts.keep({ event: "8" }, titled("Another"));
+    const panel = openedPanel(drafts, [...form]);
+    for (const elsewhere of [{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+      assert.equal(panel.pressCancel(elsewhere), true);
+      assert.ok(drafts.kept(subject), JSON.stringify(elsewhere));
+    }
+    assert.equal(panel.pressCancel(), true, "the link is followed");
+    assert.deepEqual([drafts.kept(subject), titleOf(drafts.kept({ event: "8" }))], [undefined, "Another"]);
+  }
+});
+
+test("Cancel on a page whose script runs is left to the script, which alone decides whether the panel closes", () => {
+  const { drafts } = display();
+  drafts.keep({}, titled("Typed before"));
+  const panel = openedPanel(drafts, addForm("2027-06-01").fields);
+  const dismissals: string[] = [];
+  panel.start((dismissal) => { dismissals.push(dismissal); });
+  assert.equal(panel.pressCancel(), false, "the link is not followed");
+  assert.deepEqual([dismissals, titleOf(drafts.kept({}))], [["discards the draft"], "Typed before"]);
 });

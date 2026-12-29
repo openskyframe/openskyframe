@@ -1,16 +1,20 @@
 // Browser adapters for the idle module: what is done at the real window, the real page, and what is laid over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
+import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import { readPluginStatus } from "./screensaver-plugin.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
-import { calendarViewMarked } from "./wall-addresses.ts";
+import { calendarViewMarked, wallScreensaverFramePath } from "./wall-addresses.ts";
 import { monthLaidOut } from "./wall-connection-browser.ts";
 import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
+import type { FrameMessage } from "./screensaver-frame.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { WallHook } from "./wall-markup.ts";
 
@@ -22,7 +26,11 @@ type IdleElement = Omit<ReadElement, "querySelector" | "querySelectorAll"> & {
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
-type LayerElement = { className: string; textContent: string; style: { setProperty(name: string, value: string): void }; setAttribute(name: string, value: string): void; remove(): void };
+type LayerElement = { append(element: unknown): void; className: string; textContent: string; style: { setProperty(name: string, value: string): void }; setAttribute(name: string, value: string): void; remove(): void };
+
+/** The frame of a screensaver plugin. Once it is off the page it has no window. */
+type FrameElement = LayerElement & { contentWindow: { postMessage(message: FrameMessage, origin: string): void } | null; addEventListener(type: "load", listener: () => void): void };
+type FrameListener = (event: { source: unknown; data: unknown }) => void;
 
 /** An event of a pointer, a wheel, a key or a field, with what the adapter reads of it. */
 type InputEvent = {
@@ -59,6 +67,8 @@ export type IdleWindow = {
   cancelAnimationFrame(request: number): void;
   addEventListener(type: string, listener: InputListener, options?: ListenerOptions): void;
   removeEventListener(type: string, listener: InputListener, options: ListenerOptions): void;
+  addEventListener(type: "message", listener: FrameListener): void;
+  removeEventListener(type: "message", listener: FrameListener): void;
   /** Absent, as the next is, where a page's appearance is not followed, as in a test's browser. */
   matchMedia?(query: string): { matches: boolean; addEventListener(type: "change", listener: () => void): void };
   MutationObserver?: new (listener: () => void) => { observe(target: unknown, options: { attributeFilter: string[] }): void };
@@ -69,6 +79,8 @@ type OfThePage = Omit<IdleDisplay, "inputs" | "page" | "layer" | "screensaver"> 
   /** The display's clock at the page's refresh, on a page whose calendar does not state it. */
   displayTimeAtRefresh: number;
   whenResized: (elements: unknown[]) => (action: () => void) => unknown;
+  /** Asks the server for the text of the display's screensaver plugin, and has none when that fails. Absent where it has no plugin. */
+  pluginText?: () => Promise<string | undefined>;
 };
 
 /** What the module is told of while the page has the screen: every touch, and a pointer's lift. The page waits for none. */
@@ -99,9 +111,9 @@ const pictureColours = {
  * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
-export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
-  const { inputs, layer } = coveredInputs(browser);
-  return startIdleDisplay({ clock, storage, session, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
+export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, screen, displayTimeAtRefresh, whenResized, pluginText }: OfThePage, screensaver: Screensaver) {
+  const { inputs, layer } = coveredInputs(browser, pluginText);
+  return startIdleDisplay({ clock, storage, session, screen, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
 }
 
 function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtRefresh: number, whenResized: OfThePage["whenResized"]): IdlePage {
@@ -164,6 +176,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   return {
     hidden: () => document.hidden,
     paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+    idleSettings: () => statedIdleSettings(root) ?? defaultIdleSettings,
     calendar() {
       const month = monthOnPage();
       return month && read(month.calendar, month.title);
@@ -218,9 +231,11 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 }
 
 /** The window's input and the layer, which are one adapter: while the layer is there, it takes everything a pointer does. */
-function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
+function coveredInputs(browser: IdleWindow, pluginText: OfThePage["pluginText"]): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
   let laid: LayerElement | undefined;
+  /** What was laid over the page before, which stays under a plugin until that has drawn. */
+  let beneath: LayerElement | undefined;
   let label: LayerElement | undefined;
   /** Draws the still calendar again, while that is what is laid over the page. */
   let drawStillAgain: ReturnType<typeof stillCalendarOn> | undefined;
@@ -253,11 +268,18 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
   const passive = { capture: true, passive: true } as const;
   const stopping = { capture: true, passive: false } as const;
 
-  /** Lays an element over the page, in place of what is there. */
-  function lay(element: LayerElement) {
+  function clearBeneath() {
+    beneath?.remove();
+    beneath = undefined;
+  }
+
+  /** Lays an element over the page, in place of what is there, or over that until it is cleared away. */
+  function lay(element: LayerElement, { over = false } = {}) {
     element.setAttribute("aria-hidden", "true");
     browser.document.body.append(element);
-    laid?.remove();
+    clearBeneath();
+    if (over) beneath = laid;
+    else laid?.remove();
     laid = element;
     drawStillAgain = undefined;
     for (const type of layerEvents) browser.addEventListener(type, take, stopping);
@@ -269,6 +291,47 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
     return canvas;
+  }
+
+  /**
+   * A plugin's frame has no origin of its own, and so nothing of the display: only its window and the shape of what it
+   * sends tell what is the plugin's. It is laid in an element of the page, which takes every touch.
+   */
+  function runInFrame(text: NonNullable<OfThePage["pluginText"]>): NonNullable<IdleLayer["coverWithPlugin"]> {
+    return (says) => {
+      const layer = browser.document.createElement("div") as LayerElement;
+      layer.className = "idle-layer";
+      const frame = browser.document.createElement("iframe") as FrameElement;
+      frame.className = "idle-plugin";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("inert", "");
+      frame.setAttribute("src", wallScreensaverFramePath);
+      layer.append(frame);
+      const send = (message: FrameMessage) => frame.contentWindow?.postMessage(message, "*");
+      /** What it is told before the frame's script and the plugin are there. */
+      let waiting: FrameMessage[] | undefined = [];
+      const listener: FrameListener = ({ source, data }) => {
+        const status = source !== null && source === frame.contentWindow ? readPluginStatus(data) : undefined;
+        if (status) says(status);
+      };
+      browser.addEventListener("message", listener);
+      const loaded = new Promise<void>((resolve) => { frame.addEventListener("load", resolve); });
+      lay(layer, { over: true });
+      void text().then(async (plugin) => {
+        if (plugin === undefined) return says({ status: "unavailable" });
+        await loaded;
+        for (const message of [{ plugin }, ...waiting ?? []]) send(message);
+        waiting = undefined;
+      });
+      return {
+        tell(call) {
+          if (waiting) waiting.push(call);
+          else send(call);
+        },
+        covers: clearBeneath,
+        end: () => browser.removeEventListener("message", listener),
+      };
+    };
   }
 
   const size = (): ScreenSize => ({ width: browser.innerWidth, height: browser.innerHeight, pixelRatio: browser.devicePixelRatio || 1 });
@@ -288,6 +351,7 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         lay(canvas);
         return { canvas, size: window };
       },
+      ...pluginText && { coverWithPlugin: runInFrame(pluginText) },
       drawStillCalendar(still) {
         if (drawStillAgain) return drawStillAgain(size(), still);
         const canvas = canvasOf(size());
@@ -310,10 +374,15 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         return () => browser.cancelAnimationFrame(request);
       },
       turnClear() {
+        clearBeneath();
         if (!laid) lay(browser.document.createElement("div") as LayerElement);
-        if (laid) laid.className = "idle-layer idle-over";
+        if (!laid) return;
+        laid.className = "idle-layer idle-over";
+        // The element stays, since the touch that began on it ends on it. A plugin's frame goes: off the page, what runs in it is ended.
+        laid.textContent = "";
       },
       remove() {
+        clearBeneath();
         laid?.remove();
         laid = drawStillAgain = undefined;
         for (const type of layerEvents) browser.removeEventListener(type, take, stopping);

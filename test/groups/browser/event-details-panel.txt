@@ -1,1 +1,2 @@
 test/browser/event-details-panel.test.ts
+test/browser/form-script-failure.test.ts

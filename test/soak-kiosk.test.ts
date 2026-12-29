@@ -1,5 +1,5 @@
 // The soak test's kiosk adapter (#400), with a stand-in for the kiosk session: its display's power as wlopm reports
-// it, its idle watcher, which blanks the display once the idle time passes with no input and wakes it on the next
+// it, its idle path, which blanks the display once the idle time passes with no input and wakes it on the next
 // input, and the wall display's page, which records the presses it receives. The adapter against the kiosk session
 // itself is run in CI's kiosk soak job (test/client-package/check-kiosk-in-systemd.sh --soak), never on a developer's
 // machine.
@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
 import { recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
-import { blankAndWake, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
+import { blankAndWake, kioskDisplay, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
 
 /** A clock whose pauses pass at once, moving its time on. */
 function steppedClock() {
@@ -21,11 +21,11 @@ function steppedClock() {
 }
 
 /**
- * A kiosk session whose idle watcher powers the display down `idle` seconds after the last input, and up on the next
+ * A kiosk session whose wall page has the display powered down `idle` seconds after the last input, and up on the next
  * input, showing its window again once that input is over. `wakes: false` stands for a display that stays dark; a
  * touch that `reaches` the page is recorded there, as one made with a window shown.
  */
-function kioskSession(clock: ReturnType<typeof steppedClock>, { idle = 60, watcher = true, blanks = true, blanksEarly = false, wakes = true, reaches = false, staysShown = false } = {}) {
+function kioskSession(clock: ReturnType<typeof steppedClock>, { idle = 60, goesDark = true, blanks = true, blanksEarly = false, wakes = true, reaches = false, staysShown = false } = {}) {
   let lastInput = clock.now();
   let off = false;
   let hidden = false;
@@ -33,13 +33,13 @@ function kioskSession(clock: ReturnType<typeof steppedClock>, { idle = 60, watch
   const presses: string[] = [];
   const said: string[] = [];
   const settle = () => {
-    if (blanks && watcher && !off && !held && clock.now() - lastInput >= (blanksEarly ? idle / 2 : idle) * 1000) {
+    if (blanks && goesDark && !off && !held && clock.now() - lastInput >= (blanksEarly ? idle / 2 : idle) * 1000) {
       off = true;
       hidden = !staysShown;
     }
   };
   const display: KioskDisplay = {
-    async idleSeconds() { return watcher ? idle : undefined; },
+    async idleSeconds() { return goesDark ? idle : undefined; },
     async power() { settle(); return off ? "off" : "on"; },
     async windowHidden() { settle(); return hidden; },
     async pointAt(control) { said.push(`point at ${control}`); lastInput = clock.now(); if (off && wakes && !held) { off = false; hidden = false; } },
@@ -55,7 +55,7 @@ function kioskSession(clock: ReturnType<typeof steppedClock>, { idle = 60, watch
   return { display, said, isOff: () => off };
 }
 
-test("a blank and wake waits for the session's own idle watcher to power the display down, changes events while it is dark for the time the schedule gives, wakes it with a touch over Add event that reaches no page, and says what wlopm reported", async () => {
+test("a blank and wake waits for the session's own idle path to power the display down, changes events while it is dark for the time the schedule gives, wakes it with a touch over Add event that reaches no page, and says what wlopm reported", async () => {
   const clock = steppedClock();
   const session = kioskSession(clock);
   const happened: string[] = [];
@@ -76,7 +76,7 @@ test("a blank and wake fails, saying why, when the kiosk session cannot blank th
     const clock = steppedClock();
     await assert.rejects(blankAndWake(kioskSession(clock, options).display, { clock })({ lasts: 5_000, during }), message);
   };
-  await fails({ watcher: false }, /^Error: the kiosk session runs no idle watcher, so it never blanks the display: its idle time is 0$/);
+  await fails({ goesDark: false }, /^Error: the wall display is not set to go dark when idle, or its page has not told the kiosk session, so nothing blanks the display in time$/);
   await fails({ blanksEarly: true }, /^Error: wlopm reported the display powered down 30 s after the last input, before the idle time of 60 s$/);
   await fails({ staysShown: true }, /^Error: the wall display's window is still shown on the blank display$/);
   await fails({ blanks: false }, /^Error: wlopm did not report the display powered down within 120 s of the last input$/);
@@ -98,6 +98,17 @@ test("kept from waking, a blank and wake holds the idle watcher before the touch
   await assert.rejects(blankAndWake(session.display, { clock, keptFromWaking: true })({ lasts: 5_000, during: async () => undefined }),
     /^Error: the display was not reported powered up by wlopm within 15 s of the waking touch$/);
   assert.deepEqual(session.said, ["point at Add event", "record presses", "hold the idle watcher", "touch with the display off", "let the idle watcher go on"]);
+});
+
+test("the idle time a blank and wake waits for is the one the wall page last told the client, and is none when the client was told none or the display shows its screensaver only", async () => {
+  const idleSeconds = (remembered: string) => {
+    const runner = recordingRunner(() => remembered);
+    const page = () => assert.fail("Expected the idle time to be read without the page");
+    return kioskDisplay(kioskShell(["ssh", "root@wall-display"], { run: runner.run }), page).idleSeconds();
+  };
+  assert.equal(await idleSeconds('{"darkAfterMinutes":1,"nightHours":null}\n'), 60);
+  assert.equal(await idleSeconds('{"darkAfterMinutes":null,"nightHours":null}\n'), undefined);
+  assert.equal(await idleSeconds(""), undefined);
 });
 
 /** A stand-in for the command that reaches the wall display's machine: it records what it was given, and answers. */

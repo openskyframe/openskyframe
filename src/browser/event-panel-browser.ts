@@ -8,7 +8,7 @@ import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-mar
 import type { DraftField, DraftSubject, eventDrafts } from "./event-drafts.ts";
 import type { EventPanel, PanelDismissal } from "./wall-connection.ts";
 
-type PanelEvent = { type: string; target: unknown; key: string; defaultPrevented: boolean; isComposing: boolean; clientX: number; clientY: number; preventDefault(): void };
+type PanelEvent = { type: string; target: unknown; key: string; defaultPrevented: boolean; isComposing: boolean; clientX: number; clientY: number; button: number; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; preventDefault(): void };
 type PanelElement = {
   hidden: boolean;
   textContent: string | null;
@@ -87,26 +87,47 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
     }
   }
 
+  // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
+  let gone = false;
+  // What the draft was kept with last: whether a save of it was sent whose answer has not come.
+  let keptAnswerLost: boolean | undefined;
+  function keepDraft(answerLost: boolean, sent?: "sent") {
+    keptAnswerLost = answerLost;
+    if (gone) return;
+    if (!holdsDraft) {
+      if (sent) drafts.markGoneAsSent(subject);
+      return;
+    }
+    const draft = draftIn(fields(), kept, answered);
+    if (draft) drafts.keep(subject, draft, sent !== undefined, answerLost);
+    else drafts.forget(subject);
+  }
+  // A form the browser sends by itself is sent as much as one the connection module has it send. The page may be left with
+  // that alone, when its script throws after this (#417). A submission that a script takes over is prevented by now. The
+  // connection module keeps the draft just before it has the form sent, and knows whether that is a save whose answer is
+  // awaited: what it said stands. Of a form the browser sends alone, nobody has heard what becomes of the save (#456).
+  browser.addEventListener("submit", (event) => {
+    if (event.target !== form || event.defaultPrevented) return;
+    keepDraft(keptAnswerLost ?? true, "sent");
+    keptAnswerLost = undefined;
+  });
+  // So does Cancel discard the draft, as the panel says, when the browser follows the link itself and leaves the page by it.
+  const cancel = page.querySelector("a.cancel");
+  browser.addEventListener("click", (event) => {
+    if (cancel === null || event.target !== cancel || event.defaultPrevented) return;
+    const opensElsewhere = event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+    if (holdsDraft && !opensElsewhere) drafts.forget(subject);
+  });
+
   return {
     start(): OpenedPanel {
-      // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
-      let gone = false;
       let usedKeys = false;
       for (const type of ["keydown", "pointerdown"]) {
         browser.addEventListener(type, () => { usedKeys = type === "keydown"; }, { capture: true, passive: true });
       }
       return {
         draftAfterLostAnswer: !answered && kept?.answerLost === true,
-        keepDraft(answerLost, sent) {
-          if (gone) return;
-          if (!holdsDraft) {
-            if (sent) drafts.markGoneAsSent(subject);
-            return;
-          }
-          const draft = draftIn(fields(), kept, answered);
-          if (draft) drafts.keep(subject, draft, sent !== undefined, answerLost);
-          else drafts.forget(subject);
-        },
+        keepDraft,
         discardDraft(because) {
           if (because) {
             gone = true;
@@ -129,7 +150,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
             const endedInside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
             if (beganOutside && event.target === outside && !endedInside) listener("keeps the draft");
           });
-          page.querySelector("a.cancel")?.addEventListener("click", (event) => {
+          cancel?.addEventListener("click", (event) => {
             event.preventDefault();
             listener("discards the draft");
           });

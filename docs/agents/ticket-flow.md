@@ -51,8 +51,8 @@ Wait with `npm run ci:wait -- <branch|pr-number|run-id> [timeout-seconds]`. It p
 
 - Just after a push, `ci:wait` can briefly follow the previous commit's run until GitHub updates the PR. Check that the commit it prints is the one you pushed; when it is not, wait a few seconds and run it again.
 - A PR that conflicts with its base gets no CI from GitHub; `ci:wait` says `no CI: the PR conflicts with <base>` and stops.
-- A Firefox download or OS package install that timed out may be rerun once.
-- A 403 from packages.microsoft.com at the OS package install step may be rerun once, like an install timeout; a second 403, or a 403 from any other step or server, is reported to the owner as it is.
+- A Firefox download or OS package install that timed out may be rerun once. Each has already tried again by itself. The package install then says `the download of the operating system packages ran out of time`; when it says that the download `failed`, apt reported an error, and only the next rule can cover it.
+- An OS package install that could not connect to the package server may be rerun once too. It then says `the download of the operating system packages failed`, and apt's error above that is `Could not connect to <server>`. No other error from apt is covered.
 - Every other failure is diagnosed and fixed, not rerun.
 
 ## Pushes

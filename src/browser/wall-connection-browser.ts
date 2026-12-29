@@ -2,9 +2,10 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallChoreCompletionPath,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
@@ -737,8 +738,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
-    // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
-    answersChorePress: browser.location.pathname === wallChoreCompletionPath,
+    // The service worker answers a one-press post that cannot reach the server with this page, at the address posted to.
+    nothingSaved: nothingSavedWords(browser.location.pathname, browser.location.search),
     show(screen) {
       // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
       const place = placeOf(browser);
@@ -750,7 +751,10 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
-/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+/**
+ * Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs.
+ * Its years are not marked: no receipt stands beside it.
+ */
 function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
   const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
   heading.setAttribute("aria-label", title);
@@ -798,8 +802,11 @@ const placeKey = "openskyframe.wall.place";
 /** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
-/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
+/**
+ * What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. A day with meals
+ * scrolls them together with its hours, in the element around both, which is the first of the two in the document.
+ */
+const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
@@ -1009,6 +1016,11 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         else root.setAttribute(hook, value);
       }
     },
+    idleSettings: () => statedIdleSettings(browser.document.documentElement),
+    applyIdleSettings(settings) {
+      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
+    },
+    undertakeReveal() { find(wallHooks.formFallback)?.remove(); },
     reveal() {
       if (form) {
         form.hidden = false;

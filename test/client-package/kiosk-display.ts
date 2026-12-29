@@ -1,5 +1,5 @@
 // What the kiosk CI checks read of the kiosk session and do in it (#237, #400): what labwc reports of the display's
-// power and its windows, the session's idle watcher, the one window the check drives in the kiosk's Firefox, and
+// power and its windows, the idle settings the client remembers, the one window the check drives in the kiosk's Firefox, and
 // touches made through the compositor with wlrctl's virtual pointer, which labwc takes as input to the surface under
 // it and as activity that ends the idle time. Used by kiosk-blanking.ts and by the soak test's kiosk adapter
 // (test/soak-kiosk.ts), each with its own way of reaching the session's machine. Never used on a household's machine.
@@ -92,12 +92,13 @@ export async function windowMinimized(shell: KioskShell) {
   }
 }
 
-/** The idle time, in seconds, of the kiosk session's running idle watcher, or nothing when none runs. */
-export async function runningIdleTimeout(shell: KioskShell) {
-  const listed = await shell.asRoot(["pgrep", "--uid", kioskAccount, "--exact", "--list-full", "swayidle"]).catch(() => "");
-  const seconds = /\btimeout (\d+)\b/.exec(listed)?.[1];
-  return seconds === undefined ? undefined : Number(seconds);
+/** What a file of the kiosk account's holds, or nothing when there is none. The path is as the account's shell reads it. */
+export async function kioskFile(shell: KioskShell, path: string) {
+  return (await shell.asRoot(["su", "--shell", "/bin/sh", "--command", `cat ${path} 2>/dev/null || true`, kioskAccount])).trim() || undefined;
 }
+
+/** The idle settings that the client remembers of the wall page (#405), as it wrote them, or nothing when it remembers none. */
+export const rememberedIdleSettings = (shell: KioskShell) => kioskFile(shell, "~/.config/openskyframe-client/idle-settings.json");
 
 /**
  * The lines wlrctl lists for labwc's windows, with why the listing failed when it did. A failed listing lists no window,
@@ -243,14 +244,6 @@ export async function pointAt(shell: KioskShell, wall: Page, control: Locator) {
   if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; ${listedWindows(await kioskWindows(shell))}`);
   const over = await within(40, "reading what lies under the pointer", control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at, { timeout: 30_000 }));
   if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
-}
-
-/** Records, in the page, every press and click it receives from now on. */
-export async function recordPresses(wall: Page) {
-  await within(10, "recording presses in the page", wall.evaluate(`globalThis.kioskPresses = [];
-    for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) addEventListener(type, () => globalThis.kioskPresses.push(type), { capture: true });
-    "recording"`));
-  return async () => JSON.parse(await within(10, "reading the presses the page received", wall.evaluate("JSON.stringify(globalThis.kioskPresses ?? null)")) as string) as string[] | null;
 }
 
 /** The session storage key in which the soak test's kiosk adapter records presses, across the pages a tab loads. */

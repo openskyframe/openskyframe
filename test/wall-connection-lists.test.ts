@@ -221,6 +221,40 @@ for (const [name, current, text] of [["rename", "<h2>Current name</h2><p>Groceri
     assert.equal(network.requests.filter((request) => request.method === "POST").length, 1);
     assertNoListKept(display);
   });
+
+  test(`the ${name} form pressed after an outage before what it changes is told as it is now saves nothing over a change that is told meanwhile, shows that change for review with the draft unchanged, and saves at the next press`, async () => {
+    const opened = await afterStaleSave(name, current);
+    const { display, page, form, latest, network } = opened;
+    const saves = () => network.requests.filter((request) => request.method === "POST");
+    await loseServer(opened);
+    display.clock.advance(3_000);
+    await settled();
+    latest().reply(200, snapshotReply());
+    await settled();
+    const asked = latest();
+    assert.equal(asked.asksForJson, true);
+
+    page.pressSubmit();
+    await settled();
+    const now = current.replace(/<p>.*<\/p>/, "<p>Saturday market</p>");
+    asked.reply(409, changeReply({ outcome: "stale", message: "Another wall display changed this list.", currentEventHtml: now, revision: "list-3" }));
+    await settled();
+    // Whatever the press asked is answered after that.
+    for (const request of network.requests.slice(network.requests.indexOf(asked) + 1)) request.reply(200, snapshotReply());
+    await settled();
+    assert.equal(saves().length, 1);
+    assert.equal(form.shown?.error, "Another wall display changed this list.");
+    assert.equal(page.seen().currentEvent, now);
+    assert.deepEqual(page.seen().fields, opened.shape.typed);
+    assert.equal(page.seen().canSubmit, true);
+
+    page.pressSubmit();
+    await settled();
+    latest().reply(200, snapshotReply());
+    await settled();
+    assert.equal(saves().length, 2);
+    assert.equal(new URLSearchParams(saves()[1].form).get("revision"), "list-3");
+  });
 }
 
 test("a list's page with an empty add field leaves for the disconnected calendar when the server is lost, and when the server answers again the wall display goes to the calendar, not to the list's page", async () => {

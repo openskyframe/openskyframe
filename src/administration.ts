@@ -2,25 +2,29 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
-  wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, displayIdlePath, errorMessage, escapeHtml, householdPage,
+  idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { aboutPage, aboutPath, readNotices } from "./about-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
+import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
   calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScreensaverFramePath, wallScreensaverPluginPath, wallScriptPath,
+  wallSnapshotPath, wallSnapshotWorkerPath,
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
+  onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
@@ -59,10 +63,11 @@ import {
 } from "./calendar-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
 import { withCalendarBehind } from "./event-panel.ts";
-import { pageStyleSources, statingAppearance } from "./page-shell.ts";
-import { profilesShown, readProfileFilterChange, showsEveryone, wallProfileFilterPath } from "./profile-filter.ts";
+import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFirst } from "./page-shell.ts";
+import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
+import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -142,23 +147,18 @@ function listSentByScript(request: Request, route: ListRoute | undefined) {
   return route === "edit" && request.headers.get("accept") === "application/json";
 }
 
-/** The addresses of the lists pages that are given the method's routes, in the table's order. */
-function listAddresses(method: keyof typeof listRoutes, routes: readonly ListRoute[]) {
-  return Array.from(listRoutes[method]).filter(([, route]) => routes.includes(route)).map(([path]) => path);
+/** The addresses of the lists pages that are opened by the routes given, in the table's order. */
+function listPagesOpenedBy(routes: readonly ListRoute[]) {
+  return Array.from(listRoutes.GET).filter(([, route]) => routes.includes(route)).map(([path]) => path);
 }
 
 const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
   aboutPath,
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
-  ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
+  ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
-], [
-  // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
-  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
-  // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
-  ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
-]);
+], Object.keys(onePressPosts));
 
 const headers = {
   "Cache-Control": "no-store",
@@ -171,14 +171,17 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
-const wallScriptHash = createHash("sha256").update(wallScript).digest("base64");
+const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
+/** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self'; worker-src 'self'`,
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self' ${kioskLinkOrigin}; worker-src 'self'; frame-src 'self'`,
     ...pageHeaders,
   });
 }
+
+const pluginFrame = screensaverFrame();
 
 // The stylesheet's address never changes and carries no household data. A browser keeps it and asks each time
 // whether it is still current, so a new server version is seen at once and no page names a version of it.
@@ -419,6 +422,11 @@ interface AdministrationOptions {
    * is shown. A test brings its own to stand in for a component that refuses, such as chores.
    */
   profileDeletionChecks?: readonly ProfileDeletionCheck[];
+  /**
+   * The text of the screensaver plugin that every wall display runs in place of Falling pieces. None can be installed
+   * yet: a test brings its own.
+   */
+  screensaverPlugin?: string;
 }
 
 /** The notice about the wall PIN that administration's address asks for, if it asks for one. */
@@ -430,7 +438,7 @@ export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
   log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes: givenWidgetTypes,
-  profileDeletionChecks, databaseWait,
+  profileDeletionChecks, screensaverPlugin, databaseWait,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -574,8 +582,8 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
-      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number;
-      backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
+      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
+      refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
   ) {
@@ -2087,7 +2095,7 @@ export function openAdministration({
     const read = readCalendarView(display, timezone, refreshedAt, requestedCalendarView(url.search, today), carriedCalendarView(url.search),
       refreshingSnapshot ? { event: url.searchParams.get("event"), occurrenceDate } : undefined);
     if (!read) return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-    const { calendarView, period, view, appearance, widgetPage, regions, offersEditLayout } = read;
+    const { calendarView, period, view, appearance, idleSettings, widgetPage, regions, offersEditLayout } = read;
     const { calendar, layout } = view;
     if (refreshingSnapshot) {
       // A page about an entire series says so, and is told about the series: the occurrence it was reached from
@@ -2106,7 +2114,7 @@ export function openAdministration({
       const reply: SnapshotReply = {
         version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime, householdTimezone: timezone,
         canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-        revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, eventState,
+        revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, idleSettings, eventState,
         perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
       };
       return Response.json(reply, { headers });
@@ -2141,7 +2149,8 @@ export function openAdministration({
     const view = store.readWallCalendar(display, period, asked?.event ?? null, asked?.occurrenceDate ?? null,
       (layout) => widgetPeriods(layout, widgetTypes, clockReading));
     const appearance = store.displays.appearance(display);
-    if (!view || !appearance) return undefined;
+    const idleSettings = store.displays.idleSettings(display);
+    if (!view || !appearance || !idleSettings) return undefined;
     const { calendar, layout, widgetCalendars } = view;
     // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
     const widgetPage: WidgetPage = {
@@ -2151,7 +2160,7 @@ export function openAdministration({
     const regions = wallRegions(layout, widgetTypes, widgetPage, log);
     // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
     const offersEditLayout = store.wallPin.read() !== undefined;
-    return { calendarView, addressed, period, clockReading, view, appearance, widgetPage, regions, offersEditLayout };
+    return { calendarView, addressed, period, clockReading, view, appearance, idleSettings, widgetPage, regions, offersEditLayout };
   }
 
   /** What a calendar view that was read is drawn from. Its controls return to `here`, the calendar's address. */
@@ -2185,13 +2194,22 @@ export function openAdministration({
   }
 
   /**
-   * A page answered to a paired wall display, with its root element stating the display's appearance, which is read
-   * as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
+   * A page answered to a paired wall display, with its root element stating the display's appearance and its idle
+   * settings, which are read as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
    */
   async function inDisplayAppearance(display: string, response: Response) {
     const appearance = store.displays.appearance(display);
-    if (!appearance || !response.headers.get("content-type")?.startsWith("text/html")) return response;
-    return new Response(statingAppearance(await response.text(), appearance), { status: response.status, headers: response.headers });
+    const idleSettings = store.displays.idleSettings(display);
+    if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+    const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
+    return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
+  }
+
+  /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
+  function serveScreensaver(path: string) {
+    if (path === wallScreensaverFramePath) return html(pluginFrame.page, 200, { "Content-Security-Policy": pluginFrame.policy });
+    if (screensaverPlugin === undefined) return new Response(null, { status: 404, headers });
+    return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
   async function handleWall(request: Request, url: URL) {
@@ -2228,13 +2246,14 @@ export function openAdministration({
     const changingFilter = request.method === "POST" && path === wallProfileFilterPath;
     const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
     const editingLayout = readingOrSubmitting && path === wallLayoutEditorPath;
+    const servingScreensaver = request.method === "GET" && (path === wallScreensaverFramePath || path === wallScreensaverPluginPath);
     const listRoute = listRouteOf(request, path);
     const aboutLists = listRoute !== undefined;
     const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath || path === wallMealPlanReplyPath))
       || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
     const aboutChores = (request.method === "GET" && path === wallChoresPath) || (request.method === "POST" && path === wallChoreCompletionPath);
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter || aboutLists || aboutMeals || aboutChores
-      || switchingCalendarOnly || editingLayout) {
+      || switchingCalendarOnly || editingLayout || servingScreensaver) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -2244,12 +2263,13 @@ export function openAdministration({
         if (listSentByScript(request, listRoute) || (path === wallMealSlotPath && request.headers.get("accept") === "application/json")) {
           return changeReply({ outcome: "not-permitted" });
         }
-        // The snapshot reply, the lists reply and the meal plan reply are read by the wall display's script, which a
-        // redirect would not tell.
-        if (household && display && !store.displays.pendingCode(display) && request.method === "GET" && !refreshingSnapshot
+        // The snapshot reply, the lists reply, the meal plan reply and a screensaver plugin are read by the wall display's
+        // script, which a redirect would not tell, and the plugin's frame is no page of its own.
+        if (household && display && !store.displays.pendingCode(display) && request.method === "GET" && !refreshingSnapshot && !servingScreensaver
           && listRoute !== "reply" && path !== wallMealPlanReplyPath) return redirect(wallPairingPath);
         return displayAccessRequired();
       }
+      if (servingScreensaver) return serveScreensaver(path);
       if (aboutLists) return inDisplayAppearance(display, await manageLists(request, url, display));
       // The meal plan reply is JSON, which is sent as it is.
       if (aboutMeals) return inDisplayAppearance(display, await manageMeals(request, url, display, household.timezone));
@@ -2312,8 +2332,31 @@ export function openAdministration({
       }
       return redirect(`/admin?${appearanceSavedParameter}=${id}`);
     }
+    if (path === displayIdlePath) return saveIdleSettings(household, id, form);
     store.displays.revoke(id);
     return redirect("/admin");
+  }
+
+  /** Stores a wall display's idle settings as the administrator posted them, or shows them again with what is wrong. */
+  function saveIdleSettings(household: { timezone: string }, id: number, form: URLSearchParams) {
+    const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
+    // Its form is not on the page, and so an error about a field of it would be about nothing.
+    if (!store.displays.list().some((display) => display.id === id)) return notPaired();
+    const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
+    const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
+      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
+    }, 400);
+    const { min, max } = idleMinutes;
+    // Digits alone: Number would take "1e2" and "0x10" too, which no one means as minutes.
+    const minutesIn = (typed: string) => /^\d{1,4}$/.test(typed) ? Number(typed) : undefined;
+    const [screensaverAfterMinutes, darkAfterMinutes] = [minutesIn(screensaverAfter), minutesIn(darkAfter)];
+    if (!isIdleChoice(whenIdle)) return refused("whenIdle", "Choose what the wall display does when idle.");
+    if (!isIdleTime(screensaverAfterMinutes)) return refused("screensaverAfter", `Enter the minutes until the screensaver as a whole number from ${min} to ${max}.`);
+    if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
+    const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
+    if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
+    if (!store.displays.setIdleSettings(id, settings)) return notPaired();
+    return redirect(`/admin?${idleSavedParameter}=${id}`);
   }
 
   /** The profiles page with the household's profiles as they are now, read once. */
@@ -2628,7 +2671,7 @@ export function openAdministration({
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
-      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath)) {
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath || url.pathname === displayIdlePath)) {
         return manageDisplay(request, url.pathname);
       }
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
@@ -2675,6 +2718,7 @@ export function openAdministration({
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
+            idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,
             backupNotice,
             wallPinNotice: wallPinNoticeOf(url.searchParams.get("wallPin")),
           })

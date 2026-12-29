@@ -2,6 +2,7 @@
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { Appearance } from "./appearance.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
@@ -191,6 +192,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
   let holds = covered;
   let ended = false;
   let serverLost = false;
+  let settingsChanged = 0;
   const calendars: CalendarSnapshot[] = [];
   const listeners: (() => void)[] = [];
   const uncoverListeners: (() => void)[] = [];
@@ -205,6 +207,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
     onRelease(listener) { listeners.push(listener); },
     onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) { serverLost = false; calendars.push(snapshot); },
+    idleSettingsChanged() { settingsChanged++; },
     loseServer() { serverLost = true; },
     // As the idle module does: the page is let go, with no touch.
     endPicture() { if (holds) wake(); },
@@ -215,6 +218,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     ...idleness,
     /** Every calendar given for the picture, oldest first. */
     calendars,
+    /** How many times the page has stated the display's idle settings anew. */
+    timesSettingsChanged: () => settingsChanged,
     /** Whether the picture was ended for good. */
     ended: () => ended,
     /** Whether the picture says that the server is lost. */
@@ -260,25 +265,28 @@ export type RenderedView =
   | ListsConfirmationView
   | ChoresView
   | AboutView
-  | Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">
+  | Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">
   | WithoutAccessView;
 
 /**
  * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
  * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
+ * `idleSettings` are the display's as the server stated them on the page, or undefined where it stated none.
  * With `followsReadOnly` it comes in place of a page that showed its calendar for reading only.
  */
 export function inMemoryPage(
   rendered: RenderedView | undefined,
   told: (instruction: PageInstruction) => void = () => undefined,
   stated?: Appearance,
-  { followsReadOnly = false } = {},
+  { followsReadOnly = false, idleSettings: statedIdleSettings }: { followsReadOnly?: boolean; idleSettings?: IdleSettings } = {},
 ) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
+  let revealUndertaken = false;
   let appearance = stated;
+  let idleSettings = statedIdleSettings;
   let screen: DisconnectedScreen | undefined;
   let readOnly: ReadOnlyCalendar | undefined;
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
@@ -423,7 +431,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "answersChorePress">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -442,6 +450,9 @@ export function inMemoryPage(
     view,
     appearance: () => appearance,
     applyAppearance(applied) { appearance = applied; },
+    idleSettings: () => idleSettings,
+    applyIdleSettings(applied) { idleSettings = applied; },
+    undertakeReveal() { revealUndertaken = true; },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
@@ -488,6 +499,8 @@ export function inMemoryPage(
     readOnly: () => readOnly,
     /** Whether the household can see the view. */
     revealed: () => revealed,
+    /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself. */
+    revealUndertaken: () => revealUndertaken,
     /**
      * The browser starts to leave the page: a link was pressed, a form sent, or the page told to load again. A test
      * then cancels the requests in flight, as the browser does. Whether the page is in fact left is up to the test.

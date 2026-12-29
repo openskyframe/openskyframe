@@ -18,11 +18,13 @@ import { get, type RequestOptions } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
   type SignalHandling,
 } from "./browser/support.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 import { runProgram, type CommandOptions } from "./run-program.ts";
 
@@ -144,12 +146,67 @@ export class InstallCheckFailure extends Error {
   }
 }
 
-async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
+/** Why a step failed, in one line: which of its waits it was too, which Playwright says in the log under its message. */
+export function failureReason(error: unknown) {
+  // Playwright writes its log in the colours of a terminal.
+  const [reason, ...log] = stripVTControlCharacters(error instanceof Error ? error.message : String(error)).split("\n");
+  const wait = log.map((line) => /waiting for .*/.exec(line)?.[0]).find((line) => line !== undefined);
+  return wait ? `${reason} (${wait})` : reason;
+}
+
+/** Runs a step. `seen` says, for the failure's message, what there was to see as the step failed. */
+async function step<T>(name: string, action: () => Promise<T>, seen?: () => Promise<string>): Promise<T> {
   try {
     return await action();
   } catch (error) {
     if (error instanceof InstallCheckFailure) throw error;
-    throw new InstallCheckFailure(name, error instanceof Error ? error.message.split("\n")[0] : String(error));
+    throw new InstallCheckFailure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" "));
+  }
+}
+
+/** How long a page is given to say what it shows. One whose scripts have stopped never does. */
+const describedWithin = 5_000;
+
+/**
+ * What a wall page shows and what it may be waiting for, in one line for a failure's message: its address, without the
+ * values in it, which of the wall's pages it is, whether its content is hidden, and which locks are taken or waited for
+ * by it and by the other pages of its browser. It repeats no words of the page, which may be the household's.
+ */
+export async function wallPageDescribed(page: Page): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`it did not answer within ${describedWithin / 1000} seconds`)), describedWithin);
+  });
+  const read = page.evaluate(async (hooks) => {
+    const kinds: Record<string, string> = {
+      "a live calendar view": hooks.pairedCalendar, "the disconnected calendar page": hooks.snapshotCalendar,
+      "an event form": hooks.eventMutation, "an event's details": hooks.eventDetails, "a page without access": hooks.clearCalendarSnapshot,
+    };
+    const kind = Object.keys(kinds).find((each) => document.querySelector(`[${kinds[each]}]`)) ?? "a page without a calendar";
+    const main = document.querySelector("main");
+    const parameters = [...new URLSearchParams(location.search).keys()];
+    // A lock of the page's own tells which client it is among those that the browser names.
+    const own = "openskyframe.installCheck." + Math.random();
+    const { held = [], pending = [] } = await navigator.locks.request(own, () => navigator.locks.query());
+    const client = held.find(({ name }) => name === own)?.clientId;
+    const of = (locks: LockInfo[]) => locks.filter(({ name }) => !name?.startsWith("openskyframe.installCheck."))
+      .map(({ name, clientId }) => `${name} by ${clientId === client ? "this page" : `another page (${clientId?.slice(0, 8)})`}`);
+    return {
+      address: location.pathname + (parameters.length > 0 ? `?${parameters.join("&")}` : ""), kind,
+      content: !document.body ? "no body yet" : !main ? "no main content" : main.hidden ? "its content hidden" : "its content shown",
+      state: `${document.readyState}, ${document.visibilityState}`, held: of(held), pending: of(pending),
+    };
+  }, wallHooks);
+  // Read too late, it is of no use to anyone, and nor is its failure.
+  read.catch(() => undefined);
+  try {
+    const { address, kind, content, state, held, pending } = await Promise.race([read, tooLate]);
+    const listed = (locks: string[]) => locks.join(", ") || "none";
+    return `The wall display's page is ${address}: ${kind}, ${content} (${state}). Locks taken: ${listed(held)}. Locks waited for: ${listed(pending)}.`;
+  } catch (error) {
+    return `What the wall display's page shows could not be read: ${error instanceof Error ? error.message.split("\n")[0] : error}.`;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -285,7 +342,9 @@ export async function runInstallCheck({
     await step(signIn, () => signInTestAdministrator(admin));
     passed(signIn);
 
-    await step(connect, async () => {
+    /** A step on the wall display, whose failure says what the wall display's page of the moment shows. */
+    const wallStep = (name: string, action: () => Promise<void>) => step(name, action, () => wallPageDescribed(wall));
+    await wallStep(connect, async () => {
       if (!wallDisplay.packagedClient) return pairWall(admin, wall, origin);
       // The packaged client's setup screen: the address and the certificate authority file, tested and saved, and
       // then the wall page, which shows the pairing code without asking for the address again (#305).
@@ -319,7 +378,7 @@ export async function runInstallCheck({
       await title().waitFor({ timeout: shownWithin });
     }
 
-    await step(create, async () => {
+    await wallStep(create, async () => {
       await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
       await admin.getByRole("button", { name: "Save calendar settings" }).click();
       await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
@@ -335,7 +394,7 @@ export async function runInstallCheck({
     });
     passed(create);
 
-    await step(restart, async () => {
+    await wallStep(restart, async () => {
       await adapter.restart();
       // The wall display's first answered request to the restarted server, and then what it shows.
       await wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot" && response.status() === 200,
@@ -344,7 +403,7 @@ export async function runInstallCheck({
     });
     passed(restart);
 
-    await step(stop, async () => {
+    await wallStep(stop, async () => {
       await adapter.stop();
       await disconnected().waitFor({ timeout: shownWithin });
       await title().waitFor();
@@ -353,7 +412,7 @@ export async function runInstallCheck({
     passed(stop);
 
     if (wallDisplay.packagedClient) {
-      await step(packagedClientFlows.restartWhileStopped, async () => {
+      await wallStep(packagedClientFlows.restartWhileStopped, async () => {
         await restartPackagedClient();
         await disconnected().waitFor({ timeout: shownWithin });
         await title().waitFor();
@@ -361,14 +420,14 @@ export async function runInstallCheck({
       passed(packagedClientFlows.restartWhileStopped);
     }
 
-    await step(start, async () => {
+    await wallStep(start, async () => {
       await adapter.start();
       await showsLiveCalendarWithEvent();
     });
     passed(start);
 
     if (wallDisplay.packagedClient) {
-      await step(packagedClientFlows.restartWhileRunning, async () => {
+      await wallStep(packagedClientFlows.restartWhileRunning, async () => {
         await restartPackagedClient();
         const currentMonth = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
         await wall.getByRole("heading", { name: currentMonth, exact: true }).waitFor({ timeout: shownWithin });
@@ -383,7 +442,7 @@ export async function runInstallCheck({
     // With the address handed over, the wall page remembers it for the browser session and asks for a new pairing code
     // by itself (#305); a wall page that was given the address by typing it returns to the connect page.
     const revokeFlow = handedOver ? packagedClientFlows.revokeAfterHandover : revoke;
-    await step(revokeFlow, async () => {
+    await wallStep(revokeFlow, async () => {
       // The server was restarted, so the administrator signs in again.
       await admin.goto(origin + "/admin");
       await signInTestAdministrator(admin);

@@ -249,7 +249,7 @@ test("the About page at a paired wall display is a wall page that leaves for the
 
   assert.ok(wallPage.includes(`<script src="${wallScriptPath}" defer></script>`));
   assert.ok(wallPage.includes(wallHooks.aboutPage));
-  assert.match(wallPage, /<html lang="en" data-theme="[a-z]+" data-effects="[a-z]+">/);
+  assert.match(wallPage, /<html lang="en" data-theme="[a-z]+" data-effects="[a-z]+" data-when-idle="[a-z]+" data-screensaver-after="\d+" data-dark-after="\d+">/);
   assert.match(wallPage, /<a href="\/wall\/calendar\?view=week&amp;date=2027-06-10">Return to calendar<\/a>/);
   assert.ok(!administrationPage.includes("<script"));
   assert.ok(!administrationPage.includes(wallHooks.aboutPage));

@@ -35,7 +35,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrowserContext, Locator, Page } from "playwright-core";
-import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword, type SignalHandling } from "./browser/support.ts";
+import { approvePairingUnlessKept, approveShownPairingCode, launchTrustedFirefox, replaceWithNewPage, setWallIdleSettings, testAdministratorPassword, type SignalHandling } from "./browser/support.ts";
 import {
   containerAdapter, dockerRunner, firefoxWallDisplay, readHealth, readInstallCheckArguments, restartDockerEngine, type InstallationAdapter,
   type Usage, type WallDisplayBrowser,
@@ -46,6 +46,7 @@ import {
   ChangedByHousehold, couldNotRun, interruptionKinds, judgeWallDisplay, networkLossShown, putBack, recoveryWithin, runSoak, soakSchedule, type Causes, type HouseholdEvents, type InterruptionKind,
   type Look, type PuttingBack, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
+import { until } from "./client-package/kiosk-display.ts";
 import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
 /** How long the run waits for any one thing a browser should show while it sets up and changes events. */
@@ -598,7 +599,24 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
       else header(`${named(displays)} newly paired as the run paired its own: the run cannot tell which is its own, and leaves it paired`);
       return approved;
     };
-    const watched = await pair(await wall.start(), asked.wallDisplay.packagedClient);
+    const wallPage = await wall.start();
+    const watched = await pair(wallPage, asked.wallDisplay.packagedClient);
+    if (asked.kiosk) {
+      const { kiosk } = asked;
+      if (watched === "approved") {
+        // Once paired, the display goes dark by its own idle settings and not by the idle time of the setup screen (#366,
+        // #405). They go with the run's display when it is unpaired. A page that is opened tells them to the client.
+        const own = pairedByTheRun.at(-1);
+        if (own === undefined) throw new Error("the run cannot tell which wall display is the kiosk, so it cannot have it go dark after 1 minute");
+        await administrator.goto(origin + "/admin");
+        await setWallIdleSettings(administrator, own, { whenIdle: "dark", darkAfterMinutes: 1 });
+        await wallPage.reload();
+        await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => await kiosk.darkAfterMinutes() === 1 ? true : undefined);
+      }
+      const minutes = await kiosk.darkAfterMinutes();
+      header(`the watched wall display ${minutes === undefined ? "has told the kiosk session of no time after which it goes dark" : `goes dark ${minutes} min after its last touch`}`
+        + (watched === "kept" ? ", by the household's idle settings, which the run leaves as they are" : ", which the run set for its own wall display"));
+    }
     editor = await launchTrustedFirefox(join(directory, "household"), certificateAuthority, outlivesStop);
     const editorPage = await editor.newPage();
     await pair(editorPage, false);

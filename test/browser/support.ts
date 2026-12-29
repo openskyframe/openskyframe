@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type BrowserContextOptions, type LaunchOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
+import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -14,7 +15,7 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts and service workers, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts and service workers, its own timezone, and whether it has a touch screen. `firefoxSettings` are settings of Firefox itself, by name. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
@@ -22,21 +23,28 @@ export type BrowserPreferences =
     textSize?: number;
     /** How many frames a second Firefox draws, for a test of what happens between one frame and the next. */
     frameRate?: number;
+    firefoxSettings?: Record<string, string | number | boolean>;
   };
 
 /** Whether Playwright closes the browser, and at SIGINT ends the process, when the process is sent a signal, as it does unless told not to. */
 export type SignalHandling = Pick<LaunchOptions, "handleSIGINT" | "handleSIGTERM" | "handleSIGHUP">;
 
-export function launchTrustedFirefox(profile: string, caPath: string, { textSize, frameRate, ...preferences }: BrowserPreferences & SignalHandling = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, frameRate, firefoxSettings, ...preferences }: BrowserPreferences & SignalHandling = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   // A profile started before, as a wall display's restarted by the soak test, already has its trust store.
   if (!existsSync(join(profile, "cert9.db"))) execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
-  const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
-  if (frameRate !== undefined) firefoxUserPrefs["layout.frame_rate"] = frameRate;
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
+  const firefoxUserPrefs = {
+    ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 },
+    ...frameRate !== undefined && { "layout.frame_rate": frameRate },
+    ...firefoxSettings,
+  };
+  // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
+  // household's display, it does not.
+  const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences, ...unlabelled });
 }
 
 /**
@@ -187,21 +195,21 @@ export async function approvePairingUnlessKept(admin: Page, wall: Page, { timeou
 
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
- * household profile is deleted, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * household profile is deleted, the text of the screensaver plugin the wall displays run, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
-export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin">
   & { prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -219,7 +227,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
-    admin, wall, origin, setupCode, display: contexts[1], wallProfile: join(directory, "wall"),
+    admin, wall, origin, setupCode, certificates, display: contexts[1], wallProfile: join(directory, "wall"),
     /** The running server's data directory, for a test that stores something directly in the household database. */
     dataDirectory: configuration.directory,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
@@ -277,6 +285,30 @@ export async function setWallAppearance(admin: Page, display: number, appearance
   // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
   const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
   await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
+/** The idle controls of a paired wall display in Household administration, by its number. */
+export function idleControls(admin: Page, display: number) {
+  const which = `of wall display ${display}`;
+  return {
+    whenIdle: admin.getByRole("combobox", { name: `When idle ${which}`, exact: true }),
+    screensaverAfter: admin.getByRole("spinbutton", { name: `Screensaver after (minutes) ${which}`, exact: true }),
+    darkAfter: admin.getByRole("spinbutton", { name: `Dark after (minutes) ${which}`, exact: true }),
+    save: admin.getByRole("button", { name: `Save idle settings ${which}`, exact: true }),
+  };
+}
+
+/** Saves the idle settings of a paired wall display as an administrator does who is signed in: what `settings` leaves out stays as it is. */
+export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<IdleSettings>) {
+  const { whenIdle, screensaverAfter, darkAfter, save } = idleControls(admin, display);
+  if (settings.whenIdle) await whenIdle.selectOption(settings.whenIdle);
+  if (settings.screensaverAfterMinutes) await screensaverAfter.fill(String(settings.screensaverAfterMinutes));
+  if (settings.darkAfterMinutes) await darkAfter.fill(String(settings.darkAfterMinutes));
+  // The page it is saved from may show the status message of an earlier save, which may say the same.
+  const answered = admin.waitForResponse((reply) => new URL(reply.url()).pathname === "/admin" && reply.status() === 200);
+  await save.click();
+  await (await answered).finished();
+  await admin.getByRole("status").filter({ hasText: `Idle settings of wall display ${display} saved: ` }).waitFor();
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in

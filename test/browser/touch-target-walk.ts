@@ -22,7 +22,7 @@ import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import type { Exception, PageAddress } from "./page-coverage.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -162,6 +162,8 @@ const wallOnlyReflowExemptions = new Set([
   "disconnected week view with a crowded date",
   // Spec #87's month views with meals, whose toolbar is the month view's.
   "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
+  // The other views with meals (#179), whose toolbars are those of the same views without.
+  "week view with meals shown", "day view with meals shown", "agenda view with meals shown",
   // The chores widget's month view (#165), whose toolbar is the month view's.
   "month view with chores widgets",
 ]);
@@ -697,6 +699,21 @@ const entries: Entry[] = [
       admin.getByRole("button", { name: "Revoke wall display 1", exact: true }),
     ];
     assertTouchSized(...await Promise.all(controls.map(target)));
+    return admin;
+  } },
+
+  // The wall display's idle settings, refused first, and then saved as they are by default, so that no page of the walk
+  // is covered any sooner than it was.
+  { screen: "household administration with an error in idle settings", address: "/admin/displays/idle", fieldInError: "darkAfter", async arrive({ admin }) {
+    const { screensaverAfter, save } = idleControls(admin, 1);
+    await screensaverAfter.fill("360");
+    await save.click();
+    await admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with saved idle settings", address: "/admin", async arrive({ admin }) {
+    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360 });
+    assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
     return admin;
   } },
 
@@ -1498,6 +1515,26 @@ const entries: Entry[] = [
     assertTouchSized(await target(hide), await target(meal));
     return wall;
   } },
+  // The same meal in the week, day and agenda views, with the same control, pressed (#179). The week is opened with the
+  // widgets hidden: between the two regions now on, its columns would show the short dates of the record's F12.
+  ...(["week", "day", "agenda"] as const).map((view): Entry => ({
+    screen: `${view} view with meals shown`, address: "/wall/calendar",
+    sizes: { h1: 36, [view === "week" ? ".week h2" : "h2"]: 24, "nav a": 16, ".meals a": 16, ".meal-slot-name": 14 },
+    async arrive({ wall, origin }) {
+      const link = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
+      const date = new URL(await link.getAttribute("href") ?? "", origin).searchParams.get("meal-date");
+      await wall.goto(`${origin}/wall/calendar?view=${view}&date=${date}`);
+      if (view !== "agenda") {
+        const [press, then] = view === "week" ? ["Hide widgets", "Show widgets"] : ["Show widgets", "Hide widgets"];
+        await wall.getByRole("button", { name: press }).click();
+        await wall.getByRole("button", { name: then }).waitFor();
+      }
+      await link.waitFor();
+      const hide = wall.getByRole("navigation", { name: "Calendar navigation" }).getByRole("button", { name: "Meals on the calendar", exact: true, pressed: true });
+      assertTouchSized(await target(hide), await target(link));
+      return wall;
+    },
+  })),
   // The meals widget once one of today's slots is filled: pressed where its meal entry is, it opens the meal plan.
   { screen: "month view with a meals widget", address: "/wall/calendar", async arrive({ wall, origin }) {
     await wall.goto(origin + "/wall/meals");
@@ -1928,7 +1965,8 @@ const administrationScreens = new Set([
   "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
   "household administration with a status message", "household administration with an error", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
-  "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
+  "household administration with a saved appearance", "household administration with an error in idle settings",
+  "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "invalid wall display, from an appearance", "calendar-only mode not changed in administration",
   "invalid wall display, from a revocation",

@@ -4,6 +4,7 @@
 // replaced: the kept snapshot is brought up to date under the picture until the display is touched.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { defaultAppearance } from "./appearance.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import {
   calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, carriedSnapshotParameters, disconnectedCalendarViewUrl, wallCalendarPath,
@@ -14,8 +15,6 @@ import type { CalendarSnapshot, KeptSnapshot, SnapshotStore } from "./calendar-s
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const checkingAccess = "Checking calendar access\u2026";
-// What the page adds to its message when it answers a chore's Complete or Undo that could not reach the server.
-const nothingRecorded = " Nothing was recorded.";
 
 /** A screen of the page before it is said whether "Try again" can be pressed: one predicate says that for all of them. */
 type Screen = Omit<DisconnectedScreen, "canRetry">;
@@ -43,13 +42,17 @@ export function connectDisconnectedView(
   // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
   let screenWhenIdle: Screen | undefined;
   // Said after each of the page's own messages for as long as it is on screen.
-  const afterMessage = view.answersChorePress ? nothingRecorded : "";
+  const afterMessage = view.nothingSaved === undefined ? "" : " " + view.nothingSaved;
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
-  /** Draws the page as the live pages are drawn: a snapshot kept before it carried an appearance is light with full effects. */
+  /**
+   * Draws the page as the live pages are drawn, and has it state the display's idle settings as they do: a snapshot kept
+   * before it carried an appearance is light with full effects, and one kept before it carried idle settings has the default ones.
+   */
   function drawAs(snapshot: CalendarSnapshot) {
     page.applyAppearance(snapshot.appearance ?? defaultAppearance);
+    page.applyIdleSettings(snapshot.idleSettings ?? defaultIdleSettings);
   }
 
   /** Whether a press of "Try again" starts an attempt. Every screen shows the link as this says. */
@@ -79,6 +82,8 @@ export function connectDisconnectedView(
       },
     });
     shownRefresh = snapshot.refreshedAt;
+    // The page has its calendar by now, which a picture that begins by this draws.
+    idleness?.idleSettingsChanged();
   }
 
   function showConnectionLoss() {
@@ -90,7 +95,8 @@ export function connectDisconnectedView(
       message: "The local server is unreachable." + afterMessage,
       calendar: undefined,
     });
-    // With no snapshot the page follows the browser's preference.
+    // With no snapshot the page follows the browser's preference. The display's idle settings, which tell nothing of the
+    // calendar, stay, so that it goes on being dark at its own time.
     page.applyAppearance(undefined);
     idleness?.endPicture();
   }
@@ -244,9 +250,9 @@ export function connectDisconnectedView(
       if (screenWhenIdle) show(screenWhenIdle);
       lookForServer();
     } else if (happened === "restored") {
-      // The page that answers a chore's Complete or Undo is at the completion address, where loading it again sends
-      // the post: it opens the disconnected page of the view it carries in its place.
-      if (view.answersChorePress) page.goTo(disconnectedCalendarViewUrl(view.shows));
+      // The page that answers a one-press post is at the address posted to, where loading it again sends the post: it
+      // opens the disconnected page of the view it carries in its place.
+      if (view.nothingSaved !== undefined) page.goTo(disconnectedCalendarViewUrl(view.shows));
       else page.reload();
     } else if (happened === "put away") {
       page.hide();

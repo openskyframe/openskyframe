@@ -21,3 +21,22 @@ The calendar behind is blurred with a filter of its own, not with a backdrop fil
 ## Consequences
 
 The reply for an event form or an event's details is as large as its calendar view's besides its own, and opening or closing the panel is a page load, not a change on one page. A calendar view must be able to be drawn as something behind another page: its markup must not rely on being the only `main` or the only heading. Whatever looks for a control in a page has to pass over what is inert.
+
+## Amendment: a form whose wall script does not show it (#417)
+
+The form is served hidden, and the wall script shows it once it has cleared what a disconnection left behind. That script is inline in the panel's page, so its address cannot fail to answer, but it can throw, and an answer to a posted form can stop arriving before the script's end: the service worker hands over only whole pages, and it is not asked about those. The panel then had a heading and no control.
+
+A second inline script, before the form, shows the form in that case (`src/browser/form-fallback.ts`). It waits for `DOMContentLoaded`: the browser has then read the page to its end, so the wall script has run or never will. The wall script takes the fallback's element off the page in the moment it has asked to clear the snapshot, and with it undertakes to show the form. The fallback shows the form only when its element is still there. No time limit is involved, so a page that arrives slowly, or that waits for another page's lock on the snapshot, is not overtaken. A form that arrived only in part stays hidden, since it could be sent without some of its fields, and the page says so and offers the way back to the calendar. Once the wall script has undertaken to show the form, only a lock on the snapshot that is never granted hides it for good, as before this change.
+
+The fallback works only once its own script has arrived whole and the connection has closed. An answer that is cut inside or before that script, or whose connection stays open while nothing more arrives, still leaves a heading alone.
+
+The fallback sends nothing. What the household then sends is the browser's own post, which the server answers as it does for a browser without scripts. The panel has the draft it gave back count as sent with that post too, when the wall script threw after giving it back. The calendar that says the event was saved then discards the draft, and a form that comes back in its place keeps it. Cancel discards the draft on such a page too.
+
+It runs once, as the page is first read, and never when the page comes back from the back-forward cache. Without scripts the `noscript` style shows the form, as before. The policy of the wall pages names this script by its hash beside the wall script's and allows no other inline script.
+
+Not chosen:
+
+- **A style that shows the form after some seconds.** It needs no script, but a page that arrives slowly would show its form before the snapshot is cleared.
+- **Catching errors in the wall script alone.** It covers a throw, and not a script whose end never arrived.
+- **A fallback at an address of its own.** The policy would stay as it is, but the fallback could fail to load just as what it stands in for.
+- **Serving the form shown, for a script to hide.** The form would be on screen until that script ran, and nothing would show it again after a throw.

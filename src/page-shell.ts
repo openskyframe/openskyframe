@@ -1,6 +1,8 @@
 // The one shell every page is sent in: the wall display's pages and the administrator's.
 import { createHash } from "node:crypto";
 import type { Appearance } from "./browser/appearance.ts";
+import type { IdleSettings } from "./browser/idle-settings.ts";
+import { idleSettingsAttributes } from "./browser/stated-idle-settings.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { stylesheetPath } from "./stylesheet.ts";
 
@@ -27,17 +29,31 @@ export function revealedWithoutScripts(what: keyof typeof revealWithoutScripts) 
 export const pageStyleSources = ["'self'", ...Object.values(revealWithoutScripts).map((style) =>
   `'sha256-${createHash("sha256").update(style).digest("base64")}'`)].join(" ");
 
+/**
+ * A script that does nothing, for the head of a page that serves its calendar hidden for its script to show. No script
+ * runs before the stylesheets above it have arrived, and what comes after a script waits for it. Without this one the
+ * body is there first, and as the stylesheet arrives Firefox can paint it before the script at its end has run: the
+ * frame without its calendar. With it there is no body to paint until then, and the page before stays on screen.
+ */
+export const stylesheetFirst = "0;";
+
 /** The root element of every page, as it opens. */
 const rootElement = '<html lang="en">';
 
 /**
  * A page as it is sent to a paired wall display: its root element states the display's appearance, the default
- * among them, and the stylesheet draws the page by it. A page sent to any other browser states none, and follows that
+ * among them, and the stylesheet draws the page by it. It says too when the display's screensaver is a plugin. A page sent to any other browser states none, and follows that
  * browser's preferences.
  */
-export function statingAppearance(page: string, { theme, effects }: Appearance) {
+export function statingAppearance(page: string, { theme, effects }: Appearance, screensaverPlugin = false) {
   if (!page.includes(rootElement)) throw new Error("A page states an appearance only on the root element the page shell writes.");
-  return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}">`);
+  return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}"${screensaverPlugin ? ` ${wallHooks.screensaverPlugin}` : ""}>`);
+}
+
+/** Has a page that states a display's appearance state its idle settings beside that, the default ones among them. */
+export function statingIdleSettings(page: string, settings: IdleSettings) {
+  const attributes = idleSettingsAttributes(settings).map(([hook, value]) => ` ${hook}="${value}"`).join("");
+  return page.replace(/<html lang="en"[^>]*(?=>)/, (root) => root + attributes);
 }
 
 /**

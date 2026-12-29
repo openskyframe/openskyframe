@@ -62,12 +62,12 @@ export async function assertNoWcagViolations(page: Page, screen: string) {
 }
 
 /**
- * The pages the audit opens beyond those of the walk, which runs it on every entry: each address with the screen of
- * the test that opens it with `assertAuditedInEveryAppearance`, which asserts the page is there. With the walk's
+ * The pages the audit opens beyond those of the walk, which runs it on every entry: each address with the screens of
+ * the tests that open it with `assertAuditedInEveryAppearance`, which asserts the page is there. With the walk's
  * pages, these are the audit's list, which page-coverage.test.ts compares with the pages the application serves.
  */
-export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, string> = new Map([
-  ["/wall/events/edit", "edit form with the current event"],
+export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, readonly string[]> = new Map([
+  ["/wall/events/edit", ["edit form with the current event", "an event form that arrived only in part"]],
 ]);
 
 /**
@@ -77,7 +77,7 @@ export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, string> = new Map([
  */
 export async function assertAuditedInEveryAppearance(page: Page, screen: string) {
   const address = new URL(page.url()).pathname as PageAddress;
-  assert.equal(auditedBeyondTheWalk.get(address), screen, `Expected ${screen} at ${address} among the pages the audit opens beyond the walk`);
+  assert.ok(auditedBeyondTheWalk.get(address)?.includes(screen), `Expected ${screen} at ${address} among the pages the audit opens beyond the walk`);
   const check = async (shown: string) => {
     await assertNoWcagViolations(page, shown);
     assert.deepEqual(describeShortContrast(shown, (await measureContrast(page)).short), [], `${shown}: expected WCAG 2.2 AA contrast as the browser drew it`);

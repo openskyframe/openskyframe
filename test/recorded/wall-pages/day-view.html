@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-effects="full">
+<html lang="en" data-theme="light" data-effects="full" data-when-idle="both" data-screensaver-after="10" data-dark-after="360">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Thursday, August 12, 2027 · OpenSkyframe</title>
   <link rel="stylesheet" href="/styles.css">
-  <noscript><style></style></noscript>
+  <script></script><noscript><style></style></noscript>
 </head>
 <body class="wall-calendar">
   <a class="skip-link" href="#centre">Skip to main content</a><main id="centre" tabindex="-1" hidden>
@@ -21,7 +21,7 @@
         <a href="/wall/calendar?view=day&amp;date=2027-08-12" aria-current="page">Day</a>
         <a href="/wall/calendar?view=agenda&amp;date=2027-08-12">Agenda</a>
         </span>
-        
+        <form method="post" action="/wall/meals/overlay" class="meal-overlay-switch"><input type="hidden" name="overlay" value="shown"><input type="hidden" name="returnTo" value="/wall/calendar?view=day&amp;date=2027-08-12"><button type="submit" aria-pressed="false" aria-label="Meals on the calendar">Meals</button></form>
         <span class="month-steps">
         <a class="step step-back" href="/wall/calendar?view=day&amp;date=2027-08-11"><span class="visually-hidden">Previous day</span></a>
         <a href="/wall/calendar?view=day">Today</a>
