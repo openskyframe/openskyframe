@@ -187,6 +187,33 @@ test("a page without a calendar that takes the place of another in the night, on
   t.diagnostic(`${asked} requests held back`);
 });
 
+for (const [how, fails] of [
+  ["throws", () => { Object.defineProperty(navigator, "serviceWorker", { get() { throw new Error("made to throw"); } }); }],
+  ["is refused the lock to keep the calendar", () => { navigator.locks.request = () => Promise.reject(new DOMException("made to refuse", "InvalidStateError")); }],
+] as const) {
+  test(`a page that says that its calendar is not shown, as its script ${how}, is black for the night and back at its end all the same, on a wall display an hour slow`, { timeout: 120_000 }, async (t) => {
+    const { wall, admin, pass, until, together } = await nightWall(t, { slow: hours });
+    await setWallIdleSettings(admin, 1, { nightHours });
+    await pass(16_000);
+    await wall.addInitScript(fails);
+    await wall.reload();
+    const notShown = wall.getByRole("heading", { name: "Calendar not shown", exact: true });
+    await notShown.waitFor();
+    assert.equal(await wall.evaluate(() => document.querySelector(".calendar")), null);
+    await together();
+    await until(chicago("10T22:00") - 1000);
+    assert.deepEqual(await shows(wall), calendar);
+    await until(chicago("10T22:00"));
+    await wall.locator(dark).waitFor();
+    assert.equal((await lit(wall, admin)).pixels, 0);
+    await until(chicago("11T06:00") - 1000);
+    assert.deepEqual(await shows(wall), black);
+    await until(chicago("11T06:00"));
+    await wall.locator(dark).waitFor({ state: "detached" });
+    assert.equal(await notShown.isVisible(), true);
+  });
+}
+
 test("a wall display that lost the server in the evening is dark by its night hours all the same, and shows the disconnected calendar as they end, with no touch", { timeout: 120_000 }, async (t) => {
   const { wall, admin, pass, until, stopServer } = await nightWall(t);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
