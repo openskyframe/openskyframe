@@ -50,12 +50,21 @@ test("a long piece lies still in its place while it folds and while it unfolds: 
 
 test("a long piece that takes the path of a short one in the middle of a round, or a short one that of a long one, folds or does not as is its own way", () => {
   const short: Shape = { kind: "entry", width: 380, height: 60 };
+  let takenOver = 0;
   for (const round of [0, 1, 3]) for (const time of [6, 15, 25, 60]) {
     const under = (shape: Shape) => ({ falls: fallsOf(shape, round).map(({ fall }) => fall), time });
     const [longer, shorter] = [fallsOf(bar, round, under(short)), fallsOf(short, round, under(bar))];
     for (const each of longer) assert.ok(widthsInPlace(each).length > 60);
     for (const { fall } of shorter) assert.notEqual(poseAt(fall, fall.releasedAt + 0.4).angle, 0);
+    // It falls from where its own swing lets it go, also where it was loose before it took the path over.
+    takenOver += [...longer, ...shorter].filter(({ fall }) => fall.releasedAt <= time).length;
+    for (const { fall } of [...longer, ...shorter]) {
+      const [before, after] = [-0.0001, 0.0001].map((aside) => poseAt(fall, fall.releasedAt + fall.hangsFor + aside));
+      const jumps = Math.hypot(after.x - before.x, after.y - before.y);
+      assert.ok(jumps < 0.5 && Math.abs(after.angle - before.angle) < 0.01, `it jumps ${jumps} px as it lets go, in round ${round} at ${time}`);
+    }
   }
+  assert.ok(takenOver > 100, `${takenOver} pieces were loose`);
 });
 
 test("a long piece hangs by its upper left corner, to which it folded", () => {
