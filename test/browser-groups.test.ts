@@ -79,7 +79,7 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   const drafts = groupOf("test/browser/event-panel-drafts.test.ts");
   const panel = groupOf("test/browser/event-panel.test.ts");
   assert.ok(reconnect && drafts && panel);
-  assert.deepEqual(filesOf(reconnect), ["test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
+  assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
   assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });

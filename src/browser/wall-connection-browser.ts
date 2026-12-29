@@ -513,14 +513,20 @@ export function fitAllDay(browser: Pick<BrowserWindow, "ResizeObserver" | "docum
   const hours = hoursView(within);
   if (!hours) return;
   const { view, scroller } = hours;
+  // A watch tells of every size once as it begins: a view that is as it was fitted is left where it is.
+  let fitted: string | undefined;
+  const asMeasured = (room: AllDayRoom) => JSON.stringify([room, sizeOf(scroller)]);
   function fit() {
     const room = hours && allDayRoom(browser, hours);
+    if (fitted === (room && asMeasured(room))) return;
+    fitted = undefined;
     if (!room) return;
     const untouched = standsAsOpened(within);
     const scrolls = allDayScrollsAway(room);
     if (scrolls) view.setAttribute(wallHooks.allDayScrolls, "");
     else view.removeAttribute(wallHooks.allDayScrolls);
     view.style.setProperty(allDayHeightProperty, `${scrolls ? 0 : room.allDay}px`);
+    fitted = asMeasured(room);
     const opened = openings.get(within);
     if (opened?.scroller !== scroller) return;
     if (untouched) openHours(browser, within, opened.instant + browser.Date.now() - opened.displayTime, opened.householdTimezone);
@@ -845,7 +851,6 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
     fitWeekHeadings(browser, snapshotCalendar);
-    fitAllDay(browser, snapshotCalendar);
     fitMonth(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
@@ -872,6 +877,10 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
       const opens = asOpened || date !== undefined && firstDateShown(snapshotCalendar) !== date;
       const drawing = ++drawings;
       drawRegions(browser, snapshotCalendar, screen.calendar, () => drawing === drawings);
+      // By the room that the regions leave it.
+      fitAllDay(browser, snapshotCalendar);
+      const before = drawing === 1 ? hoursPlaceLeft(browser, snapshotCalendar) : undefined;
+      if (before) return scrollToPlace(browser, before, { byWayOfTop: true });
       scrollToPlace(browser, place);
       if (!opens || !screen.calendar) return;
       const { refreshedAt, displayTimeAtRefresh, householdTimezone } = screen.calendar;
@@ -1007,6 +1016,16 @@ function isReturnedTo(browser: BrowserWindow) {
   return navigation?.type === "reload" || navigation?.type === "back_forward";
 }
 
+/** Whether a place is that of other dates than the ones a day or a week shows. */
+const isOfOtherDates = ({ date }: Place, within: PageElement) => date !== undefined && date !== firstDateShown(within);
+
+/** Where somebody had scrolled the hours of a day or a week on this page before the browser loaded it again or went back to it. */
+function hoursPlaceLeft(browser: BrowserWindow, within: PageElement): Place | undefined {
+  if (!isReturnedTo(browser)) return undefined;
+  const before = hoursPlaces(browser).find(([url]) => url === addressOf(browser))?.[1];
+  return before && !before.asOpened && !isOfOtherDates(before, within) ? before : undefined;
+}
+
 /** How the calendar behind a panel was scrolled when it was last on screen, whatever pages came in between. */
 function calendarPlaceLeft(browser: BrowserWindow, view: string | undefined): Place {
   try {
@@ -1061,7 +1080,6 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
   const left = placeLeftFor(browser);
-  const isOfOtherDates = ({ date }: Place, centre: PageElement) => date !== undefined && date !== firstDateShown(centre);
   const placeLeft = left && calendar && isOfOtherDates(left, calendar) ? undefined : left;
   const returnToPlace = () => scrollToPlace(browser, placeLeft ?? { top: 0 }, { byWayOfTop: true });
   /**
@@ -1076,8 +1094,8 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       if (placeLeft.asOpened) noteOpening(browser, centre, ...clockOf(calendar));
       return;
     }
-    const before = !left && isReturnedTo(browser) ? hoursPlaces(browser).find(([url]) => url === addressOf(browser))?.[1] : undefined;
-    if (before && !before.asOpened && !isOfOtherDates(before, centre)) scrollToPlace(browser, before, { byWayOfTop: true });
+    const before = left ? undefined : hoursPlaceLeft(browser, centre);
+    if (before) scrollToPlace(browser, before, { byWayOfTop: true });
     else openHours(browser, centre, ...clockOf(calendar));
   };
   /** The server's clock as it drew a calendar, and the household's timezone. */
@@ -1117,6 +1135,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     if (!shown) return;
     if (!shown.hidden) place = placeShown(shown);
     if (calendar && !shown.hidden) leaveCalendarPlace();
+    if ((calendar || snapshotCalendar) && !shown.hidden && place.date !== undefined) leaveHoursPlace();
     shown.hidden = true;
     if (behind) behind.hidden = true;
   };
@@ -1128,13 +1147,15 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     } catch {
       // The calendar behind a panel is drawn from its top.
     }
-    if (!showedHours()) return;
+  };
+  const leaveHoursPlace = () => {
     const address = addressOf(browser);
     try {
       const others = hoursPlaces(browser).filter(([url]) => url !== address).slice(1 - hoursPlacesKept);
       browser.sessionStorage.setItem(hoursPlacesKey, JSON.stringify([...others, [address, place]]));
     } catch {
-      // The hours open as on any page.
+      // The hours open as on any page, and not where they were some time before.
+      try { browser.sessionStorage.removeItem(hoursPlacesKey); } catch {}
     }
   };
   // A calendar that stands in for the page has its place left for the page to come: they show the same.
@@ -1230,7 +1251,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         fitCalendar(hidden);
         returnToPlace();
         openCalendar(hidden);
+        const asOpened = standsAsOpened(hidden);
         focusLeft?.();
+        // The browser brings what has the focus back into sight. Nobody has scrolled the view by that.
+        if (asOpened) noteOpening(browser, hidden, ...clockOf(calendar));
       }
     },
     hide,
