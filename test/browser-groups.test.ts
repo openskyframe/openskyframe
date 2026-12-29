@@ -99,12 +99,12 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, and the places of the picture's dates, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, the places of the picture's dates, and the calendar that a touch of it shows after a change, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-view.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/day-view-place.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-view.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
@@ -117,6 +117,9 @@ test("the month view, the month fitting the screen (#134), the install check and
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);
+  const changed = groupOf("test/browser/idle-changed-calendar.test.ts");
+  assert.ok(changed);
+  assert.deepEqual(filesOf(changed), ["test/browser/idle-changed-calendar.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {
