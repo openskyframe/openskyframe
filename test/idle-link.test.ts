@@ -323,6 +323,19 @@ test("a page server that closes ends the tries of a power-up and the wait betwee
   }
 });
 
+test("a page that goes dark just after one of the tries made each minute has the screen powered off no sooner than a second after that try", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: Infinity });
+  await says({ kind: "awake" });
+  await pass(68_000);
+  assert.equal(session.powered.length, 6);
+  await pass(5);
+  await says({ kind: "dark" });
+  await pass(994);
+  assert.deepEqual(session.powered.slice(5), ["on"]);
+  await pass(1);
+  assert.deepEqual(session.powered.slice(5), ["on", "off"]);
+});
+
 test("a page server that closes between two of the tries made each minute, or during one, leaves no wait behind and makes no further try", async (t) => {
   for (const underWay of [false, true]) {
     const { session, says, pass, close, waiting } = await clientPages(t, { powerUpFails: Infinity, powerTakes: underWay ? 500 : 0 });

@@ -127,8 +127,8 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   }
 
   /**
-   * Powers the screen up. The page says that it is awake until that is taken, and no longer, so a power-up that fails is
-   * tried again, a few times quickly and then each minute, until the page says something newer or the page server closes.
+   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again, a few times
+   * quickly and then each minute, until the page says something newer or the page server closes.
    * Returns false when the tries ended by either.
    */
   async function powerUp() {
