@@ -379,8 +379,15 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       serverLost = undefined;
       stopWaitingForExpiry();
       lastReply = { snapshot, requestedAt };
+      // The server is back. The page can be let go before this reply is followed, by the idle settings it brings, and then
+      // goes where the disconnected calendar page would have taken it, and not to that page.
+      if (held?.returnsTo) held.outcome = { goTo: held.returnsTo };
       if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
       idleness?.showCalendar(snapshot);
+      if (snapshot.idleSettings) {
+        page.applyIdleSettings(snapshot.idleSettings);
+        idleness?.idleSettingsChanged(snapshot);
+      }
       const lists = await askListsReply(isCurrent);
       if (lists === "not shown" || !isCurrent()) return undefined;
       const plan = await askMealPlanReply(isCurrent);

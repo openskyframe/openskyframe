@@ -17,6 +17,7 @@ import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import type { Appearance } from "./appearance.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
@@ -404,6 +405,10 @@ export type WallPage = {
   appearance(): Appearance | undefined;
   /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
   applyAppearance(appearance: Appearance | undefined): void;
+  /** The wall display's idle settings as the page states them now. Undefined on a page that states none. */
+  idleSettings(): IdleSettings | undefined;
+  /** Has the page state these from now on. The idleness adapter reads them there, and is told of it (`idleSettingsChanged`). */
+  applyIdleSettings(settings: IdleSettings): void;
   /**
    * Says that `reveal` will be called, however long that takes. A page whose script never says so, as one that threw
    * before it did, shows its form by itself (form-fallback.ts).
@@ -456,6 +461,12 @@ export type WallIdleness = {
   onUncover(listener: () => void): void;
   /** Gives the calendar as the server has it now, which the picture shows from now on. The server is not lost any more. */
   showCalendar(snapshot: CalendarSnapshot): void;
+  /**
+   * The page states the display's idle settings anew. Where they are others than before, what covers the page is at once
+   * what is due by them, with nobody touching the display: a picture or dark can begin by this, and end. A picture that
+   * begins shows the calendar of `snapshot`, the reply that brought them, if there is one.
+   */
+  idleSettingsChanged(snapshot?: CalendarSnapshot): void;
   /** The server is lost: a picture goes on with the calendar it has, and says so until it is given the next one. */
   loseServer(): void;
   /** What a picture shows may not be shown any more: ends it without a touch. The display still goes dark at its time, and one that is dark stays so. */

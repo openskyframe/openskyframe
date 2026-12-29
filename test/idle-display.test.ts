@@ -7,6 +7,7 @@ import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import * as inMemoryAdapters from "../src/browser/idle-display-memory.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import type { CalendarData, CalendarDay, Screensaver } from "../src/browser/screensaver.ts";
 import { stillPlace } from "../src/browser/still-calendar.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
@@ -1292,6 +1293,162 @@ test("a display whose access is gone ends its picture for good, and what is touc
   assert.equal(used.inputs.key("KeyA"), true);
   used.clock.advance(20 * minute);
   assert.deepEqual(used.told, []);
+});
+
+/** The administrator saves other idle settings, and the display is told of them with its next check. */
+function administratorSaves(wall: ReturnType<typeof open>, settings: Parameters<typeof wall.page.setIdleSettings>[0]) {
+  wall.page.setIdleSettings(settings);
+  wall.idleness.idleSettingsChanged();
+}
+
+test("a wall display has the idle times it was given: its screensaver after one, and dark after the other", () => {
+  const page = inMemoryPage();
+  page.setIdleSettings({ screensaverAfterMinutes: 3, darkAfterMinutes: 5 });
+  const wall = open({ page });
+  wall.clock.advance(3 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(2 * minute);
+  assert.equal(wall.sees(), "dark");
+});
+
+test("a wall display with Screensaver only is never dark, and a touch starts its time again", () => {
+  const page = inMemoryPage();
+  page.setIdleSettings({ whenIdle: "screensaver" });
+  const wall = open({ page });
+  for (let days = 0; days < 3; days++) {
+    wall.clock.advance(10 * minute);
+    assert.equal(wall.sees(), "screensaver");
+    wall.clock.advance(24 * 60 * minute);
+    assert.equal(wall.sees(), "screensaver");
+    wall.inputs.press().lift();
+    wall.clock.advance(second);
+    assert.equal(wall.sees(), "calendar");
+  }
+});
+
+test("a wall display with Dark only starts no screensaver, and goes dark from the calendar", () => {
+  const page = inMemoryPage();
+  page.setIdleSettings({ whenIdle: "dark" });
+  const wall = open({ page });
+  wall.clock.advance(360 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  assert.deepEqual(wall.told, []);
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "dark");
+  wall.inputs.press().lift();
+  wall.clock.advance(second);
+  assert.equal(wall.sees(), "calendar");
+});
+
+test("a time shortened to one that has passed takes effect as the display is told, with no touch: the screensaver starts, and then the display goes dark", () => {
+  const wall = open();
+  wall.clock.advance(4 * minute);
+  administratorSaves(wall, { screensaverAfterMinutes: 3 });
+  assert.equal(wall.sees(), "screensaver");
+  administratorSaves(wall, { screensaverAfterMinutes: 3, darkAfterMinutes: 4 });
+  assert.equal(wall.sees(), "dark");
+});
+
+test("a time shortened to one still to come is counted from the last touch", () => {
+  const wall = open();
+  wall.clock.advance(4 * minute);
+  administratorSaves(wall, { screensaverAfterMinutes: 6 });
+  wall.clock.advance(2 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+});
+
+for (const [name, starts, settings, expected] of [
+  ["a screensaver, with its time made longer", idle, { screensaverAfterMinutes: 30 }, "calendar"],
+  ["a screensaver, with Dark only", idle, { whenIdle: "dark" }, "calendar"],
+  ["a still calendar, with Dark only", still, { whenIdle: "dark" }, "calendar"],
+  ["dark, with its time made longer", dark, { darkAfterMinutes: 1440 }, "screensaver"],
+  ["dark, with Screensaver only", dark, { whenIdle: "screensaver" }, "screensaver"],
+  ["dark, with Dark only and its time made longer", dark, { whenIdle: "dark", darkAfterMinutes: 1440 }, "calendar"],
+] as const) {
+  test(`what covers the page and is not due any more goes as the display is told, with no touch: ${name}`, () => {
+    const page = inMemoryPage();
+    page.focusField();
+    const wall = starts({ page });
+    assert.equal(page.focus(), "nothing");
+    administratorSaves(wall, settings);
+    assert.equal(wall.sees(), expected);
+    assert.equal(wall.layer.over(), expected === "calendar" ? "nothing" : "picture");
+    assert.equal(wall.idleness.holdsPage(), expected !== "calendar");
+    assert.equal(wall.released() > 0, expected === "calendar");
+    assert.equal(page.focus(), expected === "calendar" ? "field" : "nothing");
+    // The page takes the next touch, and a screensaver or dark comes at its time, counted from it.
+    const touch = wall.inputs.press();
+    touch.lift();
+    assert.equal(touch.reachedPage(), expected === "calendar");
+    wall.clock.advance(second);
+    assert.equal(wall.sees(), "calendar");
+    assert.equal(page.focus(), "field");
+    const { whenIdle, screensaverAfterMinutes, darkAfterMinutes } = { ...defaultIdleSettings, ...settings };
+    wall.clock.advance((whenIdle === "dark" ? darkAfterMinutes : screensaverAfterMinutes) * minute);
+    assert.equal(wall.sees(), whenIdle === "dark" ? "dark" : starts === still ? "still calendar" : "screensaver");
+    // A picture waits for dark and for the next minute, and nothing is left of what was waited for before.
+    assert.ok(wall.clock.waiting() <= 2, `${wall.clock.waiting()} waits`);
+  });
+}
+
+test("a display that is told the settings it has already goes on as it is: a picture is not started again, and one that is dark stays so though its clock was set back", () => {
+  const picture = idle();
+  picture.clock.advance(minute);
+  const before = picture.told.filter((call) => call.startsWith("start")).length;
+  administratorSaves(picture, {});
+  assert.equal(picture.sees(), "screensaver");
+  assert.equal(picture.told.filter((call) => call.startsWith("start")).length, before);
+  picture.clock.advance(349 * minute);
+  assert.equal(picture.sees(), "dark");
+
+  const night = dark();
+  night.clock.setBack(400 * minute);
+  administratorSaves(night, {});
+  assert.equal(night.sees(), "dark");
+});
+
+test("a picture that is due under other settings too is not started again, and dark comes at its new time", () => {
+  const wall = idle();
+  administratorSaves(wall, { darkAfterMinutes: 20 });
+  assert.equal(wall.sees(), "screensaver");
+  assert.equal(wall.told.filter((call) => call.startsWith("start")).length, 1);
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "dark");
+});
+
+test("other settings light no page that is hidden, and leave the end of a waking touch alone", () => {
+  const hidden = dark();
+  hidden.page.hide();
+  administratorSaves(hidden, { whenIdle: "screensaver" });
+  assert.equal(hidden.sees(), "calendar");
+  hidden.clock.advance(24 * 60 * minute);
+  assert.equal(hidden.layer.over(), "nothing");
+
+  const woken = idle();
+  const touch = woken.inputs.press();
+  administratorSaves(woken, { screensaverAfterMinutes: 1, darkAfterMinutes: 2 });
+  assert.equal(woken.layer.over(), "clear layer");
+  touch.lift();
+  assert.equal(touch.reachedPage(), false);
+  woken.clock.advance(second);
+  assert.equal(woken.layer.over(), "nothing");
+  woken.clock.advance(minute);
+  assert.equal(woken.sees(), "screensaver");
+});
+
+test("a screensaver that failed is not started by other settings before the next touch", () => {
+  const wall = open({ screensaver: inMemoryScreensaver({ fails: "start" }) });
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.sees(), "calendar");
+  administratorSaves(wall, { screensaverAfterMinutes: 5 });
+  assert.equal(wall.sees(), "calendar");
+  assert.equal(wall.told.filter((call) => call.startsWith("start")).length, 1);
 });
 
 test("nights of picture, dark, wake and changed calendars leave no timer behind", () => {
