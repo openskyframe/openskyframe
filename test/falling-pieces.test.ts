@@ -1,17 +1,18 @@
 // "Falling pieces" on a stand-in canvas: what a household sees of its month at each moment of a round.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
 import { heightOfDate, monthSizes } from "../src/browser/month-layout.ts";
-import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
+import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
+import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
-import { onStandInScreen, type StandInCanvas, type Words } from "./stand-in-canvas.ts";
+import { onStandInScreen, type Words } from "./stand-in-canvas.ts";
 
 const dates = Array.from({ length: 30 }, (_, index) => String(index + 1));
 const titles = Object.values(entries).flat().map(([title]) => title);
@@ -19,93 +20,12 @@ const entryTimes = Object.values(entries).flat().map(([, , time]) => time);
 /** Every piece of the month that has words of its own. */
 const pieces = [...dates, ...titles, "+3 more"];
 
-const noon: ScreensaverNow = { instant: Date.UTC(2027, 5, 10, 17, 20), time: "12:20 PM", date: "Thursday, June 10" };
-const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 / 8 };
-/**
- * For where words are, with no pixels. A pixel of this screen is smaller than the space between two pieces. On a coarser
- * one the copy of a piece, which is of whole pixels, takes in words of its neighbour or wipes them out.
- */
-const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 / 4 }, every: Infinity };
-
-function start({ size = wallScreen, every, theme = "light", data = june, replaces }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData; replaces?: boolean } = {}) {
-  const screen = onStandInScreen(fallingPieces, { size, every, data, replaces, now: noon, theme: themeOf(theme) });
-  const { running } = screen;
-  let second = 0;
-  /** The second at which each part of the picture that has been on screen began, by its round, the opening being round -1. */
-  const began = new Map<number, number>();
-  /** Has the part of the picture on screen that a moment is in, going through those before it, and gives the moment in it. */
-  function goTo(moment: number) {
-    // Nothing is worked out of the opening before its first second.
-    if (running.now().round < 0) running.frame(Math.max(1, second) * 1000);
-    const round = Math.floor((moment - openingLasts) / roundLasts);
-    const wanted = moment < openingLasts ? -1 : round;
-    while (running.now().round !== wanted) {
-      const { round: at, began: from, ends } = running.now();
-      began.set(at, from);
-      // A hair after its first second, which is not told to the last decimal.
-      running.frame((at < wanted ? ends : began.get(wanted) ?? 1) * 1000 + 0.01);
-    }
-    return moment < openingLasts ? moment : moment - openingLasts - round * roundLasts;
-  }
-  return {
-    ...screen,
-    /** The second since the start at which a moment is shown, and the other way round. The picture goes as slowly at each as what is on it asks for. */
-    secondAt(moment: number) {
-      const inPart = goTo(moment);
-      return running.now().secondAt(inPart);
-    },
-    momentAt(at: number) {
-      running.frame(at * 1000);
-      const { round, momentAt } = running.now();
-      return momentAt(at) + (round < 0 ? 0 : openingLasts + round * roundLasts);
-    },
-    /** Draws a second since the start. */
-    at(next: number) {
-      second = next;
-      running.frame(second * 1000);
-    },
-    /** Draws a moment, in seconds of a month that is not slowed down, and gives the picture's pixels. */
-    draw(moment: number) {
-      this.at(this.secondAt(moment));
-      return screen.canvas.pixels.slice();
-    },
-    /** The second at which a change that has been told begins, which can have to wait for the next round. */
-    changeBegins() {
-      for (let waited = 0; waited < 3 * changeLasts; waited += 0.5) {
-        const { changesAt } = running.now();
-        if (changesAt !== undefined) return changesAt;
-        this.at(second + 0.5);
-      }
-      return assert.fail("no change begins");
-    },
-    /** Changes the calendar after what was drawn last, and gives the second at which that begins. */
-    update(changed: CalendarData) {
-      running.update(changed);
-      return this.changeBegins();
-    },
-    placeOf(text: string): Words | undefined {
-      return screen.words().find((words) => words.text === text) as Words | undefined;
-    },
-  };
-}
-type Screen = ReturnType<typeof start>;
-
-/**
- * What draws thousands of pictures waits for this now and then. All test files share one process, and one that measures
- * real time, as that of a reply kept open by a line every 15 seconds does, needs its timers to go off in between.
- */
-const letOthersRun = () => wait(1);
-
 /** Two pictures are the same. `deepEqual` would make a list of all that differs, which takes gigabytes for two pictures. */
 function assertSamePicture(one: Uint8ClampedArray, other: Uint8ClampedArray, name: string) {
   assert.equal(one.length, other.length, name);
   const differs = one.findIndex((value, index) => value !== other[index]);
   assert.ok(differs < 0, `${name}: the pictures differ from pixel ${Math.floor(differs / 4)} on`);
 }
-
-/** A moment of a round, counted from 0. */
-const inRound = (round: number, seconds: number) => openingLasts + round * roundLasts + seconds;
-const heapUp = heapFrom + roundParts.heap / 2;
 
 /** How far each piece is from where it is in the month on screen `whole`, which stands elsewhere on the screen. */
 function apart(screen: Screen, whole: Map<string, Words>) {
@@ -591,93 +511,6 @@ test("on any screen and with any month, the heap lies on the screen and the mont
   }
 });
 
-/** A wall display, 1920 by 1080 px in full detail, of which one pixel in 11 across and down is looked at. */
-const inDetail = { size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 11 };
-/** The same for the opening, where so many small letters pass at once that one pixel in 11 may tell a sixth too much. */
-const inFinerDetail = { ...inDetail, every: 5 };
-
-/** The light of a colour channel of a pixel, by its number from 0 to 255. */
-const linear = Float32Array.from({ length: 256 }, (_, number) => {
-  const value = number / 255;
-  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-});
-
-/**
- * As many flashes as there can have been in any second in any part of the screen, as WCAG 2.3.1 has them. A flash is
- * two opposing changes of a tenth or more in relative luminance, the darker below 0.8, of a quarter of a part of the
- * screen, a part being a third of its width by a third of its height (341 by 256 of 1024 by 768). Each flash takes a
- * quarter of the part getting lighter and a quarter getting darker within the second, wherever and whenever in it
- * those are, so there are no more flashes than quarters that did both.
- *
- * The picture is that of a wall display, 1920 by 1080 px in full detail, as a smaller one has less to flash. One pixel
- * in 11 across and down is looked at, about 700 in each part. The ADR has what Firefox makes of the same moments, and
- * `mostAllowed` what is asked here for it.
- */
-async function mostFlashes<Running extends RunningScreensaver>({ canvas, running }: { canvas: StandInCanvas; running: Running }, from: number, lasts: number,
-  /** What the screensaver is told before and meanwhile, each at a second of its time, in order. */
-  happens: readonly (readonly [at: number, tell: (running: Running) => void])[] = []) {
-  const samplesPerSecond = 15;
-  const { across, down } = canvas;
-  // Of each pixel: the last extreme of its light, and whether it was going up or down.
-  const extreme = new Float32Array(across * down);
-  const going = new Int8Array(across * down);
-  /** Each pixel as it was at the sample before: one that is as it was then tells nothing new. */
-  const before = new Uint32Array(across * down);
-  // A part of the screen is four twelfths of it across and four down, wherever it begins.
-  const cellOf = Uint8Array.from({ length: across * down }, (_, index) => Math.floor(Math.floor(index / across) * 12 / down) * 12 + Math.floor(index % across * 12 / across));
-  const pixelsIn = new Float64Array(144);
-  for (const cell of cellOf) pixelsIn[cell]++;
-  const inPart = (counts: Float64Array, first: number) => {
-    let sum = 0;
-    for (let cell = 0; cell < 16; cell++) sum += counts[first + (cell >> 2) * 12 + cell % 4];
-    return sum;
-  };
-  const parts = Array.from({ length: 144 }, (_, cell) => cell).filter((cell) => cell % 12 < 9 && cell < 108);
-  /** For each sample of the last second, and for the whole of it: how many pixels of each twelfth by a twelfth got lighter, and darker. */
-  const recent: [lighter: Float64Array, darker: Float64Array][] = [];
-  const second = [new Float64Array(144), new Float64Array(144)];
-  let most = 0;
-  let told = 0;
-  // What is told before the first look is told in its time, and the picture goes on from there.
-  for (; told < happens.length && happens[told][0] < from; told++) {
-    running.frame(happens[told][0] * 1000);
-    happens[told][1](running);
-  }
-  if (told > 0) for (let time = happens[told - 1][0]; time < from; time += 3) running.frame(time * 1000);
-  for (let sample = 0; sample < lasts * samplesPerSecond; sample++) {
-    if (sample % 100 === 0) await letOthersRun();
-    // From when the picture is there alone, without the page under it.
-    const time = from + sample / samplesPerSecond;
-    for (; told < happens.length && happens[told][0] <= time; told++) happens[told][1](running);
-    running.frame(time * 1000);
-    const { pixels, whole } = canvas;
-    const [lighter, darker] = [new Float64Array(144), new Float64Array(144)];
-    for (let index = 0; index < extreme.length; index++) {
-      if (sample > 0 && whole[index] === before[index]) continue;
-      before[index] = whole[index];
-      // Its relative luminance, as `luminance` in design-tokens.ts has that of a colour.
-      const light = 0.2126 * linear[pixels[index * 4]] + 0.7152 * linear[pixels[index * 4 + 1]] + 0.0722 * linear[pixels[index * 4 + 2]];
-      if (sample === 0) extreme[index] = light;
-      const change = light - extreme[index];
-      if (change === 0) continue;
-      if (Math.sign(change) === going[index]) extreme[index] = light;
-      else if (Math.abs(change) >= 0.1 && Math.min(light, extreme[index]) < 0.8) {
-        (change > 0 ? lighter : darker)[cellOf[index]]++;
-        going[index] = Math.sign(change);
-        extreme[index] = light;
-      }
-    }
-    recent.push([lighter, darker]);
-    const over = recent.length > samplesPerSecond ? recent.shift() : undefined;
-    second.forEach((counts, way) => counts.forEach((_, cell) => { counts[cell] += recent.at(-1)![way][cell] - (over?.[way][cell] ?? 0); }));
-    for (const part of parts) {
-      const flashes = Math.min(inPart(second[0], part), inPart(second[1], part)) / inPart(pixelsIn, part) / 0.25;
-      if (flashes > most) most = flashes;
-    }
-  }
-  return most;
-}
-
 test("the measure of flashes finds a strobe, on the whole screen and on a part of it, and none in a slow fade", async () => {
   const strobe = (rate: number, share: number): Screensaver => ({
     start: ({ canvas, theme }) => ({
@@ -798,18 +631,6 @@ function byLot(seed: number, detail = inDetail) {
 }
 
 const onEveryDate = (data: CalendarData, each: number) => changing(data, (day) => [...Array.from({ length: each }, (_, which) => added(day).map((event) => ({ ...event, id: `${event.id} ${which}` }))).flat(), ...day.events]);
-
-/**
- * The most that a stretch may flash here, for it to flash at most twice in any second on a wall. Rounds that came to 2.2
- * in a wall display's Firefox came to 1.6 here, and an opening comes to as much as there (ADR-0025).
- */
-const mostAllowed = { round: 1.5, opening: 1.8 };
-async function assertFlashesLittle(t: { diagnostic(message: string): void }, screen: Screen, from: number, lasts: number, changes?: Parameters<typeof mostFlashes<Screen["running"]>>[3]) {
-  const allowed = screen.running.now().round < 0 ? mostAllowed.opening : mostAllowed.round;
-  const most = await mostFlashes(screen, from, lasts, changes);
-  t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
-  assert.ok(most <= allowed, `${most}`);
-}
 
 /**
  * A month whose cards are written on in full: titles longer than any card is wide, times that take two lines, and the

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 const date = "2027-06-23";
@@ -196,7 +197,8 @@ test("at 1920 by 1080 the all-day events stay in place while they take at most h
 });
 
 test("all-day events that would take more than half scroll away with the hours, under the dates, which stay, and the view opens with the hours in half of the height and the current hour in sight", { timeout: 120_000 }, async (t) => {
-  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide, textSize: 200 });
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide, textSize: 200, now: householdNow });
+  const today = "2027-06-10";
   addAllDay(dataDirectory, 1, 10);
   let wall = paired;
   for (const view of ["day", "week"]) {
@@ -213,29 +215,16 @@ test("all-day events that would take more than half scroll away with the hours, 
   }
 
   // Today, whose hours begin at midnight for an event then, so that the current hour is mostly far below the first.
-  const now = await wall.locator("[data-household-timezone]").evaluate((calendar) => {
-    const parts = new Intl.DateTimeFormat("sv-SE", { timeZone: calendar.getAttribute("data-household-timezone")!, dateStyle: "short", timeStyle: "long" }).formatToParts(Date.now());
-    const of = (type: string) => parts.find((part) => part.type === type)!.value;
-    return { today: `${of("year")}-${of("month")}-${of("day")}` };
-  });
-  const midnight = await wall.evaluate((today) => {
-    const timezone = document.querySelector("[data-household-timezone]")!.getAttribute("data-household-timezone")!;
-    const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
-    let instant = Date.parse(`${today}T00:00:00.000Z`) - 86_400_000;
-    while (clock.format(instant) !== `${today} 00`) instant += 3_600_000;
-    return instant;
-  }, now.today);
-  addAllDay(dataDirectory, 11, 20, now.today);
-  addTimed(dataDirectory, "Early", new Date(midnight).toISOString(), new Date(midnight + 3_600_000).toISOString());
-  addTimed(dataDirectory, "Late", new Date(midnight + 23 * 3_600_000).toISOString(), new Date(midnight + 24 * 3_600_000).toISOString());
+  // It is noon by the household's clock (household-clock.ts) and stays noon's hour as this runs.
+  addAllDay(dataDirectory, 11, 20, today);
+  addTimed(dataDirectory, "Early", "2027-06-10T05:00:00.000Z", "2027-06-10T06:00:00.000Z");
+  addTimed(dataDirectory, "Late", "2027-06-11T04:00:00.000Z", "2027-06-11T05:00:00.000Z");
   for (const view of ["day", "week"]) {
-    wall = await openView(wall, `${origin}/wall/calendar?view=${view}&date=${now.today}`, wide);
+    wall = await openView(wall, `${origin}/wall/calendar?view=${view}&date=${today}`, wide);
     const { hours: firstHour, foot, datesTop } = await measured(wall);
     const hour = await wall.evaluate(() => {
-      const timezone = document.querySelector("[data-household-timezone]")!.getAttribute("data-household-timezone")!;
-      const step = 4 * Number(new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" }).format(Date.now()));
-      const { top, bottom } = document.querySelector(`.hours > [data-start-step="${step}"]`)!.getBoundingClientRect();
-      return { step, top, bottom };
+      const { top, bottom } = document.querySelector('.hours > [data-start-step="48"]')!.getBoundingClientRect();
+      return { top, bottom };
     });
     t.diagnostic(`${view}: ${JSON.stringify({ ...hour, firstHour, foot })}`);
     assert.ok(hour.top > datesTop && hour.bottom <= foot + 1, `${view}: the current hour, ${JSON.stringify(hour)}, is in sight above ${foot}`);

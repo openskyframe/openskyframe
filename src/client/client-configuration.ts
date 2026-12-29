@@ -1,5 +1,5 @@
 // The packaged client's configuration: the server address it opens, the household's certificate authority it was
-// given, and the idle time after which the kiosk session blanks the display. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
+// given, and the idle time after which the kiosk session blanks the display while no wall page has sent it idle settings. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";

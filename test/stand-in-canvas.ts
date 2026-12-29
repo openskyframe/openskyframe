@@ -101,8 +101,17 @@ let screen = { width: 0, height: 0, every: 1 };
 
 /** Does work whose canvases have words and no pixels, for a test that starts no screensaver. */
 export function withWordsAlone<Result>(work: () => Result): Result {
+  return onScreen({ ...screen, every: Infinity }, work);
+}
+
+/** Does work whose canvases have all their pixels, whatever the last screensaver was started with: all test files of a group share one process. */
+export function withEveryPixel<Result>(work: () => Result): Result {
+  return onScreen({ width: 0, height: 0, every: 1 }, work);
+}
+
+function onScreen<Result>(other: typeof screen, work: () => Result): Result {
   const before = screen;
-  screen = { ...screen, every: Infinity };
+  screen = other;
   try {
     return work();
   } finally {
