@@ -11,7 +11,7 @@ import { readPluginStatus } from "./screensaver-plugin.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked, calendarViewNamed, wallScreensaverFramePath } from "./wall-addresses.ts";
 import { calendarLaidOut } from "./wall-connection-browser.ts";
-import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
+import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, monthRoomAttribute, monthTextAttribute, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarData, CalendarPlace, PaintedCanvas, PlaceBox, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { OtherView, ReadElement } from "./screensaver-calendar.ts";
@@ -158,7 +158,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   }
 
   /** Where the page has the dates of a month, and what they draw. */
-  function datesOfMonth(calendar: IdleElement, calendarTop: number): OnIt {
+  function datesOfMonth(calendar: IdleElement, corner: { x: number; y: number }): OnIt {
     const cells = Array.from(calendar.querySelectorAll("tbody td"));
     const below = (selector: string) => cells.flatMap((cell) => {
       const part = cell.querySelector(selector)?.getBoundingClientRect();
@@ -166,16 +166,33 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       return part && part.width > 0 ? [part.y - cell.getBoundingClientRect().y] : [];
     })[0];
     const [number, entries] = [below(".day-number"), below(".events")];
+    const boxFrom = ({ x: left, y: top }: { x: number; y: number }, element: IdleElement | null): PlaceBox | undefined => {
+      const { x, y, width, bottom } = element?.getBoundingClientRect() ?? { x: 0, y: 0, width: 0, bottom: 0 };
+      return width > 0 ? { x: x - left, y: y - top, width, height: bottom - y } : undefined;
+    };
+    // Set only on a wall display's screen, where a month never scrolls (text-size-fit.ts).
+    const spacing = calendar.getAttribute(monthRoomAttribute) ?? "roomy";
+    const empty = calendar.querySelector("p.empty");
+    const nothing = boxFrom(corner, empty);
     return {
       weeks: cells.filter((_, index) => index % 7 === 0).map((cell) => {
         const { y, bottom } = cell.getBoundingClientRect();
-        return { y: y - calendarTop, height: bottom - y };
+        return { y: y - corner.y, height: bottom - y };
       }),
       ...number !== undefined && { number }, ...entries !== undefined && { entries },
       more: cells.map((cell) => {
         const { y, bottom } = cell.querySelector(hookSelector(wallHooks.moreOnDate))?.getBoundingClientRect() ?? { y: 0, bottom: 0 };
         return bottom - y;
       }),
+      ...spacing !== "roomy" && {
+        oneRow: cells.map((cell) => {
+          const own = cell.getBoundingClientRect();
+          const more = boxFrom(own, cell.querySelector(hookSelector(wallHooks.moreOnDate)));
+          return { number: boxFrom(own, cell.querySelector(".day-number")) ?? { x: 0, y: 0, width: 0, height: 0 }, ...more && { more } };
+        }),
+      },
+      ...cells.some((cell) => cell.hasAttribute(monthTextAttribute)) && { smaller: cells.map((cell) => cell.hasAttribute(monthTextAttribute)) },
+      ...nothing && { nothing: { ...nothing, size: parseFloat(browser.getComputedStyle(empty).fontSize) } },
     };
   }
 
@@ -193,7 +210,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
       calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom),
-        ...shows.kind === "month" ? datesOfMonth(calendar, y) : datesOfOther(shows.kind, calendar, { x, y }) },
+        ...shows.kind === "month" ? datesOfMonth(calendar, { x, y }) : datesOfOther(shows.kind, calendar, { x, y }) },
       title: { x: title.x, y: title.y, ...shown !== undefined && { shown } },
       ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
     };
