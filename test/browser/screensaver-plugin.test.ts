@@ -217,11 +217,12 @@ test("a plugin that is started again in its own place is told to stop, and one t
 });
 
 test("a plugin that hangs is ended after 2 seconds, its frame leaves the page and the still calendar shows until a touch", { timeout: 90_000 }, async (t) => {
-  const { wall, leaveAlone, report, frame, still, passes, touch } = await pluginWall(t, reports("", "clock() {},").replace("frames++;", "if (++frames === 3) for (;;);"));
+  const { wall, leaveAlone, answers, heard, frame, still, passes, touch } = await pluginWall(t, reports("", "clock() {},").replace("frames++;", "if (++frames === 3) for (;;);"));
   await leaveAlone();
-  await report();
+  // The third frame is never answered. No picture is waited for: one that Firefox was slow to take would find it hanging.
+  await answers(2);
   for (let more = 0; more < 5; more++) await passes(40);
-  assert.deepEqual([await frame.count(), await still.count()], [1, 0]);
+  assert.deepEqual([await heard("done"), await frame.count(), await still.count()], [2, 1, 0]);
   await wall.clock.runFor(2100);
   await still.waitFor();
   assert.equal(await frame.count(), 0);
@@ -240,9 +241,9 @@ test("a plugin that says 100,000 times in one frame that it moved something send
 });
 
 test("a message from another window, with an unknown status, with an extra key or with a value of another type does nothing; the same from the plugin's frame, as it should be, ends the run", { timeout: 90_000 }, async (t) => {
-  const { wall, leaveAlone, report, frame, still, passes } = await pluginWall(t, reports("").replace("frames++;", "report.frames = ++frames;"));
+  const { wall, leaveAlone, answers, heard, frame, still, passes } = await pluginWall(t, reports(""));
   await leaveAlone();
-  await report();
+  await answers(1);
   const inFrame = wall.frames().find((opened) => opened.url().endsWith("/wall/screensaver/frame"));
   assert.ok(inFrame);
   await wall.evaluate(() => { postMessage({ status: "failed" }, "*"); });
@@ -251,8 +252,8 @@ test("a message from another window, with an unknown status, with an extra key o
       parent.postMessage(message, "*");
     }
   });
-  const { frames } = await report<{ frames: number }>();
-  await report<{ frames: number }>((later) => later.frames > frames + 3);
+  // The run goes on: one that has ended answers no more. What the frame says next is heard after the messages above.
+  await answers(await heard("done") + 4);
   assert.deepEqual([await frame.count(), await still.count()], [1, 0]);
   await inFrame.evaluate(() => { parent.postMessage({ status: "failed" }, "*"); });
   await passes();

@@ -97,11 +97,16 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
       await jump(wall, 10 * minutes);
       await asked;
     },
-    /** The plugin's report once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a plugin passes. */
+    /**
+     * The plugin's report once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a plugin
+     * passes. About one picture in thirty takes 10 seconds and comes without the plugin's canvas: Firefox then waits in
+     * vain for the worker to hand that over (`gfx.offscreencanvas.snapshot-timeout-ms`), also when the worker has nothing
+     * to do. So the time alone does not end the wait before a few pictures have been taken. `answers` takes none.
+     */
     async report<Report>(ready: (report: Report) => boolean = () => true): Promise<Report> {
       const until = performance.now() + 20_000;
       let last: unknown;
-      while (performance.now() < until) {
+      for (let pictures = 0; pictures < 5 || performance.now() < until; pictures++) {
         await passes(40);
         last = await reportOn(wall, admin) ?? last;
         if (last !== undefined && ready(last as Report)) return last as Report;
