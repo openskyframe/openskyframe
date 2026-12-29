@@ -390,7 +390,7 @@ test("a hidden page that comes at the household's 22:30 to a display whose clock
   }
 });
 
-test("a screensaver or a plugin that failed in the evening starts again the next day with no touch, as after one", () => {
+test("a built-in screensaver that failed in the evening starts again the next day with no touch, and so does a plugin that the server had not sent; one that failed stays off", () => {
   const failing = inMemoryScreensaver({ fails: "start" });
   const wall = open({ screensaver: failing });
   wall.until(evening + 30 * minute);
@@ -401,15 +401,16 @@ test("a screensaver or a plugin that failed in the evening starts again the next
   wall.clock.advance(1);
   assert.ok(failing.told.length > tried);
 
-  const plugin = inMemoryPlugin();
-  const page = inMemoryPage();
-  const withPlugin = open({ page, layer: inMemoryLayer({ plugin }) });
-  withPlugin.clock.advance(10 * minute);
-  plugin.says({ status: "failed" });
-  assert.equal(withPlugin.sees(), "still calendar");
-  withPlugin.until(morning + 10 * minute - 1);
-  assert.equal(withPlugin.sees(), "calendar");
-  withPlugin.clock.advance(1);
-  plugin.answers();
-  assert.equal(withPlugin.sees(), "plugin");
+  for (const [status, inItsPlace, nextDay] of [["failed", "still calendar", "still calendar"], ["unavailable", "screensaver", "plugin"]] as const) {
+    const plugin = inMemoryPlugin();
+    const withPlugin = open({ layer: inMemoryLayer({ plugin }) });
+    withPlugin.clock.advance(10 * minute);
+    plugin.says({ status });
+    assert.equal(withPlugin.sees(), inItsPlace);
+    withPlugin.until(morning + 10 * minute - 1);
+    assert.equal(withPlugin.sees(), "calendar");
+    withPlugin.clock.advance(1);
+    if (nextDay === "plugin") plugin.answers();
+    assert.equal(withPlugin.sees(), nextDay, status);
+  }
 });

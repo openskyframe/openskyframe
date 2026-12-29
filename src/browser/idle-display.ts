@@ -227,7 +227,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let giveFocusBack = () => {};
   /** No picture starts before the next touch or the end of a night: the last one failed, or what it showed may not be shown any more. */
   let awaitsTouch = false;
-  /** What shows in place of the display's plugin until then: it failed, or the server did not send it. */
+  /** What shows in place of the display's plugin, which the end of a night does not bring back once it failed: it failed, or the server did not send it. */
   let inPlaceOfPlugin: "still calendar" | "built-in screensaver" | undefined;
   let serverLost = false;
   /** Whether the picture says so, since when it does or does not, and the wait until it may change that. */
@@ -315,15 +315,15 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     if (!holdsPage()) for (const listener of releaseListeners) listener();
   }
 
-  /** The display is touched, or its night ends, which counts as that: the times start again, and what failed may be tried again. */
+  /** The display is touched, or its night ends, which counts as that: the times start again, and a built-in screensaver that failed may start again. */
   function startAnew() {
     awaitsTouch = false;
-    inPlaceOfPlugin = undefined;
     lastTouch.touched();
   }
 
   function touched() {
     startAnew();
+    inPlaceOfPlugin = undefined;
     // A look that waits for the calendar's end finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
   }
@@ -364,6 +364,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     lookedAt = now;
     if (!nightEnded(settings, before, now)) return false;
     startAnew();
+    // A plugin that the server did not send is asked for again. One that failed stays off, night or not.
+    if (inPlaceOfPlugin === "built-in screensaver") inPlaceOfPlugin = undefined;
     if (dark || page.hidden()) sayAwake();
     if (!covered()) return false;
     uncover();
