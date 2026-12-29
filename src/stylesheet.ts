@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
-  toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, allDayScrollsAttribute, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
+  toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -79,7 +79,7 @@ const timedRegionPlaces = [
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
 /** A day view or a week view whose all-day events scroll away with the hours. */
-const allDayScrolls = `[${allDayScrollsAttribute}]`;
+const allDayScrolls = `[${wallHooks.allDayScrolls}]`;
 const weekPlaces = [
   ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}min-content auto; }
 .week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }

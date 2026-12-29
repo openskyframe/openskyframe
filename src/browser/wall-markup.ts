@@ -159,6 +159,10 @@ export const wallHooks = {
   dayOfWeek: "data-day-of-week",
   lane: "data-lane",
   days: "data-days",
+  // On a day view and a week view while their all-day events scroll away with the hours. The server writes it on each, so
+  // that every hour can be reached without the script, which takes it off where those events leave the hours half of the
+  // height they share (all-day-room.ts), before the view is on screen.
+  allDayScrolls: "data-all-day-scrolls",
   // The month view's "+N more", the last entry of a day's cell that has more occurrences than the cell draws
   // (monthCell below), which the one stylesheet draws and no script reads.
   moreOnDate: "data-more-on-date",
@@ -242,12 +246,6 @@ export const weekHeadingProperty = "--week-date-heading-needed";
 /** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
 export const focusOutlineRoom = 6;
 
-/**
- * On a day view and a week view, set by the script alone and so on no page as the server renders it: there while the
- * all-day events would take more than half of the height they share with the hours, and so scroll away with them
- * (all-day-room.ts).
- */
-export const allDayScrollsAttribute = "data-all-day-scrolls";
 /** The height of a day view's all-day events while they stay in place, which the script keeps on the view: what is scrolled to stops clear of them. */
 export const allDayHeightProperty = "--all-day-height";
 

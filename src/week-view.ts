@@ -168,7 +168,7 @@ export function wallWeek(
   });
   const heading = dateRangeText(period.firstDate, period.lastDate);
   const calendarHtml = `${filterStatus(calendar)}
-      <div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0">
+      <div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0" ${wallHooks.allDayScrolls}>
         <ol class="week">
           ${dates.join("\n          ")}
         </ol>
