@@ -1,4 +1,5 @@
-// The terms GLOSSARY.md says to avoid, and how one is found in prose: for the tests of the source and of the guides.
+// The terms GLOSSARY.md says to avoid, for the checks that read the source (test/source-contract.test.ts) and the
+// administrator guide (test/administrator-guide.test.ts).
 import { readFileSync } from "node:fs";
 
 /**

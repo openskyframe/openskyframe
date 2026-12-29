@@ -1,13 +1,21 @@
 // The wall display guide (docs/guides/wall-display.md, #261), which the About page names: that the words it quotes from
 // the screens are words a screen shows, that its links lead somewhere, that it names the release it describes and that
-// it uses no term the glossary avoids. Whether its steps are right is for a person at a wall display to say.
+// it uses no term the glossary avoids. The steps that change something are followed as the guide gives them, on a made-up
+// household, and its numbers and the statements that would mislead somebody are held to what the application does.
+// Whether the rest is right and clear is for a person at a wall display to say.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { wallDisplayGuide } from "../src/about-view.ts";
+import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
+import { draftLifetime } from "../src/browser/event-drafts.ts";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { writePauseMessage } from "../src/updates.ts";
+import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
 import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 import { householdWith } from "./profiles-fixture.ts";
+import { datesShowing, lesson, linksOf, minute, password, postedBy, withFields } from "./series-fixture.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
@@ -67,4 +75,224 @@ test("the wall display guide says that only the calendar is kept while disconnec
   const section = guide.split(/^## /m).find((part) => part.startsWith("When the connection is lost\n")) ?? "";
   assert.match(section, /the calendar is the only thing the wall display keeps\./);
   assert.match(section, /The widgets for chores, shared lists and meals say \*\*Unavailable while disconnected\*\*.* until the server is reached again\./);
+});
+
+/** What the guide says under a heading, or in the paragraph, item or sentence that starts with the words given. */
+function passage(start: string) {
+  const line = guide.split("\n").find((each) => each.replace(/^(?:- |\d\. )/, "").startsWith(start));
+  assert.ok(line, `Expected a passage that starts with: ${start}`);
+  return line;
+}
+
+/** A passage's sentence that has the words given. */
+function sentence(start: string, words: string) {
+  const found = passage(start).split(/(?<=\.) /).find((each) => each.includes(words));
+  assert.ok(found, `Expected “${words}” in: ${passage(start)}`);
+  return found;
+}
+
+const inBold = (text: string) => Array.from(text.matchAll(/\*\*([^*]+)\*\*/g), ([, words]) => words);
+const inWords = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+type Household = Awaited<ReturnType<typeof householdWith>>;
+const month = "/wall/calendar?month=2027-06";
+const opened = async (home: Household, path: string, display = home.wall) => (await home.send(path, display)).text();
+
+/** Presses the button that shows the words given, of the thing named if one is, with the changes typed into its form first. */
+async function press(home: Household, page: string, words: string, { of = "", typed = {}, display = home.wall }: { of?: string; typed?: Record<string, string>; display?: string } = {}) {
+  for (const [, attributes, content] of page.matchAll(/<form([^>]*)>([\s\S]*?)<\/form>/g)) {
+    for (const [, button, markup] of content.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)) {
+      if (shownText(markup).trim() !== words || !button.includes(of)) continue;
+      const { path, fields } = postedBy(`<form method="post" action="${attributes.match(/ action="([^"]+)"/)?.[1]}">${content}</form>`);
+      const own = button.match(/ name="([^"]+)" value="([^"]*)"/);
+      const answer = await home.post(path, [...withFields(fields, typed), ...(own ? [[own[1], own[2]] as [string, string]] : [])], display);
+      return { status: answer.status, page: answer.status === 303 ? await opened(home, answer.headers.get("location") ?? "", display) : await answer.text() };
+    }
+  }
+  return assert.fail(`Expected a button “${words}”`);
+}
+
+/** Does what a sentence of the guide says from a page on: follows each link and presses each button it names, in its order, and types the administrator password where it says so. */
+async function follow(home: Household, from: string, said: string, change: Record<string, string> = {}) {
+  let page = await opened(home, from);
+  const typed = { ...change };
+  for (const words of inBold(said)) {
+    const link = linksOf(page).find(({ name }) => name === words);
+    if (link) page = await opened(home, link.href);
+    else if (words === "Administrator password") {
+      assert.ok(page.includes(words), `Expected a field “${words}”`);
+      typed.password = password;
+    } else ({ page } = await press(home, page, words, { typed }));
+  }
+}
+
+test("the wall display guide's steps change and delete a single event, one occurrence and the entire series, and make an event repeat", async (t) => {
+  const home = await householdWith(t);
+  const shown = async (title: string) => datesShowing(await opened(home, month), title);
+  await home.add({ title: "Dentist" });
+  const { details } = await home.addressesOf("Dentist");
+
+  await follow(home, details, passage("To change it, tap **Edit**"), { title: "Checkup" });
+  assert.equal((await shown("Checkup")).length, 1);
+  await follow(home, details, sentence("**Turn a single event into a series.**", "**Make this repeat**").replace("**Turn a single event into a series.**", ""), { repeats: "daily" });
+  assert.ok((await shown("Checkup")).length > 1, "Expected a series");
+
+  await home.add({ title: "Errand" });
+  await follow(home, (await home.addressesOf("Errand")).details, passage("To delete it, tap **Delete**"));
+  assert.deepEqual(await shown("Errand"), []);
+
+  const occurrence = "**Change or delete one occurrence.**";
+  await follow(home, home.addresses(lesson, "2027-06-14").details, sentence(occurrence, "**Edit this occurrence**"), { title: "Recital" });
+  assert.deepEqual(await shown("Recital"), ["2027-06-14"]);
+  await follow(home, home.addresses(lesson, "2027-06-17").details, sentence(occurrence, "**Delete this occurrence**"));
+  assert.ok(!(await shown("Piano lesson")).includes("2027-06-17"));
+  assert.match(passage(occurrence), /Only that occurrence changes, and no password is needed\./);
+
+  const series = "**Change or delete the entire series.**";
+  await follow(home, home.addresses(lesson, "2027-06-21").details, sentence(series, "**Edit entire series**"), { title: "Violin lesson" });
+  assert.ok((await shown("Violin lesson")).length > 1);
+  await follow(home, home.addresses(lesson, "2027-06-21").details, sentence(series, "**Delete entire series**"));
+  assert.deepEqual(await shown("Violin lesson"), []);
+});
+
+test("the wall display guide's words for a shared list's buttons do what it says of each, and a list is deleted only with the password", async (t) => {
+  const home = await householdWith(t);
+  let { page } = await press(home, await opened(home, "/wall/lists"), inBold(passage("**Make a list:**")).at(-1) ?? "", { typed: { name: "Shopping" } });
+  for (const text of ["Milk", "Bread"]) ({ page } = await press(home, page, inBold(passage("**Add an item:**")).at(-1) ?? "", { typed: { text } }));
+  const checked = () => page.split("<h2>Checked items</h2>")[1]?.includes(">Milk<") ?? false;
+
+  const [, checks, , unchecks] = inBold(passage("**Check an item off:**"));
+  ({ page } = await press(home, page, checks, { of: "Milk" }));
+  assert.ok(checked(), `Expected “${checks}” to check the item off`);
+  ({ page } = await press(home, page, unchecks, { of: "Milk" }));
+  assert.ok(!checked() && page.includes(">Milk<"), `Expected “${unchecks}” to put the item back`);
+  ({ page } = await press(home, page, inBold(sentence("**Change or remove an item:**", "at once"))[0], { of: "Milk" }));
+  assert.ok(!page.includes(">Milk<"), "Expected the item removed at once");
+
+  const deletion = passage("**Delete the list:**");
+  const confirmation = linksOf(page).find(({ name }) => name === inBold(deletion)[1]);
+  assert.ok(confirmation);
+  assert.match(await opened(home, confirmation.href), / name="password"/);
+  assert.match(deletion, /This needs the administrator password/);
+});
+
+test("the wall display guide's numbers are the application's", async (t) => {
+  const hour = 60 * minute;
+  assert.match(guide, new RegExp(`^After ${snapshotLifetime / hour} hours without the server, the snapshot is cleared`, "m"));
+  assert.match(passage("**Cancel** closes the form"), new RegExp(`keeps what you typed for up to ${draftLifetime / hour} hours:`));
+  assert.equal(defaultIdleSettings.whenIdle, "both");
+  assert.match(passage(`**After ${defaultIdleSettings.screensaverAfterMinutes} minutes,**`), /a moving picture of your calendar/);
+  assert.match(passage(`**After ${defaultIdleSettings.darkAfterMinutes / 60} hours,**`), /the screen goes black/);
+
+  let now = 0;
+  const limit = wrongPasswordLimit(() => now);
+  const periods: number[] = [];
+  let wrong = 0;
+  while (periods.length < 10) {
+    limit.countWrongPassword("wall");
+    const period = limit.refusalPeriodLeft("wall");
+    if (periods.length === 0) wrong++;
+    if (period) periods.push(period / minute);
+    now += period;
+  }
+  assert.equal(periods[0], 1);
+  assert.match(guide, new RegExp(`^After ${inWords[wrong]} wrong passwords in a row, the wall display refuses the password for a minute, .* up to ${Math.max(...periods)} minutes\\.`, "m"));
+
+  const home = await householdWith(t);
+  const [next] = (await opened(home, "/wall/calendar?view=agenda&date=2027-06-01")).match(/2027-06-\d\d(?="[^>]*>(?:<[^>]*>)*Next)/) ?? [];
+  const weeks = inWords[(Date.parse(next ?? "") - Date.UTC(2027, 5, 1)) / (7 * 24 * hour)];
+  assert.match(passage("| **Agenda**"), new RegExp(`\\| ${weeks} weeks,`, "i"));
+  assert.match(passage("The arrows go back or on"), new RegExp(`by one month, week, day or ${weeks} weeks\\.`));
+
+  // As many rows of all-day events as the guide says are all drawn, and one more event has the rest counted.
+  const week = "/wall/calendar?view=week&date=2027-06-08";
+  const counted = async () => (await opened(home, week)).match(/<a href="([^"]+)"[^>]*><span>\d+ more<\/span>/)?.[1];
+  let drawn = 0;
+  while (!await counted()) {
+    assert.ok(drawn++ < 10);
+    await home.add({ title: `Trip ${drawn}`, kind: "all-day", date: "2027-06-08", endDate: "2027-06-08", lastDate: "2027-06-08" });
+  }
+  const full = passage("In the week view, up to");
+  assert.match(full, new RegExp(`up to ${inWords[drawn - 1]} rows of all-day events fit`));
+  assert.match(await counted() ?? "", /view=day/);
+  assert.match(full, /or among the hours, opens the day\./);
+});
+
+test("the wall display guide says truly whom a change reaches: every wall display, or only the one it is made at", async (t) => {
+  const home = await householdWith(t, "Robin");
+  const other = await home.pairWall();
+  await press(home, await opened(home, month), "Hide widgets");
+  assert.ok(shownText(await opened(home, month, other)).includes("Show widgets"));
+  assert.match(passage("**Hide widgets** in the navigation bar"), /This changes every wall display in the household, not only the one you are at\./);
+
+  await press(home, await opened(home, month), "Meals", { of: "Meals on the calendar" });
+  assert.match(await opened(home, month, other), /aria-pressed="true" aria-label="Meals on the calendar"/);
+  assert.match(passage("To see meals on the calendar"), /This changes every wall display in the household\./);
+
+  await press(home, await opened(home, month), "Robin", { of: "Hide events for" });
+  assert.match(shownText(await opened(home, month)), /Hidden: /);
+  assert.doesNotMatch(shownText(await opened(home, month, other)), /Hidden: /);
+  assert.match(passage("While anything is hidden"), /This changes only the wall display you are at\./);
+});
+
+test("the wall display guide says truly which events stay when a person's are hidden", async (t) => {
+  const home = await householdWith(t, "Robin", "Sam");
+  await home.add({ title: "Dentist", profiles: [home.id("Robin"), home.id("Sam")] });
+  const hide = async (name: string) => (await press(home, await opened(home, month), name, { of: "Hide events for" })).page;
+  const said = passage("If the household has profiles, their names are above the calendar");
+
+  assert.equal(datesShowing(await hide("Robin"), "Dentist").length, 1);
+  const bothHidden = await hide("Sam");
+  assert.deepEqual(datesShowing(bothHidden, "Dentist"), []);
+  assert.match(said, /An event for two people stays until both are hidden\./);
+
+  await home.setAccess("busy-only", false);
+  assert.ok(datesShowing(await opened(home, month), "Busy").length > 0, "Expected the busy event of hidden people to stay");
+  assert.match(said, /Events that say only \*\*Busy\*\* always stay/);
+});
+
+test("the wall display guide says truly what becomes of a change to an event that another wall display changed or deleted", async (t) => {
+  const home = await householdWith(t);
+  await home.add({ title: "Dentist" });
+  const { details, editForm } = await home.addressesOf("Dentist");
+  const [first, second] = [await opened(home, editForm), await opened(home, editForm)];
+  await press(home, first, "Save event", { typed: { title: "Theirs" } });
+  const refused = await press(home, second, "Save event", { typed: { title: "Yours" } });
+  const calendar = await opened(home, month);
+  assert.equal(datesShowing(calendar, "Theirs").length, 1);
+  assert.deepEqual(datesShowing(calendar, "Yours"), []);
+  assert.ok(refused.page.includes("Theirs") && refused.page.includes("Yours"));
+  const said = passage("If someone changed the same event");
+  assert.match(said, /yours is not saved over theirs\. The form shows the event as it is now together with what you typed\./);
+
+  const third = await opened(home, editForm);
+  await press(home, await opened(home, details.replace("/view?", "/delete?")), "Delete event");
+  const gone = await press(home, third, "Save event", { typed: { title: "Yours" } });
+  assert.match(shownText(gone.page), /Event no longer available/);
+  assert.deepEqual(datesShowing(await opened(home, month), "Yours"), []);
+  assert.match(said, /If they deleted it, the screen says that it is \*\*no longer available\*\*, and what you typed is gone too\./);
+});
+
+test("the wall display guide says truly what can be changed with a read-only calendar, and that nothing can while disconnected", async (t) => {
+  const home = await householdWith(t);
+  await home.setAccess("public", false);
+  const calendar = await opened(home, month);
+  assert.ok(calendar.includes("Calendar read-only") && !linksOf(calendar).some(({ name }) => name === "Add event"));
+  assert.match((await press(home, await opened(home, "/wall/lists"), "Create list", { typed: { name: "Shopping" } })).page, /<h1[^>]*>Shopping<\/h1>/);
+  assert.match(passage("The navigation bar also says"), /Chores, lists and meals can be changed either way\./);
+  assert.match(passage("You can add events while"), /\*\*Calendar editing permitted\*\*/);
+
+  // What the wall display keeps for a disconnection has nothing to press.
+  const reply = await (await home.send("/wall/snapshot?month=2027-06", home.wall)).json() as { calendarHtml: string };
+  assert.ok(reply.calendarHtml.includes("Piano lesson"));
+  assert.doesNotMatch(reply.calendarHtml, /<(?:a|form|button|input)\b/);
+  assert.match(passage("**Why you cannot change anything:**"), /only a copy to look at/);
+});
+
+test("the wall display guide says truly that the pages without a calendar get no picture before the screen goes black", async (t) => {
+  const home = await householdWith(t);
+  // The idle display draws its picture from the calendar on the page (idle-display-browser.ts), and goes dark without one.
+  const hasCalendar = async (path: string) => (await opened(home, path)).replace(/<script[\s\S]*?<\/script>/g, "").includes(wallHooks.pairedCalendar);
+  assert.ok(await hasCalendar(month));
+  for (const path of ["/wall/chores", "/wall/lists", "/wall/meals"]) assert.ok(!await hasCalendar(path), path);
+  assert.match(passage("**After 10 minutes,**"), /Pages without a calendar, such as \*\*Chores\*\*, \*\*Lists\*\* and \*\*Meals\*\*, get no picture/);
 });

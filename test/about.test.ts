@@ -163,9 +163,10 @@ test("the About page at a paired wall display names the source as plain text, a 
   }
 });
 
-/** The address the About page's link to the wall display guide leads to. */
+/** The About page's link to the wall display guide: its words and the address it leads to. */
 function guideLink(page: string) {
-  return page.match(/<a href="([^"]+)">Read the wall display guide of this version<\/a>/)?.[1];
+  const [, href, words] = page.match(/<a href="([^"]+)">(Read the [^<]*wall display guide[^<]*)<\/a>/) ?? [];
+  return { href, words };
 }
 
 test("the About page leads to the wall display guide of the running version: a link in administration, and its address as plain text at a paired wall display", async (t) => {
@@ -177,7 +178,9 @@ test("the About page leads to the wall display guide of the running version: a l
     const atWall = await (await home.send(aboutPath, await home.pairWall())).text();
     const inAdministration = await (await home.send(aboutPath, home.admin)).text();
 
-    assert.equal(guideLink(inAdministration), guide, `${version}, ${tree}`);
+    assert.deepEqual(guideLink(inAdministration), {
+      href: guide, words: tree === "HEAD" ? "Read the newest wall display guide" : "Read the wall display guide of this version",
+    });
     for (const page of [atWall, inAdministration]) assert.ok(fields(page).includes(`Wall display guide: ${guide}`), fields(page).join(" | "));
     assert.ok(!atWall.includes(`href="${guide}"`), "Expected no link to another site at the wall display");
   }

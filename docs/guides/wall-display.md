@@ -52,7 +52,7 @@ In the week view, up to three rows of all-day events fit above the hours. "2 mor
 
 ### See one person's events
 
-If the household has profiles, their names are above the calendar. Tap a name to hide that person's events, and tap it again to show them. **No profile** does the same for events that are for nobody in particular. An event for two people stays until both are hidden.
+If the household has profiles, their names are above the calendar. Tap a name to hide that person's events, and tap it again to show them. **No profile** does the same for events that are for nobody in particular. An event for two people stays until both are hidden. Events that say only **Busy** always stay, because the wall display does not tell whose they are.
 
 While anything is hidden, a line above the calendar says what, and **Show everyone** brings it all back. This changes only the wall display you are at.
 
@@ -68,7 +68,7 @@ You can add events while the navigation bar says **Calendar editing permitted**.
 6. Add a **Location** or **Notes** if you like.
 7. Tap **Save event**. The calendar then says **Event saved.**
 
-**Cancel** closes the form and discards what you typed. A tap outside the form also closes it, but keeps what you typed for up to a day: open the same form again and it is back.
+**Cancel** closes the form and discards what you typed. A tap outside the form also closes it, but keeps what you typed for up to 24 hours: open the same form again and it is back.
 
 ## Change or delete an event
 
@@ -76,7 +76,7 @@ You can add events while the navigation bar says **Calendar editing permitted**.
 2. To change it, tap **Edit**, make your changes and tap **Save event**.
 3. To delete it, tap **Delete**, check that it is the right event and tap **Delete event**. A deleted event cannot be brought back here.
 
-If someone changed the same event at another wall display meanwhile, yours is not saved over theirs. The form shows the event as it is now together with what you typed. Check it and save again.
+If someone changed the same event at another wall display meanwhile, yours is not saved over theirs. The form shows the event as it is now together with what you typed. Check it and save again. If they deleted it, the screen says that it is **no longer available**, and what you typed is gone too.
 
 ## Events that repeat
 
@@ -84,9 +84,11 @@ An event that repeats is called a series. Each time it happens is an occurrence.
 
 **Start a series.** While adding an event, choose **Daily**, **Weekly**, **Monthly** or **Yearly** under **Repeats**. For a weekly series, tick the weekdays. Under **Ends**, choose **Never**, **On a date** or **After a number of occurrences**. This needs no password. An all-day event that repeats lasts one day each time.
 
-**Change or delete one occurrence.** Tap it, then **Edit this occurrence** or **Delete this occurrence**. Only that occurrence changes, and no password is needed.
+**Change or delete one occurrence.** Tap it. To change it, tap **Edit this occurrence**, make your changes and tap **Save occurrence**. To delete it, tap **Delete this occurrence** and then **Delete occurrence**. Only that occurrence changes, and no password is needed.
 
-**Change or delete the entire series.** Tap any of its occurrences, then **Edit entire series** or **Delete entire series**. Enter the **Administrator password** and tap **Save series** or **Delete series**. To turn a single event into a series, open it and tap **Make this repeat**. That needs the password too.
+**Change or delete the entire series.** Tap any of its occurrences. To change the series, tap **Edit entire series**, make your changes, enter the **Administrator password** and tap **Save series**. To delete it, tap **Delete entire series**, enter the **Administrator password** and tap **Delete series**.
+
+**Turn a single event into a series.** Tap it, then tap **Make this repeat**, choose how often, enter the **Administrator password** and tap **Save series**.
 
 ### Why the entire series needs the password
 
@@ -148,7 +150,7 @@ The wall display gets everything from the household's OpenSkyframe server. If it
 
 **What to do:** usually nothing. The wall display keeps trying and goes back to the live calendar by itself. **Try again** makes it try at once. If it stays disconnected, tell the administrator.
 
-After 24 hours without the server, the snapshot is cleared and the screen says **Connection lost**. By then the wall display can no longer tell whether it may still show those events.
+After 24 hours without the server, the snapshot is cleared, and the page says **Connection lost** where the calendar was. By then the wall display can no longer tell whether it may still show those events.
 
 If you were in the middle of something:
 
@@ -160,10 +162,12 @@ If you were in the middle of something:
 
 Unless the administrator set it differently:
 
-- **After 10 minutes,** a moving picture of your calendar covers the screen: its dates and events fall into a heap under a large clock and are put back in order. A wall display set to reduced effects shows a still picture of the calendar with the time instead.
+- **After 10 minutes,** a moving picture of your calendar covers the screen: its dates and events fall into a heap under a large clock and are put back in order. A wall display set to reduced effects shows a still picture of the calendar with the time instead. Pages without a calendar, such as **Chores**, **Lists** and **Meals**, get no picture and stay as they are until the screen goes black.
 - **After 6 hours,** the screen goes black. On some wall displays its power goes off too.
 
-Touch the screen to wake it. That first touch does nothing else, so tap again for what you want.
+Touch the screen to wake it. That first touch does nothing else, so tap again for what you want. Two quick taps count as one touch, so leave a moment between them.
+
+**Connection lost** over the moving or still picture means only that the server cannot be reached now. The calendar may well still be there: touch the screen to see it.
 
 ## What you cannot do here, and who can
 
@@ -187,8 +191,10 @@ The administrator does most of these in household administration. Those are the 
 | What you see | What to do |
 | --- | --- |
 | A black screen | Touch it. If it stays black, tell the administrator. |
-| **Disconnected · Calendar read-only** or **Connection lost** | See [When the connection is lost](#when-the-connection-is-lost). |
+| **Disconnected · Calendar read-only**, or **Connection lost** where the calendar was | See [When the connection is lost](#when-the-connection-is-lost). |
+| **Connection lost** over a moving or still picture of the calendar | The server cannot be reached now. Touch the screen to see the calendar. |
 | The middle of the screen stays empty, with only the navigation bar and the widgets | Tap **Calendar** in the navigation bar. If it is still empty, tell the administrator. |
 | Someone's events are missing | Look above the calendar for a line that starts with **Hidden:**, and tap **Show everyone**. |
 | **The household is being updated. Nothing was changed. Try again in a few minutes.** | Wait a few minutes and try again. |
 | **Pair this wall display** and a code | This wall display is not connected to your household. The administrator has to approve the code. |
+| **Connect this wall display** or **Display access required** | This wall display is not connected to your household, or no longer is. Tell the administrator, who can connect it again. |

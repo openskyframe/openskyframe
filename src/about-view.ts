@@ -89,7 +89,7 @@ export function aboutPage(
       <dd>${escapeHtml(guide)}</dd>
     </dl>
     ${wall ? "" : `<p><a href="${escapeHtml(source)}">Get the source of this version</a></p>
-    <p><a href="${escapeHtml(guide)}">Read the wall display guide of this version</a></p>`}
+    <p><a href="${escapeHtml(guide)}">Read the ${versionInRepository(version, buildIdentity) ? "wall display guide of this version" : "newest wall display guide"}</a></p>`}
     ${unnamed}
     <h2>Notices</h2>
     ${noticesShown(notices)}
