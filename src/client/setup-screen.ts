@@ -198,7 +198,9 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
   }
 
   const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", origin);
+    // Any program on this machine can send a path that is no address, such as //[ (#482).
+    const url = URL.parse(request.url ?? "/", origin);
+    if (!url) return send(response, 400, adminPage("Bad request", ""));
     // Only this screen, opened at its own address, may use it: not a page of another site, and not another name for
     // the loopback address.
     if (request.headers.host !== new URL(origin).host) return send(response, 403, adminPage("Request denied", ""));

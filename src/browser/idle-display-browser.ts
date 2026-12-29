@@ -1,6 +1,8 @@
 // Browser adapters for the idle module: what is done at the real window, the real page, and what is laid over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
+import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
@@ -174,6 +176,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   return {
     hidden: () => document.hidden,
     paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+    idleSettings: () => statedIdleSettings(root) ?? defaultIdleSettings,
     calendar() {
       const month = monthOnPage();
       return month && read(month.calendar, month.title);

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-effects="full">
+<html lang="en" data-theme="light" data-effects="full" data-when-idle="both" data-screensaver-after="10" data-dark-after="360">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,7 +21,7 @@
   <a class="skip-link" href="#centre">Skip to main content</a><main id="centre" tabindex="-1" hidden>
     <header data-toolbar>
       <div>
-        <h1 aria-label="August 10 – September 6, 2027" data-heading-needs="36" data-short-heading-needs="24"><span class="heading-full">August 10 – September 6, 2027</span><span class="heading-short">Aug 10 – Sep 6, 2027</span><span class="heading-shortest">8/10 – 9/6/27</span></h1>
+        <h1 aria-label="August 10 – September 6, 2027" data-heading-needs="36" data-short-heading-needs="24"><span class="heading-full">August 10 – September 6, 2027</span><span class="heading-short">Aug 10 – Sep 6, 2027</span><span class="heading-shortest">8/10 – 9/6<span class="heading-year">/27</span></span></h1>
         
       </div>
       <nav aria-label="Calendar navigation">
@@ -31,7 +31,7 @@
         <a href="/wall/calendar?view=day&amp;date=2027-08-10">Day</a>
         <a href="/wall/calendar?view=agenda&amp;date=2027-08-10" aria-current="page">Agenda</a>
         </span>
-        
+        <form method="post" action="/wall/meals/overlay" class="meal-overlay-switch"><input type="hidden" name="overlay" value="shown"><input type="hidden" name="returnTo" value="/wall/calendar?view=agenda&amp;date=2027-08-10"><button type="submit" aria-pressed="false" aria-label="Meals on the calendar">Meals</button></form>
         <span class="month-steps">
         <a class="step step-back" href="/wall/calendar?view=agenda&amp;date=2027-07-13"><span class="visually-hidden">Previous four weeks</span></a>
         <a href="/wall/calendar?view=agenda">Today</a>

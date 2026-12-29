@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { ServerResponse } from "node:http";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
+import { withDatabase } from "../recorded-household.ts";
 import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { pairedEditingWall, replaceWithNewPage, tabTo, type HouseholdOptions } from "./support.ts";
 import { assertEveryControlIsTouchSized } from "./touch-target-walk.ts";
@@ -23,6 +24,7 @@ const saidKey = "test.said";
 const notShown = (wall: Page) => wall.getByRole("heading", { name: "Calendar not shown", exact: true });
 const openAgain = (wall: Page) => wall.getByRole("link", { name: "Open the calendar again", exact: true });
 const dentist = (wall: Page) => wall.getByText("Dentist").first();
+const soup = (wall: Page) => wall.getByRole("link", { name: /^Dinner, Soup/ }).first();
 const setMark = (wall: Page, key: string, on: boolean) => wall.evaluate(({ key, on }) => {
   if (on) localStorage.setItem(key, String(Date.now()));
   else localStorage.removeItem(key);
@@ -30,13 +32,17 @@ const setMark = (wall: Page, key: string, on: boolean) => wall.evaluate(({ key, 
 const isMarked = (wall: Page, key: string) => wall.evaluate((key) => localStorage.getItem(key) !== null, key);
 
 /**
- * A wall display with a visit to the dentist on June 9, 2027, on a blank page. Each calendar view it opens notes whether
+ * A wall display with a visit to the dentist and soup for dinner on June 9, 2027, on a blank page. Each calendar view it opens notes whether
  * it ever said that the calendar is not shown, and while the display is marked with `throwsKey` its script throws as it
  * opens the page, before it has asked to keep the calendar. While it is marked with `refusesLockKey` the browser refuses
  * the lock under which the calendar is kept, as it says so: with a rejected promise.
  */
 async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
-  const { wall: paired, origin, display } = await pairedEditingWall(t, options);
+  const { wall: paired, origin, display, dataDirectory } = await pairedEditingWall(t, options);
+  withDatabase(dataDirectory, (database) => {
+    database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
+    database.exec("INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-09', 'dinner', 'Soup', '9a8b7c6d-0001-4e5f-8a9b-0c1d2e3f4a5b')");
+  });
   const adding = await replaceWithNewPage(paired, origin + views.month);
   await adding.getByRole("link", { name: "Add event" }).click();
   await adding.getByLabel("Title").fill("Dentist");
@@ -69,7 +75,7 @@ async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
 
 const everSaidNotShown = (wall: Page) => wall.evaluate(() => (globalThis as unknown as { noted: { notShown: boolean } }).noted.notShown);
 
-/** The page has the message in place of its calendar, and nothing of the calendar, its events or its regions. */
+/** The page has the message in place of its calendar, and nothing of the calendar, its events, its meals or its regions. */
 async function assertCalendarNotShown(wall: Page, what: string) {
   await notShown(wall).waitFor({ timeout: 5_000 });
   assert.equal(await wall.getByRole("main").getByRole("status").innerText(), "This page did not load completely.", what);
@@ -77,9 +83,10 @@ async function assertCalendarNotShown(wall: Page, what: string) {
   assert.equal(await wall.title(), "Calendar not shown · OpenSkyframe", what);
   assert.deepEqual(await wall.evaluate(() => ({
     events: document.body.textContent?.includes("Dentist"),
+    meals: document.body.textContent?.includes("Soup"),
     calendars: document.querySelectorAll("[data-paired-calendar], main table, main ol, main ul").length,
     regions: document.querySelectorAll("[data-region]").length,
-  })), { events: false, calendars: 0, regions: 0 }, what);
+  })), { events: false, meals: false, calendars: 0, regions: 0 }, what);
 }
 
 /** Has every answer of a calendar view stop where `stopAt` is found in it: for good, or until `release` is called. */
@@ -134,6 +141,7 @@ test("a calendar view whose script throws before it shows the calendar says that
     await setMark(other, throwsKey, false);
     await openAgain(wall).click();
     await dentist(wall).waitFor();
+    await soup(wall).waitFor();
     assert.equal(wall.url(), origin + address, view);
     assert.equal(await everSaidNotShown(wall), false, view);
   }

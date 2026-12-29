@@ -3,6 +3,7 @@
 import { putCalendarNotShown, type CalendarFallbackWindow } from "./calendar-fallback.ts";
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
   calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
@@ -723,7 +724,10 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
-/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+/**
+ * Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs.
+ * Its years are not marked: no receipt stands beside it.
+ */
 function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
   const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
   heading.setAttribute("aria-label", title);
@@ -771,8 +775,11 @@ const placeKey = "openskyframe.wall.place";
 /** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
-/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
+/**
+ * What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. A day with meals
+ * scrolls them together with its hours, in the element around both, which is the first of the two in the document.
+ */
+const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
@@ -977,6 +984,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         if (value === undefined) root.removeAttribute(hook);
         else root.setAttribute(hook, value);
       }
+    },
+    idleSettings: () => statedIdleSettings(browser.document.documentElement),
+    applyIdleSettings(settings) {
+      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
     sayCalendarNotShown() { putCalendarNotShown(browser.document as unknown as CalendarFallbackWindow["document"], calendarNotShownParts); },

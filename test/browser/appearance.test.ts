@@ -46,7 +46,7 @@ test("each wall display's appearance controls in Household administration have n
   await household.pairAnotherWall();
   const { admin } = household;
 
-  const sizes = await admin.locator(".displays select, .displays button").evaluateAll((controls) => controls.map((control) => {
+  const sizes = await admin.locator(".displays form.appearance select, .displays button:not(form.idle button)").evaluateAll((controls) => controls.map((control) => {
     const { width, height } = control.getBoundingClientRect();
     return { width, height };
   }));
@@ -60,7 +60,7 @@ test("each wall display's appearance controls in Household administration have n
   }
   // Changing one wall display's appearance leaves the other's as it was.
   await setWallAppearance(admin, 2, { theme: "dark", effects: "reduced" });
-  assert.deepEqual(await admin.locator(".displays select").evaluateAll((selects) => selects.map((select) => (select as HTMLSelectElement).value)),
+  assert.deepEqual(await admin.locator(".displays form.appearance select").evaluateAll((selects) => selects.map((select) => (select as HTMLSelectElement).value)),
     ["light", "full", "dark", "reduced"]);
 });
 
