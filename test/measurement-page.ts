@@ -36,6 +36,8 @@ export interface PageMeasurement {
   arm(control: Element, within: number): Promise<void>;
   /** Ends what `arm` began. */
   disarm(): void;
+  /** Whether this page still is the one that was armed, and not one that came in its place. */
+  isArmed(): boolean;
 }
 
 export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: {
@@ -66,6 +68,8 @@ export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: 
     } catch { /* As above. */ }
   };
 
+  /** When the press began that a click is the end of. */
+  let pressedAt: number | undefined;
   let armed: Element | undefined;
   let drawn = "";
   /** How a control is drawn, as far as a style can say it. */
@@ -76,7 +80,9 @@ export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: 
   }).join("||");
 
   // Before the page's own listeners: this runs before any script of the page.
+  addEventListener("pointercancel", () => { pressedAt = undefined; }, { capture: true, passive: true });
   addEventListener("pointerdown", (event) => {
+    pressedAt = event.timeStamp;
     if (!armed || !(event.target instanceof Node) || !armed.contains(event.target)) return;
     performance.mark(marks.tapped, { startTime: event.timeStamp });
     const control = armed;
@@ -88,12 +94,16 @@ export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: 
     requestAnimationFrame(look);
   }, { capture: true, passive: true });
   addEventListener("click", (event) => {
+    // The press's own time, and not the click's: of a page that is frozen as it is pressed, the click is stamped only
+    // once the page goes on. A click with no press, as the keyboard makes, has its own.
+    const tappedAt = performance.timeOrigin + (pressedAt ?? event.timeStamp);
+    pressedAt = undefined;
     if (armed) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
     }
-    keepTap({ tappedAt: performance.timeOrigin + event.timeStamp });
+    keepTap({ tappedAt });
   }, { capture: true });
 
   const measurement: PageMeasurement = {
@@ -116,6 +126,7 @@ export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: 
       armed = control;
     },
     disarm() { armed = undefined; },
+    isArmed: () => armed !== undefined,
   };
   Object.assign(window, { [global]: measurement });
 
@@ -128,7 +139,7 @@ export function markMeasurements({ marks, calm, calendarHook, tapKey, global }: 
       if (width > 0 && control.contains(document.elementFromPoint(left + width / 2, top + height / 2))) {
         const view = calendar.getAttribute(calendarHook) ?? "";
         afterThisFrame(() => {
-          const shown = performance.mark(marks.viewShown);
+          const shown = performance.mark(marks.viewShown, { detail: { view } });
           const first = tap?.first ?? { view, at: performance.timeOrigin + shown.startTime };
           if (tap && !tap.first) keepTap({ ...tap, first });
           const detail: ViewReady = { view, tappedAt: tap?.tappedAt ?? null, first };

@@ -3,6 +3,8 @@
 // and that an interaction that does not complete fails it by name. No time is held to a limit: what is asserted of one is
 // that it is no shorter than the delay the test put into it.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
@@ -10,8 +12,9 @@ import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { benchmarkHousehold, benchmarkPassword, copiedDataDirectory } from "../benchmark-fixture.ts";
 import type { WallDisplayBrowser } from "../install-check.ts";
-import { measure, measuredFirefox, MeasurementFailure, switchStep, type MeasurementOptions } from "../measurement.ts";
-import { measurementMarks, missingFromRecord, tapInteractions, viewPairs } from "../measurement-record.ts";
+import { measure, measuredFirefox, type MeasurementOptions } from "../measurement.ts";
+import { measurementMarks, missingFromRecord, tapInteractions, viewPairs, type MeasurementRecord } from "../measurement-record.ts";
+import { MeasurementFailure, switchStep } from "../measurement-run.ts";
 import { testCertificates } from "../test-certificates.ts";
 
 /** A server on a copy of the benchmark household, and what the harness is asked with, few samples and one launch. */
@@ -50,9 +53,9 @@ function wallDisplayWith<Given>(script: (given: Given) => void, given: Given): W
   };
 }
 
-test("the record has a value for every interaction, every pair of views and the launch, names its configuration, says its times are the page's own and names the marks, holds what a page made slower on purpose takes, and counts a page that left its view by itself", { timeout: 300_000 }, async (t) => {
+test("the record has a value for every interaction, every pair of views and the launch, names its configuration, says its times are the page's own and names the marks, holds what a page made slower on purpose takes, and counts the pages that left their view by themselves and the one that never came to rest", { timeout: 300_000 }, async (t) => {
   const { asked, said } = await measuredInstallation(t);
-  const slowed = { launch: 1_100, week: 1_300, frozen: 1_700, press: 700 };
+  const slowed = { launch: 1_100, week: 1_300, frozen: 1_700, press: 700, tapped: 1_200 };
   const record = await measure({
     ...asked,
     wallDisplay: wallDisplayWith(({ slowed, calendar, shownMark }) => {
@@ -70,6 +73,23 @@ test("the record has a value for every interaction, every pair of views and the 
         // Shown, but gone for the current month before it can have answered a tap.
         new PerformanceObserver((marks) => { if (marks.getEntriesByName(shownMark).length) location.replace(calendar); }).observe({ entryTypes: ["mark"] });
       }
+      const view = new URLSearchParams(location.search).get("view");
+      // Frozen as a tap on the day view comes, before the click.
+      if (view === "day") addEventListener("pointerdown", () => busy(slowed.tapped), { capture: true });
+      // The agenda never comes to rest the first time: each of its frames comes late, for longer than it is waited for.
+      if (view === "agenda" && !localStorage.getItem("restless-once")) {
+        localStorage.setItem("restless-once", "yes");
+        const late = () => { busy(130); requestAnimationFrame(late); };
+        requestAnimationFrame(late);
+      }
+      // The month leaves by itself once, as its third press comes.
+      if (new URLSearchParams(location.search).has("month")) {
+        addEventListener("pointerdown", () => {
+          const presses = Number(localStorage.getItem("presses") ?? 0) + 1;
+          localStorage.setItem("presses", String(presses));
+          if (presses === 3) location.replace(calendar + "?view=week");
+        }, { capture: true });
+      }
       // Shown as pressed late, and drawn back slowly when let go, which is no answer to the press after it.
       const late = new CSSStyleSheet();
       late.replaceSync(`.add-event { transition: background-color 400ms !important; } .add-event:active { transition-delay: ${slowed.press}ms !important; }`);
@@ -81,9 +101,13 @@ test("the record has a value for every interaction, every pair of views and the 
   assert.deepEqual(record.viewSwitches.map(({ from, to }) => ({ from, to })), viewPairs);
   for (const { samples, times } of record.tapFeedback) assert.deepEqual([samples, times.length], [2, 2]);
   for (const { samples, times } of record.viewSwitches) assert.deepEqual([samples, times.length], [1, 1]);
+  assert.equal(record.ended, "complete");
+  assert.ok(record.launch);
   assert.equal(record.launch.samples, 1);
 
-  assert.ok(record.leftByThemselves.day >= 1, JSON.stringify(record.leftByThemselves));
+  assert.ok(record.leftByThemselves.day >= 1 && record.leftByThemselves.month >= 1, JSON.stringify(record.leftByThemselves));
+  assert.ok(record.neverSettled.agenda >= 1, JSON.stringify(record.neverSettled));
+  assert.ok(record.viewSwitches.some(({ to, answers, unanswered }) => to === "agenda" && answers === null && unanswered === 1), JSON.stringify(record.viewSwitches));
 
   assert.match(record.method.times, /page's own performance timeline/);
   assert.deepEqual(Object.keys(record.method.marks), Object.values(measurementMarks));
@@ -103,10 +127,13 @@ test("the record has a value for every interaction, every pair of views and the 
     assert.ok(answers && answers.smallest >= shown + slowed.frozen, `The week view from ${from}, shown after ${shown} ms and then frozen for ${slowed.frozen} ms, answers after ${answers?.smallest} ms`);
   }
   assert.ok(Math.min(...others.map(({ smallest }) => smallest)) < Math.min(...slowSwitches.map(({ smallest }) => smallest)), JSON.stringify(record.viewSwitches));
+  for (const { from, to, smallest } of record.viewSwitches.filter(({ from }) => from === "day")) {
+    assert.ok(smallest >= slowed.tapped, `From the day view, frozen for ${slowed.tapped} ms as it is tapped, to ${to}: ${smallest} ms`);
+  }
   const pressOf = (name: string) => record.tapFeedback.find(({ interaction }) => interaction === name)!.smallest;
   assert.ok(pressOf("press Add event") >= slowed.press, `Add event, slowed by ${slowed.press} ms: ${pressOf("press Add event")} ms`);
   assert.ok(pressOf("press Today") < pressOf("press Add event"));
-  assert.ok(record.launch.smallest >= slowed.launch, `The launch, slowed by ${slowed.launch} ms: ${record.launch.smallest} ms`);
+  assert.ok(record.launch.answers && record.launch.smallest >= slowed.launch, `The launch, slowed by ${slowed.launch} ms: ${record.launch.smallest} ms`);
   assert.equal(said.at(-1), "Unpaired the harness's wall display.");
 });
 
@@ -131,4 +158,30 @@ test("an installation that holds another household than the benchmark household 
   const { asked } = await measuredInstallation(t);
   await assert.rejects(measure({ ...asked, seed: 7 }),
     (error) => error instanceof MeasurementFailure && error.step === "find the benchmark household of the seed" && /not those of the benchmark household generated from seed 7/.test(error.message));
+});
+
+test("the command that is stopped with Ctrl-C ends with the record of what it measured by then, unpairs its wall display and leaves no browser profile", { timeout: 180_000 }, async (t) => {
+  const { asked } = await measuredInstallation(t);
+  const kept = copiedDataDirectory(t, (await benchmarkHousehold()).directory);
+  const [scratch, record, report] = ["scratch", "record.json", "report.md"].map((name) => join(kept, name));
+  mkdirSync(scratch);
+  // As npm runs it, by a shell, in a process group that Ctrl-C reaches as a whole.
+  const command = JSON.parse(readFileSync("package.json", "utf8")).scripts.measure as string;
+  const run = spawn("sh", ["-c", `exec ${command} "$@"`, "measure", asked.address, "--certificate-authority", asked.certificateAuthority, "--record", record, "--report", report], {
+    detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: scratch, OPENSKYFRAME_ADMINISTRATOR_PASSWORD: benchmarkPassword },
+  });
+  let output = "";
+  for (const stream of [run.stdout, run.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { output += part; });
+  const ended = new Promise<number | null>((resolve) => run.on("close", resolve));
+  t.after(() => { try { process.kill(-run.pid!, "SIGKILL"); } catch { /* It ended. */ } });
+  while (!existsSync(record) && run.exitCode === null) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(existsSync(record), output);
+  process.kill(-run.pid!, "SIGINT");
+  assert.equal(await ended, 130, output);
+  assert.match(output, /Unpaired the harness's wall display\./);
+  const left = JSON.parse(readFileSync(record, "utf8")) as MeasurementRecord;
+  assert.equal(left.ended, "stopped");
+  assert.ok(left.launch && left.launch.samples >= 1);
+  assert.match(readFileSync(report, "utf8"), /The run was stopped\. It has 0 of the 100 samples/);
+  assert.deepEqual(readdirSync(scratch).filter((name) => name.startsWith("openskyframe-measurement-")), []);
 });

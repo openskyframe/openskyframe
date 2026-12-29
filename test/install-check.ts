@@ -22,7 +22,7 @@ import { stripVTControlCharacters } from "node:util";
 import { firefox, type BrowserContext, type BrowserContextOptions, type LaunchOptions, type Page } from "playwright-core";
 import {
   approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
-  type SignalHandling,
+  type BrowserPreferences, type SignalHandling,
 } from "./browser/support.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
@@ -61,21 +61,24 @@ export interface WallDisplayBrowser {
 }
 
 /** A Firefox of the check's own, trusting the installation's certificate authority, as any browser on the LAN is. */
-export const firefoxWallDisplay: WallDisplayBrowser = {
+export const firefoxWallDisplayWith = (preferences: BrowserPreferences): WallDisplayBrowser => ({
   packagedClient: false,
   async start(directory, certificateAuthority, signals, prepare) {
-    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority, signals);
+    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority, { ...preferences, ...signals });
     await prepare?.(context);
     return { context, page: await context.newPage() };
   },
-};
+});
+export const firefoxWallDisplay = firefoxWallDisplayWith({});
 
 /**
  * The packaged client, started by its launcher, headless unless told otherwise, as the check would start a Firefox over
  * WebDriver BiDi. The client runs on its own profile, and its start page opens what it opens on the wall: its setup screen until an
  * address is saved, then the saved server's wall page. The launcher must serve its pages on the default port.
+ * `environment` gives, by the scratch directory, what the client's environment has besides this process's own.
  */
-export function packagedClientWallDisplay(launcher: string, drawing: Pick<LaunchOptions & BrowserContextOptions, "headless" | "viewport"> = { headless: true }): WallDisplayBrowser {
+export function packagedClientWallDisplay(launcher: string, drawing: Pick<LaunchOptions & BrowserContextOptions, "headless" | "viewport"> = { headless: true },
+  environment: (directory: string) => Record<string, string> = () => ({})): WallDisplayBrowser {
   let starts = 0;
   return {
     packagedClient: true,
@@ -84,6 +87,7 @@ export function packagedClientWallDisplay(launcher: string, drawing: Pick<Launch
       // The launcher leaves out the profile given here: it is only where Playwright writes its own preferences.
       const context = await firefox.launchPersistentContext(join(directory, `packaged-client-${starts}`), {
         channel: "moz-firefox", executablePath: launcher, ...drawing, ignoreHTTPSErrors: false, ...signals,
+        env: { ...process.env, ...environment(directory) },
       });
       await prepare?.(context);
       // Firefox does not report to the check the tab it opened from its command line, so the check opens the
@@ -143,13 +147,18 @@ export function installCheckFlowsFor(wallDisplay: Pick<WallDisplayBrowser, "pack
     packagedClientFlows.restartWhileRunning, packagedClientFlows.revokeAfterHandover];
 }
 
-/** The check failed at the step it names. */
-export class InstallCheckFailure extends Error {
+/** What ran against an installation failed at the step it names. */
+export class StepFailure extends Error {
   readonly step: string;
-  constructor(step: string, reason: string) {
-    super(`The install check failed at "${step}": ${reason}`);
+  constructor(what: string, step: string, reason: string) {
+    super(`${what} failed at "${step}": ${reason}`);
     this.step = step;
   }
+}
+
+/** The check failed at the step it names. */
+export class InstallCheckFailure extends StepFailure {
+  constructor(step: string, reason: string) { super("The install check", step, reason); }
 }
 
 /** Why a step failed, in one line: which of its waits it was too, which Playwright says in the log under its message. */
@@ -160,15 +169,17 @@ export function failureReason(error: unknown) {
   return wait ? `${reason} (${wait})` : reason;
 }
 
-/** Runs a step. `seen` says, for the failure's message, what there was to see as the step failed. */
-async function step<T>(name: string, action: () => Promise<T>, seen?: () => Promise<string>): Promise<T> {
+/** Runs a step, whose failure is one of the kind given. `seen` says, for its message, what there was to see as the step failed. */
+export async function runStep<T>(Failure: new (step: string, reason: string) => StepFailure, name: string, action: () => Promise<T>, seen?: () => Promise<string>): Promise<T> {
   try {
     return await action();
   } catch (error) {
-    if (error instanceof InstallCheckFailure) throw error;
-    throw new InstallCheckFailure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" "));
+    if (error instanceof Failure) throw error;
+    throw new Failure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" "));
   }
 }
+
+const step = <T>(name: string, action: () => Promise<T>, seen?: () => Promise<string>) => runStep(InstallCheckFailure, name, action, seen);
 
 /** How long a page is given to say what it shows. One whose scripts have stopped never does. */
 const describedWithin = 5_000;

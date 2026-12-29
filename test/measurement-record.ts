@@ -62,12 +62,13 @@ export const measurementMethod = {
   },
   tapFeedback: "From the tapped mark to the first-visual-change mark, on the month view. Each control is pressed once it is drawn the same from frame to frame, "
     + "and the press is let go without being followed.",
-  viewSwitch: "From the time the browser gives the tap's click event on the page left, to the view-shown mark of the page it opened, and to its view-ready mark. "
-    + "Each switch is a tap on the view selector, made once the page has had its first snapshot reply. A page that left its view by itself before "
+  viewSwitch: "From the time the browser gives the tap's press (the pointerdown event's timeStamp) on the page left, so that a page that is frozen as the press comes has that in its time, to the view-shown mark of the page it opened, and to its view-ready mark. "
+    + "Each switch is a tap on the view selector, made once the page has had its first snapshot reply and answers a tap at once, or after 30 seconds when it does not, which the record counts and does not leave out. A page that left its view by itself before "
     + "that tap, as one does that takes the server for lost, is opened again first, and the record counts how often. A page that left "
     + "before it answered a tap counts too: it was shown when it was first shown, and the calendar answers when the one that came in its place does.",
   launch: "From the start of the client, with the server running, to the view-ready mark of the wall page, on which a view switch is then tapped and completes. "
-    + "It includes the time the harness takes to reach the browser and open the wall page there, so it is no less than what a person waits.",
+    + "It includes the time the harness takes to reach the browser and open the wall page there, so it is no less than what a person waits. "
+    + "In a kiosk session the harness closes the client and the session starts it again, so there it also includes the 2 seconds the session pauses before it does.",
   percentile: "The 95th percentile is the smallest sample that at least 95 in 100 samples do not exceed.",
   limits: [
     "Taps are simulated with the browser's pointer, not a finger: the time a touchscreen, its controller and the system take to report a touch, and the time Firefox holds a touch before it shows a control as pressed, are not in them.",
@@ -104,11 +105,21 @@ export interface MeasurementConfiguration {
   drawn: "on a screen" | "headless";
 }
 
+/**
+ * How a run ended: with every sample asked; for want of the time it was given; stopped by a person or the system; at an
+ * interaction that did not complete; or not yet, in the record a run writes as it goes along.
+ */
+export type RunEnd = "complete" | "out of time" | "stopped" | "failed" | "not yet";
+
 export interface MeasurementRecord {
   record: "OpenSkyframe performance measurement";
   measuredAt: string;
+  ended: RunEnd;
+  /** What did not complete, when the run failed. */
+  failure?: string;
   configuration: MeasurementConfiguration;
   method: typeof measurementMethod;
+  /** Of each interaction, each pair of views and the launch, as far as the run has a sample. */
   tapFeedback: ({ interaction: TapInteraction } & Spread)[];
   /**
    * Until each view was shown, which completes the switch, and until it answered a tap at once: of the samples in which it
@@ -117,10 +128,12 @@ export interface MeasurementRecord {
   viewSwitches: ({ from: MeasuredView; to: MeasuredView; answers: Spread | null; unanswered: number } & Spread)[];
   /** The samples of each pair of views that were asked for: a run that was given only so long can have fewer. */
   samplesAsked: number;
-  /** Until the calendar answered a tap at once, and until it was shown. */
-  launch: Spread & { shown: Spread };
-  /** How often a page left each view by itself, untouched, before the next switch, and was opened again. */
+  /** Until the calendar was shown, and until it answered a tap at once, as for a switch. */
+  launch: ({ answers: Spread | null; unanswered: number } & Spread) | null;
+  /** How often a page left each view by itself before it was pressed or tapped, and was opened again. */
   leftByThemselves: Record<MeasuredView, number>;
+  /** How often a page stayed on each view and did not come to rest within 30 seconds, and was tapped all the same. */
+  neverSettled: Record<MeasuredView, number>;
 }
 
 /** A time to the tenth of a millisecond: no browser's timeline is read finer here. */
@@ -150,31 +163,47 @@ export function missingFromRecord(record: MeasurementRecord, samples = samplesOf
     ...tapInteractions.filter((interaction) => !record.tapFeedback.some((measured) => measured.interaction === interaction && measured.samples > 0))
       .map((interaction) => `the tap feedback of "${interaction}"`),
     ...switches.map(({ from, to }) => `${samples} samples of the switch from the ${from} view to the ${to} view`),
-    ...record.launch.samples > 0 ? [] : ["the time from client launch to a calendar that accepts a tap"],
+    ...record.launch ? [] : ["the time from client launch to a calendar that accepts a tap"],
     ...configurationFields.filter((field) => record.configuration[field] === undefined || record.configuration[field] === "").map((field) => `the configuration's ${field}`),
     ...record.method ? [] : ["the method"],
   ];
 }
 
+const endedBecause = {
+  "complete": undefined, "out of time": "The run ended for want of time.", "stopped": "The run was stopped.",
+  "failed": "The run failed.", "not yet": "The run has not ended, or was ended with no time to say so.",
+} as const satisfies Record<RunEnd, string | undefined>;
+
 /** The record as a person reads it, in Markdown. */
-export function describeRecord({ measuredAt, configuration, method, tapFeedback, viewSwitches, samplesAsked, launch, leftByThemselves }: MeasurementRecord): string {
+export function describeRecord(record: MeasurementRecord): string {
+  const { measuredAt, ended, failure, configuration, method, tapFeedback, viewSwitches, samplesAsked, launch, leftByThemselves, neverSettled } = record;
   const spread = ({ samples, smallest, median, p95, largest }: Spread) => `${samples} | ${smallest} | ${median} | ${p95} | ${largest} |`;
-  const unanswered = viewSwitches.filter((measured) => measured.unanswered > 0);
-  const fewest = Math.min(...viewSwitches.map(({ samples }) => samples));
+  const answered = ({ answers, unanswered }: { answers: Spread | null; unanswered: number }) => `${answers ? spread(answers) : "0 | - | - | - | - |"} ${unanswered} |`;
+  const eachView = (times: Record<MeasuredView, number>) => measuredViews.map((view) => `${view} ${times[view]}`).join(", ");
+  const fewest = Math.min(...viewPairs.map(({ from, to }) => viewSwitches.find((measured) => measured.from === from && measured.to === to)?.samples ?? 0));
+  const lacks = missingFromRecord(record, 1);
   const columns = "Samples | Smallest | Median | 95th percentile | Largest |";
+  const unanswered = "Never within 30 s |";
   return [
     "## Performance measurement", "",
     "Times in milliseconds. They are a report and no verdict: the targets are judged only on the reference hardware.", "",
-    `| Launch | ${columns}`, "| --- | --- | --- | --- | --- | --- |", `| Client launch to a calendar that accepts a tap | ${spread(launch)}`, `| Client launch to a calendar that is shown | ${spread(launch.shown)}`, "",
+    ...ended !== "complete" ? [`**${endedBecause[ended]} It has ${fewest} of the ${samplesAsked} samples asked of each pair of views${fewest < samplesAsked ? ", too few to judge a target by" : ""}.**`, ""] : [],
+    ...failure ? [failure, ""] : [],
+    ...lacks.length ? [`It has no sample of these: ${lacks.map((lacking) => lacking.replace(/^1 samples of /, "")).join("; ")}.`, ""] : [],
+    ...launch ? [
+      `| Launch | ${columns} ${unanswered}`, "| --- | --- | --- | --- | --- | --- | --- |",
+      `| Client launch to a calendar that is shown | ${spread(launch)} - |`, `| Client launch to a calendar that accepts a tap | ${answered(launch)}`, "",
+    ] : [],
     `| Tap to first visual change | ${columns}`, "| --- | --- | --- | --- | --- | --- |",
     ...tapFeedback.map((measured) => `| ${measured.interaction} | ${spread(measured)}`), "",
-    ...fewest < samplesAsked ? [`**The run was given only so long: it took ${fewest} of the ${samplesAsked} samples of each pair of views, too few to judge a target by.**`, ""] : [],
     `| Switch from | to, until shown | ${columns}`, "| --- | --- | --- | --- | --- | --- | --- |",
     ...viewSwitches.map((measured) => `| ${measured.from} | ${measured.to} | ${spread(measured)}`), "",
-    `| Switch from | to, until it answers a tap at once | ${columns}`, "| --- | --- | --- | --- | --- | --- | --- |",
-    ...viewSwitches.map((measured) => `| ${measured.from} | ${measured.to} | ${measured.answers ? spread(measured.answers) : "0 | - | - | - | - |"}`), "",
-    ...unanswered.length ? [`**Views that were shown and then answered no tap for 30 seconds: ${unanswered.map(({ from, to, unanswered: times }) => `${from} to ${to} ${times}`).join(", ")}.**`, ""] : [],
-    `Pages that left their view by themselves between two switches, and were opened again: ${measuredViews.map((view) => `${view} ${leftByThemselves[view]}`).join(", ")}.`, "",
+    `| Switch from | to, until it answers a tap at once | ${columns} ${unanswered}`, "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...viewSwitches.map((measured) => `| ${measured.from} | ${measured.to} | ${answered(measured)}`), "",
+    ...viewSwitches.some((measured) => measured.unanswered > 0) || launch?.unanswered
+      ? ["**The median and the percentile until a view answers a tap are only of the samples in which it did: those in the last column took longer than any of them can say.**", ""] : [],
+    `Pages that left their view by themselves before they were pressed or tapped, and were opened again: ${eachView(leftByThemselves)}.`, "",
+    `Pages that stayed on their view but did not come to rest within 30 seconds, and were measured all the same: ${eachView(neverSettled)}.`, "",
     "### Configuration", "",
     `- Measured at: ${measuredAt}`, `- Hardware: ${configuration.hardware}`, `- Operating system: ${configuration.operatingSystem}`,
     `- Browser: ${configuration.browser}, ${configuration.drawn}, ${configuration.screen}`,

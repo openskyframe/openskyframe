@@ -2,13 +2,14 @@
 // samples are summarised, what is read of the command, and the command of a kiosk's machine against stand-ins. The
 // harness against a real wall display is in test/browser/measurement.test.ts.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readMeasurementArguments } from "./measurement.ts";
+import { clientDirectories } from "../src/client/client-configuration.ts";
+import { ownClientFolders, readMeasurementArguments } from "./measurement.ts";
 import {
   describeRecord, measurementMarks, measurementMethod, missingFromRecord, samplesOfViewPair, spreadOf, tapInteractions, viewPairs, viewTour,
   type MeasurementRecord,
@@ -19,7 +20,7 @@ const times = (count: number) => Array.from({ length: count }, (_, index) => ind
 /** A whole record of made-up times. */
 function wholeRecord(): MeasurementRecord {
   return {
-    record: "OpenSkyframe performance measurement", measuredAt: "2026-12-29T12:00:00.000Z",
+    record: "OpenSkyframe performance measurement", measuredAt: "2026-12-29T12:00:00.000Z", ended: "complete",
     configuration: {
       hardware: "A machine", operatingSystem: "An operating system", browser: "Firefox 1", artefactVersion: "0.1.0-dev", buildIdentity: "abc",
       nodeVersion: "v24.23.0", datasetSeed: 91, screen: "1920 x 1080", drawn: "headless",
@@ -27,8 +28,8 @@ function wholeRecord(): MeasurementRecord {
     method: measurementMethod,
     tapFeedback: tapInteractions.map((interaction) => ({ interaction, ...spreadOf(times(samplesOfViewPair)) })),
     viewSwitches: viewPairs.map((pair) => ({ ...pair, ...spreadOf(times(samplesOfViewPair)), answers: spreadOf(times(samplesOfViewPair)), unanswered: 0 })), samplesAsked: samplesOfViewPair,
-    leftByThemselves: { month: 0, week: 0, day: 0, agenda: 3 },
-    launch: { ...spreadOf(times(5)), shown: spreadOf(times(5)) },
+    leftByThemselves: { month: 0, week: 0, day: 0, agenda: 3 }, neverSettled: { month: 2, week: 0, day: 0, agenda: 0 },
+    launch: { ...spreadOf(times(5)), answers: spreadOf(times(5)), unanswered: 0 },
   };
 }
 
@@ -66,7 +67,7 @@ test("a record lacks nothing only when it has every interaction, every pair of v
     assert.deepEqual(without((record) => { delete (record.configuration as Partial<typeof record.configuration>)[field]; }), [`the configuration's ${field}`]);
     assert.deepEqual(without((record) => { Object.assign(record.configuration, { [field]: "" }); }), [`the configuration's ${field}`]);
   }
-  assert.deepEqual(without((record) => { record.launch.samples = 0; }), ["the time from client launch to a calendar that accepts a tap"]);
+  assert.deepEqual(without((record) => { record.launch = null; }), ["the time from client launch to a calendar that accepts a tap"]);
   assert.deepEqual(without((record) => { delete (record as Partial<MeasurementRecord>).method; }), ["the method"]);
 });
 
@@ -75,14 +76,21 @@ test("the report of a record says what each time is of and how far the samples s
   for (const interaction of tapInteractions) assert.ok(report.includes(interaction), interaction);
   for (const { from, to } of viewPairs) assert.ok(report.includes(`| ${from} | ${to} | 100 | 1 | 50.5 | 95 | 100 |`), `${from} ${to}`);
   for (const said of ["A machine", "An operating system", "Firefox 1", "0.1.0-dev", "v24.23.0", "91", ...Object.values(measurementMarks)]) assert.ok(report.includes(said), said);
-  assert.match(report, /left their view by themselves between two switches, and were opened again: month 0, week 0, day 0, agenda 3\./);
-  assert.doesNotMatch(report, /given only so long/);
-  const cutShort = wholeRecord();
+  assert.match(report, /left their view by themselves before they were pressed or tapped, and were opened again: month 0, week 0, day 0, agenda 3\./);
+  assert.match(report, /did not come to rest within 30 seconds, and were measured all the same: month 2, week 0, day 0, agenda 0\./);
+  assert.doesNotMatch(report, /The run |only of the samples|has no sample/);
+  const cutShort: MeasurementRecord = { ...wholeRecord(), ended: "out of time" };
   for (const measured of cutShort.viewSwitches) Object.assign(measured, spreadOf(times(12)));
-  assert.doesNotMatch(report, /answered no tap/);
+  Object.assign(cutShort.viewSwitches[1], { answers: spreadOf(times(10)), unanswered: 2 });
   Object.assign(cutShort.viewSwitches[2], { answers: null, unanswered: 12 });
-  assert.match(describeRecord(cutShort), /shown and then answered no tap for 30 seconds: month to agenda 12\./);
-  assert.match(describeRecord(cutShort), /it took 12 of the 100 samples of each pair of views, too few to judge a target by/);
+  const short = describeRecord(cutShort);
+  assert.match(short, /The run ended for want of time\. It has 12 of the 100 samples asked of each pair of views, too few to judge a target by/);
+  // Beside the percentiles, which are of the others only.
+  assert.ok(short.includes("| month | day | 10 | 1 | 5.5 | 10 | 10 | 2 |"), short);
+  assert.ok(short.includes("| month | agenda | 0 | - | - | - | - | 12 |"), short);
+  assert.match(short, /only of the samples in which it did/);
+  cutShort.viewSwitches.splice(3, 1);
+  assert.match(describeRecord({ ...cutShort, ended: "failed", failure: "The measurement failed at \"press Today\"" }), /The run failed\. It has 0 of the 100[^]*failed at "press Today"[^]*It has no sample of these: the switch from the week view to the month view\./);
   assert.match(report, /judged only on the reference hardware/);
   assert.doesNotMatch(report, /\b(pass|fail|target met|too slow)/i);
 });
@@ -95,8 +103,6 @@ test("the command takes the installation's address and certificate authority, an
   assert.equal(plain.certificateAuthority, "ca.pem");
   assert.equal(plain.seed, 91);
   assert.equal(plain.wallDisplay.packagedClient, false);
-  assert.equal(plain?.switchesFor, undefined);
-  assert.equal(readMeasurementArguments([...asked, "--minutes", "10"])?.switchesFor, 600_000);
   const whole = readMeasurementArguments([...asked, "--packaged-client", "openskyframe-client", "--seed", "7", "--record", "record.json", "--report", "record.md"]);
   assert.ok(whole);
   assert.equal(whole.wallDisplay.packagedClient, true);
@@ -112,7 +118,7 @@ test("the command takes the installation's address and certificate authority, an
  * service manager records what it is asked and the drop-in there is then, and Node stands in for the harness, which
  * records how it was started and ends with the status given.
  */
-function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harnessEnds = 0 } = {}) {
+function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harnessEnds = 0, harnessRuns = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-measure-kiosk-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin");
@@ -125,16 +131,22 @@ function kioskMachine(t: TestContext, { root = true, sessionRuns = true, harness
   const state = `if [ -e "$DROP_IN" ]; then echo "$what, with the port"; else echo "$what"; fi >>"$MACHINE/log"`;
   standIn("id", `echo ${root ? 0 : 1000}`);
   standIn("systemctl", `if [ "$2" = is-active ]; then ${sessionRuns ? "exit 0" : "exit 3"}; fi\nwhat="systemctl $*"\n${state}`);
-  standIn("runuser", `echo "runuser $1 $2" >>"$MACHINE/log"\nshift 3\nexec "$@"`);
-  standIn("node", `what=harness\n${state}\ncp "$DROP_IN" "$MACHINE/drop-in"\nprintf '%s\\n' "$@" >"$MACHINE/arguments"\nfor last; do :; done\ncat "$last" >"$MACHINE/launcher"\nexit ${harnessEnds}`);
+  standIn("setpriv", `echo "setpriv $1 $2 $3" >>"$MACHINE/log"\nshift 4\nexec "$@"`);
+  standIn("node", `what=harness\n${state}\ncp "$DROP_IN" "$MACHINE/drop-in"\nprintf '%s\\n' "$@" >"$MACHINE/arguments"\nwhile [ "$1" != --packaged-client ]; do shift; done\ncat "$2" >"$MACHINE/launcher"\n`
+    + (harnessRuns ? `trap 'echo TERM >"$MACHINE/harness-ended"; exit 143' TERM\necho yes >"$MACHINE/harness-runs"\nwhile :; do sleep 0.1; done` : `exit ${harnessEnds}`));
   const read = (name: string) => existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8").trim() : "";
+  const script = fileURLToPath(new URL("client-package/measure-kiosk.sh", import.meta.url));
+  const env = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, DROP_IN: dropIn, OPENSKYFRAME_RUNTIME_UNITS: join(directory, "units"), SUDO_UID: "1234", SUDO_GID: "1235" };
   return {
     run(...args: string[]) {
-      const run = spawnSync(fileURLToPath(new URL("client-package/measure-kiosk.sh", import.meta.url)), args, {
-        encoding: "utf8", timeout: 30_000,
-        env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, DROP_IN: dropIn, OPENSKYFRAME_RUNTIME_UNITS: join(directory, "units"), SUDO_USER: "someone" },
-      });
+      const run = spawnSync(script, args, { encoding: "utf8", timeout: 30_000, env });
       return { status: run.status, output: run.stdout + run.stderr };
+    },
+    /** Starts it in a group of its own, as a terminal does. */
+    start(...args: string[]) {
+      const run = spawn(script, args, { env, detached: true, stdio: "ignore" });
+      t.after(() => { try { process.kill(-run.pid!, "SIGKILL"); } catch { /* It ended. */ } });
+      return run;
     },
     read, log: () => read("log").split("\n").filter(Boolean), dropInIsThere: () => existsSync(dropIn),
   };
@@ -149,13 +161,13 @@ test("on a kiosk's machine one command has the kiosk's own client listen for the
     assert.equal(run.status, harnessEnds, run.output);
     assert.deepEqual(machine.log(), [
       "systemctl daemon-reload, with the port", "systemctl restart openskyframe-client-kiosk.service, with the port",
-      "runuser -u someone", "harness, with the port",
+      "setpriv --reuid=1234 --regid=1235 --init-groups", "harness, with the port",
       "systemctl daemon-reload", "systemctl restart openskyframe-client-kiosk.service",
     ]);
     assert.equal(machine.read("drop-in"), "[Service]\nExecStart=\nExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=9222");
     const [harness, ...asked] = machine.read("arguments").split("\n");
     assert.match(harness, /\/test\/measurement\.ts$/);
-    assert.deepEqual(asked.slice(0, -1), [...kioskArguments, "--packaged-client"]);
+    assert.deepEqual(asked, [...kioskArguments, "--as-set-up", "--packaged-client", asked.at(-1)]);
     const read = readMeasurementArguments(asked);
     assert.equal(read?.drawn, "on a screen");
     assert.match(machine.read("launcher"), /\/test\/client-package\/kiosk-session\.ts" attach 9222$/);
@@ -175,4 +187,42 @@ test("the command of a kiosk's machine changes nothing without root, without a r
     assert.deepEqual(machine.log(), []);
     assert.ok(!machine.dropInIsThere());
   }
+});
+
+test("a harness that is stopped on a kiosk's machine, with Ctrl-C or otherwise, is told to end, and the port is taken away at once", async (t) => {
+  for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    const machine = kioskMachine(t, { harnessRuns: true });
+    const run = machine.start(...kioskArguments);
+    const ended = new Promise<number | null>((resolve) => run.on("exit", resolve));
+    for (const until = Date.now() + 10_000; !machine.read("harness-runs") && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(machine.dropInIsThere());
+    // As a terminal does, to every program of the command that is in its foreground.
+    process.kill(-run.pid!, signal);
+    const stopped = Date.now();
+    assert.equal(await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 8_000, "still running"))]), status, signal);
+    assert.ok(Date.now() - stopped < 8_000);
+    assert.equal(machine.read("harness-ended"), "TERM");
+    assert.ok(!machine.dropInIsThere());
+    assert.equal(machine.log().at(-1), "systemctl restart openskyframe-client-kiosk.service");
+  }
+});
+
+test("the packaged client is measured on folders of the harness's own, unless it is measured as it is set up", () => {
+  const asked = ["https://192.168.50.20:8443", "--certificate-authority", "ca.pem", "--packaged-client", "openskyframe-client"];
+  assert.equal(readMeasurementArguments(asked)?.asSetUp, false);
+  assert.equal(readMeasurementArguments([...asked, "--as-set-up"])?.asSetUp, true);
+  assert.equal(readMeasurementArguments([...asked.slice(0, 3), "--as-set-up"]), undefined);
+  const folders = clientDirectories({ HOME: "/home/someone", ...ownClientFolders("/scratch") });
+  assert.deepEqual(folders, { configuration: "/scratch/client/config/openskyframe-client", profile: "/scratch/client/data/openskyframe-client/profile" });
+});
+
+test("the command ends by itself before it is stopped, so that a run too long for its time still ends with its record", () => {
+  const asked = ["https://192.168.50.20:8443", "--certificate-authority", "ca.pem"];
+  const stops = Number(/ (\d+)s node test\/measurement\.ts/.exec(JSON.parse(readFileSync("package.json", "utf8")).scripts.measure)?.[1]);
+  assert.ok(readMeasurementArguments(asked)!.lasts + 10 * 60_000 <= stops * 1_000);
+  assert.equal(readMeasurementArguments([...asked, "--minutes", "12"])?.lasts, 12 * 60_000);
+  // In CI the step's limit is well over the run's own.
+  const step = /name: Measure the wall display[^]*?timeout-minutes: (\d+)/.exec(readFileSync(".github/workflows/ci.yml", "utf8"));
+  const minutes = /MEASURE_MINUTES:-(\d+)/.exec(readFileSync("test/compose-path.sh", "utf8"));
+  assert.ok(Number(step?.[1]) >= Number(minutes?.[1]) + 8, `${step?.[1]} minutes for a run of ${minutes?.[1]}`);
 });

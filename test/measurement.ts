@@ -6,18 +6,23 @@
 // (measurement-page.ts). It writes a measurement record (measurement-record.ts), which judges no time: the harness
 // fails only when an interaction does not complete, naming it.
 //
-//   npm run measure -- <address> --certificate-authority <file> [--packaged-client <launcher> [--headless]]
+//   npm run measure -- <address> --certificate-authority <file> [--packaged-client <launcher> [--as-set-up] [--headless]]
 //     [--seed <number>] [--minutes <number>] [--record <file>] [--report <file>]
 //
 // The wall display is a headless Firefox of the harness's own, or, with --packaged-client, the packaged client of the
 // machine the harness runs on, started by its launcher and drawn on that machine's screen unless --headless is given.
 // The benchmark household is signed in to with the administrator password in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. The
 // harness pairs its wall display, unless the packaged client kept its display pairing, and unpairs it at the end. It
-// changes nothing else, and refuses an installation that holds another household than the benchmark household of the seed.
+// changes nothing else, and refuses an installation that holds another household than the benchmark household of the
+// seed. The packaged client runs on folders of the harness's own, as a client that is new, so that the account's own
+// client is left as it is; with --as-set-up it runs on the account's own, and one that has no server address is refused.
 //
-// It exits 0 when every interaction completed, 1 with a line naming the one that did not, and 2 when it was not asked
-// properly.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The record is written as each sample is taken. A run begins nothing after --minutes, 165 unless given, and ends with
+// the samples it has; one that is stopped, as with Ctrl-C, ends at once with those, and unpairs its wall display too.
+//
+// It exits 0 when every interaction it tried completed, 1 with a line naming the one that did not, 2 when it was not
+// asked properly, and 130, 143 or 129 when it was stopped.
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:https";
 import { arch, cpus, release, tmpdir, totalmem, type as systemName } from "node:os";
 import { join } from "node:path";
@@ -26,17 +31,21 @@ import { pathToFileURL } from "node:url";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { benchmarkSeed, loadBenchmarkHousehold } from "../src/benchmark-household.ts";
 import {
-  calendarViewMark, calendarViewUrl, wallEventDetailsPath, wallRootPath, wallSnapshotPath,
+  calendarViewMark, calendarViewUrl, disconnectedCalendarMark, wallEventDetailsPath, wallRootPath, wallSnapshotPath,
 } from "../src/browser/wall-addresses.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { diagnosticsPaths } from "../src/diagnostics-fields.ts";
-import { launchTrustedFirefox, replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
-import { failureReason, packagedClientWallDisplay, readHealth, type WallDisplayBrowser } from "./install-check.ts";
-import { markMeasurements, type PageMeasurement, type ViewReady } from "./measurement-page.ts";
+import { writeWholeSync } from "../src/part-written-file.ts";
+import { replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
+import { failureReason, firefoxWallDisplayWith, packagedClientWallDisplay, readHealth, runStep, type WallDisplayBrowser } from "./install-check.ts";
+import { markMeasurements, type PageMeasurement, type ViewReady, type ViewShown } from "./measurement-page.ts";
 import {
-  answersAtOnce, describeRecord, measurementMarks, measurementMethod, missingFromRecord, samplesOfLaunch, samplesOfTap, samplesOfViewPair, spreadOf, tapInteractions, viewPairs,
-  viewTour, type MeasuredView, type MeasurementRecord, type TapInteraction,
+  answersAtOnce, describeRecord, measurementMarks, samplesOfLaunch, samplesOfTap, samplesOfViewPair,
+  type MeasuredView, type MeasurementConfiguration, type MeasurementRecord, type RunEnd, type TapInteraction,
 } from "./measurement-record.ts";
+import {
+  leftEachTime, MeasurementFailure, noSamples, openedToStay, PageLeft, recordOf, takeSamples, type MeasuredWall, type ShownAndAnswers, type Standing,
+} from "./measurement-run.ts";
 
 /**
  * The date whose views are measured. The view selector carries a view's first date to the next view, so only in a month
@@ -53,10 +62,6 @@ const shownWithin = 90_000;
 /** How long a view that is shown is given to answer a tap at once before the record says that it did not. */
 const answersTapWithin = 30_000;
 
-/** How often a view that leaves by itself is opened before a sample is given up. */
-const opensOfView = 5;
-const leftEachTime = (view: MeasuredView) => `the page of the ${view} view left it by itself each time before a tap could be made on it`;
-
 /** How long a page is given to answer one question before it is asked again. */
 const answersWithin = 5_000;
 
@@ -66,27 +71,12 @@ const viewport = { width: 1920, height: 1080 };
 /** What is kept in the window between a tap and the page it opens, and what the harness finds the page's measurement by. */
 const inPage = { tapKey: "openskyframe.measurement.tapped-at", global: "openskyframeMeasurement" } as const;
 
-/** An interaction did not complete, or something the harness needs first did not. */
-export class MeasurementFailure extends Error {
-  readonly step: string;
-  constructor(step: string, reason: string) {
-    super(`The measurement failed at "${step}": ${reason}`);
-    this.step = step;
-  }
-}
+/** How long a run may go on unless told otherwise: the command stops it after 3 hours, and it ends by itself before. */
+const defaultLasts = 165 * 60_000;
+/** How long after its time a run may still be at what it had begun, whose own limits are shorter, before it fails. */
+const endsWithin = 4 * 60_000;
 
-async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
-  try {
-    return await action();
-  } catch (error) {
-    if (error instanceof MeasurementFailure) throw error;
-    throw new MeasurementFailure(name, failureReason(error));
-  }
-}
-
-/** The names of the interactions beside the tap interactions, as a failure and the output name them. */
-export const launchStep = "launch the client and tap its calendar";
-export const switchStep = ({ from, to }: { from: MeasuredView; to: MeasuredView }) => `switch from the ${from} view to the ${to} view`;
+const step = <T>(name: string, action: () => Promise<T>) => runStep(MeasurementFailure, name, action);
 
 /** Household administration over HTTPS that trusts only the installation's certificate authority, the administrator signed in. */
 async function signedInAdministrator(origin: string, certificateAuthority: string, password: string) {
@@ -197,60 +187,69 @@ const centreOf = async (control: Locator, completesWithin: number) => {
   return [box.x + box.width / 2, box.y + box.height / 2] as const;
 };
 
-/** When a page's calendar view could be tapped, in the milliseconds of its own timeline since the epoch, and when the tap that opened it was. */
-async function viewReady(page: Page, timeout: number, wanted?: { view: string } | { otherThan: string }): Promise<{ at: number } & ViewReady> {
-  const found = await askedUntil(() => page.evaluate(({ mark, wanted }) => {
-    const ready = performance.getEntriesByName(mark, "mark").at(-1) as PerformanceMark | undefined;
-    if (!ready) return false;
-    const { view, tappedAt, first } = ready.detail as { view: string; tappedAt: number | null; first: { view: string; at: number } };
-    // With a view wanted, the page a tap opened and not the one tapped on. That page may have left by itself since.
-    if (wanted && (tappedAt === null || ("view" in wanted ? first.view !== wanted.view : first.view === wanted.otherThan))) return false;
-    return { at: performance.timeOrigin + ready.startTime, view, tappedAt, first };
-  }, { mark: measurementMarks.viewReady, wanted }), timeout);
-  if (found) return found;
+/** What a page shows at the moment it is asked: whether it is the live calendar, of which view, and whether that came to rest. */
+const stateOf = (page: Page) => page.evaluate(({ hook, lost, snapshot, marks }) => {
+  const lastOf = (mark: string) => performance.getEntriesByName(mark, "mark").at(-1) as PerformanceMark | undefined;
+  const shown = lastOf(marks.viewShown);
+  const ready = lastOf(marks.viewReady);
+  return {
+    disconnected: new URLSearchParams(location.search).get(lost.parameter) === lost.value,
+    view: document.querySelector(`[${hook}]`)?.getAttribute(hook) ?? undefined,
+    /** By the page's own timeline, in milliseconds since the epoch. */
+    shownAt: shown && performance.timeOrigin + shown.startTime,
+    ready: ready && { at: performance.timeOrigin + ready.startTime, ...ready.detail as ViewReady },
+    // The first snapshot reply, which the page asks for as it loads: a person taps no sooner, and the server is then free.
+    replied: performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === snapshot && (entry as PerformanceResourceTiming).responseEnd > 0),
+  };
+}, { hook: wallHooks.pairedCalendar, lost: disconnectedCalendarMark, snapshot: wallSnapshotPath, marks: measurementMarks });
+
+const whereIs = (page: Page) => {
   const { pathname, search } = new URL(page.url());
-  const state = await askedUntil(() => page.evaluate((mark) => {
-    const last = performance.getEntriesByName(mark, "mark").at(-1) as PerformanceMark | undefined;
-    return last ? `whose view is ready${last.detail.tappedAt === null ? " and was not opened by a tap" : ""}` : "whose view is not ready";
-  }, measurementMarks.viewReady), answersWithin) ?? "which does not answer";
-  const view = !wanted ? "a calendar view" : "view" in wanted ? `the calendar view ${wanted.view}` : `another calendar view than ${wanted.otherThan}, tapped for,`;
-  throw new Error(`the page did not show ${view} that accepts a tap within ${timeout / 1000} s: it is at ${pathname}${search}, ${state}`);
-}
+  return `it is at ${pathname}${search}`;
+};
 
-/** Waits until a live page has had its first snapshot reply, which it asks for as it loads: a person taps no sooner, and the server is then free. */
-async function settled(page: Page, within: number) {
-  const replied = await askedUntil(() => page.evaluate((path) => performance.getEntriesByType("resource")
-    .some((entry) => new URL(entry.name).pathname === path && (entry as PerformanceResourceTiming).responseEnd > 0), wallSnapshotPath), within);
-  if (!replied) throw new Error(`the page had no snapshot reply within ${within / 1000} s`);
-}
+const markOf = (kind: MeasuredView) => calendarViewMark({ kind, date: measuredDate });
 
-/** Whether the page still shows a view, once it has had its snapshot reply: a live page that takes the server for lost leaves by itself. */
-async function stillShows(page: Page, kind: MeasuredView) {
-  // One that goes on leaving and coming back never has its reply.
-  if (!await settled(page, answersTapWithin).then(() => true, () => false)) return false;
-  return await askedUntil(async () => ({ view: await page.evaluate((mark) => (performance.getEntriesByName(mark, "mark").at(-1) as PerformanceMark | undefined)?.detail.view, measurementMarks.viewReady) }),
-    answersTapWithin).then((shown) => shown?.view === calendarViewMark({ kind, date: measuredDate }));
+/**
+ * Waits for the page of a view to come to rest, for `settles` milliseconds once it is shown. A page that takes the server
+ * for lost leaves by itself, for the disconnected calendar page or for another view. Rejects when it shows no calendar.
+ */
+async function standingOn(page: Page, view: string, settles: number, completesWithin: number): Promise<Standing> {
+  let shownSince: number | undefined;
+  for (const until = Date.now() + completesWithin; Date.now() < until;) {
+    // A page that has stopped does not answer, and is on its view for all anyone sees.
+    const state = await Promise.race([stateOf(page).catch(() => undefined), sleep(answersWithin, undefined, { ref: false })]);
+    if (state) {
+      if (state.disconnected || (state.view !== undefined && state.view !== view)) return "left";
+      if (state.ready && state.replied) return "settled";
+      if (state.shownAt !== undefined) shownSince ??= Date.now();
+    }
+    if (shownSince !== undefined && Date.now() - shownSince >= settles) return "never settled";
+    await sleep(50);
+  }
+  throw new Error(`the page did not show the calendar view ${view} within ${completesWithin / 1000} s: ${whereIs(page)}`);
 }
 
 /**
- * Taps the view selector for a view, and resolves with the time from the tap to that view being shown, which completes
- * the switch, and to its answering a tap at once; without the latter when it does not within `answersTapWithin`.
+ * Taps the view selector for a view on a page that shows `from`, and resolves with what was shown first after the tap and
+ * how long after it. Rejects with PageLeft when the page left before the tap reached it.
  */
-async function switchView(page: Page, to: MeasuredView, completesWithin: number) {
-  const wanted = calendarViewMark({ kind: to, date: measuredDate });
-  const link = page.getByRole("group", { name: "Calendar view" }).getByRole("link", { name: to });
-  await page.mouse.click(...await centreOf(link, completesWithin));
-  // Kept in the window with the tap, so that it is there even when the page has left by itself since.
-  const shown = await askedUntil(() => page.evaluate(({ tapKey, wanted }) => {
-    const tap = JSON.parse(sessionStorage.getItem(tapKey) ?? "null") as { tappedAt: number; first?: { view: string; at: number } } | null;
-    return tap?.first?.view === wanted ? { taken: tap.first.at - tap.tappedAt } : false;
-  }, { tapKey: inPage.tapKey, wanted }), completesWithin);
-  if (!shown) {
-    const { pathname, search } = new URL(page.url());
-    throw new Error(`the page did not show the calendar view ${wanted} within ${completesWithin / 1000} s: it is at ${pathname}${search}`);
-  }
-  const answered = await viewReady(page, answersTapWithin, { view: wanted }).catch(() => undefined);
-  return { shown: shown.taken, answers: answered && answered.at - answered.tappedAt! };
+async function tapView(page: Page, name: string, from: string, completesWithin: number): Promise<{ view: string; taken: number }> {
+  const link = page.getByRole("group", { name: "Calendar view" }).getByRole("link", { name });
+  const centre = await centreOf(link, completesWithin);
+  await page.evaluate((tapKey) => sessionStorage.removeItem(tapKey), inPage.tapKey);
+  await page.mouse.click(...centre);
+  // Kept in the window with the tap, so that it is there even when the page that was opened has left by itself since.
+  const shown = await askedUntil(() => page.evaluate(({ tapKey, hook, from }) => {
+    const tap = JSON.parse(sessionStorage.getItem(tapKey) ?? "null") as { tappedAt: number; first?: ViewShown } | null;
+    if (tap) return tap.first && { view: tap.first.view, taken: tap.first.at - tap.tappedAt };
+    // Another page, and no tap: the one that was to be tapped was gone.
+    const view = document.querySelector(`[${hook}]`)?.getAttribute(hook);
+    return view && view !== from ? "left" : undefined;
+  }, { tapKey: inPage.tapKey, hook: wallHooks.pairedCalendar, from }), completesWithin);
+  if (!shown) throw new Error(`the page did not show another calendar view within ${completesWithin / 1000} s of the tap: ${whereIs(page)}`);
+  if (shown === "left" || shown.view === from) throw new PageLeft();
+  return shown;
 }
 
 /** Presses a control once without following it, and resolves with the time from the press to the control's first visual change. */
@@ -261,10 +260,12 @@ async function pressed(page: Page, control: Locator, completesWithin: number) {
     { global: inPage.global, within: completesWithin });
   await page.mouse.down();
   try {
-    const time = await askedUntil(() => page.evaluate(({ tapped, feedback }) => {
+    const time = await askedUntil(() => page.evaluate(({ tapped, feedback, global }) => {
       const [from, to] = [tapped, feedback].map((name) => performance.getEntriesByName(name, "mark").at(-1));
-      return from && to ? { taken: to.startTime - from.startTime } : false;
-    }, measurementMarks), completesWithin, 20);
+      if (from && to) return { taken: to.startTime - from.startTime };
+      return !(window as unknown as Record<string, PageMeasurement>)[global].isArmed() && "left";
+    }, { ...measurementMarks, global: inPage.global }), completesWithin, 20);
+    if (time === "left") throw new PageLeft();
     if (!time) throw new Error(`the control was not drawn differently within ${completesWithin / 1000} s of being pressed`);
     return time.taken;
   } finally {
@@ -273,15 +274,21 @@ async function pressed(page: Page, control: Locator, completesWithin: number) {
   }
 }
 
-/** A Firefox of the harness's own, trusting the installation's certificate authority, with a page of the reference touchscreen's size. */
-export const measuredFirefox: WallDisplayBrowser = {
-  packagedClient: false,
-  async start(directory, certificateAuthority, signals, prepare) {
-    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority, { viewport, ...signals });
-    await prepare?.(context);
-    return { context, page: await context.newPage() };
-  },
-};
+/** Rejects when an action, which may be waiting for a page that is gone, has not ended in time. */
+async function bounded<T>(action: Promise<T>, within: number): Promise<T> {
+  const ended = new AbortController();
+  try {
+    return await Promise.race([action, sleep(within, undefined, { signal: ended.signal }).then(() => { throw new Error(`it did not complete within ${within / 1000} s`); })]);
+  } finally {
+    ended.abort();
+  }
+}
+
+/** A Firefox of the harness's own, with a page of the reference touchscreen's size. */
+export const measuredFirefox = firefoxWallDisplayWith({ viewport });
+
+/** Where the packaged client keeps its configuration and its profile when it is not to use the account's own, in the harness's scratch directory. */
+export const ownClientFolders = (directory: string) => ({ XDG_CONFIG_HOME: join(directory, "client", "config"), XDG_DATA_HOME: join(directory, "client", "data") });
 
 export interface MeasurementOptions {
   address: string;
@@ -294,9 +301,15 @@ export interface MeasurementOptions {
   /** How many samples are taken of each pair of views and of each tap interaction, and how many launches: fewer only in the harness's own test. */
   samples?: number;
   tapSamples?: number;
-  /** How long the switches between views may go on, in milliseconds: each pair has a sample even so, and the record says how many there were. */
-  switchesFor?: number;
   launches?: number;
+  /** How long the run may go on, in milliseconds. It begins nothing after that, and the record says what it has. */
+  lasts?: number;
+  /** Whether the packaged client runs as the account has it set up, and is refused when it has no server address. */
+  asSetUp?: boolean;
+  /** Ends the run at once with the samples it has. */
+  stop?: AbortSignal;
+  /** Given the record so far as each sample is taken, and as it is in the end, also of a run that fails or is stopped. */
+  keep?: (record: MeasurementRecord) => void;
   /** How long an interaction is given to complete, in milliseconds. */
   completesWithin?: number;
   /** The administrator password of the benchmark household. */
@@ -304,11 +317,15 @@ export interface MeasurementOptions {
   report?: (line: string) => void;
 }
 
-/** Runs the harness. Resolves with the measurement record, whole; rejects with a MeasurementFailure naming what did not complete. */
+/** Whether Playwright ends the browser and the process at a signal: not when the harness is to end the run itself. */
+const outlivesStop = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } as const;
+
+/** Runs the harness. Resolves with the measurement record, whole unless it says how it ended; rejects with a MeasurementFailure naming what did not complete. */
 export async function measure({
-  address, certificateAuthority, seed = benchmarkSeed, wallDisplay = measuredFirefox, drawn = "headless", samples = samplesOfViewPair, tapSamples = samplesOfTap, launches = samplesOfLaunch, switchesFor = Infinity,
-  completesWithin = defaultCompletesWithin, administratorPassword = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword, report = console.log,
+  address, certificateAuthority, seed = benchmarkSeed, wallDisplay = measuredFirefox, drawn = "headless", samples = samplesOfViewPair, tapSamples = samplesOfTap, launches = samplesOfLaunch, lasts = defaultLasts,
+  completesWithin = defaultCompletesWithin, administratorPassword = process.env.OPENSKYFRAME_ADMINISTRATOR_PASSWORD || testAdministratorPassword, asSetUp = false, stop, keep = () => undefined, report = console.log,
 }: MeasurementOptions): Promise<MeasurementRecord> {
+  const startedAt = Date.now();
   const origin = new URL(address).origin;
   const health = await step("the installation answers its health check", () => readHealth(origin, certificateAuthority));
   const administrator = await step("sign in to the benchmark household",
@@ -320,38 +337,98 @@ export async function measure({
   let context: BrowserContext | undefined;
   let page!: Page;
   let ownDisplay: string | undefined;
+  let configuration: MeasurementConfiguration | undefined;
+  /** Set once the run is over, however it ended: what it had begun may still be going on, and must begin nothing more. */
+  let over = false;
+  let underWay = "connect the wall display";
+  const taken = noSamples();
+  const recordNow = (ended: RunEnd, failure?: string) => recordOf(taken, { configuration: configuration!, samplesAsked: samples, ended, failure });
+
   /** Launches the client on its wall page, and gives the instant it was started. */
   async function launch() {
     await context?.close();
     context = undefined;
+    if (over) throw new Error("the run is over");
     const startedAt = Date.now();
-    ({ context, page } = await wallDisplay.start(directory, certificateAuthority, undefined, (started) => started.addInitScript(markMeasurements, {
+    const started = await wallDisplay.start(directory, certificateAuthority, stop && outlivesStop, (starting) => starting.addInitScript(markMeasurements, {
       marks: measurementMarks, calm: answersAtOnce, calendarHook: wallHooks.pairedCalendar, ...inPage,
-    })));
+    }));
+    if (over) {
+      await started.context.close();
+      throw new Error("the run is over");
+    }
+    ({ context, page } = started);
     // A page behind another tab, as the client's own is, draws no frames.
     await page.bringToFront();
     if (!wallDisplay.packagedClient) await page.goto(origin + wallRootPath, { timeout: shownWithin });
     return startedAt;
   }
-  /** How often a page left each view by itself, untouched, and was opened again. */
-  const leftByThemselves = { month: 0, week: 0, day: 0, agenda: 0 };
-  /**
-   * Opens a view measured, again when its page leaves by itself before it has had its snapshot reply, and resolves with
-   * whether it stayed in the end. Each time in a new page, as a live page is not sent elsewhere by the harness
-   * (replaceWithNewPage in browser/support.ts).
-   */
-  async function openView(kind: MeasuredView) {
-    for (let opened = 0; opened < opensOfView; opened++) {
-      page = await replaceWithNewPage(page, origin + calendarViewUrl({ kind, date: measuredDate }));
-      if (await viewReady(page, answersTapWithin).then(() => stillShows(page, kind), () => false)) return true;
-      leftByThemselves[kind]++;
-    }
-    return false;
+  /** Whether the page was already given its time to come to rest, and did not. */
+  let restless = false;
+  const actionWithin = completesWithin + answersTapWithin + 5_000;
+  async function standing(kind: MeasuredView) {
+    const stands = await standingOn(page, markOf(kind), restless ? 0 : answersTapWithin, completesWithin);
+    restless = stands === "never settled";
+    return stands;
   }
-  async function openMonth() {
-    if (!await openView("month")) throw new Error(leftEachTime("month"));
+  async function shows(kind: MeasuredView) {
+    const state = await askedUntil(() => stateOf(page), answersTapWithin);
+    // One that does not answer has not left for all anyone sees, and the next action has a limit of its own.
+    return !state || (!state.disconnected && state.view === markOf(kind));
   }
-  try {
+  const wall: MeasuredWall = {
+    async launch(): Promise<ShownAndAnswers> {
+      const started = await launch();
+      restless = false;
+      const first = await askedUntil(async () => {
+        const { shownAt, view } = await stateOf(page);
+        return shownAt !== undefined && view !== undefined && { shownAt, view };
+      }, shownWithin);
+      if (!first) throw new Error(`the client showed no calendar within ${shownWithin / 1000} s: ${whereIs(page)}`);
+      const ready = await askedUntil(async () => (await stateOf(page)).ready, answersTapWithin);
+      // That it accepts a tap is shown by one that opens a view, made once the page has had its snapshot reply.
+      await bounded((async () => {
+        for (let again = true; again;) {
+          if (!await askedUntil(async () => (await stateOf(page)).replied, completesWithin)) throw new Error(`the page had no snapshot reply within ${completesWithin / 1000} s`);
+          const on = await askedUntil(async () => (await stateOf(page)).view, completesWithin);
+          again = await tapView(page, "Week", on ?? first.view, completesWithin).then(() => false, (error) => {
+            if (error instanceof PageLeft && !over) return true;
+            throw error;
+          });
+        }
+      })(), actionWithin);
+      return { shown: first.shownAt - started, answers: ready && ready.at - started };
+    },
+    open: (kind) => bounded((async () => {
+      // Each time in a new page, as a live page is not sent elsewhere by the harness (replaceWithNewPage in browser/support.ts).
+      page = await replaceWithNewPage(page);
+      restless = false;
+      // A page that leaves before it is loaded ends this with an error; what it then shows says which it is.
+      await page.goto(origin + calendarViewUrl({ kind, date: measuredDate }), { timeout: completesWithin }).catch(() => undefined);
+      return await standing(kind);
+    })(), actionWithin),
+    standing: (kind) => bounded(standing(kind), actionWithin),
+    shows: (kind) => shows(kind),
+    press: (interaction) => bounded(pressed(page, controlsOf(page)[interaction], completesWithin), actionWithin).catch(async (error) => {
+      if (error instanceof PageLeft || !await shows("month")) throw new PageLeft();
+      throw error;
+    }),
+    switchTo: (to) => bounded((async () => {
+      const wanted = markOf(to);
+      const from = await askedUntil(async () => (await stateOf(page)).view, completesWithin);
+      const shown = await tapView(page, to, from ?? "", completesWithin);
+      // The tap was made on a page that had left, or was leaving, by itself.
+      if (shown.view !== wanted) throw new PageLeft();
+      const ready = await askedUntil(async () => {
+        const { ready } = await stateOf(page);
+        return ready?.tappedAt != null && ready.first.view === wanted && { taken: ready.at - ready.tappedAt };
+      }, answersTapWithin);
+      restless = !ready;
+      return { shown: shown.taken, answers: ready?.taken };
+    })(), actionWithin),
+  };
+
+  async function run(): Promise<MeasurementRecord> {
     const events = await step("generate the benchmark household to compare with", () => benchmarkEvents(seed, directory));
 
     await step("connect the wall display", async () => {
@@ -366,6 +443,7 @@ export async function measure({
       };
       await shown(calendar.or(pairing).or(addressAsked));
       if (await addressAsked.count()) {
+        if (asSetUp) throw new Error("this machine's client has no server address yet: set it up on its setup screen, for the installation measured, and run the harness again");
         await addressAsked.fill(origin);
         if (wallDisplay.packagedClient) await page.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
         await page.getByRole("button", { name: wallDisplay.packagedClient ? "Test and save" : "Connect display" }).click();
@@ -382,7 +460,7 @@ export async function measure({
       }
     });
     await step("find the benchmark household of the seed", async () => {
-      await openMonth();
+      if (!await openedToStay(wall, "month", taken)) throw new Error(leftEachTime("month"));
       const shown = new Set(await page.locator(`[${wallHooks.pairedCalendar}] a[href^="${wallEventDetailsPath}"]`)
         .evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).searchParams.get("event") ?? "")));
       if (!events.daily.every((id) => shown.has(id)) || ![...shown].every((id) => events.all.has(id))) {
@@ -391,106 +469,69 @@ export async function measure({
     });
     report(ownDisplay ? "Paired a wall display, to be unpaired at the end." : "The client kept its display pairing.");
 
-    const launchTimes = { answers: [] as number[], shown: [] as number[] };
-    await step(launchStep, async () => {
-      for (let taken = 0; taken < launches; taken++) {
-        const startedAt = await launch();
-        const { at, first, view } = await viewReady(page, shownWithin);
-        launchTimes.answers.push(at - startedAt);
-        launchTimes.shown.push(first.at - startedAt);
-        // That it accepts a tap is shown by one that opens a view.
-        await settled(page, completesWithin);
-        const link = page.getByRole("group", { name: "Calendar view" }).getByRole("link", { name: "Week" });
-        await page.mouse.click(...await centreOf(link, completesWithin));
-        await viewReady(page, completesWithin, { otherThan: view });
-      }
-    });
-    report(`Launched the client ${launches} times.`);
-
-    await step("open the month measured", openMonth);
-    const controls = controlsOf(page);
-    const tapTimes = new Map<TapInteraction, number[]>();
-    for (const interaction of tapInteractions) {
-      await step(interaction, async () => {
-        const taken: number[] = [];
-        while (taken.length < tapSamples) taken.push(await pressed(page, controls[interaction], completesWithin));
-        tapTimes.set(interaction, taken);
-      });
-    }
-    report(`Pressed ${tapInteractions.length} controls ${tapSamples} times each.`);
-
-    const switchTimes = viewPairs.map((pair) => ({ ...pair, shown: [] as number[], answers: [] as number[], unanswered: 0, missed: 0 }));
-    const takenLeast = () => Math.min(...switchTimes.map(({ shown }) => shown.length));
-    const until = Date.now() + switchesFor;
-    const goesOn = () => takenLeast() < samples && (takenLeast() === 0 || Date.now() < until);
-    /** The view the last switch led to, which its page shows unless it left by itself. */
-    let ledTo: MeasuredView | undefined;
-    for (let rounds = 1; goesOn(); rounds++) {
-      for (const [index, to] of viewTour.slice(1).entries()) {
-        if (!goesOn()) break;
-        const from = viewTour[index];
-        const pair = switchTimes.find((each) => each.from === from && each.to === to)!;
-        const stands = await step(`open the ${from} view`, async () => {
-          if (ledTo === from) {
-            if (await stillShows(page, from)) return true;
-            leftByThemselves[from]++;
-          }
-          return await openView(from);
-        });
-        ledTo = undefined;
-        if (!stands) {
-          // A sample less, and not a failure, while the view has stayed at other times.
-          if (pair.shown.length === 0 && ++pair.missed === 3) throw new MeasurementFailure(switchStep(pair), leftEachTime(from));
-          continue;
-        }
-        const taken = await step(switchStep(pair), () => switchView(page, to, completesWithin));
-        pair.shown.push(taken.shown);
-        if (taken.answers === undefined) pair.unanswered++;
-        else pair.answers.push(taken.answers);
-        ledTo = to;
-      }
-      if (rounds % 10 === 0 || takenLeast() === 0) report(`Went through the views ${rounds} times, with ${takenLeast()} samples of ${samples} or more of each pair.`);
-    }
-    report(`Took ${takenLeast()} samples or more of each of ${viewPairs.length} switches between views${takenLeast() < samples ? ` and not ${samples}, as it was given no longer` : ""}.`);
-
     const screen = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, ratio: devicePixelRatio, agent: navigator.userAgent }));
-    const record: MeasurementRecord = {
-      record: "OpenSkyframe performance measurement", measuredAt: new Date().toISOString(),
-      configuration: {
-        ...machineDescribed(), browser: `Firefox ${context!.browser()?.version() || screen.agent.match(/Firefox\/(\S+)/)?.[1] || screen.agent}`,
-        artefactVersion: health.version, buildIdentity: health.buildIdentity ?? "not reported", nodeVersion, datasetSeed: seed,
-        screen: `${screen.width} x ${screen.height} CSS px, ${screen.ratio} px each`, drawn,
-      },
-      method: measurementMethod,
-      tapFeedback: tapInteractions.map((interaction) => ({ interaction, ...spreadOf(tapTimes.get(interaction)!) })),
-      viewSwitches: switchTimes.map(({ from, to, shown, answers, unanswered }) => ({
-        from, to, ...spreadOf(shown), answers: answers.length ? spreadOf(answers) : null, unanswered,
-      })), samplesAsked: samples,
-      launch: { ...spreadOf(launchTimes.answers), shown: spreadOf(launchTimes.shown) }, leftByThemselves,
+    configuration = {
+      ...machineDescribed(), browser: `Firefox ${context!.browser()?.version() || screen.agent.match(/Firefox\/(\S+)/)?.[1] || screen.agent}`,
+      artefactVersion: health.version, buildIdentity: health.buildIdentity ?? "not reported", nodeVersion, datasetSeed: seed,
+      screen: `${screen.width} x ${screen.height} CSS px, ${screen.ratio} px each`, drawn,
     };
-    const missing = missingFromRecord(record, takenLeast());
-    if (missing.length) throw new MeasurementFailure("write a whole record", `it lacks ${missing.join("; ")}`);
-    return record;
-  } finally {
-    await context?.close().catch(() => undefined);
-    if (ownDisplay) {
-      await administrator.revoke(ownDisplay).then(() => report("Unpaired the harness's wall display."),
-        (error) => report(`Wall display ${ownDisplay} is the harness's and is still paired: ${failureReason(error)}. Revoke it in Household administration.`));
+    const { outOfTime } = await takeSamples(wall, {
+      samples, tapSamples, launches, lasts: lasts - (Date.now() - startedAt), into: taken, report: (line) => { if (!over) report(line); },
+      begins: (step) => { underWay = step; }, kept: () => { if (!over) keep(recordNow("not yet")); },
+    });
+    return recordNow(outOfTime ? "out of time" : "complete");
+  }
+
+  const timer = new AbortController();
+  const stopped = Symbol("stopped");
+  try {
+    const running = run();
+    // Once the run is over nobody waits for it any more.
+    running.catch(() => undefined);
+    const ended = await Promise.race([
+      running,
+      sleep(lasts + endsWithin, undefined, { signal: timer.signal }).then(() => { throw new MeasurementFailure(underWay, `it was still going on ${endsWithin / 60_000} minutes after the run's time was up`); }),
+      ...stop ? [new Promise<typeof stopped>((resolve) => {
+        if (stop.aborted) resolve(stopped);
+        stop.addEventListener("abort", () => resolve(stopped), { once: true });
+      })] : [],
+    ]);
+    if (ended !== stopped) {
+      keep(ended);
+      return ended;
     }
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!configuration) throw new MeasurementFailure(underWay, "the run was stopped before it measured anything");
+    const record = recordNow("stopped");
+    keep(record);
+    return record;
+  } catch (error) {
+    if (configuration && !stop?.aborted) keep(recordNow("failed", failureReason(error)));
+    throw error;
+  } finally {
+    over = true;
+    timer.abort();
+    // Unpaired while the browser closes: a run that is stopped may be given only seconds.
+    await Promise.all([context?.close().catch(() => undefined), ownDisplay && administrator.revoke(ownDisplay).then(() => report("Unpaired the harness's wall display."),
+      (error) => report(`Wall display ${ownDisplay} is the harness's and is still paired: ${failureReason(error)}. Revoke it in Household administration.`))]);
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      report(`The harness's scratch directory ${directory} could not be removed: ${failureReason(error)}`);
+    }
   }
 }
 
-const usage = "Usage: npm run measure -- <address> --certificate-authority <file> [--packaged-client <launcher> [--headless]] [--seed <number>] "
+const usage = "Usage: npm run measure -- <address> --certificate-authority <file> [--packaged-client <launcher> [--as-set-up] [--headless]] [--seed <number>] "
   + "[--minutes <number>] [--record <file>] [--report <file>], where <address> is the HTTPS address of an installation that holds the benchmark household, whose "
-  + "administrator password is in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. With --packaged-client, <launcher> starts this machine's own client. "
-  + "With --minutes, the switches between views end after so long, and the record says how many samples it has. The record is written as JSON to the file --record names, and as a table to the end of the one --report names.";
+  + "administrator password is in OPENSKYFRAME_ADMINISTRATOR_PASSWORD. With --packaged-client, <launcher> starts this machine's own client, on folders of the harness's own "
+  + "unless --as-set-up is given. The run ends after --minutes, 165 unless given, and the record says how many samples it has. The record is written as JSON to the file --record names, as each sample is taken, and in the end as a table to the end of the one --report names.";
 
 /** Reads the command's arguments, or nothing when it was not asked properly. */
 export function readMeasurementArguments(args: readonly string[]) {
   const [address, ...rest] = args;
   const headless = rest.includes("--headless");
-  const pairs = rest.filter((arg) => arg !== "--headless");
+  const asSetUp = rest.includes("--as-set-up");
+  const pairs = rest.filter((arg) => arg !== "--headless" && arg !== "--as-set-up");
   if (!address || pairs.length % 2 !== 0) return undefined;
   const flags = new Map<string, string>();
   for (let index = 0; index < pairs.length; index += 2) {
@@ -502,10 +543,10 @@ export function readMeasurementArguments(args: readonly string[]) {
   const seed = flags.get("--seed") ?? String(benchmarkSeed);
   const minutes = flags.get("--minutes");
   const launcher = flags.get("--packaged-client");
-  if (url?.protocol !== "https:" || !certificateAuthority || !/^\d{1,9}$/.test(seed) || (minutes !== undefined && !/^[1-9]\d{0,3}$/.test(minutes)) || (headless && !launcher)) return undefined;
+  if (url?.protocol !== "https:" || !certificateAuthority || !/^\d{1,9}$/.test(seed) || (minutes !== undefined && !/^[1-9]\d{0,3}$/.test(minutes)) || ((headless || asSetUp) && !launcher)) return undefined;
   return {
-    address: url.origin, certificateAuthority, seed: Number(seed), ...minutes && { switchesFor: Number(minutes) * 60_000 }, record: flags.get("--record"), report: flags.get("--report"),
-    wallDisplay: launcher ? packagedClientWallDisplay(launcher, headless ? { headless, viewport } : { headless, viewport: null }) : measuredFirefox,
+    address: url.origin, certificateAuthority, seed: Number(seed), lasts: minutes ? Number(minutes) * 60_000 : defaultLasts, asSetUp, record: flags.get("--record"), report: flags.get("--report"),
+    wallDisplay: launcher ? packagedClientWallDisplay(launcher, headless ? { headless, viewport } : { headless, viewport: null }, asSetUp ? undefined : ownClientFolders) : measuredFirefox,
     drawn: launcher && !headless ? "on a screen" as const : "headless" as const,
   };
 }
@@ -517,14 +558,32 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 2;
   } else {
     const { record: recordFile, report: reportFile, ...options } = asked;
+    const stop = new AbortController();
+    const statuses = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+    let status: number | undefined;
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      process.on(signal, () => {
+        // Asked twice, as Ctrl-C and what passes it on also do at once: the first is being done.
+        status ??= statuses[signal];
+        stop.abort();
+      });
+    }
+    // A terminal that is closed takes the output with it, and not the end of the run.
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+    let last: MeasurementRecord | undefined;
+    const keep = (record: MeasurementRecord) => {
+      last = record;
+      if (recordFile) writeWholeSync(recordFile, JSON.stringify(record, null, 2) + "\n", { mode: 0o644 });
+      if (reportFile && record.ended !== "not yet") appendFileSync(reportFile, describeRecord(record));
+    };
     try {
-      const record = await measure(options);
-      if (recordFile) writeFileSync(recordFile, JSON.stringify(record, null, 2) + "\n");
-      if (reportFile) appendFileSync(reportFile, describeRecord(record));
-      console.log("\n" + describeRecord(record));
+      await measure({ ...options, stop: stop.signal, keep });
     } catch (error) {
       console.error(error instanceof MeasurementFailure ? error.message : `The measurement could not run: ${error}`);
       process.exitCode = 1;
     }
+    if (last) console.log("\n" + describeRecord(last));
+    // What the run had begun when it was stopped may still hold the process.
+    process.exit(status ?? process.exitCode);
   }
 }

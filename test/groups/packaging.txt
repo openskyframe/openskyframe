@@ -16,6 +16,7 @@ test/kiosk-session-start.test.ts
 test/kiosk-setup.test.ts
 test/kiosk-state.test.ts
 test/maintainer-scripts.test.ts
+test/measurement-run.test.ts
 test/measurement.test.ts
 test/node-runtime.test.ts
 test/packaged-client.test.ts

@@ -5,12 +5,13 @@
 # installation that holds the benchmark household.
 #
 #   sudo --preserve-env=OPENSKYFRAME_ADMINISTRATOR_PASSWORD test/client-package/measure-kiosk.sh \
-#     <address> --certificate-authority <file> [--seed <number>] [--record <file>] [--report <file>]
+#     <address> --certificate-authority <file> [--seed <number>] [--minutes <number>] [--record <file>] [--report <file>]
 #
 # For as long as the harness runs, the kiosk's Firefox listens for it on a debugging port of this machine's loopback,
 # which a household's kiosk never opens. A drop-in for the kiosk session's unit asks for it, kept where systemd forgets it
 # at the next boot; when the harness ends, however it ends, the drop-in is removed and the kiosk session started again
-# without the port. The harness itself runs as the account that called sudo, not as root.
+# without the port. Stopped with Ctrl-C, it has the harness end first, which writes the record of what it measured by then
+# and unpairs its wall display. The harness itself runs as the account that called sudo, not as root.
 set -eu
 session=openskyframe-client-kiosk.service
 port=9222
@@ -19,7 +20,7 @@ units=${OPENSKYFRAME_RUNTIME_UNITS:-/run/systemd/system}
 checkout=$(cd "$(dirname "$0")/../.." && pwd)
 
 if [ $# -lt 3 ]; then
-  echo "Usage: sudo --preserve-env=OPENSKYFRAME_ADMINISTRATOR_PASSWORD test/client-package/measure-kiosk.sh <address> --certificate-authority <file> [--seed <number>] [--record <file>] [--report <file>]" >&2
+  echo "Usage: sudo --preserve-env=OPENSKYFRAME_ADMINISTRATOR_PASSWORD test/client-package/measure-kiosk.sh <address> --certificate-authority <file> [--seed <number>] [--minutes <number>] [--record <file>] [--report <file>]" >&2
   exit 2
 fi
 if [ "$(id -u)" -ne 0 ]; then
@@ -35,9 +36,16 @@ PATH=$PATH:/usr/lib/openskyframe-client/node/bin
 export PATH
 
 scratch=$(mktemp -d)
+harness=
 put_back() {
   status=$?
   trap - EXIT
+  # What is being ended is not to be cut short by another press of Ctrl-C.
+  trap '' INT TERM HUP
+  if [ -n "$harness" ]; then
+    kill -TERM "$harness" 2>/dev/null || true
+    wait "$harness" 2>/dev/null || true
+  fi
   rm -rf "$scratch" "$units/$session.d/measurement.conf"
   rmdir "$units/$session.d" 2>/dev/null || true
   systemctl daemon-reload && systemctl restart "$session" \
@@ -57,6 +65,18 @@ systemctl restart "$session"
 # Stands in for the client's launcher: the kiosk session starts the client, and starts it again when the harness closes it.
 printf '#!/bin/sh\nexec node "%s/test/client-package/kiosk-session.ts" attach %s\n' "$checkout" "$port" >"$scratch/kiosk"
 chmod 0755 "$scratch" "$scratch/kiosk"
-set -- node "$checkout/test/measurement.ts" "$@" --packaged-client "$scratch/kiosk"
-if [ -n "${SUDO_USER:-}" ]; then set -- runuser -u "$SUDO_USER" -- "$@"; fi
-timeout --signal=TERM --kill-after=10s 10800s "$@"
+set -- node "$checkout/test/measurement.ts" "$@" --as-set-up --packaged-client "$scratch/kiosk"
+# setpriv becomes the harness, where runuser would stay before it and kill it 2 seconds after it is told to end.
+if [ -n "${SUDO_UID:-}" ]; then
+  HOME=$(getent passwd "$SUDO_UID" | cut -d: -f6)
+  export HOME
+  set -- setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"
+fi
+# Beside this shell and not before it: a shell acts on a signal only once what it waits for in the foreground has ended.
+# timeout keeps the harness out of the terminal's reach, so that it is told to end once, by put_back.
+timeout --signal=TERM --kill-after=10s 10800s "$@" &
+harness=$!
+ended=0
+wait "$harness" || ended=$?
+harness=
+exit "$ended"

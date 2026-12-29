@@ -199,8 +199,8 @@ soak_rehearsal() {
 
 # The measurement harness (spec #91, #249) on a fresh installation that holds the benchmark household, generated as an
 # administrator generates it, before the server's first start. It fails when an interaction does not complete, and
-# never for a time it measured: slow switches between views end after MEASURE_MINUTES, 10 unless set, and the record says
-# how many there were. The record and its report are kept beside the installation.
+# never for a time it measured: the run ends after MEASURE_MINUTES, 10 unless set, and the record says how many samples it
+# has. The record and its report are kept beside the installation.
 measure() {
   local password="benchmark lantern meadow river" seed=91 record=$INSTALL-measurement.json report=$INSTALL-measurement.md
   compose stop openskyframe
