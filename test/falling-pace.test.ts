@@ -41,7 +41,8 @@ function monthByLot(next: () => number, screen: Screen, dense = false) {
 }
 
 function planned({ pieces, edges }: Pick<Round, "pieces" | "edges">, round: number, screen: Screen, least: number, under?: Round & Pick<GivesWay, "from" | "shares">): Round {
-  const falls = done(planRound(pieces, { round, lanes: 3, screen, underWay: under && { falls: under.falls, time: under.from * bin } }));
+  const time = { left: 0.3 * screen.width, right: 0.7 * screen.width, date: 0.37 * screen.height, bottom: 0.44 * screen.height };
+  const falls = done(planRound(pieces, { round, lanes: 3, screen, time, underWay: under && { falls: under.falls, time: under.from * bin } }));
   const counts = done(flashesOf(falls, pieces, edges, screen));
   return { pieces, edges, falls, counts, seconds: done(paceWithin(counts, least, under)) };
 }

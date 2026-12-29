@@ -235,8 +235,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     ...pieces.map(({ y, height }) => y + height + gap)) + emptyTakes + 1;
   // As tall as the page has it, where all of it is in sight.
   const whole = Math.ceil(places ? Math.max(ends, calendar.bottom - calendar.y - below + titleRow) : ends);
-  // That there is nothing on it stands under what scrolls, at the end of what is in sight.
-  const height = inSight && axis && emptyTakes > 0 ? Math.min(whole, Math.floor(inSight.bottom + down)) : whole;
+  // A week or a day whose hours scroll ends where the page has its foot, with its corners and what is written there.
+  const height = inSight && axis ? Math.min(whole, Math.round(inSight.bottom + down)) : whole;
 
   function drawGrid(brush: Brush) {
     const tall = height - titleRow;

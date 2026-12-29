@@ -86,6 +86,14 @@ async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
   const pictures: [Buffer, Buffer] = [page, await wall.screenshot()];
   const found = await differences(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(found));
+  const { x, width } = boxes.calendar;
+  // The calendar's lower corners are round, on the page and in the picture. An agenda can go on below the window, and has none in sight then.
+  const [foot, tall] = await wall.evaluate(() => [document.querySelector(".calendar")!.getBoundingClientRect().bottom, innerHeight]);
+  if (foot <= tall) {
+    const corners = await differences(admin, pictures, Object.fromEntries([x, x + width - 28].map((left, at) => [`corner ${at}`, { x: left, y: foot - 28, width: 28, height: 28 }])));
+    t.diagnostic(`${foot} of ${tall}: ${JSON.stringify(corners)}`);
+    for (const [name, { differ }] of Object.entries(corners)) assert.ok(differ < 0.06, `${name}: ${differ}`);
+  }
   for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? 0.02 : 0.12), `${name}: ${differ}`);
   // A card without its words, or none, can differ by less: a card's colour is near the calendar's.
   const words = await written(admin, pictures, boxes);

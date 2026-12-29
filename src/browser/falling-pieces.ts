@@ -1,5 +1,5 @@
 // "Falling pieces", the screensaver that comes with OpenSkyframe: the calendar view comes loose. Its dates and entries dangle
-// by a corner, let go, and heap up along the bottom of the screen while the time stands large above them. Then the
+// by a corner, let go, and heap up along the bottom of the screen with the time large in sight. Then the
 // view is dealt out again in date order. The calendar has the size and the place that it has on the page, all the while,
 // and what is in sight there is all that falls. A piece is in the air, in the heap or in its own place, which is on its
 // date and, in the week and the day, at its hour. What is called the month here is the view, whichever it is.
@@ -169,7 +169,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     writeLine(clock.brush, now.time, width / 2, unit * 0.165, { size: Math.round(unit * 0.17), weight: 700, colour: theme.colours.text, align: "center" });
     clock.brush.letterSpacing = "0px";
     writeLine(clock.brush, now.date, width / 2, unit * 0.235, { size: Math.round(unit * 0.036), weight: 600, colour: theme.colours.text, align: "center" });
-    return { canvas: clock.canvas, top: height * 0.36 - unit * 0.165, width, height: unit * 0.27 };
+    return { canvas: clock.canvas, unit, top: height * 0.36 - unit * 0.165, width, height: unit * 0.27 };
   }
 
   /**
@@ -248,7 +248,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       };
     });
     const falls = yield* planRound(falling, {
-      round, lanes: data.profiles.length, screen: size, underWay: underWay && { falls: underWay.part.falls, time: underWay.from * bin },
+      round, lanes: data.profiles.length, screen: size, time: timePlace(round), underWay: underWay && { falls: underWay.part.falls, time: underWay.from * bin },
     });
     const counts = yield* flashesOf(falls, falling, month.pieces.map((piece) => edges.get(piece) ?? { along: 0, across: 0 }), size);
     // The more a month holds, the longer it stands whole, and lies in its heap.
@@ -280,7 +280,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
 
   /** Works on what comes next, with each frame a little. */
   function workAhead(seconds: number) {
-    const all = 16 * scene.month.pieces.length + 200;
+    const all = 22 * scene.month.pieces.length + 200;
     if (coming) {
       const { planning } = coming;
       inPicture(coming, () => planning.go(Math.ceil(all * seconds / changePrepares / 0.8)));
@@ -472,13 +472,22 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     if (lying.length > 0) brush.drawImage(heap.canvas, 0, 0, heap.canvas.width / size.pixelRatio, heap.canvas.height / size.pixelRatio);
   }
 
+  /** How far from the middle of the screen the large time stands: in another place each round. */
+  const clockAside = (round: number) => (0.8 * (0.28 * seeded(round + 90)() - 0.14)) * size.width;
+
+  /** What the heap is to leave in sight: the time, whose digits stand on the first line of its picture, and the date under it. */
+  function timePlace(round: number) {
+    const { top, unit } = bigClock;
+    const middle = size.width / 2 + clockAside(round);
+    return { left: middle - unit * 0.36, right: middle + unit * 0.36, date: top + unit * 0.175, bottom: top + unit * 0.245 };
+  }
+
   function drawBigClock(round: number, time: number) {
     const share = eased((time - heapFrom + 3) / 5) * eased((dealtFrom - 0.5 - time) / 5);
     if (share <= 0) return;
-    // In another place each round, and rising a little while it shows.
-    const aside = (0.8 * (0.28 * seeded(round + 90)() - 0.14)) * size.width;
+    // Rising a little while it shows.
     brush.globalAlpha = share * 0.92;
-    brush.drawImage(bigClock.canvas, aside, bigClock.top - (time - heapFrom) * 0.8, bigClock.canvas.width / size.pixelRatio, bigClock.canvas.height / size.pixelRatio);
+    brush.drawImage(bigClock.canvas, clockAside(round), bigClock.top - (time - heapFrom) * 0.8, bigClock.canvas.width / size.pixelRatio, bigClock.canvas.height / size.pixelRatio);
     brush.globalAlpha = 1;
   }
 

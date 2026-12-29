@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
-import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
+import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
 import type { Words } from "./stand-in-canvas.ts";
 import { fullViews, inWindow, otherViews, viewOf, views, withMeals, type OtherView } from "./view-calendars.ts";
 
@@ -325,6 +325,12 @@ test("the places that a page has for other dates, or for other entries, are not 
   }
 });
 
+for (const window of windows) {
+  for (const view of otherViews) {
+    test(`the large time stands in sight over the heap of a full ${view} in a window of ${window.width} by ${window.height} px`, (t) => assertTimeInSight(t, inWindow(fullViews[view], window), window));
+  }
+}
+
 // The stretches that flash most of ten rounds of each view in five windows, and the two in which a day's long blocks flashed most when they swung before they had folded.
 for (const [name, view, round, begins, ends, width, height] of [
   ["day", views.day, 19, 18, 24, 1920, 1080], ["day", views.day, 3, 25, 29, 2560, 1440], ["agenda", views.agenda, 7, 29, 41, 1280, 800],
@@ -334,6 +340,15 @@ for (const [name, view, round, begins, ends, width, height] of [
     const screen = start({ size: { width, height, pixelRatio: 1 }, every: Math.round(inDetail.every * width / 1920), theme: "dark", data: inWindow(view, { width, height }) });
     const from = screen.secondAt(inRound(round, begins));
     await assertFlashesLittle(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
+  });
+}
+
+// The first came to 1.77 when its heap was laid less tightly, which 15 looks a second read as 1.41.
+for (const [name, view, round, begins, ends] of [["full agenda", fullViews.agenda, 0, 21, 27], ["full day", fullViews.day, 2, 57, 63]] as const) {
+  test(`no part of the screen flashes more than twice in any second in round ${round} of the ${name}, looked at 30 times a second, from ${begins} to ${ends}`, async (t) => {
+    const screen = start({ ...inDetail, every: 5, theme: "dark", data: view });
+    const from = screen.secondAt(inRound(round, begins));
+    await assertFlashesLittleClosely(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
   });
 }
 
@@ -352,6 +367,13 @@ test("a view that no page has laid out shows each date with the count of its ent
       assert.ok(says && (view === "agenda" || says.y > bottom - 40 && says.y < bottom), `${view}: ${JSON.stringify(says)}`);
       assert.deepEqual((empty.words() as Words[]).filter(({ y }) => y > (says.y - 24) && y !== says.y), [], view);
     }
+    if (view !== "week") continue;
+    // It stands on the calendar's own surface, also under a Sunday, whose hours are on another.
+    const drawn = start({ size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 1, data: { ...views.week, days: views.week.days.map((day) => ({ ...day, events: [], more: 0, counts: [] })), empty: "No events.", place: { ...views.week.place, calendar: { ...views.week.place.calendar, dates: views.week.place.calendar.dates!.map((date) => ({ ...date, events: [], counts: [] })) } } } });
+    drawn.draw(inRound(0, 1));
+    const [sunday, monday] = views.week.place.calendar.dates!.map(({ row }) => (y: number) => drawn.canvas.whole[y * drawn.canvas.across + Math.round(left + row.x + row.width - 20)]);
+    assert.notEqual(sunday(bottom - 100), monday(bottom - 100));
+    assert.equal(sunday(bottom - 12), monday(bottom - 12));
   }
 });
 

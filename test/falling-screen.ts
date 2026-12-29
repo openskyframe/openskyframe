@@ -90,6 +90,39 @@ export const letOthersRun = () => wait(1);
 export const inRound = (round: number, seconds: number) => openingLasts + round * roundLasts + seconds;
 export const heapUp = heapFrom + roundParts.heap / 2;
 
+/**
+ * How much of the large time can be seen while the pieces lie in the heap, of each of the first four rounds: of the pixels
+ * that its digits have over an empty calendar of the same view, how many have the same colour over this one.
+ */
+export function timeInSight(data: CalendarData, { width, height }: Pick<ScreenSize, "width" | "height">) {
+  const every = 4;
+  const empty = { ...data, days: data.days.map((day) => ({ ...day, date: null, events: [], more: 0, counts: [] })), place: { ...data.place, calendar: { ...data.place.calendar, dates: undefined, hours: undefined, weeks: undefined } } };
+  const heaps = [empty, data].map((data) => {
+    const screen = start({ size: { width, height, pixelRatio: 1 }, every, data });
+    return [0, 1, 2, 3].map((round) => {
+      screen.draw(inRound(round, heapUp));
+      return screen.canvas.whole.slice();
+    });
+  });
+  const unit = Math.min(height, width * 0.9);
+  // The digits, from their upper edge to the line they stand on.
+  const [from, to] = [height * 0.36 - unit * 0.125, height * 0.36 - unit * 0.01].map((y) => Math.floor(y / every) * Math.floor(width / every));
+  return heaps[0].map((alone, round) => {
+    const under = alone.slice(from, to);
+    const over = heaps[1][round].slice(from, to);
+    const dark = (pixel: number) => (pixel & 255) + (pixel >> 8 & 255) + (pixel >> 16 & 255) < 330;
+    const digits = Array.from(under.keys()).filter((at) => dark(under[at]));
+    assert.ok(digits.length > 1000, `${digits.length}`);
+    return digits.filter((at) => over[at] === under[at]).length / digits.length;
+  });
+}
+/** Fails unless nearly all of the time can be seen in each of those rounds. */
+export function assertTimeInSight(t: { diagnostic(message: string): void }, ...shown: Parameters<typeof timeInSight>) {
+  const shares = timeInSight(...shown);
+  t.diagnostic(`${shares.map((share) => `${Math.round(share * 100)}%`)} of the time is in sight`);
+  assert.ok(Math.min(...shares) > 0.95, `${shares}`);
+}
+
 /** A wall display, 1920 by 1080 px in full detail, of which one pixel in 11 across and down is looked at. */
 export const inDetail = { size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 11 };
 /** The same for the opening and what changes in it, where it is asked to come nearer to the limit: one pixel in 11 may tell a sixth too much, and one in 5 a tenth. */
@@ -114,8 +147,7 @@ export const linear = Float32Array.from({ length: 256 }, (_, number) => {
  */
 export async function mostFlashes<Running extends RunningScreensaver>({ canvas, running }: { canvas: StandInCanvas; running: Running }, from: number, lasts: number,
   /** What the screensaver is told before and meanwhile, each at a second of its time, in order. */
-  happens: readonly (readonly [at: number, tell: (running: Running) => void])[] = []) {
-  const samplesPerSecond = 15;
+  happens: readonly (readonly [at: number, tell: (running: Running) => void])[] = [], samplesPerSecond = 15) {
   const { across, down } = canvas;
   // Of each pixel: the last extreme of its light, and whether it was going up or down.
   const extreme = new Float32Array(across * down);
@@ -180,11 +212,19 @@ export async function mostFlashes<Running extends RunningScreensaver>({ canvas, 
 /**
  * The most that a stretch may flash here, for it to flash at most twice in any second on a wall. Rounds that came to 2.2
  * in a wall display's Firefox came to 1.6 here, and an opening comes to as much as there (ADR-0025).
+ * That is with 15 looks a second, which miss some of what is there for a moment only. With 30, as a screen shows the
+ * picture, the same stretch comes to up to a quarter more: `closely` is for that.
  */
-export const mostAllowed = { round: 1.5, opening: 1.8 };
+export const mostAllowed = { round: 1.5, opening: 1.8, closely: 1.65 };
 export async function assertFlashesLittle(t: { diagnostic(message: string): void }, screen: Screen, from: number, lasts: number, changes?: Parameters<typeof mostFlashes<Screen["running"]>>[3]) {
   const allowed = screen.running.now().round < 0 ? mostAllowed.opening : mostAllowed.round;
   const most = await mostFlashes(screen, from, lasts, changes);
   t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
   assert.ok(most <= allowed, `${most}`);
+}
+/** The same for a stretch of a round that flashes more than most, with 30 looks a second. */
+export async function assertFlashesLittleClosely(t: { diagnostic(message: string): void }, screen: Screen, from: number, lasts: number) {
+  const most = await mostFlashes(screen, from, lasts, [], 30);
+  t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
+  assert.ok(most <= mostAllowed.closely, `${most}`);
 }

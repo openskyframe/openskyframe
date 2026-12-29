@@ -10,7 +10,7 @@ import { heightOfDate, monthSizes } from "../src/browser/month-layout.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
-import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
+import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
 import { onStandInScreen, type Words } from "./stand-in-canvas.ts";
 import { inWindow } from "./view-calendars.ts";
@@ -412,6 +412,47 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
   }
 });
 
+test("an entry in a month's last week that the page cuts off low falls and lies in the heap as tall as the others", () => {
+  const { calendar } = june.place;
+  // Its week is cut 12 px below the upper edge of the entry's line.
+  const weeks = Array.from({ length: 5 }, (_, week) => ({ y: 50 + week * 160, height: 160 }));
+  const place = { ...june.place, calendar: { ...calendar, weeks, bottom: calendar.y + weeks[4].y + 60 + 12 } };
+  const heightOf = (day: number) => {
+    const pictures = ["Maren", "Otis"].map((profile) => {
+      const events = [{ id: "one", title: "One", time: "All day", allDay: true, from: null, to: null, profiles: [profile] }];
+      const screen = start({ size: { ...wallScreen, pixelRatio: 1 }, every: 2, data: { ...june, place, days: june.days.map((date) => ({ ...date, more: 0, events: date.day === day ? events : [] })) } });
+      screen.draw(inRound(0, heapUp));
+      return screen.canvas;
+    });
+    // Only the colour of the entry's card tells the two pictures apart.
+    const rows = Array.from(pictures[0].whole.keys()).filter((at) => pictures[0].whole[at] !== pictures[1].whole[at]).map((at) => 2 * Math.floor(at / pictures[0].across));
+    return rows.reduce((most, row) => Math.max(most, row), 0) - rows.reduce((least, row) => Math.min(least, row), Infinity) + 2;
+  };
+  const [whole, cut] = [heightOf(7), heightOf(29)];
+  assert.ok(whole >= 40 && cut >= 40, `${whole} px whole, and ${cut} px of the one that is cut`);
+});
+
+/** The fullest month that all five weeks are in sight of, with three entries on every date and a count of more, also where a page would have some of them below its foot. */
+function fullestMonth(window: { width: number; height: number }): CalendarData {
+  const month = fullMonth(3);
+  // Titles that fill their lines, as a wide piece takes the most room in the heap.
+  const days = month.days.map((day) => day.date === null ? day : { ...day, more: 2, events: day.events.map((event) => ({ ...event, title: `Quarterly planning with ${event.title}`, time: event.allDay ? "All day" : "3:30 PM" })) });
+  const height = Math.round((window.height - 230) / 5);
+  const weeks = Array.from({ length: 5 }, (_, week) => ({ y: 50 + week * height, height }));
+  const calendar = { ...june.place.calendar, width: Math.round(0.82 * window.width), bottom: 163 + 5 * height, weeks };
+  return { ...month, days, place: { ...june.place, calendar } };
+}
+for (const window of [{ width: 1920, height: 1080 }, { width: 2560, height: 1440 }, { width: 1080, height: 1920 }]) {
+  test(`the large time stands in sight over the heap of a month with three entries on every date and a count of more, in a window of ${window.width} by ${window.height} px`, (t) => {
+    assertTimeInSight(t, fullestMonth(window), window);
+  });
+}
+test("no part of the screen flashes more than twice in any second as a month with three entries on every date and a count of more is dealt, looked at 30 times a second", async (t) => {
+  const screen = start({ ...inDetail, every: 5, theme: "dark", data: fullestMonth(wallScreen) });
+  const from = screen.secondAt(inRound(0, 78));
+  await assertFlashesLittleClosely(t, screen, from, screen.secondAt(inRound(0, 87)) - from);
+});
+
 test("while one theme gives way to the other, a title that is removed or made private is in neither from the next frame on, and nothing moves", async () => {
   const madePrivate = changing(june, (day) => day.events.map((event) => ({ ...event, title: "Busy" })));
   for (const [name, moment] of Object.entries(phases)) {
@@ -435,6 +476,20 @@ test("while one theme gives way to the other, a title that is removed or made pr
       screen.at(begins + changeLasts - 0.1);
       assert.deepEqual(alphasOf(screen, "Busy"), [], name);
     }
+  }
+});
+
+test("an entry that is removed again while the change that adds it is prepared never shows its title", () => {
+  const events = june.days.find(({ day }) => day === 7)!.events;
+  const adding = (...titles: string[]) => ({ ...june, days: june.days.map((day) => day.day === 7 ? { ...day, events: [...events, ...titles.map((title) => ({ ...june.days[2].events[0], id: title, title }))] } : day) });
+  const screen = start({ ...wordsAlone });
+  screen.draw(inRound(0, 1));
+  const begins = screen.update(adding("Removed"));
+  // Another is added in the same moment, so that there still is something to change.
+  screen.running.update(adding("Added"));
+  for (let after = 0; after < changeLasts; after += 1) {
+    screen.at(begins + after);
+    assert.deepEqual(alphasOf(screen, "Removed").filter((alpha) => alpha > 0), [], `${after} s after the change begins`);
   }
 });
 
