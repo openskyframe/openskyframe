@@ -12,6 +12,8 @@ The client's address is not used, and no forwarded-address header is read. The r
 - A forwarded-address header is only as trustworthy as a proxy setting that an installer can get wrong without noticing. As it is, there is nothing to configure.
 - An attacker with many addresses would escape a count kept for each address.
 
+Wall displays waiting to pair are limited by the address of their connection, with these weaknesses accepted: see [wall display pairing](0005-wall-display-pairing-and-protected-actions.md).
+
 ## The trade-off accepted
 
 Anyone who can reach the sign-in page can keep the shared count in a refusal period, and so keep out every browser the **Administrator** has not signed in from. Their wrong passwords cannot refuse a recognized browser or a wall display: an administrator with a recognized browser signs in from it as usual.

@@ -8,12 +8,13 @@ import { longestDeparture } from "./browser/wall-connection-timing.ts";
 import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
 import { escapeHtml } from "./page-shell.ts";
 
-export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
+/** The page a wall display asks to be paired from. `serverUrl` is the address its person already entered, once it was checked. */
+export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>, serverUrl?: string) {
   return adminPage("Connect this wall display", `
     <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error?.message)}
     <form method="post" action="${wallConnectPath}">
-      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
+      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${serverUrl === undefined ? "" : ` value="${escapeHtml(serverUrl)}"`}${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
       <button type="submit">Connect display</button>
     </form>`, wallScriptPath);
 }

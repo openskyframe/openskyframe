@@ -177,11 +177,12 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts"];
 // Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
 // display's password check waits its turn, the health command's pause before it asks the server again, the
-// backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen, and the
-// name of the Sec-Fetch-Site header, by which administration tells a request sent by a page of another origin.
+// backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen,
+// how long the address of a wall display that waits to pair is held, and the name of the Sec-Fetch-Site header, by which
+// administration tells a request sent by a page of another origin.
 const notTheBrowsers: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout"],
-  "backup-schedule.ts": ["setTimeout", "clearTimeout"],
+  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout"],
   "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
