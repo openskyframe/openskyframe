@@ -71,47 +71,57 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
   /** How many messages of exactly this status the page has heard, whether it minded them or not. */
   const heard = (status: string) => wall.evaluate((status) => (globalThis as unknown as { heard: unknown[] }).heard.filter((said) => JSON.stringify(said) === JSON.stringify({ status })
       || status === "started" && (said as { status?: unknown }).status === status).length, status);
+  /**
+   * Has the plugin draw until the page has heard so many messages of this status, however late they come. The display's
+   * clock moves on for the next frame once the last is answered, and otherwise only four times a second, so that no limit
+   * of a plugin passes on a slow machine. No picture is taken.
+   */
+  const hears = async (status: string, count: number) => {
+    const until = performance.now() + 20_000;
+    let [answered, moved] = [0, performance.now()];
+    for (let times = await heard(status); times < count; times = await heard(status)) {
+      assert.ok(performance.now() < until, `The page heard "${status}" ${times} times and not ${count}, "done" ${answered} times and "failed" ${await heard("failed")} times`);
+      const now = await heard("done");
+      if (now > answered || now > 0 && performance.now() - moved > 250) {
+        moved = performance.now();
+        await passes(40);
+      } else await wall.waitForTimeout(20);
+      answered = now;
+    }
+  };
+  /**
+   * What the plugin has drawn, once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a
+   * plugin passes. For what a plugin can only draw: a picture can take 10 seconds and then comes without the plugin's
+   * canvas, since Firefox waits in vain for the worker to hand that over (`gfx.offscreencanvas.snapshot-timeout-ms`).
+   * That was so of one in thirty with a plugin that had nothing else to do, of one in three while a plugin tried ways to
+   * the network, and is so of each while a plugin hangs. So the time alone does not end the wait before five were taken.
+   */
+  const report = async <Report>(ready: (report: Report) => boolean = () => true): Promise<Report> => {
+    const until = performance.now() + 20_000;
+    let last: unknown;
+    let pictures = 0;
+    for (; pictures < 5 || performance.now() < until; pictures++) {
+      await passes(40);
+      last = await reportOn(wall, admin) ?? last;
+      if (last !== undefined && ready(last as Report)) return last as Report;
+    }
+    assert.fail(`The plugin did not draw what was waited for, but ${JSON.stringify(last)}, in ${pictures} pictures; the page heard "done" ${await heard("done")} times and "failed" ${await heard("failed")} times`);
+  };
   return {
-    ...household, frame, still, passes, heard,
-    /**
-     * Has the plugin draw until it has answered so many calls after its start, however late it comes. The display's clock
-     * moves on for the next frame once the last is answered, and otherwise only four times a second, so that no limit of
-     * a plugin passes on a slow machine.
-     */
-    async answers(count: number) {
-      const until = performance.now() + 20_000;
-      let [answered, moved] = [0, performance.now()];
-      while (answered < count) {
-        assert.ok(performance.now() < until, `The plugin answered ${answered} calls and not ${count}`);
-        const now = await heard("done");
-        if (now > answered || now > 0 && performance.now() - moved > 250) {
-          moved = performance.now();
-          if (now < count) await passes(40);
-        } else await wall.waitForTimeout(20);
-        answered = now;
-      }
+    ...household, frame, still, passes, heard, hears, report,
+    /** Has the plugin draw until it has answered so many calls after its start. One that throws answers no more. */
+    answers: (count: number) => hears("done", count),
+    /** The report of a plugin that calls `moved()` once it is finished. No picture is taken while it is at work. */
+    async finalReport<Report extends { finished?: true }>() {
+      await hears("moved", 1);
+      await hears("done", await heard("done") + 1);
+      return report<Report>(({ finished }) => finished === true);
     },
     /** Nobody touches the wall display for ten minutes: the plugin is started. Its frame may be gone again by then, if it fails at once. */
     async leaveAlone() {
       const asked = wall.waitForRequest((request) => request.url().endsWith(wallScreensaverFramePath));
       await jump(wall, 10 * minutes);
       await asked;
-    },
-    /**
-     * The plugin's report once `ready` takes it. The display's clock hardly moves meanwhile, so that no limit of a plugin
-     * passes. About one picture in thirty takes 10 seconds and comes without the plugin's canvas: Firefox then waits in
-     * vain for the worker to hand that over (`gfx.offscreencanvas.snapshot-timeout-ms`), also when the worker has nothing
-     * to do. So the time alone does not end the wait before a few pictures have been taken. `answers` takes none.
-     */
-    async report<Report>(ready: (report: Report) => boolean = () => true): Promise<Report> {
-      const until = performance.now() + 20_000;
-      let last: unknown;
-      for (let pictures = 0; pictures < 5 || performance.now() < until; pictures++) {
-        await passes(40);
-        last = await reportOn(wall, admin) ?? last;
-        if (last !== undefined && ready(last as Report)) return last as Report;
-      }
-      assert.fail(`The plugin did not draw what was waited for, but ${JSON.stringify(last)}`);
     },
     /** A touch, and how long until the picture and the plugin's frame are off the calendar, in real milliseconds. */
     async touch() {

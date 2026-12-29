@@ -127,8 +127,8 @@ for (const { does, start = "", frame = "", meanwhile } of [
   },
   {
     does: "has taken 512 MB",
-    start: "for (let part = 0; part < 8; part++) taken.push(new Uint8Array(64 * 1024 * 1024).fill(part + 1)); report.taken = taken.reduce((all, { length }) => all + length, 0);",
-    async meanwhile({ report }) { assert.equal((await report<{ taken: number }>()).taken, 512 * 1024 * 1024); },
+    start: "for (let part = 0; part < 8; part++) taken.push(new Uint8Array(64 * 1024 * 1024).fill(part + 1)); if (taken.reduce((all, { length }) => all + length, 0) !== 512 * 1024 * 1024) throw new Error('Not 512 MB');",
+    async meanwhile({ answers }) { await answers(1); },
   },
 ] satisfies { does: string; start?: string; frame?: string; meanwhile(wall: Awaited<ReturnType<typeof pluginWall>>): Promise<void> }[]) {
   test(`a touch shows the calendar within half a second with a plugin that ${does}`, { timeout: 120_000 }, async (t) => {
@@ -201,15 +201,21 @@ test("a promise that a plugin leaves rejected ends the run, as an error does", {
 });
 
 test("a plugin that is started again in its own place is told to stop, and one that a touch ends is not", { timeout: 90_000 }, async (t) => {
-  // A run that is told says so by failing, which the wall page does not mind of a run that is over.
-  const { wall, leaveAlone, report, frame, still, passes, touch, heard } = await pluginWall(t, `${reporting}
-    export function start({ canvas, size }) { return { frame() { drawReport(canvas, size.width); }, stop() { throw new Error("Told to stop"); } }; }`);
+  // A run that is told says so by failing, which the wall page does not mind of a run that is over, and one that has the
+  // window's new size by saying that it moved something.
+  const { wall, leaveAlone, answers, hears, frame, still, passes, touch, heard } = await pluginWall(t, `
+    export function start({ canvas, size, moved }) {
+      if (size.width === 1600 && canvas.width === 1600) moved();
+      return { frame() {}, stop() { throw new Error("Told to stop"); } };
+    }`);
   const stopped = () => heard("failed");
   await leaveAlone();
-  assert.equal(await report(), 1920);
-  assert.equal(await stopped(), 0);
+  await answers(1);
+  assert.deepEqual([await heard("started"), await heard("moved"), await stopped()], [1, 0, 0]);
   await wall.setViewportSize({ width: 1600, height: 900 });
-  await report<number>((width) => width === 1600);
+  await hears("moved", 1);
+  await hears("failed", 1);
+  await answers(await heard("done") + 1);
   assert.deepEqual([await stopped(), await frame.count(), await still.count()], [1, 1, 0]);
   await touch();
   for (let more = 0; more < 5; more++) await passes();
@@ -232,9 +238,10 @@ test("a plugin that hangs is ended after 2 seconds, its frame leaves the page an
 });
 
 test("a plugin that says 100,000 times in one frame that it moved something sends the wall page one message of it", { timeout: 90_000 }, async (t) => {
-  const { leaveAlone, report, passes, heard } = await pluginWall(t, reports("report.said = 0;").replace("frames++;", "if (++frames === 2) for (; report.said < 100000; report.said++) given.moved();"));
+  const { leaveAlone, answers, passes, heard } = await pluginWall(t, reports("").replace("frames++;", "if (++frames === 2) for (let said = 0; said < 100000; said++) given.moved();"));
   await leaveAlone();
-  await report<{ said: number }>(({ said }) => said === 100_000);
+  // The second frame is answered once all is said.
+  await answers(2);
   for (let more = 0; more < 3; more++) await passes();
   assert.deepEqual([await heard("moved"), await heard("started"), await heard("failed")], [1, 1, 0]);
   assert.ok(await heard("done") < 200);
@@ -276,17 +283,16 @@ test("with Reduced effects the still calendar shows and no frame is made or aske
 
 /** A plugin runs, the server is lost, and the disconnected calendar shows after a touch. */
 async function losesServer(t: Parameters<typeof pluginWall>[0], options: Parameters<typeof pluginWall>[2] = {}) {
-  const household = await pluginWall(t, reports("").replace("frames++;", "report.frames = ++frames;"), options);
-  const { wall, leaveAlone, report, frame, touch, stopServer } = household;
+  const household = await pluginWall(t, reports(""), options);
+  const { wall, leaveAlone, answers, heard, frame, touch, stopServer } = household;
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await leaveAlone();
-  await report();
+  await answers(1);
   await answered(wall);
   await stopServer();
   await wall.clock.runFor(16_000);
   await wall.locator(".idle-label").waitFor();
-  const { frames } = await report<{ frames: number }>();
-  await report<{ frames: number }>((later) => later.frames > frames);
+  await answers(await heard("done") + 3);
   assert.equal(await frame.count(), 1);
   await touch();
   await wall.clock.runFor(400);
