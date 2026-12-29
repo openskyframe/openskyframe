@@ -85,10 +85,10 @@ export async function run(wall: Page, time: number) {
   }
 }
 
-/** A month view with three events today, on a wall display whose clock the test alone moves. */
-export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
+/** A month view with three events today, on a wall display whose clock the test alone moves, and which is `slow` by so much. */
+export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], { slow = 0, ...options }: HouseholdOptions & { slow?: number } = {}) {
   const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
-  const now = Date.now();
+  const now = (options.now ?? Date.now)();
   // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
   // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one
   // (#134).
@@ -101,7 +101,7 @@ export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], optio
   });
   await countAsked(household.display);
   const wall = await replaceWithNewPage(household.wall);
-  await wall.clock.install({ time: now });
+  await wall.clock.install({ time: now - slow });
   await wall.goto(household.origin + "/wall/calendar");
   const event = wall.getByRole("link", { name: "Dentist" }).first();
   await event.waitFor();

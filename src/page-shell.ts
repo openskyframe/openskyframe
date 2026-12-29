@@ -50,9 +50,13 @@ export function statingAppearance(page: string, { theme, effects }: Appearance, 
   return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}"${screensaverPlugin ? ` ${wallHooks.screensaverPlugin}` : ""}>`);
 }
 
-/** Has a page that states a display's appearance state its idle settings beside that, the default ones among them. */
-export function statingIdleSettings(page: string, settings: IdleSettings) {
-  const attributes = idleSettingsAttributes(settings).map(([hook, value]) => ` ${hook}="${value}"`).join("");
+/**
+ * Has a page that states a display's appearance state its idle settings beside that, the default ones among them, and
+ * with night hours the server's clock, which they follow.
+ */
+export function statingIdleSettings(page: string, settings: IdleSettings, now: number) {
+  const stated = [...idleSettingsAttributes(settings), [wallHooks.servedAt, settings.nightHours && String(now)]] as const;
+  const attributes = stated.map(([hook, value]) => value === undefined ? "" : ` ${hook}="${escapeHtml(value)}"`).join("");
   return page.replace(/<html lang="en"[^>]*(?=>)/, (root) => root + attributes);
 }
 

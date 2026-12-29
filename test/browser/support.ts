@@ -173,18 +173,18 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
  * household profile is deleted, the text of the screensaver plugin the wall displays run, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
-export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin">
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
   & { prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -269,16 +269,22 @@ export function idleControls(admin: Page, display: number) {
     whenIdle: admin.getByRole("combobox", { name: `When idle ${which}`, exact: true }),
     screensaverAfter: admin.getByRole("spinbutton", { name: `Screensaver after (minutes) ${which}`, exact: true }),
     darkAfter: admin.getByRole("spinbutton", { name: `Dark after (minutes) ${which}`, exact: true }),
+    nightStarts: admin.getByLabel(`Night starts ${which}`, { exact: true }),
+    nightEnds: admin.getByLabel(`Night ends ${which}`, { exact: true }),
     save: admin.getByRole("button", { name: `Save idle settings ${which}`, exact: true }),
   };
 }
 
 /** Saves the idle settings of a paired wall display as an administrator does who is signed in: what `settings` leaves out stays as it is. */
-export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<IdleSettings>) {
-  const { whenIdle, screensaverAfter, darkAfter, save } = idleControls(admin, display);
+export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<Omit<IdleSettings, "nightHours">> & { nightHours?: { from: string; to: string } }) {
+  const { whenIdle, screensaverAfter, darkAfter, nightStarts, nightEnds, save } = idleControls(admin, display);
   if (settings.whenIdle) await whenIdle.selectOption(settings.whenIdle);
   if (settings.screensaverAfterMinutes) await screensaverAfter.fill(String(settings.screensaverAfterMinutes));
   if (settings.darkAfterMinutes) await darkAfter.fill(String(settings.darkAfterMinutes));
+  if (settings.nightHours) {
+    await nightStarts.fill(settings.nightHours.from);
+    await nightEnds.fill(settings.nightHours.to);
+  }
   // The page it is saved from may show the status message of an earlier save, which may say the same.
   const answered = admin.waitForResponse((reply) => new URL(reply.url()).pathname === "/admin" && reply.status() === 200);
   await save.click();

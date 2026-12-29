@@ -7,7 +7,7 @@ import {
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
-import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime } from "./browser/idle-settings.ts";
+import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, type IdleSettings } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -2170,7 +2170,7 @@ export function openAdministration({
     const idleSettings = store.displays.idleSettings(display);
     if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
     const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
-    return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
+    return new Response(statingIdleSettings(page, idleSettings, now()), { status: response.status, headers: response.headers });
   }
 
   /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
@@ -2309,9 +2309,11 @@ export function openAdministration({
     const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
     // Its form is not on the page, and so an error about a field of it would be about nothing.
     if (!store.displays.list().some((display) => display.id === id)) return notPaired();
-    const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
+    const [whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo] = [
+      idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter, idleFields.nightFrom, idleFields.nightTo,
+    ].map((field) => form.get(field) ?? "");
     const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
-      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
+      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo },
     }, 400);
     const { min, max } = idleMinutes;
     // Digits alone: Number would take "1e2" and "0x10" too, which no one means as minutes.
@@ -2320,8 +2322,15 @@ export function openAdministration({
     if (!isIdleChoice(whenIdle)) return refused("whenIdle", "Choose what the wall display does when idle.");
     if (!isIdleTime(screensaverAfterMinutes)) return refused("screensaverAfter", `Enter the minutes until the screensaver as a whole number from ${min} to ${max}.`);
     if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
-    const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
+    const settings: IdleSettings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
     if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
+    if (nightFrom !== "" || nightTo !== "") {
+      const orNone = ", or leave both empty for no night hours.";
+      if (!isNightTime(nightFrom)) return refused("nightFrom", "Enter the time the night starts" + orNone);
+      if (!isNightTime(nightTo)) return refused("nightTo", "Enter the time the night ends" + orNone);
+      if (nightFrom === nightTo) return refused("nightTo", "The night must end at another time than it starts.");
+      settings.nightHours = { from: nightFrom, to: nightTo, timezone: household.timezone };
+    }
     if (!store.displays.setIdleSettings(id, settings)) return notPaired();
     return redirect(`/admin?${idleSavedParameter}=${id}`);
   }

@@ -3,12 +3,12 @@
 // screensaver has a say. The screensaver is the built-in one, or a plugin that runs in a frame of its own and answers
 // each call when it is done with it: one that fails or hangs is ended, and the still calendar takes its place. Later,
 // or instead, it goes dark: the picture ends and the page is covered in plain black. One touch ends
-// either and does nothing else. A page that is opened counts as a touch, and one that comes in place of another by
-// itself does not (last-touch.ts). It is told what happens through adapters (clock, storage, input, page, and the
-// layer it draws on) and touches nothing else, so that Node tests can say what happens with the in-memory ones
-// (idle-display-memory.ts) and read what the household would see. Browser source (ADR-0013). The browser adapters are
-// in idle-display-browser.ts.
-import { idleShows } from "./idle-timing.ts";
+// either and does nothing else. The end of the display's night hours ends either with no touch. A page that is opened
+// counts as a touch, and one that comes in place of another by itself does not (last-touch.ts). It is told what happens
+// through adapters (clock, storage, input, page, and the layer it draws on) and touches nothing else, so that Node tests
+// can say what happens with the in-memory ones (idle-display-memory.ts) and read what the household would see. Browser
+// source (ADR-0013). The browser adapters are in idle-display-browser.ts.
+import { idleShows, nightEnded } from "./idle-timing.ts";
 import { cameByItself, keptLastTouch } from "./last-touch.ts";
 import { stillPlace } from "./still-calendar.ts";
 import type { IdleSettings } from "./idle-settings.ts";
@@ -153,6 +153,13 @@ const leastBetweenLabels = 2000;
 const longestToFirstFrame = 5000;
 const longestCall = 2000;
 
+/**
+ * The longest a display with night hours goes without looking what is due. It would look at the right moment by itself, but
+ * for a clock that is set right meanwhile, or a computer that slept: neither moves what it waits for, and nobody is there
+ * to touch a display that is still dark in the morning.
+ */
+const longestBetweenLooks = 60_000;
+
 /** What a picture shows. */
 type Shown = { data: CalendarData; now: ScreensaverNow; theme: ScreensaverTheme };
 /** What is new for a picture. `place`: the window has another size, and the calendar this place on the page. */
@@ -181,6 +188,11 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   const lastTouch = keptLastTouch({ clock, storage });
   /** The display's idle settings as they were followed last. */
   let settings = page.idleSettings();
+  /** How far the server's clock is ahead of the display's own by its latest answer. Until one comes the page says so. Only night hours go by it. */
+  let serverAhead: number | undefined;
+  const aheadNow = () => settings.nightHours ? serverAhead ?? page.time().now.instant - clock.now() : 0;
+  /** When the display last looked what is due, by the server's clock: a night that ended since then has ended now. */
+  let lookedAt = clock.now() + aheadNow();
   let stopWaiting: (() => void) | undefined;
   /** What the times said at the last look. The page can be on screen all the same, as one without a calendar is. */
   let due: IdleShows = "calendar";
@@ -243,23 +255,44 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   }
 
   /** What is due now by the display's idle settings. */
-  const showsNow = () => idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden(), settings });
+  const showsNow = () => idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden(), settings, serverAhead: aheadNow() });
 
   /** Decides what the display shows now, and waits until that can change. */
   function look() {
     stopWaiting?.();
     stopWaiting = undefined;
-    // Only a touch ends dark, the page being hidden, or other idle settings: whatever else happens needs no look.
-    if (dark || over || !page.paired()) return;
+    if (over || !page.paired()) return;
+    const uncovered = endNight();
+    // Only a touch ends dark, the page being hidden, other idle settings, or the end of the night: whatever else happens needs no look.
+    if (dark && !settings.nightHours) return;
     const { shows, lookAgainIn } = showsNow();
+    if (lookAgainIn !== undefined) stopWaiting = clock.wait(settings.nightHours ? Math.min(lookAgainIn, longestBetweenLooks) : lookAgainIn, look);
+    if (dark) return;
     due = shows;
-    if (lookAgainIn !== undefined) stopWaiting = clock.wait(lookAgainIn, look);
     if (shows === "dark") goDark();
     // The page says when any of this changes. A picture that runs goes on.
     else if (shows === "screensaver" && !picture && !awaitsTouch) {
       const data = page.calendar();
       if (data) start(data);
     }
+    if (uncovered) release();
+  }
+
+  /**
+   * Has the calendar back as the night hours end, with nobody touching the display. The times count from now, as from a
+   * touch: the next answer of the server can put its clock a moment back again, into the night. Returns whether that
+   * uncovered the page. One that is hidden is not covered, and is awake as it is shown; whatever took the screen's power
+   * from behind it is to be told here (#405).
+   */
+  function endNight() {
+    const [before, now] = [lookedAt, clock.now() + aheadNow()];
+    lookedAt = now;
+    if (!nightEnded(settings, before, now)) return false;
+    lastTouch.touched();
+    if (!covered()) return false;
+    uncover();
+    clearAway();
+    return true;
   }
 
   /** Follows the idle settings that the page states now, if they are others than before. Nobody has touched the display. */
@@ -267,6 +300,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     const next = page.idleSettings();
     if (JSON.stringify(next) === JSON.stringify(settings)) return;
     settings = next;
+    // No night of theirs has ended here.
+    lookedAt = clock.now() + aheadNow();
     const { shows } = showsNow();
     const stays = shows === "dark" || shows === "screensaver" && picture;
     if (over || !covered() || stays) return look();
@@ -681,6 +716,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     onRelease(listener) { releaseListeners.push(listener); },
     onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) {
+      serverAhead = snapshot.refreshedAt - clock.now();
       setServerLost(false);
       const told = picture;
       told?.attempt(() => {

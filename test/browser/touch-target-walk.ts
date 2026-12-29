@@ -573,8 +573,18 @@ const entries: Entry[] = [
     await admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." }).waitFor();
     return admin;
   } },
+  // Night hours are never saved in the walk: a walk that runs in the evening would find its pages dark.
+  { screen: "household administration with an error in night hours", fieldInError: "nightTo", async arrive({ admin }) {
+    const { screensaverAfter, nightStarts, save } = idleControls(admin, 1);
+    await screensaverAfter.fill("10");
+    await nightStarts.fill("22:00");
+    await save.click();
+    await admin.getByRole("alert").filter({ hasText: "Enter the time the night ends, or leave both empty for no night hours." }).waitFor();
+    assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
+    return admin;
+  } },
   { screen: "household administration with saved idle settings", async arrive({ admin }) {
-    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360 });
+    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360, nightHours: { from: "", to: "" } });
     assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
     return admin;
   } },
@@ -1647,6 +1657,7 @@ const administrationScreens = new Set([
   "household administration with a status message", "household administration with an error", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
   "household administration with a saved appearance", "household administration with an error in idle settings",
+  "household administration with an error in night hours",
   "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "profiles page", "profile deletion confirmation", "profile deletion confirmation refused by a check",

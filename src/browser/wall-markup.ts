@@ -19,6 +19,12 @@ export const wallHooks = {
   whenIdle: "data-when-idle",
   screensaverAfter: "data-screensaver-after",
   darkAfter: "data-dark-after",
+  // Beside them while the display has night hours: their start and end ("22:00") and the household timezone they are in.
+  // And on a page as the server sends it, the server's clock then, for a page with no calendar element to say it.
+  nightFrom: "data-night-from",
+  nightTo: "data-night-to",
+  nightTimezone: "data-night-timezone",
+  servedAt: "data-served-at",
   // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
   screensaverPlugin: "data-screensaver-plugin",
 

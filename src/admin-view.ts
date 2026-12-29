@@ -121,22 +121,32 @@ const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced
 /** Where the administrator posts a paired wall display's idle settings. */
 export const displayIdlePath = "/admin/displays/idle";
 
-/** The fields of a wall display's idle settings form, beside its `displayId`. The two times are in minutes. */
-export const idleFields = { whenIdle: "whenIdle", screensaverAfter: "screensaverAfter", darkAfter: "darkAfter" } as const;
+/**
+ * The fields of a wall display's idle settings form, beside its `displayId`. The two times are in minutes. The start and
+ * the end of its night hours are clock times such as 22:00, or both empty for none.
+ */
+export const idleFields = {
+  whenIdle: "whenIdle", screensaverAfter: "screensaverAfter", darkAfter: "darkAfter", nightFrom: "nightFrom", nightTo: "nightTo",
+} as const;
 
 /** The query parameter of Household administration that says whose idle settings were just saved: the display's id. */
 export const idleSavedParameter = "idle";
 
 const idleChoiceLabels: Record<IdleChoice, string> = { both: "Screensaver, then dark", screensaver: "Screensaver only", dark: "Dark only" };
 
+/** What writes a clock time such as 22:00 as the wall display's pages do. It is of no date, and so of no timezone. */
+const clockTime = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "numeric", minute: "2-digit" });
+
 /** The idle settings as the status message says them. */
-function idleSettingsInWords({ whenIdle, screensaverAfterMinutes, darkAfterMinutes }: IdleSettings) {
+function idleSettingsInWords({ whenIdle, screensaverAfterMinutes, darkAfterMinutes, nightHours }: IdleSettings) {
   const after = (minutes: number) => `after ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const inWords = (time: string) => clockTime.format(Date.parse(`1970-01-01T${time}Z`));
+  const night = nightHours ? `; night hours from ${inWords(nightHours.from)} to ${inWords(nightHours.to)}` : "";
   return {
     both: `screensaver ${after(screensaverAfterMinutes)}, then dark ${after(darkAfterMinutes)}`,
     screensaver: `screensaver only, ${after(screensaverAfterMinutes)}`,
     dark: `dark only, ${after(darkAfterMinutes)}`,
-  }[whenIdle];
+  }[whenIdle] + night;
 }
 
 /** The idle settings that were posted for a wall display and refused, as they were typed. */
@@ -169,6 +179,9 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: 
           ${errorMessage(error.message)}` : "";
   const minutes = (field: "screensaverAfter" | "darkAfter", label: string, stored: number) => `${whyBefore(field)}
           <label>${label} (minutes)<span class="visually-hidden"> of ${which}</span><input name="${idleFields[field]}" type="number" required min="${idleMinutes.min}" max="${idleMinutes.max}" step="1" inputmode="numeric" value="${escapeHtml(typed?.[field] ?? String(stored))}"${errorOn(field)}></label>`;
+  const nightHelp = `night-help-${id}`;
+  const nightTime = (field: "nightFrom" | "nightTo", label: string, stored = "") => `${whyBefore(field)}
+          <label>${label}<span class="visually-hidden"> of ${which}</span><input name="${idleFields[field]}" type="time" value="${escapeHtml(typed?.[field] ?? stored)}"${errorOn(field, nightHelp)}></label>`;
   const idleHelp = `idle-help-${id}`;
   return `
       <li><span class="display-name">Wall display ${id}</span>
@@ -182,6 +195,7 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: 
           <input type="hidden" name="displayId" value="${id}">${whyBefore("whenIdle")}
           <label>When idle<span class="visually-hidden"> of ${which}</span><select name="${idleFields.whenIdle}"${errorOn("whenIdle", idleHelp)}>${options(idleChoiceLabels, chosen)}</select></label>
           <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
+          <div id="${nightHelp}" class="help">In its night hours the display shows no screensaver and goes dark after 2 minutes without a touch. The calendar comes back when they end. Leave both empty for no night hours.</div>${nightTime("nightFrom", "Night starts", idleSettings.nightHours?.from)}${nightTime("nightTo", "Night ends", idleSettings.nightHours?.to)}
           <button type="submit" aria-label="Save idle settings of ${which}">Save idle settings</button>
         </form>
         <form method="post" action="/admin/displays/revoke">
