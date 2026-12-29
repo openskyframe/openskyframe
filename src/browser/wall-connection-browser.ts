@@ -104,7 +104,8 @@ export type BrowserWindow = {
     // `persisted` is that of a page show, `key` and `newValue` those of a storage event.
     listener: (event: { persisted?: boolean; key?: string | null; newValue?: string | null }) => void,
   ): void;
-  /** Used only where the page's sizes are followed. */
+  /** These two are used only where the page's sizes are followed. */
+  innerHeight?: number;
   removeEventListener?(type: string, listener: () => void): void;
 };
 
@@ -499,15 +500,16 @@ function monthDates(within: PageElement): MonthDate[] {
  * calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is drawn. Fitted again, it
  * stays scrolled to where it was: while the weeks are measured there is nothing to scroll.
  */
-export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver" | "addEventListener" | "removeEventListener"> & Scrolled & Matching, within: PageElement) {
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver" | "innerHeight" | "addEventListener" | "removeEventListener"> & Scrolled & Matching, within: PageElement) {
   monthWatches.get(within)?.();
   monthWatches.delete(within);
   fitMonthNow(browser, within, (sized, fitAgain) => {
     if (!browser.ResizeObserver) return;
-    const sizes = () => sized.map((element) => {
+    // Without a region the centre is as tall as what it holds, so only the window tells that it got lower.
+    const sizes = () => [browser.innerHeight, ...sized.map((element) => {
       const { width, height } = element.getBoundingClientRect();
       return `${width} ${height}`;
-    }).join();
+    })].join();
     let fitted = sizes();
     const fit = () => {
       const place = placeOf(browser);
@@ -515,13 +517,14 @@ export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver" | "addEve
       scrollToPlace(browser, place);
       fitted = sizes();
     };
-    // The browser also tells of the size that a fit itself has given the calendar, for which it fits already.
-    const stop = resizeWatcher(browser)(sized)(() => { if (sizes() !== fitted) fit(); });
-    // Without a region the centre is as tall as what it holds, so only the window tells that it got lower.
-    browser.addEventListener("resize", fit);
+    // Told of a size for which it fits already, as of the one that a fit itself has given the calendar, it is not fitted
+    // again: that would tell the page of a scroll that nobody made.
+    const fitIfResized = () => { if (sizes() !== fitted) fit(); };
+    const stop = resizeWatcher(browser)(sized)(fitIfResized);
+    browser.addEventListener("resize", fitIfResized);
     monthWatches.set(within, () => {
       stop();
-      browser.removeEventListener?.("resize", fit);
+      browser.removeEventListener?.("resize", fitIfResized);
     });
   });
 }
