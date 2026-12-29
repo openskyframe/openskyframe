@@ -724,7 +724,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   // Whoever opens a page, or starts the display, sees it: that is a touch.
   if (cameByItself({ clock, session })) keyFromBefore = true;
   else lastTouch.touched();
-  if (page.hidden()) endDarkBehindHidden();
+  // A page that is not paired has no settings to go by.
+  if (page.hidden() && page.paired()) endDarkBehindHidden();
   else darkSaid.over();
   look();
 

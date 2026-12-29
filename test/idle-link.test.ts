@@ -15,7 +15,7 @@ const server = "https://192.168.1.20:8443";
 const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
-async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true } = {}) {
+async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-link-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
@@ -40,6 +40,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
       async displayPower(command) {
         session.powered.push(command);
         if (powerTakes) await wait(powerTakes);
+        if (command === "on" && powerUpFails-- > 0) throw new Error("wlopm did not end");
       },
       backstop: {
         heard() { write(); session.heardAt = now; },
@@ -54,18 +55,19 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   t.after(() => pages.close());
   const { port } = new URL(pages.origin);
 
-  function send({ method = "POST", origin = server, host = `127.0.0.1:${port}`, body = "", chunked = false, headers = {} }:
-    { method?: string; origin?: string | undefined; host?: string; body?: string; chunked?: boolean; headers?: Record<string, string> } = {}) {
+  function send({ method = "POST", origin = server, host = `127.0.0.1:${port}`, body = "", chunked = false, ends = true, headers = {} }:
+    { method?: string; origin?: string | undefined; host?: string; body?: string; chunked?: boolean; ends?: boolean; headers?: Record<string, string> } = {}) {
     return new Promise<{ status: number; headers: Record<string, unknown> }>((resolve, reject) => {
       const asked = request({
         host: "127.0.0.1", port, path: kioskLinkPath, method,
-        headers: { host, ...origin === "none" ? {} : { origin }, ...chunked ? {} : { "content-length": Buffer.byteLength(body) }, ...headers },
+        headers: { host, ...origin === "none" ? {} : { origin }, ...chunked ? { "transfer-encoding": "chunked" } : { "content-length": Buffer.byteLength(body) }, ...headers },
       }, (response) => {
         response.resume();
         response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers }));
       });
       asked.on("error", reject);
-      asked.end(body);
+      if (ends) asked.end(body);
+      else asked.write(body);
     });
   }
   return {
@@ -130,6 +132,13 @@ test("a body that is too large is refused, with its length stated or not, saves 
   const { session, send } = await clientPages(t);
   const body = JSON.stringify({ kind: "dark", padding: "x".repeat(1024) });
   for (const chunked of [false, true]) assert.equal((await send({ body, chunked })).status, 413, chunked ? "length not stated" : "length stated");
+  assert.deepEqual(session, untouched);
+});
+
+test("a body with no length stated is refused as soon as it is too large, though it never ends", { timeout: 10_000 }, async (t) => {
+  const { session, send } = await clientPages(t);
+  const body = JSON.stringify({ kind: "dark", padding: "x".repeat(1024) });
+  assert.equal((await send({ body, chunked: true, ends: false })).status, 413);
   assert.deepEqual(session, untouched);
 });
 
@@ -219,6 +228,34 @@ test("a display-power that fails is no failure of the client: the next word is f
   assert.equal((await says({ kind: "awake" })).status, 204);
   await pass(2_000);
   assert.deepEqual([...session.powered], ["on", "show"]);
+});
+
+test("a power-up that fails is tried again until the screen has power, since the page says only once that it is awake", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: 2 });
+  await says({ kind: "dark" });
+  await pass(2_000);
+  await says({ kind: "awake" });
+  await pass(60_000);
+  assert.deepEqual([...session.powered], ["off", "on", "on", "on", "show"]);
+});
+
+test("a power-up that never succeeds is given up after five tries", async (t) => {
+  const { session, says, pass, now } = await clientPages(t, { powerUpFails: Infinity });
+  await says({ kind: "awake" });
+  await pass(60_000);
+  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
+  assert.ok(session.restartedAt !== undefined && session.restartedAt < now() - 30_000, "Expected the backstop started again within seconds");
+});
+
+test("a page that goes dark while a power-up is tried again ends the tries, and the screen stays off", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: Infinity });
+  await says({ kind: "awake" });
+  await pass(1_000);
+  assert.deepEqual([...session.powered], ["on"]);
+  await says({ kind: "dark" });
+  await pass(60_000);
+  assert.deepEqual([...session.powered], ["on", "off"]);
+  assert.equal(session.restartedAt, undefined);
 });
 
 test("a disk or a runtime directory that takes nothing keeps the screen neither from going off nor from coming on, and is said", async (t) => {

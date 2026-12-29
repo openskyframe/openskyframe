@@ -1690,3 +1690,28 @@ test("a page that replaces another behind a screen that dark powered off knows o
   administratorSaves(wall, { whenIdle: "screensaver" });
   assert.deepEqual(heard(wall), []);
 });
+
+test("a page that is not paired knows no settings by which dark could be over: opened hidden behind a dark screen it leaves the screen off, and what it knew of that dark is forgotten", () => {
+  const page = inMemoryPage();
+  page.setIdleSettings({ screensaverAfterMinutes: 3, darkAfterMinutes: 5 });
+  const before = open({ page });
+  before.clock.advance(5 * minute);
+  assert.equal(before.sees(), "dark");
+  before.page.hide();
+  const { display } = before;
+  for (const paired of [false, true]) {
+    const next = inMemoryPage({ paired });
+    next.hide();
+    assert.ok(!heard(open({ display, page: next })).includes("awake"), paired ? "paired again" : "not paired");
+  }
+});
+
+test("a pairing that is revoked behind a dark screen ends what is known of that dark: a page paired later has nothing to say of it", () => {
+  const before = dark();
+  before.page.hide();
+  before.idleness.end();
+  const page = inMemoryPage();
+  page.hide();
+  page.setIdleSettings({ whenIdle: "screensaver" });
+  assert.deepEqual(heard(open({ display: before.display, page })), []);
+});

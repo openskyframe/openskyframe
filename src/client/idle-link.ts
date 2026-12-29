@@ -42,6 +42,10 @@ const leastBetweenChanges = 1_000;
  */
 const watchedWithin = 15_000;
 
+/** How often a power-up that fails is tried, and the time between two tries. A touch powers the screen up meanwhile too. */
+const powerUpTries = 5;
+const betweenTries = 2_000;
+
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 /** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Otherwise why they are none, in words of the client's own. */
@@ -106,12 +110,29 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
 
+  /** Whether the change was made. */
   async function power(command: "off" | "on" | "show") {
     try {
       await displayPower(command);
+      return true;
     } catch (error) {
       report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
+  }
+
+  /**
+   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again a few times,
+   * for as long as the page says nothing newer. Returns false when it did, and the newer word is to be followed instead.
+   */
+  async function powerUp() {
+    for (let tries = 1; !await power("on"); tries++) {
+      if (wanted) return false;
+      if (tries === powerUpTries) break;
+      await clock.wait(betweenTries);
+      if (wanted) return false;
+    }
+    return true;
   }
 
   /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
@@ -154,7 +175,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
         await power("off");
       } else {
         if (now === "awake") report("The wall page is awake, so the display is powered up.");
-        await power("on");
+        if (!await powerUp()) continue;
         await power("show");
         keep(() => backstop.restart());
       }
