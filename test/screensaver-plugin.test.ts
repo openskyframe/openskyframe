@@ -104,7 +104,7 @@ test("the service worker answers neither address", async (t) => {
   for (const path of [framePath, pluginPath]) for (const mode of ["navigate", "cors"]) assert.equal(answers(path, mode), false, `${path} ${mode}`);
 });
 
-test("a live wall page may frame the server's own pages, and its policy says nothing else that it did not say before; the disconnected calendar page's and administration's may frame none", async (t) => {
+test("a live wall page may frame the server's own pages and reach the packaged client's page server (#405), and its policy says nothing else beside its own server; the disconnected calendar page's and administration's may frame none", async (t) => {
   const { send, wall, admin } = await household(t);
   const pages = ["/wall/calendar", "/wall/calendar?view=week", "/wall/events/new", "/wall/lists", "/wall/meals", "/wall/chores", "/wall/layout"];
   for (const path of pages) {
@@ -113,7 +113,7 @@ test("a live wall page may frame the server's own pages, and its policy says not
     const directives = policyOf(response).split("; ");
     assert.equal(directives.at(-1), "frame-src 'self'", path);
     assert.match(directives.slice(0, -1).join("; "),
-      /^default-src 'none'; style-src 'self'(?: 'sha256-[\w+/=]+'){2}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'(?: 'sha256-[\w+/=]+')+; connect-src 'self'; worker-src 'self'$/, path);
+      /^default-src 'none'; style-src 'self'(?: 'sha256-[\w+/=]+'){2}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'(?: 'sha256-[\w+/=]+')+; connect-src 'self' http:\/\/127\.0\.0\.1:47380; worker-src 'self'$/, path);
   }
   for (const path of ["/admin", "/admin/profiles", "/admin/layout", "/admin/diagnostics"]) {
     const response = await send(path, admin);
