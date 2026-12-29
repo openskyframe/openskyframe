@@ -108,7 +108,7 @@ test("each wall display's idle controls have names that tell them from another d
   }
 });
 
-test("refused idle settings say why within sight of the field they are about, light and dark, wide and narrow", { timeout: 120_000 }, async (t) => {
+test("refused idle settings say why directly above the field they are about, both in the window, light and dark, wide and narrow", { timeout: 120_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   await household.pairAnotherWall();
   const { admin } = household;
@@ -125,19 +125,22 @@ test("refused idle settings say why within sight of the field they are about, li
       await admin.waitForFunction(() => document.activeElement?.getAttribute("name") === "darkAfter");
       // The browser scrolls to the field in a frame of its own.
       await admin.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
-      const [message, field] = [await error.boundingBox(), await darkAfter.boundingBox()];
-      assert.ok(message && field && message.y >= 0 && field.y + field.height <= 700 && message.y < field.y, `${width} px ${colorScheme}: ${JSON.stringify({ message, field })}`);
-      assert.ok(field.y - (message.y + message.height) < 200, `${width} px ${colorScheme}: ${JSON.stringify({ message, field })}`);
+      const [message, label, field] = [await error.boundingBox(), await darkAfter.locator("xpath=..").boundingBox(), await darkAfter.boundingBox()];
+      const at = `${width} px ${colorScheme}: ${JSON.stringify({ message, label, field })}`;
+      assert.ok(message && label && field && message.y >= 0 && field.y + field.height <= 700, at);
+      // Nothing but the field's own label is between them, however wide or tall the font's words are.
+      const gap = label.y - (message.y + message.height);
+      assert.ok(gap >= 0 && gap <= 24, at);
     }
   }
 });
 
-test("the longest choice of \"When idle\" is read whole in the closed control from 390 px on, and ends in an ellipsis where a window is too narrow for it", { timeout: 60_000 }, async (t) => {
+test("the closed \"When idle\" has the whole width of its form, so that its longest choice is read whole wherever the font leaves room for it, and ends in an ellipsis where not", { timeout: 60_000 }, async (t) => {
   const { admin } = await pairedEditingWall(t);
   const { whenIdle } = idleControls(admin, 1);
-  for (const width of [390, 375, 360, 320]) {
+  for (const width of [1280, 768, 390, 375, 360, 320]) {
     await admin.setViewportSize({ width, height: 700 });
-    const { room, words, overflow } = await whenIdle.evaluate((control) => {
+    const { room, words, overflow, unused } = await whenIdle.evaluate((control) => {
       const style = getComputedStyle(control);
       const text = document.createElement("span");
       text.textContent = (control as HTMLSelectElement).selectedOptions[0].textContent;
@@ -145,10 +148,10 @@ test("the longest choice of \"When idle\" is read whole in the closed control fr
       document.body.append(text);
       const words = text.getBoundingClientRect().width;
       text.remove();
-      return { room: control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), words, overflow: style.textOverflow };
+      return { room: control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), words, overflow: style.textOverflow, unused: control.closest("form")!.clientWidth - (control as HTMLSelectElement).offsetWidth };
     });
     t.diagnostic(`${width} px: ${room} px for ${words} px`);
-    if (width >= 390) assert.ok(room >= words, `${width} px: ${room} px for ${words} px`);
-    assert.equal(overflow, "ellipsis");
+    if (width >= 768) assert.ok(room >= words, `${width} px: ${room} px for ${words} px`);
+    assert.deepEqual([overflow, unused], ["ellipsis", 0], `${width} px`);
   }
 });
