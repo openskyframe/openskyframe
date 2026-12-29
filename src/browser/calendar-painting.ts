@@ -205,7 +205,7 @@ export type LaidOut = {
   pieces: Piece[];
   /** How far below the calendar's top on the page the painting begins: more than nothing where the page has scrolled past what is left out. */
   below: number;
-  /** Where hours that the page scrolls begin, in the painting, and how far up it has them scrolled. */
+  /** Where what the page scrolls with the hours begins, in the painting, and how far up it has that scrolled. */
   hours?: { y: number; scrolled: number };
   drawGrid(brush: Brush): void;
 };

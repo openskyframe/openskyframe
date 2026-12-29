@@ -102,6 +102,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   /** From the calendar's top on the page to the same place in the painting. */
   const down = titleRow - below;
   const axis = places && calendar.hours && data.hours ? { ...calendar.hours, labels: data.hours.labels, top: calendar.hours.y + down } : undefined;
+  // Where what scrolls begins: at the first hour, or over it at the room of the planned meals.
+  const scrollsFrom = axis ? axis.top - axis.above : 0;
   const hoursEnd = axis ? axis.top + axis.labels.length * axis.height : 0;
 
   const pieces: Piece[] = [];
@@ -242,12 +244,12 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
       for (const { day, row } of dates) {
         if (!day.weekend) continue;
         brush.fillRect(row.x, row.y + down, row.width, row.height);
-        if (axis) brush.fillRect(row.x, axis.top, row.width, foot - axis.top);
+        if (axis) brush.fillRect(row.x, scrollsFrom, row.width, foot - scrollsFrom);
       }
     }
     brush.fillStyle = colours.border;
     if (axis) {
-      brush.fillRect(ofWeek ? side + 1 : 0, axis.top - 2, ofWeek ? width - 2 * side - 2 : width, 2);
+      for (const line of new Set([scrollsFrom, axis.top])) brush.fillRect(ofWeek ? side + 1 : 0, line - 2, ofWeek ? width - 2 * side - 2 : width, 2);
       axis.labels.forEach((label, at) => {
         const y = axis.top + at * axis.height;
         brush.fillStyle = colours.border;
@@ -255,7 +257,7 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
         writeLine(brush, label, side + 1 + gap, y + 1 + middleOf(1.45 * type.secondary, type.secondary), { size: type.secondary, weight: 600, colour: colours.secondary });
       });
       brush.fillStyle = colours.border;
-      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), axis.top, 1, hoursEnd - axis.top);
+      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), scrollsFrom, 1, hoursEnd - scrollsFrom);
     }
     if (data.view === "agenda") for (const { row } of dates.slice(1)) brush.fillRect(0, Math.round(row.y + down), width, 1);
     if (data.view === "day" && places) {
@@ -287,5 +289,5 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     brush.stroke();
   }
 
-  return paintingOf({ width, height, titleRow, pieces, below, ...axis && { hours: { y: axis.top, scrolled: axis.scrolled } }, drawGrid }, data, theme, letters);
+  return paintingOf({ width, height, titleRow, pieces, below, ...axis && { hours: { y: scrollsFrom, scrolled: axis.scrolled } }, drawGrid }, data, theme, letters);
 }

@@ -37,7 +37,7 @@ const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "
 export const mealOverlayToggleName = "Meals on the calendar";
 
 /**
- * The meal overlay's control on the month view: a toggle button that shows Meals, pressed while the overlay is shown,
+ * The meal overlay's control on a calendar view, the same on each: a toggle button that shows Meals, pressed while the overlay is shown,
  * so that it is announced as "Meals on the calendar, toggle button, pressed" or "not pressed". It is a form, which the browser posts with
  * no script: the state it asks for, the opposite of the one shown, and the calendar address it was pressed on, which
  * the answer returns to. It sits after the view selector in the toolbar's row of controls, short enough, with its gap,

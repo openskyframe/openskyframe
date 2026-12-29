@@ -6,6 +6,7 @@ import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { IdleSettings } from "../src/browser/idle-settings.ts";
 import type { PluginTakes } from "../src/browser/screensaver-plugin.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
 
@@ -312,4 +313,69 @@ test("a plugin ends as the display goes dark, as its page is hidden, and at a to
     end(wall);
     assert.deepEqual([wall.layer.over(), wall.plugin.running(), wall.plugin.told.includes("stop")], [over, 0, false]);
   }
+});
+
+/** The administrator saves these idle settings, and the page is told of them with the reply that brings them, which may have another calendar. */
+function administratorSaves(wall: ReturnType<typeof open>, settings: Partial<IdleSettings>, changed: Partial<CalendarSnapshot> = {}) {
+  const snapshot = { title: "June 2027", month: "2027-06", calendarHtml: "[]", ...changed } as CalendarSnapshot;
+  wall.idleness.showCalendar(snapshot);
+  wall.page.setIdleSettings(settings);
+  wall.idleness.idleSettingsChanged(snapshot);
+}
+
+test("idle settings saved while a plugin runs act as they do under Falling pieces, whether or not its first frame is there: it ends for the page or for dark, and one that is still due goes on and is not started again", () => {
+  for (const [what, settings, expected] of [
+    ["the screensaver's time made longer", { screensaverAfterMinutes: 30 }, "nothing"],
+    ["Dark only, later than now", { whenIdle: "dark", darkAfterMinutes: 60 }, "nothing"],
+    ["Dark only, at a time that has passed", { whenIdle: "dark", darkAfterMinutes: 5 }, "black"],
+    ["both, at times that have passed", { screensaverAfterMinutes: 2, darkAfterMinutes: 5 }, "black"],
+    ["Screensaver only", { whenIdle: "screensaver" }, "goes on"],
+    ["the settings as they were", {}, "goes on"],
+  ] as const) {
+    for (const [picture, wall] of [["Falling pieces", idle({ plugin: false })], ["a plugin", drawing()], ["a plugin without its first frame", idle()]] as const) {
+      const name = `${what}, under ${picture}`;
+      const [before, released] = [wall.layer.over(), { times: 0 }];
+      wall.idleness.onRelease(() => { released.times++; });
+      administratorSaves(wall, settings);
+      const goesOn = expected === "goes on";
+      assert.equal(wall.layer.over(), goesOn ? before : expected, name);
+      assert.equal(wall.idleness.holdsPage(), expected !== "nothing", name);
+      assert.equal(released.times, expected === "nothing" ? 1 : 0, name);
+      assert.equal(wall.layer.isDrawing(), goesOn, name);
+      if (picture === "Falling pieces") continue;
+      assert.deepEqual([wall.plugin.started(), wall.plugin.running(), wall.builtIn.told], [1, goesOn ? 1 : 0, []], name);
+      if (!goesOn) {
+        // What the plugin says or leaves unsaid after that brings nothing back.
+        wall.clock.advance(20 * second);
+        assert.equal(wall.layer.over(), expected, name);
+      }
+    }
+  }
+});
+
+test("idle settings that leave a dark display its plugin have one start with no touch, the display dark until the first frame, and the plugin then has the calendar of the reply that brought them", () => {
+  const wall = open();
+  wall.page.setIdleSettings({ whenIdle: "dark", darkAfterMinutes: 5 });
+  wall.idleness.idleSettingsChanged();
+  wall.clock.advance(12 * minute);
+  assert.deepEqual([wall.layer.over(), wall.plugin.started()], ["black", 0]);
+  administratorSaves(wall, { whenIdle: "screensaver" }, { calendarHtml: JSON.stringify([{ events: [{ title: "Dentist" }] }]) });
+  assert.deepEqual([wall.layer.over(), wall.plugin.told], ["black", ["start June 2027 12:12 PM", "frame 0"]]);
+  wall.plugin.answers();
+  assert.deepEqual([wall.layer.over(), wall.plugin.told.slice(2), wall.builtIn.told], ["plugin", ["update June 2027: Dentist"], []]);
+});
+
+test("a plugin that failed is not tried again by other idle settings: the still calendar shows, also after dark, until a touch", () => {
+  const wall = drawing();
+  wall.plugin.says({ status: "failed" });
+  assert.equal(wall.layer.over(), "still calendar");
+  administratorSaves(wall, { whenIdle: "screensaver", screensaverAfterMinutes: 5 });
+  assert.equal(wall.layer.over(), "still calendar");
+  administratorSaves(wall, { whenIdle: "dark", darkAfterMinutes: 5 });
+  assert.equal(wall.layer.over(), "black");
+  administratorSaves(wall, { whenIdle: "screensaver" });
+  assert.deepEqual([wall.layer.over(), wall.plugin.started()], ["still calendar", 1]);
+  wall.inputs.press().lift();
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.plugin.started(), 2);
 });

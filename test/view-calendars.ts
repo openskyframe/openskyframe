@@ -63,7 +63,7 @@ export function viewOf(view: OtherView, title: string, dates: WrittenDate[], { s
   return {
     view, title, weekdays: [], days, profiles: june.profiles, empty: "",
     ...beside && { hours: { first, labels: Array.from({ length: last - first }, (_, index) => hourName(first + index)) } },
-    place: { ...june.place, rem, calendar: { ...calendar, dates: places, ...beside && { hours: { y: hoursFrom, height: hourHeight, scrolled } } } },
+    place: { ...june.place, rem, calendar: { ...calendar, dates: places, ...beside && { hours: { y: hoursFrom, height: hourHeight, scrolled, above: 0 } } } },
   };
 }
 
@@ -102,6 +102,16 @@ export const views: Record<OtherView, CalendarData> = {
 export function inWindow(data: CalendarData, { width, height }: Pick<ScreenSize, "width" | "height">): CalendarData {
   const wide = widened(data, width / 1920);
   return { ...wide, place: { ...wide.place, calendar: { ...wide.place.calendar, bottom: height - 1080 + calendar.bottom } } };
+}
+
+/** The same week or day with room for planned meals over its hours, so many px high, with which the page scrolls them. */
+export function withMeals(data: CalendarData, above: number, scrolled = data.place.calendar.hours?.scrolled ?? 0): CalendarData {
+  const { calendar } = data.place;
+  if (!calendar.hours || !calendar.dates) throw new Error("It has no hours");
+  const { y, height } = calendar.hours;
+  const lower = <Item extends { from: number | null }>(items: readonly Item[], boxes: PlaceBox[]) => boxes.map((box, at) => items[at].from === null ? box : { ...box, y: box.y + above });
+  const dates = calendar.dates.map((date, at) => ({ ...date, events: lower(data.days[at].events, date.events), counts: lower(data.days[at].counts ?? [], date.counts) }));
+  return { ...data, place: { ...data.place, calendar: { ...calendar, dates, hours: { y: y + above, height, scrolled, above } } } };
 }
 
 const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];

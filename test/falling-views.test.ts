@@ -7,7 +7,7 @@ import { changeLasts, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
 import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
 import type { Words } from "./stand-in-canvas.ts";
-import { fullViews, inWindow, otherViews, viewOf, views, type OtherView } from "./view-calendars.ts";
+import { fullViews, inWindow, otherViews, viewOf, views, withMeals, type OtherView } from "./view-calendars.ts";
 
 const { x: left, y: top, bottom } = views.week.place.calendar;
 type Expected = { date: string; title: string; x: number; y: number; from: number | null; beside: boolean };
@@ -209,6 +209,36 @@ test("the agenda says of a date with nothing on it what its page says, beside th
   silent.draw(0.9);
   assert.equal(silent.placeOf(data.days[0].nothing!), undefined);
 });
+
+for (const view of ["week", "day"] as const) {
+  test(`the hours of a ${view} go up under what stands above them as far as the page has them scrolled, over the room of its planned meals too, and come down with that room`, () => {
+    // The meals and an hour are scrolled away, and the entry of 11 stands right under the headings.
+    const above = 180;
+    const plain = views[view];
+    const { y: first } = plain.place.calendar.hours!;
+    const dentist = entriesOf(plain).find(({ title }) => title === "Dentist")!;
+    const data = withMeals(plain, above, dentist.y - top - first + above - 8);
+    const { hours } = data.place.calendar;
+    const screen = start({ ...wordsAlone, data });
+    screen.draw(0.9);
+    let near = 0;
+    for (const { title, x, y, beside } of entriesOf(data)) {
+      const down = y - (beside ? hours!.scrolled : 0) + titleDown(view, beside);
+      const isIn = beside ? down > top + first && down < bottom : true;
+      const place = nearest(screen, title, x + 16, down);
+      const isThere = place !== undefined && Math.abs(place.x - x - 16) < 2 && Math.abs(place.y - down) < 2;
+      assert.equal(isThere, isIn, `${title} at ${JSON.stringify(place)}, ${isIn ? "" : "not "}${x + 16}, ${down}`);
+      if (isIn && beside && down < top + first + above) near++;
+    }
+    assert.ok(near > 0, "no entry stands where the meals were");
+    // Once it has settled every hour is there, the first of them below the room of the meals.
+    screen.draw(inRound(0, 1));
+    const label = (at: number) => (screen.words() as Words[]).find(({ text }) => text === data.hours!.labels[at]) ?? assert.fail(data.hours!.labels[at]);
+    const hour = label(1).y - label(0).y;
+    const heading = underTitle(screen, data.title).find(({ text }) => text.length > 3 && data.days[0].heading.startsWith(text))!;
+    assert.ok(label(0).y - heading.y > above / hours!.height * hour, "the room of the meals is gone");
+  });
+}
 
 test("an agenda that is scrolled on its page begins there, and has the dates that are in sight and no others", () => {
   // Two dates are above the window, and the last is below the calendar's end.

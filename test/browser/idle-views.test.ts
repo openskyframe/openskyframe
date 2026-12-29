@@ -2,12 +2,12 @@
 // the hours scrolled as they are on it, and the touch that ends it shows that view again and follows no link. What its
 // pieces do is for test/falling-views.test.ts.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { dateOf, dayOf } from "../../src/browser/calendar-date.ts";
 import { calendarViewUrl } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run } from "./idle-wall.ts";
+import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, written } from "./idle-wall.ts";
 import { replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 const views = ["week", "day", "agenda"] as const;
@@ -23,7 +23,7 @@ function instantOf(date: string, hour: number, minute = 0) {
  * A wall display whose clock the test alone moves, on a view of a household with entries of each kind. Nothing is on
  * today: an event that ends as the test runs would have the page opened anew.
  */
-async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light") {
+async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false } = {}) {
   const household = await idleWall(t, { hasTouch: true });
   const today = inHousehold({}).format(new Date());
   const sunday = dayOf(today) - new Date(today).getUTCDay();
@@ -41,6 +41,13 @@ async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[nu
     }
     const allDay = database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'all-day', ?, ?, ?, '', '', NULL)");
     allDay.run("Recycling", dates[4], dateOf(dayOf(dates[4]) + 1), "Recycling");
+    if (meals) {
+      database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
+      const meal = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+      for (const [index, date] of [...new Set(dates)].entries()) for (const [at, slot] of ["breakfast", "lunch", "dinner"].entries()) {
+        meal.run(date, slot, `Soup ${index} ${at}`, `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5${at}`);
+      }
+    }
     allDay.run("Grandparents", dates[3], dateOf(dayOf(dates[3]) + 2), "Grandparents");
   });
   await setWallAppearance(household.admin, 1, { theme });
@@ -58,6 +65,30 @@ async function coveredBy(wall: Page) {
   await jump(wall, 10 * minutes);
   await wall.locator("canvas").waitFor();
   await run(wall, 1000);
+}
+
+/** Has the picture start over a view as it is, and compares the two: the calendar, and each entry on it that is whole in sight. */
+async function pictureIsThePage(t: TestContext, wall: Page, admin: Page) {
+  const page = await wall.screenshot();
+  const boxes = await wall.evaluate(() => {
+    const boxOf = (element: Element | null) => {
+      const { x, y, width, height } = element?.getBoundingClientRect() ?? new DOMRect();
+      return { x, y, width, height };
+    };
+    const calendar = boxOf(document.querySelector(".calendar"));
+    const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(innerHeight - 130, calendar.y + calendar.height));
+    return { calendar: { ...calendar, height: Math.min(calendar.height, innerHeight - 120 - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+  });
+  assert.ok(Object.keys(boxes).length > 3, JSON.stringify(boxes));
+  await coveredBy(wall);
+  const pictures: [Buffer, Buffer] = [page, await wall.screenshot()];
+  const found = await differences(admin, pictures, boxes);
+  t.diagnostic(JSON.stringify(found));
+  for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? 0.02 : 0.12), `${name}: ${differ}`);
+  // A card without its words, or none, can differ by less: a card's colour is near the calendar's.
+  const words = await written(admin, pictures, boxes);
+  t.diagnostic(JSON.stringify(words));
+  for (const [name, [onPage, onPicture]] of Object.entries(words)) assert.ok(onPage > 0.005 && onPicture > 0.8 * onPage && onPicture < 1.25 * onPage, `${name}: ${onPage} of it is written on the page, and ${onPicture} in the picture`);
 }
 
 for (const view of views) {
@@ -101,21 +132,23 @@ for (const view of views) {
       const { wall, admin } = await idleView(t, view, theme);
       assert.equal(await wall.evaluate(() => document.documentElement.dataset.theme), theme);
       await wall.evaluate(() => { for (const scroller of document.querySelectorAll(".week-view, .timed-region")) scroller.scrollTop = 100; });
-      const page = await wall.screenshot();
-      const boxes = await wall.evaluate(() => {
-        const boxOf = (element: Element | null) => {
-          const { x, y, width, height } = element?.getBoundingClientRect() ?? new DOMRect();
-          return { x, y, width, height };
-        };
-        const calendar = boxOf(document.querySelector(".calendar"));
-        const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(innerHeight - 130, calendar.y + calendar.height));
-        return { calendar: { ...calendar, height: Math.min(calendar.height, innerHeight - 120 - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
-      });
-      assert.ok(Object.keys(boxes).length > 3, JSON.stringify(boxes));
-      await coveredBy(wall);
-      const found = await differences(admin, [page, await wall.screenshot()], boxes);
-      t.diagnostic(JSON.stringify(found));
-      for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? 0.02 : 0.12), `${name}: ${differ}`);
+      await pictureIsThePage(t, wall, admin);
     });
   }
+}
+
+for (const [view, theme] of [["week", "light"], ["day", "dark"]] as const) {
+  test(`with planned meals over the hours of the ${view} view, scrolled out of sight with some of the hours, the picture begins as the page, with the entries that stand right under what stays`, { timeout: 90_000 }, async (t) => {
+    const { wall, admin } = await idleView(t, view, theme, { meals: true });
+    // The meals begin where what stays ends, and the first entry is brought to there.
+    const { meals, scrolled } = await wall.evaluate(() => {
+      const meals = document.querySelector(".meals")!.getBoundingClientRect();
+      const entry = [...document.querySelectorAll(".blocks li")].find((block) => block.textContent.includes("Dentist"))!.getBoundingClientRect();
+      const scroller = document.querySelector(".meals-and-hours") ?? document.querySelector(".week-view")!;
+      scroller.scrollTop = entry.y - meals.y - 8;
+      return { meals: meals.height, scrolled: scroller.scrollTop };
+    });
+    assert.ok(meals > 40 && scrolled > meals, `${meals} px of meals, scrolled by ${scrolled}`);
+    await pictureIsThePage(t, wall, admin);
+  });
 }

@@ -106,8 +106,12 @@ export type CalendarPlace = {
      * Left out where no page has laid them out.
      */
     dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; events: PlaceBox[]; counts: PlaceBox[] }[];
-    /** Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page has them scrolled, under what stands above them. */
-    hours?: { y: number; height: number; scrolled: number };
+    /**
+     * Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page
+     * has them scrolled, under what stands above them. `above` is how much scrolls with them over the first hour: the room of the
+     * planned meals, of which a screensaver is told no more, or 0.
+     */
+    hours?: { y: number; height: number; scrolled: number; above: number };
   };
   /** Where the words of the heading begin, and what they are where the page has room only for a shorter form of `title`. */
   title: { x: number; y: number; shown?: string };

@@ -240,8 +240,8 @@ function assertTellsAll(name: string, markup: string, { days }: ReturnType<typeo
 }
 
 test("each recorded week, day and agenda page gives every date heading, today, weekend, entry and N more count that it shows", () => {
-  assert.deepEqual(viewPages.sort(), ["agenda-view", "agenda-view-busy-only", "agenda-view-with-profiles", "day-view", "day-view-busy-only", "day-view-with-profiles",
-    "week-view", "week-view-busy-only", "week-view-with-profile-hidden", "week-view-with-profiles"]);
+  assert.deepEqual(viewPages.sort(), ["agenda-view", "agenda-view-busy-only", "agenda-view-with-meals", "agenda-view-with-profiles", "day-view", "day-view-busy-only", "day-view-with-meals", "day-view-with-profiles",
+    "week-view", "week-view-busy-only", "week-view-with-meals", "week-view-with-profile-hidden", "week-view-with-profiles"]);
   for (const name of viewPages) {
     const given = readView(name);
     assert.deepEqual([given.view, given.title, given.weekdays], [name.split("-")[0], "the title", []], name);
@@ -339,24 +339,25 @@ test("a screensaver is given no location, note, link or identifier of an event b
   }
 });
 
-test("no meal of a week, a day or an agenda is given to a screensaver, wherever the view has it, and the events beside it are", () => {
-  const meals = `<ul class="meals" aria-label="Meals"><li><a href="/wall/meals" aria-label="Dinner, Tacos"><span class="meal-slot-name">Dinner</span> <span class="meal-entry">Tacos</span></a></li><li><span class="meal-slot-name">Snack</span> <span class="meal-entry">Apples</span></li></ul>`;
-  const withMeals = {
-    // After a date's bars and before its blocks, above the hours, and after a date's events.
-    week: pages["week-view-with-profiles"].replaceAll(/<\/h2>(\s*<ul class="lanes"[\s\S]*?<\/ul>)?/g, (before) => before + meals),
-    day: pages["day-view-with-profiles"].replace('<div class="timed-region"', `<div class="meals-and-hours">${meals}<div class="timed-region"`).replace("</main>", "</div></main>"),
-    agenda: pages["agenda-view-with-profiles"].replaceAll(/<\/h2>(\s*<ul class="events"[\s\S]*?<\/ul>)?/g, (before) => before + meals),
-  };
+test("the meals of a week, a day and an agenda are none of what a screensaver is given, and stand apart from the entries it reads", () => {
   for (const kind of ["week", "day", "agenda"] as const) {
-    const page = withMeals[kind];
-    assert.ok(page.includes(meals), kind);
-    const given = readView("", kind, page);
-    assert.ok(given.days.some(({ events }) => events.length > 0), kind);
-    assert.deepEqual(given, readView(`${kind}-view-with-profiles`), kind);
-    assert.doesNotMatch(JSON.stringify(given), /Dinner|Tacos|Snack|Apples/, kind);
+    const name = `${kind}-view-with-meals`;
+    const calendar = calendarOf(pages[name]);
+    const entries = Array.from(calendar.querySelectorAll(".meals .meal-entry"), ({ textContent }) => textContent);
+    assert.ok(entries.length >= 2, `${name} was expected to hold meals`);
+    const given = readView(name);
+    for (const word of [...entries, "Dinner", "Snack"]) assert.ok(!JSON.stringify(given).includes(word), `${name}: ${word}`);
+    // The reader takes an entry from a date's events by its title. No meal is in such a list or has such a title.
+    assert.ok(Array.from(calendar.querySelectorAll(".event-title")).length > 0, `${name} was expected to hold events`);
+    for (const inside of [".events .meals", ".events .meal-entry", ".meals .event-title", ".meals .events"]) {
+      assert.equal(Array.from(calendar.querySelectorAll(inside)).length, 0, `${name}: ${inside}`);
+    }
+    // All else is as on the same page without its meals, but for a date that an agenda lists for them alone, which has its heading and nothing else.
+    const without = readView("", kind, pages[name].replaceAll(/<ul class="meals"[\s\S]*?<\/ul>/g, ""));
+    assert.deepEqual(given, without, name);
+    assert.ok(given.days.some(({ events }) => events.length > 0), name);
   }
-  // A date that is listed for its meals alone has its heading and nothing else.
-  const mealsAlone = viewCalendar("agenda", markupTree(`<div><ol class="agenda"><li><h2><time datetime="2027-06-10">Thursday, June 10</time></h2>${meals}</li></ol></div>`), "");
+  const mealsAlone = viewCalendar("agenda", markupTree('<div><ol class="agenda"><li><h2><time datetime="2027-06-10">Thursday, June 10</time></h2><ul class="meals"><li><span class="meal-entry">Tacos</span></li></ul></li></ol></div>'), "");
   assert.deepEqual(mealsAlone.days.map(({ heading, events, more, nothing }) => ({ heading, events, more, nothing })), [{ heading: "Thursday, June 10", events: [], more: 0, nothing: undefined }]);
 });
 

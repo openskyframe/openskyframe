@@ -10,6 +10,8 @@ import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
 import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type Period } from "./event-timing.ts";
 import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
@@ -31,9 +33,12 @@ export function dayViewLink(date: string, shown: string) {
  * timed occurrence is a block from the clock time it starts on that date to the clock time it ends there. Today is
  * the household date the request read; with `linksBackTo` the full-detail blocks and entries link to their details.
  * It draws the occurrences the wall display's profile filter shows, each with the profiles it is for, and says what
- * the filter hides.
+ * the filter hides. With `meals`, the meal overlay is shown: the date's filled meal slots, in a list of their own,
+ * end its all-day region and scroll away with the hours, since they have no limit and would keep the room from them.
  */
-export function wallDay(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+export function wallDay(
+  period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress, meals?: readonly ShownMeal[],
+) {
   const date = period.firstDate;
   const timezone = period.householdTimezone;
   const shownDate = dateWithWeekday(date);
@@ -62,22 +67,27 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const labels = hourLabels(date, timezone).slice(hours.first, hours.last).map((label, index) =>
     `<li ${wallHooks.startStep}="${(hours.first + index) * stepsInAnHour}">${label ?? ""}</li>`);
   const current = date === today ? ' aria-current="date"' : "";
-  // The timed region scrolls on its own, so it is a keyboard stop with a name even when no block in it is a link
-  // (WCAG 2.1.1; the audit's scrollable-region-focusable). Its name is the one a screen reader announces: the list of
-  // timed events in it has none of its own, so the region is not announced twice.
+  // The timed region scrolls on its own, or with the date's meals above it. What scrolls is a keyboard stop with a name
+  // even when no block in it is a link (WCAG 2.1.1; the audit's scrollable-region-focusable). Its name is the one a
+  // screen reader announces: the list of timed events in it has none of its own, so the region is not announced twice.
+  const keyboardStop = ' tabindex="0"';
+  const mealLines = meals ? mealOverlayLines(meals, date, linksBackTo) : "";
+  const timedRegionHtml = `<div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}"${mealLines ? "" : keyboardStop}>
+          ${timedRegionEntries.length ? `<ol class="blocks">${timedRegionEntries.join("")}</ol>` : ""}
+          <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
+        </div>`;
   const calendarHtml = `${filterStatus(calendar)}
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
         <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
-        <div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}" tabindex="0">
-          ${timedRegionEntries.length ? `<ol class="blocks">${timedRegionEntries.join("")}</ol>` : ""}
-          <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
-        </div>
+        ${mealLines ? `<div class="meals-and-hours" role="group" aria-label="Meals and timed region, ${shownDate}"${keyboardStop}>${mealLines}
+        ${timedRegionHtml}</div>` : timedRegionHtml}
         ${emptyMessage(filtered, "on this day")}
       </div>`;
   const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...filterRevision(calendar, filtered),
+    ...(meals ? { meals } : {}),
   });
   return { heading: dateWithWeekdayAndYear(date), calendarHtml, calendarRevision };
 }

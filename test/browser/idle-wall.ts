@@ -264,3 +264,25 @@ export async function differences(reader: Page, pictures: [Buffer, Buffer], boxe
     }));
   }, [pictures.map((picture) => picture.toString("base64")), boxes] as const);
 }
+
+/** Of each box, the share of its pixels that stand out from its most common colour, which its words do, in each of the two pictures. */
+export async function written(reader: Page, pictures: [Buffer, Buffer], boxes: Record<string, Box>) {
+  return reader.evaluate(async ([taken, places]) => {
+    const drawn: OffscreenCanvasRenderingContext2D[] = [];
+    for (const base64 of taken) {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      if (!context) throw new Error("no canvas");
+      context.drawImage(image, 0, 0);
+      drawn.push(context);
+    }
+    return Object.fromEntries(Object.entries(places).map(([name, { x, y, width, height }]) => [name, drawn.map((context) => {
+      const { data } = context.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height));
+      const lights = Array.from({ length: data.length / 4 }, (_, index) => Math.round((data[index * 4] + data[index * 4 + 1] + data[index * 4 + 2]) / 3));
+      const counts = new Array<number>(256).fill(0);
+      for (const light of lights) counts[light]++;
+      const ground = counts.indexOf(Math.max(...counts));
+      return lights.filter((light) => Math.abs(light - ground) > 60).length / lights.length;
+    })]));
+  }, [pictures.map((picture) => picture.toString("base64")), boxes] as const);
+}

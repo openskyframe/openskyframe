@@ -35,7 +35,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "perimeterHtml"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "idleSettings", "perimeterHtml"]);
   // A display whose profile filter hides something is answered with the same keys and the same version.
   assert.deepEqual(Object.keys(JSON.parse(replies["filtered-display"])), Object.keys(JSON.parse(replies["no-event"])));
   assert.equal(JSON.parse(replies["filtered-display"]).version, JSON.parse(replies["no-event"]).version);
@@ -229,11 +229,13 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "add-form-with-profiles": withFormFallback,
     "agenda-view": calendarViewScripts,
     "agenda-view-busy-only": calendarViewScripts,
+    "agenda-view-with-meals": calendarViewScripts,
     "agenda-view-with-profiles": calendarViewScripts,
     "changed-occurrence-details": ["<script>"],
     "connect": wallScriptAtItsAddress,
     "day-view": calendarViewScripts,
     "day-view-busy-only": calendarViewScripts,
+    "day-view-with-meals": calendarViewScripts,
     "day-view-with-profiles": calendarViewScripts,
     "delete-confirmation": withFormFallback,
     "delete-confirmation-after-stale-delete": withFormFallback,
@@ -310,6 +312,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "series-review-with-profiles": withFormFallback,
     "week-view": calendarViewScripts,
     "week-view-busy-only": calendarViewScripts,
+    "week-view-with-meals": calendarViewScripts,
     "week-view-with-profile-hidden": calendarViewScripts,
     "week-view-with-profiles": calendarViewScripts,
     "wall-layout-editor": bothAtTheirAddresses,

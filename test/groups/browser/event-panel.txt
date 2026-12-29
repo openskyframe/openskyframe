@@ -1,1 +1,2 @@
 test/browser/event-panel.test.ts
+test/browser/on-screen-keyboard.test.ts

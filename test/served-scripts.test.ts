@@ -478,13 +478,14 @@ test("the script served with the month view keeps the calendar that page shows, 
     elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
     navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
     clock,
-    root: { theme: "dark", effects: "reduced" },
+    root: { theme: "dark", effects: "reduced", whenIdle: "dark", screensaverAfter: "5", darkAfter: "60" },
   });
   await settled();
 
   // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
   // A page whose body has no region keeps no region.
-  const kept = { ...juneSnapshot, perimeterHtml: "", householdTimezone: "America/Chicago", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
+  const kept = { ...juneSnapshot, perimeterHtml: "", householdTimezone: "America/Chicago", appearance: { theme: "dark", effects: "reduced" },
+    idleSettings: { whenIdle: "dark", screensaverAfterMinutes: 5, darkAfterMinutes: 60 }, requestedAt: noon + 1_500 };
   assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 1_500 });
   // The page's address, the calendar's own, names no month: it is the month of today, which the wall follows.
   assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1"]);
@@ -504,8 +505,10 @@ test("the script served with the month view keeps the calendar that page shows, 
     "data-household-timezone": "America/Chicago", "data-display-time-at-refresh": String(noon + 1_500),
   });
   assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 2_000 });
-  // It is drawn in the appearance the month view stated, which the snapshot kept.
-  assert.deepEqual(root.attributes, { "data-theme": "dark", "data-effects": "reduced" });
+  // It is drawn in the appearance the month view stated, and states its idle settings, which the snapshot kept.
+  assert.deepEqual(root.attributes, {
+    "data-theme": "dark", "data-effects": "reduced", "data-when-idle": "dark", "data-screensaver-after": "5", "data-dark-after": "60",
+  });
 
   // Once the snapshot's 24 hours are up, the page states no appearance and follows the browser's preference.
   clock.now = noon + 1_500 + day;

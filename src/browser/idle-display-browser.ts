@@ -1,6 +1,8 @@
 // Browser adapters for the idle module: what is done at the real window, the real page, and what is laid over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
+import { defaultIdleSettings } from "./idle-settings.ts";
+import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { shorterHeadings, shownDates } from "./calendar-heading.ts";
 import { calendarOfView, datesOfView } from "./screensaver-calendar.ts";
@@ -140,6 +142,9 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     };
     const itemBox = (item: IdleElement) => boxOf(item, item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
     const [first, second] = Array.from(calendar.querySelectorAll(".hours li"), (hour) => boxOf(hour, scrolled).y);
+    // The planned meals stand over the hours and scroll with them.
+    const meals = calendar.querySelector(".meals");
+    const above = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
     return {
       dates: datesOfView(view, calendar).map(({ row, heading, entries, counts }) => {
         const short = heading?.querySelector(".short-date");
@@ -148,7 +153,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
           events: entries.map(itemBox), counts: counts.map(itemBox),
         };
       }),
-      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled } },
+      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above } },
     };
   }
 
@@ -211,6 +216,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   return {
     hidden: () => document.hidden,
     paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+    idleSettings: () => statedIdleSettings(root) ?? defaultIdleSettings,
     calendar() {
       const shown = viewOnPage();
       return shown && read(shown.calendar, shown.title, shown.shows);
