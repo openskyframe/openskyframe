@@ -7,6 +7,7 @@ import type { Page } from "playwright-core";
 import { dateOf, dayOf } from "../../src/browser/calendar-date.ts";
 import { calendarViewUrl } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, written } from "./idle-wall.ts";
 import { replaceWithNewPage, setWallAppearance } from "./support.ts";
 
@@ -25,7 +26,7 @@ function instantOf(date: string, hour: number, minute = 0) {
  */
 async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[number], theme: "light" | "dark" = "light", { meals = false } = {}) {
   const household = await idleWall(t, { hasTouch: true });
-  const today = inHousehold({}).format(new Date());
+  const today = inHousehold({}).format(householdNow());
   const sunday = dayOf(today) - new Date(today).getUTCDay();
   const others = Array.from({ length: 7 }, (_, index) => dateOf(sunday + index)).filter((date) => date !== today);
   const next = dateOf(dayOf(today) + 1);
@@ -52,7 +53,7 @@ async function idleView(t: Parameters<typeof idleWall>[0], view: typeof views[nu
   });
   await setWallAppearance(household.admin, 1, { theme });
   const wall = await replaceWithNewPage(household.wall);
-  await wall.clock.install({ time: Date.now() });
+  await wall.clock.install({ time: householdNow() });
   const address = household.origin + calendarViewUrl({ kind: view, date: view === "day" ? next : today });
   await wall.goto(address);
   await wall.getByRole("link", { name: /^Dentist/ }).first().waitFor();
