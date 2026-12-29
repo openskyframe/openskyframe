@@ -25,7 +25,7 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         # The groups of package.json, each run by its script check:<group>, the household group after the typecheck;
         # test/check-groups.test.ts holds this list to them.
-        group: ["server", "packaging", "household", "wall"]
+        group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
         exclude:
           - { node: "22", runner: ubuntu-24.04-arm }
     steps:
@@ -65,7 +65,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -89,6 +89,7 @@ jobs:
           - { node: pinned, group: idle-display, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-dark, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-picture, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: idle-views, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-changed, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
@@ -177,7 +178,7 @@ jobs:
       matrix:
         node: ["24", "current"]
         # The groups of the checks job.
-        group: ["server", "packaging", "household", "wall"]
+        group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

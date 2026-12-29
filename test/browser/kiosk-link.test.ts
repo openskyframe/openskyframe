@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
 import { pluginWall } from "./plugin-wall.ts";
 import { replaceWithNewPage, setWallIdleSettings } from "./support.ts";
@@ -51,7 +52,7 @@ async function handedOver(household: Awaited<ReturnType<typeof idleWall>>) {
   const record = await recordPage(wall);
   const errors: string[] = [];
   wall.on("pageerror", (error) => errors.push(error.message));
-  await wall.clock.install({ time: Date.now() });
+  await wall.clock.install({ time: householdNow() });
   await wall.goto(wallHandoverUrl(household.origin));
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   await holdClock(wall);

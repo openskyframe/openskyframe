@@ -12,22 +12,30 @@ export const dealtFrom = heapFrom + roundParts.heap;
 /** Paper falls slower than lead, in px/s², and no faster than the air lets it, in px/s: a card that shot past would flash. */
 const gravity = 340;
 const fastest = 130;
+/** How fast the ends of a piece may turn about each other as it falls, in px/s. */
+const quickestTurn = 600;
 /** How long a piece that has landed hops and rocks before it lies still. */
 const settlesIn = 2;
+/** How long a piece that is another size in its place takes to fold, before it swings, and to unfold, once it is home. A long bar that swung would sweep over half the screen. */
+const foldsIn = 0.8;
 
 /** How the pieces of a round fall. In `people` the entries of each profile fall together, into heaps of their own. */
 const manners = ["tumble", "leaves", "tumble", "people"] as const;
 
 export type Spot = { x: number; y: number };
 
-/** What the motion needs to know of a piece: its middle in the month it leaves and in the one it is dealt back to. */
+/** What the motion needs to know of a piece: its size, and its places in the calendar it leaves and in the one it is dealt back to. */
 export type FallingPiece = {
   /** The same for a piece that has not changed. */
   id: string;
   kind: "date" | "entry" | "more";
   dayIndex: number;
+  /** Its size once it is loose. */
   width: number;
   height: number;
+  /** Its size in its place, where that is another. It folds there, towards its upper left corner, by which it then hangs. */
+  inPlace?: { width: number; height: number };
+  /** The middle of what it is once loose, where it leaves its place and where it comes back to it. */
   from: Spot;
   to: Spot;
   /** The place among the profiles of whom it is for first. Undefined when it is for nobody. */
@@ -44,6 +52,12 @@ export type Pose = Spot & {
 
 export function limited(value: number, least = 0, most = 1) {
   return Math.min(most, Math.max(least, value));
+}
+
+/** The size of a piece by how loose it is: it has that of a loose one once it is half loose, and until then does not move from its place. */
+export function sizeAt({ width, height, inPlace }: Pick<FallingPiece, "width" | "height" | "inPlace">, loose: number) {
+  const share = inPlace ? limited(loose * 2) : 1;
+  return { width: between(inPlace?.width ?? width, width, share), height: between(inPlace?.height ?? height, height, share) };
 }
 
 export function between(from: number, to: number, share: number) {
@@ -276,7 +290,7 @@ function traffic(screen: { width: number; height: number }) {
 /** What a piece does in one round. */
 export type Fall = {
   id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
-  leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
+  leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; foldsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
   dealtAt: number; fliesFor: number;
   /** When it would have come loose in its turn. The pieces of a round are in this order, each in the heap over those before it. */
   turnAt: number;
@@ -286,11 +300,15 @@ export type Fall = {
 type UnderWay = { falls: readonly Fall[]; time: number };
 
 /** The same path for a piece that has another place in the month: all that is over, and what has begun, stay as they are. */
-function goesOn(old: Fall, { id, from, to }: FallingPiece, index: number, time: number): Fall {
-  const kept: Fall = { ...old, id, index, to };
-  if (time >= old.releasedAt) return kept;
+function goesOn(old: Fall, { id, from: place, to, inPlace }: FallingPiece, index: number, time: number): Fall {
+  const foldsFor = inPlace ? foldsIn : 0;
+  const kept: Fall = { ...old, id, index, to, foldsFor };
+  const isLoose = time >= old.releasedAt;
+  // One that takes the path of a piece that folded, or did not, has its own time to.
+  if (isLoose && foldsFor === old.foldsFor) return kept;
+  const from = isLoose ? old.from : place;
   const swing = { ...old.swing, from };
-  const letGo = swingAt(swing, old.hangsFor);
+  const letGo = swingAt(swing, old.hangsFor - foldsFor);
   return { ...kept, from, swing, letGo, ...fallTime(letGo, old.rest, old.leaf) };
 }
 
@@ -359,14 +377,15 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     }
     const { width, height, from, to } = piece;
     // It hangs by its top left corner or its top right one.
-    const side = next() < 0.5 ? -1 : 1;
+    const either = next() < 0.5 ? -1 : 1;
+    const side = piece.inPlace ? -1 : either;
     const pinned = { x: side * (width / 2 - 8), y: 8 - height / 2 };
     const swing: Swing = {
       pinned, from,
       // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
       down: Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x),
-      // A date is small and swings quicker.
-      rate: (piece.kind === "date" ? 4.4 : 2.9) * (0.9 + next() * 0.2),
+      // A date of a month is small and swings quicker.
+      rate: (piece.kind === "date" && width < 200 ? 4.4 : 2.9) * (0.9 + next() * 0.2),
       damping: 0.85 + next() * 0.3,
     };
     const hangsAt = from.y + pinned.y + Math.hypot(pinned.x, pinned.y);
@@ -392,13 +411,18 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
 
     // Not much longer than another: pieces that let go together, and fall past one place, would flash.
     const hangsFor = 3.5 + next() * 0.3;
-    const letGo = swingAt(swing, hangsFor);
-    const leaf = manner !== "tumble";
+    const foldsFor = piece.inPlace ? foldsIn : 0;
+    const letGo = swingAt(swing, hangsFor - foldsFor);
+    // A long piece with a short way down would whip round as it lands, so it is let down like a leaf.
+    const whips = Math.abs(rest.angle - letGo.angle) * width / fallTime(letGo, rest, false).fallsFor > quickestTurn;
+    const leaf = manner !== "tumble" || whips;
     const { drifts, fallsFor } = fallTime(letGo, rest, leaf);
-    const spin = next() < 0.16 && !drifts ? -side * Math.PI * 2 : 0;
+    // A whole turn on the way down, where that takes long enough for so long a piece: its ends would else race.
+    const turns = next() < 0.16 && !drifts && fallsFor > width / 170;
+    const spin = turns ? -side * Math.PI * 2 : 0;
     const late = next();
     const fall: Fall = {
-      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, spin, late,
+      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, foldsFor, spin, late,
       turnAt: at, releasedAt: at, rocksFrom: next() * Math.PI * 2, bow: inwards(rest.x, next() * 2 - 1), dealtAt: 0,
       // The dates take nearly the same time, so that they come home in their order.
       fliesFor: piece.kind === "date" ? 7.3 + late * 0.2 : 6.4 + late * 1.6,
@@ -468,12 +492,14 @@ export function stillFrom({ releasedAt, hangsFor, fallsFor }: Fall) {
 
 /** Where a piece is at a time of its round. Before the round, which the opening is, it stands. */
 export function poseAt(fall: Fall, time: number): Pose {
-  const { from, to, swing, rest, letGo } = fall;
+  const { from, to, swing, rest, letGo, foldsFor } = fall;
   if (time < fall.releasedAt) return { ...from, angle: 0, state: "standing", loose: 0 };
   const hanging = time - fall.releasedAt;
   if (hanging < fall.hangsFor) {
-    const { x, y, angle } = swingAt(swing, hanging);
-    return { x, y, angle, state: "hanging", loose: eased(hanging / 0.8) };
+    if (hanging < foldsFor) return { ...from, angle: 0, state: "hanging", loose: eased(hanging / foldsFor) / 2 };
+    const { x, y, angle } = swingAt(swing, hanging - foldsFor);
+    const loose = eased((hanging - foldsFor) / 0.8);
+    return { x, y, angle, state: "hanging", loose: foldsFor > 0 ? 0.5 + loose / 2 : loose };
   }
   const falling = hanging - fall.hangsFor;
   // Either fall begins with the speed and the turning that the swing left it.
@@ -487,15 +513,17 @@ export function poseAt(fall: Fall, time: number): Pose {
     const rock = Math.sin(landed * 11) * (fall.drifts ? 0.03 : 0.075);
     return { x: rest.x, y: rest.y - hop * fade, angle: rest.angle + rock * fade, state: "falling", loose: 1 };
   }
-  const share = limited((time - fall.dealtAt) / fall.fliesFor);
-  if (share >= 1) return { ...to, angle: 0, state: "home", loose: 0 };
+  const unfolding = time - fall.dealtAt - (fall.fliesFor - foldsFor);
+  if (unfolding >= foldsFor) return { ...to, angle: 0, state: "home", loose: 0 };
+  if (unfolding >= 0) return { ...to, angle: 0, state: "flying", loose: 0.5 - eased(unfolding / foldsFor) / 2 };
+  const share = limited((time - fall.dealtAt) / (fall.fliesFor - foldsFor));
   const along = steady(share);
   const arc = Math.sin(along * Math.PI);
   return {
     x: between(rest.x, to.x, along) + fall.bow * 140 * arc,
     y: between(rest.y, to.y, along) - (40 + fall.late * 60) * arc,
     angle: rest.angle * (1 - along) + Math.sin(along * Math.PI * 2) * 0.3 * fall.bow,
-    state: "flying", loose: 1 - eased((share - 0.8) / 0.2),
+    state: "flying", loose: 1 - eased((share - 0.8) / 0.2) / (foldsFor > 0 ? 2 : 1),
   };
 }
 
