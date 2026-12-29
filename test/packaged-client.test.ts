@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
@@ -92,7 +92,7 @@ function clientAccount() {
  * connects without the address being entered again (#305).
  */
 function handedOver(origin: string) {
-  return `${origin}/wall#connect=${encodeURIComponent(origin)}`;
+  return `${origin}/wall#connect=${encodeURIComponent(origin)}&client=packaged`;
 }
 
 /** Where the client's start page sends Firefox. */
@@ -100,6 +100,16 @@ async function wallPageOpened(start: string) {
   const reply = await fetch(start, { redirect: "manual" });
   assert.equal(reply.status, 303);
   return reply.headers.get("location");
+}
+
+/** Sends the client's page server a request with a path that fetch would refuse to send, and gives the answer's status line. */
+async function rawStatusLine(port: string, method: string, path: string, host: string) {
+  const socket = connect(Number(port), "127.0.0.1");
+  socket.setTimeout(5000, () => socket.destroy(new Error(`no answer to ${method} ${path}`)));
+  socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+  let reply = "";
+  for await (const chunk of socket) reply += String(chunk);
+  return reply.split("\r\n")[0];
 }
 
 /** Submits the setup screen's form, as Firefox sends it from the screen itself. */
@@ -184,6 +194,13 @@ test("in the kiosk session, the client's Firefox keeps its --kiosk lockdown insi
   assert.equal(preference(), "false");
 });
 
+test("the client's Firefox lets a page reach the client's own page server without asking the person at the screen, and leaves its check of every other local address on", async () => {
+  const client = clientAccount();
+  await client.launch(["--headless"]);
+  const local = readFileSync(join(client.directories.profile, "user.js"), "utf8").split("\n").filter((line) => line.includes("network.lna"));
+  assert.deepEqual(local, ['user_pref("network.lna.skip-domains", "127.0.0.1");']);
+});
+
 test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
   const { origin } = await householdServer(t);
   const client = clientAccount();
@@ -223,6 +240,19 @@ test("the setup screen answers only its own address, and takes a change only fro
   });
 });
 
+test("a request with a path that cannot be read is answered with 400, whatever its method and Host, and the client keeps running", async () => {
+  const client = clientAccount();
+  await client.launch([], async (screen) => {
+    const { host, port } = new URL(screen);
+    for (const method of ["GET", "POST"]) {
+      for (const named of [host, "elsewhere.example"]) {
+        assert.equal(await rawStatusLine(port, method, "//[", named), "HTTP/1.1 400 Bad Request", `${method} with Host ${named}`);
+        assert.equal((await fetch(new URL("/setup", screen))).status, 200, `after ${method} with Host ${named}`);
+      }
+    }
+  });
+});
+
 test("an address saved on the setup screen is opened on later launches, and the setup screen, opened again with --setup, changes it for the next launch", async (t) => {
   const first = await householdServer(t);
   const second = await householdServer(t);
@@ -230,7 +260,7 @@ test("an address saved on the setup screen is opened on later launches, and the 
   await client.launch([], async (start) => {
     const saved = await submitSetup(new URL("/setup", start).href, first.origin, first.caPath);
     assert.equal(saved.status, 200);
-    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(first.origin)}">`));
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(first.origin).replace("&", "&amp;")}">`));
   });
   const savedAuthority = join(client.directories.configuration, "certificate-authority.pem");
   assert.ok(client.certificateTool.some((args) => args[0] === "-A" && args.at(-1) === savedAuthority));
@@ -287,7 +317,7 @@ test("a setup request left in the client's configuration opens the setup screen 
     assert.equal(new URL(screen).pathname, "/setup");
     const saved = await submitSetup(screen, second.origin, second.caPath);
     assert.equal(saved.status, 200);
-    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(second.origin)}">`));
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(second.origin).replace("&", "&amp;")}">`));
   });
   assert.equal(reopened.status, 0);
   assert.match(reopened.reported[0] ?? "", /opening the setup screen/);

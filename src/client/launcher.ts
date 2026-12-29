@@ -21,6 +21,7 @@ import { applicationVersion } from "../application-version.ts";
 import { nodeVersionRefusal } from "../node-runtime.ts";
 import { clientDirectories, readClientConfiguration, savedCertificateAuthority, takeSetupRequest } from "./client-configuration.ts";
 import { certutil, prepareClientProfile, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
+import { idleLinkOf } from "./idle-session.ts";
 import { clientPages, clientPort, startSetupScreen } from "./setup-screen.ts";
 
 export const clientUsage = [
@@ -28,7 +29,7 @@ export const clientUsage = [
   "Opens this wall display full-screen at the saved server address, or the setup screen on first launch.",
   "  --setup   open the setup screen to change the server address; the next launch uses the address saved there.",
   "Close the wall display before opening the setup screen.",
-  `The client serves its own pages on 127.0.0.1:${clientPort}, or the port OPENSKYFRAME_CLIENT_PORT names.`,
+  `The client serves its own pages on 127.0.0.1:${clientPort}.`,
 ].join("\n");
 
 /** The distribution's Firefox ESR, which the client launches and does not ship. */
@@ -93,10 +94,11 @@ export async function runClient(args: readonly string[], {
   if (certificateAuthority) await trustCertificateAuthority(profile, certificateAuthority, certificateTool);
   const firefoxArgs = (page: string) => ["--kiosk", "--profile", profile, ...asked.firefox, page];
 
+  // The port is fixed, as the wall pages' policy names it (#405). Only a test's client is given another, to run beside others.
   const port = environment.OPENSKYFRAME_CLIENT_PORT === undefined ? clientPort : Number(environment.OPENSKYFRAME_CLIENT_PORT);
   let pages;
   try {
-    pages = await startSetupScreen({ configuration, profile, certificateTool, port });
+    pages = await startSetupScreen({ configuration, profile, certificateTool, port, idle: idleLinkOf(environment) });
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
     report(`The OpenSkyframe client is running already, or another program uses port ${port} of 127.0.0.1.`);
@@ -108,6 +110,8 @@ export async function runClient(args: readonly string[], {
     const saved = readClientConfiguration(configuration, { report });
     if (setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
     else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
+    // Firefox does not wait for the screen.
+    void pages.clientStarted();
     return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)));
   } finally {
     await pages.close();

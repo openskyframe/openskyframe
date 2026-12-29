@@ -16,7 +16,7 @@ const wallPages = [
 ];
 /**
  * Where the one-press controls of a list's page and the confirmation that removes the checked items post their
- * forms, and where the chores page's Complete and Undo, the month view's meal overlay switch, the navigation bar's
+ * forms, and where the chores page's Complete and Undo, a calendar view's meal overlay switch, the navigation bar's
  * calendar-only switch and the filter bar's buttons post theirs (owner's ruling on spec #81's flow-down into spec #85).
  */
 const onePressPosts = [

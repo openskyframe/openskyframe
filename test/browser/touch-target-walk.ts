@@ -136,6 +136,8 @@ const wallOnlyReflowExemptions = new Set([
   "disconnected week view with a crowded date",
   // Spec #87's month views with meals, whose toolbar is the month view's.
   "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
+  // The other views with meals (#179), whose toolbars are those of the same views without.
+  "week view with meals shown", "day view with meals shown", "agenda view with meals shown",
   // The chores widget's month view (#165), whose toolbar is the month view's.
   "month view with chores widgets",
 ]);
@@ -1247,6 +1249,26 @@ const entries: Entry[] = [
     assertTouchSized(await target(hide), await target(meal));
     return wall;
   } },
+  // The same meal in the week, day and agenda views, with the same control, pressed (#179). The week is opened with the
+  // widgets hidden: between the two regions now on, its columns would show the short dates of the record's F12.
+  ...(["week", "day", "agenda"] as const).map((view): Entry => ({
+    screen: `${view} view with meals shown`,
+    sizes: { h1: 36, [view === "week" ? ".week h2" : "h2"]: 24, "nav a": 16, ".meals a": 16, ".meal-slot-name": 14 },
+    async arrive({ wall, origin }) {
+      const link = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
+      const date = new URL(await link.getAttribute("href") ?? "", origin).searchParams.get("meal-date");
+      await wall.goto(`${origin}/wall/calendar?view=${view}&date=${date}`);
+      if (view !== "agenda") {
+        const [press, then] = view === "week" ? ["Hide widgets", "Show widgets"] : ["Show widgets", "Hide widgets"];
+        await wall.getByRole("button", { name: press }).click();
+        await wall.getByRole("button", { name: then }).waitFor();
+      }
+      await link.waitFor();
+      const hide = wall.getByRole("navigation", { name: "Calendar navigation" }).getByRole("button", { name: "Meals on the calendar", exact: true, pressed: true });
+      assertTouchSized(await target(hide), await target(link));
+      return wall;
+    },
+  })),
   // The meals widget once one of today's slots is filled: pressed where its meal entry is, it opens the meal plan.
   { screen: "month view with a meals widget", async arrive({ wall, origin }) {
     await wall.goto(origin + "/wall/meals");

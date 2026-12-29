@@ -65,7 +65,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -90,6 +90,7 @@ jobs:
           - { node: pinned, group: idle-dark, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-night, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-picture, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: idle-changed, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
@@ -639,8 +640,8 @@ jobs:
 
   # Kiosk autostart (#235): the packaged client installed in Debian 13 booted with systemd, with a stand-in display
   # manager, booted with kiosk autostart off, on and off again. With it on, the install check runs against the kiosk
-  # session's own client, against a Compose server, and the kiosk session blanks its display after idle and wakes it on
-  # a touch (#237). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
+  # session's own client, against a Compose server, and the kiosk session powers its display down when the wall page goes
+  # dark, or by itself when the page is silent, and wakes it on a touch (#237, #405). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
   # session on a console.
   kiosk-autostart:
     name: kiosk autostart (${{ matrix.architecture }})
@@ -654,7 +655,6 @@ jobs:
           - { architecture: arm64, runner: ubuntu-24.04-arm }
     env:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
-      OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
       COMPOSE_PROJECT_NAME: openskyframe-kiosk-autostart
       IMAGE: openskyframe-kiosk-autostart-openskyframe
       ARCHITECTURE: ${{ matrix.architecture }}
@@ -711,6 +711,17 @@ jobs:
       # Firefox its sandbox; Debian 13, where the client runs, does not.
       - name: Allow unprivileged user namespaces as Debian 13 does
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The server is at the runner's private address, as on a household's network, since Firefox tells a page of a
+      # private address that reaches the packaged client's page server from one of the loopback address (#405).
+      - name: Choose the server's address
+        run: |
+          address=$(ip -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+          case $address in
+            10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
+            *) echo "The runner has no private address to serve at: ${address:-none}" >&2; exit 1 ;;
+          esac
+          echo "SERVER_ADDRESS=$address" >>"$GITHUB_ENV"
+          echo "OPENSKYFRAME_ORIGIN=https://$address:8443" >>"$GITHUB_ENV"
       - name: Build the runtime image
         timeout-minutes: 10
         run: |
@@ -725,11 +736,11 @@ jobs:
             --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
             --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
             --mount type=volume,src=openskyframe-kiosk-autostart-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
-            "$IMAGE" node src/command.ts set-up-certificates 127.0.0.1
+            "$IMAGE" node src/command.ts set-up-certificates "$SERVER_ADDRESS"
       - name: Start the server with Compose
         timeout-minutes: 3
         run: |
-          printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
+          printf 'services:\n  openskyframe:\n    ports: ["%s:8443:8443"]\n' "$SERVER_ADDRESS" >"$RUNNER_TEMP/published-port.yml"
           docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
       - name: Boot with kiosk autostart off, on and off again, run the install check against the kiosk session, and blank and wake its display
         timeout-minutes: 45

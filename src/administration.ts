@@ -11,6 +11,7 @@ import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, ty
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
@@ -168,9 +169,10 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
 
 const wallScriptHashes = [wallScript, stylesheetFirst, formFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`).join(" ");
 
+/** A page of the wall display. Beside this server it may reach the packaged client's page server (#405), and nothing else. */
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self'; worker-src 'self'; frame-src 'self'`,
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' ${wallScriptHashes}; connect-src 'self' ${kioskLinkOrigin}; worker-src 'self'; frame-src 'self'`,
     ...pageHeaders,
   });
 }

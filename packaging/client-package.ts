@@ -44,8 +44,8 @@ export function clientControl(version: string, architecture: DebianArchitecture,
     " wall page full-screen in Debian's Firefox ESR, in a profile of its own. Its setup screen asks",
     " for the server's HTTPS address and, when needed, the household's certificate authority file.",
     " Kiosk autostart, off until openskyframe-client-kiosk-autostart turns it on, boots the machine",
-    " straight into the wall display in labwc, with an on-screen keyboard, and blanks the display",
-    " after an idle time chosen on the setup screen.",
+    " straight into the wall display in labwc, with an on-screen keyboard, and powers the screen off",
+    " when the idle wall display goes dark.",
     "",
   ].join("\n");
 }

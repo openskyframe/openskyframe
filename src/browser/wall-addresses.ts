@@ -16,9 +16,12 @@ export const wallConnectPath = wallRootPath + "/connect";
  */
 export const connectHandoverParameter = "connect";
 
-/** The wall page of the server at `origin`, opened with `origin` handed over to its connect page. */
+/** The fragment parameter, and its value, that tell the wall page it is opened by the packaged client (kiosk-link.ts). */
+export const clientHandoverMark = { parameter: "client", value: "packaged" } as const;
+
+/** The wall page of the server at `origin`, opened by the packaged client with `origin` handed over to its connect page. */
 export function wallHandoverUrl(origin: string) {
-  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin });
+  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin, [clientHandoverMark.parameter]: clientHandoverMark.value });
 }
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
 export const wallPairingStatusPath = wallRootPath + "/pairing-status";
