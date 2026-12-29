@@ -287,6 +287,45 @@ test("a page server that closes ends the tries of a power-up and the wait betwee
   }
 });
 
+test("a page server that closes powers the screen off no more: neither once a touch would be seen, nor for a page that went dark within a second of a change, or during one", async (t) => {
+  const unwatched = await clientPages(t, { watched: false });
+  await unwatched.says({ kind: "dark" });
+  await unwatched.pass(2_000);
+  assert.equal(unwatched.waiting(), 1);
+  await unwatched.close();
+  const watchedAgain = await clientPages(t, { watched: false });
+  await watchedAgain.says({ kind: "dark" });
+  await watchedAgain.pass(2_000);
+  watchedAgain.watcher.there = true;
+  await watchedAgain.close();
+  const soonAfter = await clientPages(t);
+  await soonAfter.says({ kind: "awake" });
+  await soonAfter.says({ kind: "dark" });
+  assert.equal(soonAfter.waiting(), 1);
+  await soonAfter.close();
+  const during = await clientPages(t, { powerTakes: 500 });
+  await during.says({ kind: "awake" });
+  await during.says({ kind: "dark" });
+  await during.close();
+  // What is under way may finish: the power-up, and the window being shown.
+  await during.pass(1_000);
+  for (const [what, client, powered] of [["unwatched", unwatched, []], ["watched again", watchedAgain, []], ["soon after", soonAfter, ["on", "show"]], ["during", during, ["on", "show"]]] as const) {
+    await client.pass(0);
+    assert.equal(client.waiting(), 0, what);
+    client.watcher.there = true;
+    await client.pass(60_000);
+    assert.deepEqual([[...client.session.powered], client.session.darkAt], [powered, undefined], what);
+    assert.ok(!client.lines.some((line) => line.includes("went dark")), client.lines.join("\n"));
+  }
+  // Nor does it begin a power-up: the next client makes one as it starts, and would only wait for this one.
+  const awake = await clientPages(t);
+  await awake.says({ kind: "dark" });
+  await awake.says({ kind: "awake" });
+  await awake.close();
+  await awake.pass(60_000);
+  assert.deepEqual([...awake.session.powered], ["off"]);
+});
+
 test("the session's own clock leaves no timer behind for a wait that is ended", async () => {
   const { clock } = idleLinkOf({ HOME: "/nonexistent" });
   const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;

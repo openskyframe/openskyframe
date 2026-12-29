@@ -146,16 +146,16 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     }
   }
 
-  /** Whether a touch is seen, waited for a while. Not waited for any longer once the page says something else. */
+  /** Whether a touch is seen, waited for a while. Not waited for any longer once the page says something else or the page server closes. */
   async function watchedSoon() {
-    for (const until = clock.now() + watchedWithin; !backstop.watched(); await clock.wait(1_000)) {
-      if (wanted) return false;
+    for (const until = clock.now() + watchedWithin; !backstop.watched(); await clock.wait(1_000, closing.signal)) {
+      if (wanted || closing.signal.aborted) return false;
       if (clock.now() >= until) {
         report("The wall page went dark, and the display is left on: nothing watches for the touch that would wake it (kiosk-idle).");
         return false;
       }
     }
-    return !wanted;
+    return !wanted && !closing.signal.aborted;
   }
 
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
@@ -165,7 +165,9 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     changing = true;
     while (wanted) {
       const wait = changedAt + leastBetweenChanges - clock.now();
-      if (wait > 0) await clock.wait(wait);
+      if (wait > 0) await clock.wait(wait, closing.signal);
+      // The page is gone with its page server, and the next client powers the screen up as it starts.
+      if (closing.signal.aborted) return;
       const now: NonNullable<typeof wanted> = wanted;
       wanted = undefined;
       changedAt = clock.now();
@@ -227,7 +229,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     clientStarted() {
       return change("client started");
     },
-    /** Ends the tries of a power-up: the client ends with its page server, and the next one powers the screen up as it starts. */
+    /** Ends every wait, and begins no further change of the screen: the client ends with its page server. */
     close() {
       closing.abort();
     },
