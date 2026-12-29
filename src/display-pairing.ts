@@ -49,6 +49,8 @@ export const displayPairingTables: readonly TableDeclaration[] = [{
     when_idle: { kind: "not-a-secret" },
     screensaver_after_minutes: { kind: "not-a-secret" },
     dark_after_minutes: { kind: "not-a-secret" },
+    night_from: { kind: "not-a-secret" },
+    night_to: { kind: "not-a-secret" },
   },
 }];
 
@@ -128,14 +130,15 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     WHERE pairing_code = ? AND pairing_expires_at > ? RETURNING id, credential_hash
   `);
   const paired = database.prepare("SELECT id FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
-  const idleColumns = "when_idle, screensaver_after_minutes, dark_after_minutes";
+  const idleColumns = "when_idle, screensaver_after_minutes, dark_after_minutes, night_from, night_to, (SELECT timezone FROM household) AS timezone";
   const list = database.prepare(`SELECT id, theme, effects, ${idleColumns} FROM wall_display WHERE pairing_code IS NULL ORDER BY id`);
   const revoke = database.prepare("DELETE FROM wall_display WHERE id = ? AND pairing_code IS NULL");
   const appearanceOf = database.prepare("SELECT theme, effects FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
   const setAppearance = database.prepare("UPDATE wall_display SET theme = ?, effects = ? WHERE id = ? AND pairing_code IS NULL");
   const idleSettingsOf = database.prepare(`SELECT ${idleColumns} FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL`);
   const setIdleSettings = database.prepare(`
-    UPDATE wall_display SET when_idle = ?, screensaver_after_minutes = ?, dark_after_minutes = ? WHERE id = ? AND pairing_code IS NULL
+    UPDATE wall_display SET when_idle = ?, screensaver_after_minutes = ?, dark_after_minutes = ?, night_from = ?, night_to = ?
+    WHERE id = ? AND pairing_code IS NULL
   `);
 
   const places = addressPlaces(now);
@@ -147,7 +150,10 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
   }
 
   function idleSettings(row: Record<string, unknown>): IdleSettings {
-    const settings = { whenIdle: row.when_idle, screensaverAfterMinutes: row.screensaver_after_minutes, darkAfterMinutes: row.dark_after_minutes };
+    const settings = {
+      whenIdle: row.when_idle, screensaverAfterMinutes: row.screensaver_after_minutes, darkAfterMinutes: row.dark_after_minutes,
+      ...row.night_from !== null && { nightHours: { from: row.night_from, to: row.night_to, timezone: row.timezone } },
+    };
     if (!isIdleSettings(settings)) throw new Error("A wall display's stored idle settings are invalid.");
     return settings;
   }
@@ -222,9 +228,9 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       const row = idleSettingsOf.get(credentialHash);
       return row ? idleSettings(row) : undefined;
     },
-    /** Stores a paired wall display's idle settings. False when no paired wall display has the id, and nothing is stored. */
-    setIdleSettings(id: number, { whenIdle, screensaverAfterMinutes, darkAfterMinutes }: IdleSettings) {
-      return setIdleSettings.run(whenIdle, screensaverAfterMinutes, darkAfterMinutes, id).changes === 1;
+    /** Stores a paired wall display's idle settings, its night hours without their timezone, which is the household's. False when no paired wall display has the id, and nothing is stored. */
+    setIdleSettings(id: number, { whenIdle, screensaverAfterMinutes, darkAfterMinutes, nightHours }: IdleSettings) {
+      return setIdleSettings.run(whenIdle, screensaverAfterMinutes, darkAfterMinutes, nightHours?.from ?? null, nightHours?.to ?? null, id).changes === 1;
     },
   };
 }

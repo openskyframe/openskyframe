@@ -9,6 +9,7 @@ test/form-fallback.test.ts
 test/glass-painting.test.ts
 test/idle-display.test.ts
 test/idle-link.test.ts
+test/idle-night.test.ts
 test/idle-plugin.test.ts
 test/idle-timing.test.ts
 test/kiosk-link.test.ts
@@ -16,6 +17,7 @@ test/layout-editor.test.ts
 test/lists-widget.test.ts
 test/meals-widget.test.ts
 test/month-layout.test.ts
+test/night-timing.test.ts
 test/pairing-approval.test.ts
 test/profile-filter.test.ts
 test/screensaver-calendar.test.ts
@@ -43,6 +45,7 @@ test/wall-connection.test.ts
 test/wall-contract.test.ts
 test/wall-display-appearance.test.ts
 test/wall-display-idle-settings.test.ts
+test/wall-display-night-hours.test.ts
 test/wall-frame.test.ts
 test/wall-layout.test.ts
 test/wall-pin.test.ts

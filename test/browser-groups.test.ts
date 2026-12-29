@@ -115,6 +115,9 @@ test("the month view, the month fitting the screen (#134), the install check and
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);
+  const night = groupOf("test/browser/idle-night.test.ts");
+  assert.ok(night);
+  assert.deepEqual(filesOf(night), ["test/browser/idle-night.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);

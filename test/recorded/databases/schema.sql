@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 26;
+PRAGMA user_version = 27;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -13,7 +13,8 @@ CREATE TABLE wall_display (
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
       pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')), when_idle TEXT NOT NULL DEFAULT 'both' CHECK (when_idle IN ('both', 'screensaver', 'dark')), screensaver_after_minutes INTEGER NOT NULL DEFAULT 10 CHECK (screensaver_after_minutes BETWEEN 1 AND 1440), dark_after_minutes INTEGER NOT NULL DEFAULT 360
-      CHECK (dark_after_minutes BETWEEN 1 AND 1440 AND (when_idle <> 'both' OR dark_after_minutes > screensaver_after_minutes)),
+      CHECK (dark_after_minutes BETWEEN 1 AND 1440 AND (when_idle <> 'both' OR dark_after_minutes > screensaver_after_minutes)), night_from TEXT CHECK (night_from IS NULL OR (night_from GLOB '[0-2][0-9]:[0-5][0-9]' AND night_from < '24:00')), night_to TEXT
+      CHECK ((night_from IS NULL) = (night_to IS NULL) AND (night_to IS NULL OR (night_to GLOB '[0-2][0-9]:[0-5][0-9]' AND night_to < '24:00') AND night_to <> night_from)),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
