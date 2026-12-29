@@ -254,16 +254,19 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     try { screen?.[happened](); } catch { /* The page goes dark and wakes without it. */ }
   }
 
+  /**
+   * The disconnected calendar page has no word with what powers the screen. Hidden, it leaves what is kept of dark to the
+   * live page that comes after it, which says then what this one could not: that a night has ended, for one.
+   */
   function sayAwake() {
     tellScreen("awake");
-    darkSaid.over();
+    if (screen || !page.hidden()) darkSaid.over();
   }
 
   function sayDark() {
     tellScreen("dark");
-    if (!screen) return;
     const [now, touchedLast] = [clock.now(), lastTouch.read()];
-    darkSaid.said({ at: now + aheadNow(), lastTouch: touchedLast, idleFor: now - touchedLast, settings: JSON.stringify(settings) });
+    darkSaid.said({ at: now + aheadNow(), lastTouch: touchedLast, idleFor: now - touchedLast, settings: JSON.stringify(settings), ...!screen && { untold: true } });
   }
 
   /**
@@ -284,14 +287,14 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /**
    * Tells the screen of a night's dark that it does not follow: once behind a page that is hidden, which goes dark no more,
    * and again each minute behind one that is dark and still on screen, as when nothing watched for the waking touch or the
-   * word was lost.
+   * word was lost. The disconnected calendar page tells nobody, and keeps it for the live page.
    */
   function keepNightDark() {
     const now = clock.now() + aheadNow();
-    if (!screen || !isNight(settings, now)) return;
+    if (!isNight(settings, now)) return;
     const said = darkSaid.read();
     if (page.hidden()) {
-      if (!said && idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: false, settings, serverAhead: aheadNow() }).shows === "dark") sayDark();
+      if ((!said || screen && said.untold) && idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: false, settings, serverAhead: aheadNow() }).shows === "dark") sayDark();
     } else if (dark && said && Math.abs(now - said.at) >= longestBetweenLooks) sayDark();
   }
 

@@ -458,18 +458,23 @@ async function postFromPage(wall: Page, message: unknown, { preflight = false } 
   })`);
 }
 
+/** Sets the last touch that the wall page keeps back by so many milliseconds, and replaces the page as it replaces itself, which is no touch. */
+async function replacedUntouchedFor(wall: Page, time: number) {
+  await inPage(wall, "setting the last touch back", `(localStorage.setItem("openskyframe.lastTouch", String(Date.now() - ${time})),
+    sessionStorage.setItem("openskyframe.wall.replacedAt", String(Date.now())), true)`);
+  await wall.reload();
+}
+
 /**
  * Has the wall page go dark by its own idle time: the last touch it keeps is set back to 360 minutes ago less a few
- * seconds, and it is replaced as it replaces itself, which is no touch. Resolves with when it went dark and when labwc
+ * seconds, and it is replaced. Resolves with when it went dark and when labwc
  * reported the display powered down, both by the machine's clock, which the container shares.
  */
 async function goDark(wall: Page) {
   const soon = 15_000;
   const poweredDown = inSession(["sh", "-c", `end=$(($(date +%s) + 50)); until wlopm | grep -q " off$"; do [ "$(date +%s)" -lt "$end" ] || exit 1; sleep 0.05; done; date +%s%3N`])
     .then((at) => Number(at.trim()), (error: unknown) => commandFailure("waiting for the display to be reported powered down", error));
-  await inPage(wall, "setting the last touch back", `(localStorage.setItem("openskyframe.lastTouch", String(Date.now() - 360 * 60000 + ${soon})),
-    sessionStorage.setItem("openskyframe.wall.replacedAt", String(Date.now())), true)`);
-  await wall.reload();
+  await replacedUntouchedFor(wall, 360 * 60_000 - soon);
   const page = await inPage<{ at?: number; lastTouch: number; now: number; visibility: string }>(wall, "waiting for the page to go dark", `new Promise((resolve) => {
     const done = (at) => resolve({ at, lastTouch: Number(localStorage.getItem("openskyframe.lastTouch")), now: Date.now(), visibility: document.visibilityState });
     if (document.querySelector(".idle-dark")) return done(undefined);
@@ -729,10 +734,11 @@ try {
   await until("the changed idle settings being remembered by the client", 75, async () => (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: null }) ? true : undefined);
   report("Passed: the client remembers that the display is not to go dark, from the page's next heartbeat.");
 
-  // A night of the household's, which the administrator sets and which ends in 5 minutes. Nobody touches the display.
+  // A night of the household's, which the administrator sets. Nobody touches the display. It ends in 6 minutes at least, since the
+  // two waits before that can take 200 and 75 seconds.
   const timezone = await inPage<string>(wall, "reading the household's timezone", `document.querySelector("[data-household-timezone]").getAttribute("data-household-timezone")`);
   const nightSince = Math.floor(Date.now() / 1_000) - 1;
-  const household = nightUntil(Date.now() + 270_000, timezone);
+  const household = nightUntil(Date.now() + 360_000, timezone);
   await setWallIdleSettings(admin, kioskDisplay, { nightHours: { from: household.from, to: household.to } });
   await until("the display being reported powered down with its window hidden in the night hours", 200, async () =>
     (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
@@ -771,9 +777,13 @@ try {
   await everyFirefox("CONT");
   await displayAwake();
   await openMonth(wall);
-  const hung = nightUntil(Date.now() + 260_000, timezone);
+  // The backstop needs 3 minutes of silence before the end, and the two waits before Firefox is stopped can take 60 and 75 seconds.
+  const hung = nightUntil(Date.now() + 360_000, timezone);
   await setWallIdleSettings(admin, kioskDisplay, { nightHours: { from: hung.from, to: hung.to } });
-  await goDark(wall);
+  // In a night that has begun, a page nobody touched for 3 minutes is black as soon as it is there.
+  await replacedUntouchedFor(wall, 180_000);
+  await until("the display being reported powered down with its window hidden in the night in which Firefox is to hang", 60, async () =>
+    (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
   await until("the hung night's hours being remembered by the client", 75, async () =>
     (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: { from: hung.from, to: hung.to, timezone } }) ? true : undefined);
   await everyFirefox("STOP");

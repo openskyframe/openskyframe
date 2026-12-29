@@ -52,7 +52,10 @@ export function cameByItself({ clock, session }: ReplacementMark) {
 
 const darkSaidKey = "openskyframe.wall.darkSaid";
 
-/** What was so as the screen was told of dark. */
+/** Kept for the window while the packaged client has not taken a word of awake (kiosk-link.ts): a page can be replaced meanwhile. */
+export const awakeUntakenKey = "openskyframe.wall.awakeUntaken";
+
+/** What was so as the page went dark, or as the screen behind a hidden one was told of dark. */
 export type DarkSaid = {
   /** When that was, by the server's clock. */
   at: number;
@@ -61,12 +64,14 @@ export type DarkSaid = {
   idleFor: number;
   /** The idle settings by which it was due, as JSON. */
   settings: string;
+  /** The page had nobody to tell, as the disconnected calendar page. */
+  untold?: boolean;
 };
 
 /**
- * That dark was the last thing the screen behind the page was told, so that its power is off, and what was so by then. It
- * is kept for the window: a page that is hidden by that is replaced as its calendar changes, and the one that comes counts
- * as a touch of its own.
+ * That dark was the last thing to come of the pages of this window, so that a hidden one has a screen without power, and
+ * what was so by then. It is kept for the window: a page that is hidden by that is replaced as its calendar changes, and
+ * the one that comes counts as a touch of its own. A word of awake from before it that was never taken is out of date.
  */
 export function keptDarkSaid(session: ReplacementMark["session"]) {
   let dark: DarkSaid | undefined;
@@ -79,7 +84,10 @@ export function keptDarkSaid(session: ReplacementMark["session"]) {
     read: () => dark,
     said(now: DarkSaid) {
       dark = now;
-      try { session.setItem(darkSaidKey, JSON.stringify(now)); } catch { /* As above. */ }
+      try {
+        session.removeItem(awakeUntakenKey);
+        session.setItem(darkSaidKey, JSON.stringify(now));
+      } catch { /* As above. */ }
     },
     over() {
       dark = undefined;

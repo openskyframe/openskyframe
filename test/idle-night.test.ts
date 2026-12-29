@@ -3,10 +3,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { IdleScreen } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
-import { idleChoices, type IdleSettings } from "../src/browser/idle-settings.ts";
+import { defaultIdleSettings, idleChoices, type IdleSettings } from "../src/browser/idle-settings.ts";
+import { kioskLink } from "../src/browser/kiosk-link.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
+import { wallHandoverUrl } from "../src/browser/wall-addresses.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const second = 1000;
@@ -19,14 +22,14 @@ const morning = Date.parse("2027-06-11T06:00:00-05:00");
 type Display = { clock: ReturnType<typeof inMemoryClock>; storage: ReturnType<typeof inMemoryStorage>; session: ReturnType<typeof inMemoryStorage> };
 const newDisplay = (now = evening): Display => ({ clock: inMemoryClock(now), storage: inMemoryStorage(), session: inMemoryStorage() });
 
-/** A page of a display with night hours from 22:00 to 6:00, opened at 21:00 unless the display is given. */
-function open({ display = newDisplay(), page = inMemoryPage(), layer = inMemoryLayer(), settings = {}, serverAhead = 0, screensaver = inMemoryScreensaver() }: {
-  display?: Display; page?: ReturnType<typeof inMemoryPage>; layer?: ReturnType<typeof inMemoryLayer>; settings?: Partial<IdleSettings>; serverAhead?: number; screensaver?: ReturnType<typeof inMemoryScreensaver>;
+/** A page of a display with night hours from 22:00 to 6:00, opened at 21:00 unless the display is given. With `screen` null nothing has power over the screen for it, as for the disconnected calendar page. */
+function open({ display = newDisplay(), page = inMemoryPage(), layer = inMemoryLayer(), settings = {}, serverAhead = 0, screensaver = inMemoryScreensaver(), screen: given }: {
+  display?: Display; page?: ReturnType<typeof inMemoryPage>; layer?: ReturnType<typeof inMemoryLayer>; settings?: Partial<IdleSettings>; serverAhead?: number; screensaver?: ReturnType<typeof inMemoryScreensaver>; screen?: IdleScreen | null;
 } = {}) {
   const [inputs, screen] = [inMemoryInputs(), inMemoryScreen()];
   page.follow(display.clock, serverAhead);
   page.setIdleSettings({ nightHours, ...settings });
-  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver, screen });
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver, screen: given === null ? undefined : given ?? screen });
   let released = 0;
   idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
   return {
@@ -413,4 +416,116 @@ test("a built-in screensaver that failed in the evening starts again the next da
     if (nextDay === "plugin") plugin.answers();
     assert.equal(withPlugin.sees(), nextDay, status);
   }
+});
+
+/** The page that takes the place of a hidden one at an instant, on the same display, itself hidden. */
+function nextHidden(before: ReturnType<typeof open>, at: number, given: Parameters<typeof open>[0] = {}) {
+  return open({ display: { ...newDisplay(at), storage: before.storage, session: before.session }, page: hiddenPage(), ...given });
+}
+
+test("a server that is lost for a few minutes across the end of the night leaves no dark screen: the disconnected page can tell nobody, and the live page that comes back, hidden, says that it is awake", () => {
+  const live = offFor(open());
+  live.until(evening + 2 * hour);
+  assert.deepEqual(live.told(), ["dark"]);
+  live.until(morning - 90 * second);
+  const disconnected = nextHidden(live, morning - 90 * second, { screen: null });
+  disconnected.until(morning + minute);
+  assert.deepEqual(nextHidden(disconnected, morning + minute).told(), ["awake"]);
+});
+
+test("a night's dark that came on the disconnected page is known to the live page that comes back: in the night it has the screen told of dark, and after it of awake", () => {
+  for (const comesAt of [morning - 3 * hour, morning + 2 * second]) {
+    const disconnected = open({ screen: null });
+    disconnected.until(evening + hour);
+    assert.equal(disconnected.sees(), "dark");
+    // The backstop powers the screen off, which hides the page.
+    offFor(disconnected);
+    disconnected.until(comesAt);
+    const live = nextHidden(disconnected, comesAt);
+    live.until(comesAt + 3 * minute);
+    assert.deepEqual(live.told(), comesAt < morning ? ["dark"] : ["awake"]);
+    live.until(morning + 5 * minute);
+    assert.deepEqual(live.told(), comesAt < morning ? ["awake"] : []);
+  }
+});
+
+test("a disconnected page that is touched, or shown as its screen is powered up, ends the dark that it or a live page kept: one that comes hidden after the night does not light the screen again", () => {
+  for (const wakes of ["touched", "shown"]) {
+    const live = open();
+    live.until(evening + (wakes === "shown" ? 2 * hour : minute));
+    const disconnected = nextHidden(live, live.clock.now(), { screen: null });
+    if (wakes === "touched") disconnected.page.show();
+    disconnected.until(morning - minute);
+    if (wakes === "shown") disconnected.page.show();
+    else {
+      assert.equal(disconnected.sees(), "dark");
+      disconnected.tap();
+    }
+    disconnected.until(morning + hour);
+    assert.deepEqual(nextHidden(disconnected, morning + hour).told(), [], wakes);
+  }
+});
+
+test("a night that ended while no live page was there is over also for one that states its idle settings otherwise, as after an update of the server; with a night of theirs still on, once that ends", () => {
+  const live = offFor(open());
+  live.until(morning - minute);
+  assert.deepEqual(nextHidden(live, morning + minute, { settings: { screensaverAfterMinutes: 11 } }).told(), ["awake"]);
+
+  const other = offFor(open());
+  other.until(morning - minute);
+  const longer = nextHidden(other, morning + minute, { settings: { nightHours: { ...nightHours, to: "07:00" } } });
+  longer.until(morning + hour - 1);
+  assert.deepEqual(longer.told().filter((word) => word === "awake"), []);
+  longer.clock.advance(1);
+  assert.deepEqual(longer.told(), ["awake"]);
+});
+
+test("a word of awake that the client never took is not said in the next night, by a live page that comes back after a day of the disconnected page, hidden or shown", async () => {
+  for (const shown of [false, true]) {
+    const display = newDisplay(morning - hour);
+    const words: string[] = [];
+    let takes = false;
+    /** The display's link to the client, on a page of it. */
+    const linked = (at: Display) => kioskLink({
+      ...at, fragment: new URL(wallHandoverUrl("https://192.168.1.20:8443")).hash, paired: true, idleSettings: () => ({ ...defaultIdleSettings, nightHours }),
+      post: async ({ kind }) => { words.push(kind); return takes; },
+    });
+    const live = offFor(open({ display, screen: linked(display) }));
+    live.until(morning + 5 * second);
+    assert.ok(words.includes("awake"));
+
+    const disconnected = nextHidden(live, morning + minute, { screen: null });
+    if (shown) disconnected.page.show();
+    disconnected.until(morning + 17 * hour);
+    if (shown) disconnected.page.hide();
+    words.length = 0;
+    takes = true;
+    const later = { ...newDisplay(morning + 17 * hour), storage: live.storage, session: live.session };
+    const back = open({ display: later, page: hiddenPage(), screen: linked(later) });
+    for (let step = 0; step < 60; step++) {
+      back.clock.advance(5 * second);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(words.filter((word) => word === "awake"), [], shown ? "shown" : "hidden");
+    back.until(morning + 24 * hour);
+    assert.equal(words.filter((word) => word === "awake").length, 1);
+  }
+});
+
+test("a word of awake that the client never took in the morning is said by the live page that comes back after the disconnected one", async () => {
+  const words: string[] = [];
+  const display = newDisplay(morning - hour);
+  const linked = (at: Display, takes: boolean) => kioskLink({
+    ...at, fragment: new URL(wallHandoverUrl("https://192.168.1.20:8443")).hash, paired: true, idleSettings: () => ({ ...defaultIdleSettings, nightHours }),
+    post: async ({ kind }) => { words.push(kind); return takes; },
+  });
+  const live = offFor(open({ display, screen: linked(display, false) }));
+  live.until(morning + second);
+  const disconnected = nextHidden(live, morning + 5 * second, { screen: null });
+  disconnected.until(morning + 2 * minute);
+  words.length = 0;
+  const later = { ...newDisplay(morning + 2 * minute), storage: live.storage, session: live.session };
+  open({ display: later, page: hiddenPage(), screen: linked(later, true) });
+  later.clock.advance(2 * second);
+  assert.ok(words.includes("awake"));
 });

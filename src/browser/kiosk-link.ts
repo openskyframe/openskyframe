@@ -4,6 +4,7 @@
 // but where it comes from. The page waits for no answer, and does without one.
 // Browser source (ADR-0013). The browser adapter is in kiosk-link-browser.ts. The client takes the address and the
 // messages from here too.
+import { awakeUntakenKey } from "./last-touch.ts";
 import { clientHandoverMark } from "./wall-addresses.ts";
 import type { IdleScreen } from "./idle-display.ts";
 import type { IdleSettings, NightHours } from "./idle-settings.ts";
@@ -41,8 +42,6 @@ export function kioskIdleSettings({ whenIdle, darkAfterMinutes, nightHours }: Id
 const openedByClientKey = "openskyframe.openedByClient";
 const heartbeatEvery = 60_000;
 
-/** Kept for the window while a word of awake has not been taken: a page can be replaced meanwhile. */
-const awakeUntakenKey = "openskyframe.wall.awakeUntaken";
 /** How soon a word of awake that was not taken is said again: later each time, up to the last. */
 const awakeAgainFirst = 2_000;
 const awakeAgainAtMost = 60_000;
