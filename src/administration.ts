@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, type IdleSettings } from "./browser/idle-settings.ts";
+import { administratorPasswordCost, isStoredAdministratorPassword, newAdministratorPassword, slowHash } from "./administrator-password.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -262,18 +263,6 @@ function matchesServerAddress(value: string, origin: string) {
   } catch {
     return false;
   }
-}
-
-/** The work scrypt does for the administrator password: its cost parameter N. */
-const administratorPasswordCost = 131072;
-
-function passwordHash(password: string, salt: Buffer, cost: number) {
-  return new Promise<Buffer>((resolve, reject) => {
-    scrypt(password, salt, 64, { N: cost, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (error, hash) => {
-      if (error) reject(error);
-      else resolve(hash);
-    });
-  });
 }
 
 // How many checks of a wall display's administrator password may wait their turn, how long one waits at most, and
@@ -772,9 +761,7 @@ export function openAdministration({
     if (!passwordTurn.takeIfFree()) return html(setupPage({ message: "Another setup request is in progress. Try again." }), 429);
 
     try {
-      const salt = randomBytes(16);
-      const hash = await passwordHash(password, salt, passwordCost);
-      const claimed = store.claim({ administrator: { passwordHash: hash.toString("hex"), salt: salt.toString("hex") }, timezone });
+      const claimed = store.claim({ administrator: await newAdministratorPassword(password, passwordCost), timezone });
       if (!claimed) {
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
@@ -797,12 +784,10 @@ export function openAdministration({
 
   /**
    * Whether a password is the administrator's. One password is checked at a time across every route, so the caller
-   * has the turn (`passwordCheckTurns`) and passes it on when it has dealt with the answer. The hashes are compared
-   * in constant time. The password goes nowhere but into the hash.
+   * has the turn (`passwordCheckTurns`) and passes it on when it has dealt with the answer.
    */
-  async function isAdministratorPassword(password: string, administrator: NonNullable<ReturnType<typeof checkableAgainst>>) {
-    const hash = await passwordHash(password, Buffer.from(administrator.salt, "hex"), passwordCost);
-    return timingSafeEqual(hash, Buffer.from(administrator.passwordHash, "hex"));
+  function isAdministratorPassword(password: string, administrator: NonNullable<ReturnType<typeof checkableAgainst>>) {
+    return isStoredAdministratorPassword(password, administrator, passwordCost);
   }
 
   /**
@@ -984,7 +969,7 @@ export function openAdministration({
       const refusedSince = refusedInPeriod();
       if (refusedSince) return refusedSince;
       // The hashes are compared in constant time. The PIN goes nowhere but into the hash.
-      const hash = await passwordHash(pin, Buffer.from(stored.salt, "hex"), passwordCost);
+      const hash = await slowHash(pin, Buffer.from(stored.salt, "hex"), passwordCost);
       if (!timingSafeEqual(hash, Buffer.from(stored.hash, "hex"))) return countWrongPin();
       wrongPasswords.clear(countedFor);
       return "authorized" as const;
@@ -2639,7 +2624,7 @@ export function openAdministration({
     }
     try {
       const salt = randomBytes(16);
-      const hash = await passwordHash(pins[0], salt, passwordCost);
+      const hash = await slowHash(pins[0], salt, passwordCost);
       store.wallPin.set({ hash: hash.toString("hex"), salt: salt.toString("hex") });
     } finally {
       passwordTurn.pass();
