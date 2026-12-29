@@ -43,9 +43,10 @@ const leastBetweenChanges = 1_000;
  */
 const watchedWithin = 15_000;
 
-/** How often a power-up that fails is tried, and the time between two tries. A touch powers the screen up meanwhile too. */
-const powerUpTries = 5;
-const betweenTries = 2_000;
+/** How often a power-up that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
+const quickTries = 5;
+const betweenQuickTries = 2_000;
+const betweenTries = 60_000;
 
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
@@ -109,32 +110,41 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   let changing = false;
   let changedAt = -Infinity;
   const closing = new AbortController();
+  /** Ends the wait between two tries of a power-up. */
+  let endWait = () => {};
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
 
   /** Whether the change was made. */
-  async function power(command: "off" | "on" | "show") {
+  async function power(command: "off" | "on" | "show", { silent = false } = {}) {
     try {
       await displayPower(command);
       return true;
     } catch (error) {
-      report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
+      if (!silent) report(`The display's power could not be changed (${command}): ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
   }
 
   /**
-   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again a few times,
-   * for as long as the page says nothing newer and the page server is open. Returns false when the tries ended by either.
+   * Powers the screen up. The page says only once that it is awake, so a power-up that fails is tried again, a few times
+   * quickly and then each minute, until the page says something newer or the page server closes.
+   * Returns false when the tries ended by either.
    */
   async function powerUp() {
-    for (let tries = 1; !await power("on"); tries++) {
+    for (let tries = 1; ; tries++) {
+      changedAt = clock.now();
+      if (await power("on", { silent: tries > quickTries })) {
+        if (tries > quickTries) report(`The display is powered up after ${tries} tries.`);
+        return true;
+      }
+      if (tries === quickTries) report("The display could not be powered up, which is tried again each minute.");
       if (wanted || closing.signal.aborted) return false;
-      if (tries === powerUpTries) break;
-      await clock.wait(betweenTries, closing.signal);
+      const waiting = new AbortController();
+      endWait = () => waiting.abort();
+      await clock.wait(tries < quickTries ? betweenQuickTries : betweenTries, waiting.signal);
       if (wanted || closing.signal.aborted) return false;
     }
-    return true;
   }
 
   /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
@@ -161,6 +171,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
   async function change(next: NonNullable<typeof wanted>) {
     wanted = next;
+    endWait();
     if (changing) return;
     changing = true;
     while (wanted) {
@@ -232,6 +243,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     /** Ends every wait, and begins no further change of the screen: the client ends with its page server. */
     close() {
       closing.abort();
+      endWait();
     },
   };
 }
