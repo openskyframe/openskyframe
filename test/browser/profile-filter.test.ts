@@ -122,7 +122,7 @@ const filterOnScreen = (wall: Page) => wall.evaluate(async () => {
       const box = button.getBoundingClientRect();
       return box.left >= left && box.right <= right;
     }).map((button) => button.firstChild!.textContent!.trim() || button.textContent!.trim()),
-    status: status && { lines: Math.round((status.clientHeight - 24) / parseFloat(getComputedStyle(status).lineHeight)), cut: status.scrollWidth > status.clientWidth, words: status.textContent },
+    status: status && { lines: Math.round((status.clientHeight - 2 * parseFloat(getComputedStyle(status).paddingTop)) / parseFloat(getComputedStyle(status).lineHeight)), cut: status.scrollWidth > status.clientWidth, words: status.textContent },
     month: main.scrollHeight - main.clientHeight,
   };
 });
@@ -167,6 +167,12 @@ test("a filter of twelve long names leaves a month that would have too little ro
   // A screen reader has the words whole.
   assert.match(await wall.locator(".calendar").ariaSnapshot(), new RegExp(hidden.slice(8, -1)));
 
+  // A font that makes the filter a little taller does not bring the scrolling back.
+  const taller = (by: number) => wall.locator("form.profile-filter").evaluate((form, height) => { (form as HTMLElement).style.minHeight = height; }, by ? `${start.height + by}px` : "");
+  await taller(6);
+  assert.deepEqual([(await filterOnScreen(wall)).month, (await filterOnScreen(wall)).height], [0, start.height + 6]);
+  await taller(0);
+
   // The wheel, turned sideways, stands in for a swipe.
   const box = (await wall.locator(".profile-filter-choices").boundingBox())!;
   await wall.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -175,7 +181,9 @@ test("a filter of twelve long names leaves a month that would have too little ro
   assert.equal((await filterOnScreen(wall)).everyoneInSight, true);
 
   // From the keyboard each toggle comes whole into sight, clear of the fade, with its outline, and after the last Show everyone.
-  await wall.locator(".profile-filter button").first().focus();
+  // Tab goes from the toolbar to the first name: the box that scrolls is no stop of its own, which would have no name.
+  await wall.getByRole("link", { name: "Add event", exact: true }).focus();
+  await wall.keyboard.press("Tab");
   for (const name of [...names, "No profile", "Show everyone"]) {
     const focus = await wall.evaluate(async () => {
       for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
@@ -186,13 +194,15 @@ test("a filter of twelve long names leaves a month that would have too little ro
       const fade = parseFloat(getComputedStyle(row).scrollPaddingLeft);
       const room = { left: ends.includes("before") ? fade : 6, right: ends.includes("after") ? fade : 6, y: 6 };
       return {
-        words: focused.textContent, clear: !row.contains(focused) || button.left - box.left >= room.left - 1 && box.right - button.right >= room.right - 1
+        button: focused.matches("button"), words: focused.textContent, clear: !row.contains(focused) || button.left - box.left >= room.left - 1 && box.right - button.right >= room.right - 1
           && button.top - box.top >= room.y - 0.5 && box.bottom - button.bottom >= room.y - 0.5,
       };
     });
-    assert.ok(focus.words?.includes(name) && focus.clear, `${name}: ${JSON.stringify(focus)}`);
+    assert.ok(focus.button && focus.words?.includes(name) && focus.clear, `${name}: ${JSON.stringify(focus)}`);
     await wall.keyboard.press("Tab");
   }
+  // And from there to the month: the words that are cut to one line are no stop either.
+  assert.equal(await wall.evaluate(() => document.activeElement!.matches(".calendar td a")), true);
 
   // The last name, pressed where the row was scrolled to, is there again on the page that answers.
   await wall.getByRole("button", { name: "Cousin Gabriella hidden, show events for Cousin Gabriella" }).click();

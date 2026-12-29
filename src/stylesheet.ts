@@ -1122,7 +1122,8 @@ form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 
 /* Where more rows would leave the month too little room, the filter is one: its toggles scroll sideways, by a swipe or as
    focus moves along them, and Show everyone and a receipt stand beside them, always in sight. The box they scroll in has
    room for a focus outline, which it would cut off. Its toggles fade out at an end that they go on past, and what takes
-   focus is scrolled clear of that. The words that say what is hidden are cut to one line, and stay whole for a screen reader. */
+   focus is scrolled clear of that. The words that say what is hidden are cut to one line, and stay whole for a screen
+   reader. They have less room round them, so that the lowest layout has a few px to spare for a font that is taller. */
 ${oneFilterRow} > form.profile-filter { flex-wrap: nowrap; }
 ${oneFilterRow} .profile-filter :is(button, .receipt) { flex: none; }
 ${oneFilterRow} .profile-filter-choices { display: flex; align-items: center; gap: var(--space-12); min-width: 0; margin: ${-focusOutlineRoom}px; padding: ${focusOutlineRoom}px;
@@ -1130,7 +1131,7 @@ ${oneFilterRow} .profile-filter-choices { display: flex; align-items: center; ga
 .profile-filter-choices[${goesOnAttribute}="before"] { mask-image: linear-gradient(to right, transparent, currentColor ${filterFade}); }
 .profile-filter-choices[${goesOnAttribute}="after"] { mask-image: linear-gradient(to left, transparent, currentColor ${filterFade}); }
 .profile-filter-choices[${goesOnAttribute}="before after"] { mask-image: linear-gradient(to right, transparent, currentColor ${filterFade} calc(100% - ${filterFade}), transparent); }
-${oneFilterRow} .profile-filter-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+${oneFilterRow} .profile-filter-status { padding-block: var(--space-8); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li, .chore-definitions li, .chore-overdue-occurrences li, .chore-history li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
