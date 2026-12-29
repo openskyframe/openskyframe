@@ -59,8 +59,12 @@ The unmoving picture of the month, with the time, that an idle **Wall display** 
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
-The state in which a **Wall display** nobody has touched for six hours shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
 _Avoid_: Sleep (for a dark display), standby (for a dark display)
+
+**Idle settings**
+What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, and how many minutes after the last touch each comes. The **Administrator** sets them for that display alone.
+_Avoid_: Power settings, sleep settings
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
@@ -127,11 +131,11 @@ The run of whole dates in the **Household timezone** that a **Calendar view** sh
 _Avoid_: Range (for a view period), window (for a view period), page (for a view period)
 
 **Agenda view**
-The **Calendar view** that lists **Occurrences** in order under date headings.
+The **Calendar view** that lists **Occurrences** in order under date headings, each date's meals after them when the calendar shows the **Meal overlay**.
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
 **All-day region**
-The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
 _Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
 
 **Timed region**

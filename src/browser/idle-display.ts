@@ -1,8 +1,8 @@
-// The idle module: what a wall display does when nobody touches it. After ten minutes (idle-timing.ts) it draws a
+// The idle module: what a wall display does when nobody touches it. After the time its idle settings say (idle-timing.ts) it draws a
 // picture over the page: a screensaver, or with reduced effects a still calendar (still-calendar.ts), in which no
 // screensaver has a say. The screensaver is the built-in one, or a plugin that runs in a frame of its own and answers
-// each call when it is done with it: one that fails or hangs is ended, and the still calendar takes its place. Six
-// hours after the last touch it goes dark: the picture ends and the page is covered in plain black. One touch ends
+// each call when it is done with it: one that fails or hangs is ended, and the still calendar takes its place. Later,
+// or instead, it goes dark: the picture ends and the page is covered in plain black. One touch ends
 // either and does nothing else. A page that is opened counts as a touch, and one that comes in place of another by
 // itself does not (last-touch.ts). It is told what happens through adapters (clock, storage, input, page, and the
 // layer it draws on) and touches nothing else, so that Node tests can say what happens with the in-memory ones
@@ -11,6 +11,7 @@
 import { idleShows } from "./idle-timing.ts";
 import { cameByItself, keptLastTouch } from "./last-touch.ts";
 import { stillPlace } from "./still-calendar.ts";
+import type { IdleSettings } from "./idle-settings.ts";
 import type { IdleShows } from "./idle-timing.ts";
 import type { PluginCall, PluginStatus, PluginTakes } from "./screensaver-plugin.ts";
 import type { CalendarData, CalendarPlace, PaintedCanvas, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
@@ -46,6 +47,8 @@ export type IdlePage = {
   hidden(): boolean;
   /** Whether the page is one of a paired wall display. The pages that pair one are there to be read, and nothing covers them. */
   paired(): boolean;
+  /** The display's idle settings as the page states them, and the default ones on a page that states none. */
+  idleSettings(): IdleSettings;
   /** The calendar on screen. Undefined on a page that shows none a screensaver can draw, and until it is shown. */
   calendar(): CalendarData | undefined;
   /**
@@ -176,6 +179,8 @@ type Picture = Pick<Shown, "data" | "theme"> & {
 /** Starts the idle module on a page. What it returns is the connection module's side of it. */
 export function startIdleDisplay({ clock, storage, session, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
   const lastTouch = keptLastTouch({ clock, storage });
+  /** The display's idle settings as they were followed last. */
+  let settings = page.idleSettings();
   let stopWaiting: (() => void) | undefined;
   /** What the times said at the last look. The page can be on screen all the same, as one without a calendar is. */
   let due: IdleShows = "calendar";
@@ -233,17 +238,20 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     awaitsTouch = false;
     inPlaceOfPlugin = undefined;
     lastTouch.touched();
-    // A look that waits for the ten minutes finds the later touch and waits again. One that waits for dark is too late.
+    // A look that waits for the calendar's end finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
   }
+
+  /** What is due now by the display's idle settings. */
+  const showsNow = () => idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden(), settings });
 
   /** Decides what the display shows now, and waits until that can change. */
   function look() {
     stopWaiting?.();
     stopWaiting = undefined;
-    // Only a touch ends dark, or the page being hidden: whatever else happens needs no look.
+    // Only a touch ends dark, the page being hidden, or other idle settings: whatever else happens needs no look.
     if (dark || over || !page.paired()) return;
-    const { shows, lookAgainIn } = idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden() });
+    const { shows, lookAgainIn } = showsNow();
     due = shows;
     if (lookAgainIn !== undefined) stopWaiting = clock.wait(lookAgainIn, look);
     if (shows === "dark") goDark();
@@ -252,6 +260,22 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       const data = page.calendar();
       if (data) start(data);
     }
+  }
+
+  /** Follows the idle settings that the page states now, if they are others than before. Nobody has touched the display. */
+  function followSettings() {
+    const next = page.idleSettings();
+    if (JSON.stringify(next) === JSON.stringify(settings)) return;
+    settings = next;
+    const { shows } = showsNow();
+    const stays = shows === "dark" || shows === "screensaver" && picture;
+    if (over || !covered() || stays) return look();
+    // What covers the page is not due any more. Another picture can take the place of dark, and the page is not let go between the two.
+    uncover();
+    look();
+    if (covered()) return;
+    clearAway();
+    release();
   }
 
   function goDark() {
@@ -652,7 +676,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   else lastTouch.touched();
   look();
 
-  return {
+  const idleness: WallIdleness = {
     holdsPage,
     onRelease(listener) { releaseListeners.push(listener); },
     onUncover(listener) { uncoverListeners.push(listener); },
@@ -673,6 +697,12 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       });
     },
     loseServer: () => setServerLost(true),
+    idleSettingsChanged(snapshot) {
+      const before = picture;
+      followSettings();
+      // A picture that begins by this has the page's calendar, which can be older.
+      if (snapshot && picture !== before) idleness.showCalendar(snapshot);
+    },
     endPicture() {
       if (picture) giveUpPicture(picture.end);
     },
@@ -692,6 +722,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       if (over.taken) layer.turnClear();
     },
   };
+  return idleness;
 }
 
 function minuteOf(instant: number) {

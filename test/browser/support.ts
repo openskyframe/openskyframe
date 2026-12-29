@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
+import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -28,7 +29,10 @@ export function launchTrustedFirefox(profile: string, caPath: string, { textSize
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs = { ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 }, ...firefoxSettings };
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
+  // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
+  // household's display, it does not.
+  const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences, ...unlabelled });
 }
 
 /**
@@ -256,6 +260,30 @@ export async function setWallAppearance(admin: Page, display: number, appearance
   // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
   const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
   await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
+/** The idle controls of a paired wall display in Household administration, by its number. */
+export function idleControls(admin: Page, display: number) {
+  const which = `of wall display ${display}`;
+  return {
+    whenIdle: admin.getByRole("combobox", { name: `When idle ${which}`, exact: true }),
+    screensaverAfter: admin.getByRole("spinbutton", { name: `Screensaver after (minutes) ${which}`, exact: true }),
+    darkAfter: admin.getByRole("spinbutton", { name: `Dark after (minutes) ${which}`, exact: true }),
+    save: admin.getByRole("button", { name: `Save idle settings ${which}`, exact: true }),
+  };
+}
+
+/** Saves the idle settings of a paired wall display as an administrator does who is signed in: what `settings` leaves out stays as it is. */
+export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<IdleSettings>) {
+  const { whenIdle, screensaverAfter, darkAfter, save } = idleControls(admin, display);
+  if (settings.whenIdle) await whenIdle.selectOption(settings.whenIdle);
+  if (settings.screensaverAfterMinutes) await screensaverAfter.fill(String(settings.screensaverAfterMinutes));
+  if (settings.darkAfterMinutes) await darkAfter.fill(String(settings.darkAfterMinutes));
+  // The page it is saved from may show the status message of an earlier save, which may say the same.
+  const answered = admin.waitForResponse((reply) => new URL(reply.url()).pathname === "/admin" && reply.status() === 200);
+  await save.click();
+  await (await answered).finished();
+  await admin.getByRole("status").filter({ hasText: `Idle settings of wall display ${display} saved: ` }).waitFor();
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in

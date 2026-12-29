@@ -155,6 +155,12 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
       UPDATE chore_occurrences SET deleted_profile_name = 'Lodger' WHERE definition_id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
     `,
   },
+  26: {
+    says: "26 (idle settings), with the paired wall display then set to go dark after 90 minutes, without a screensaver.",
+    rows: `
+      UPDATE wall_display SET when_idle = 'dark', dark_after_minutes = 90 WHERE id = 1;
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

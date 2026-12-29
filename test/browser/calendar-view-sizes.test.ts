@@ -360,6 +360,104 @@ test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay sh
   t.diagnostic(`the crowded date's week row is ${row?.height} px high with four meals shown`);
 });
 
+/** Stores all-day events of one date each, and meal entries, straight into the household, and shows the meal overlay. */
+function storeAllDayEventsAndMeals(dataDirectory: string, allDay: [title: string, date: string, dateAfter: string][], meals: [date: string, slot: string, entry: string][]) {
+  withDatabase(dataDirectory, (database) => {
+    const event = database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+      VALUES (?, 'all-day', ?, ?, ?, '', '', NULL)`);
+    for (const [index, [title, date, dateAfter]] of allDay.entries()) event.run(`8b9c0d1e-000${index}-4f60-8a9b-1c2d3e4f5a6b`, date, dateAfter, title);
+    const meal = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+    for (const [index, [date, slot, entry]] of meals.entries()) meal.run(date, slot, entry, `9a8b7c6d-${String(index).padStart(4, "0")}-4e5f-8a9b-0c1d2e3f4a5b`);
+    database.prepare("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)").run();
+  });
+}
+
+/** Fills Wednesday, June 23, 2027: four all-day events, timed events from 8:00 AM in America/Chicago (UTC-5) to 9:00 PM and every meal slot. */
+function storeFullDate(dataDirectory: string) {
+  storeTimedEvents(dataDirectory, Array.from({ length: 7 }, (_, index): [string, string, string] =>
+    [`Errand ${index + 1}`, new Date(Date.UTC(2027, 5, 23, 13 + 2 * index)).toISOString(), new Date(Date.UTC(2027, 5, 23, 14 + 2 * index)).toISOString()]));
+  storeAllDayEventsAndMeals(dataDirectory, ["School fair", "Bin day", "Car service", "Library books"].map((title) => [title, "2027-06-23", "2027-06-24"]), [
+    ["2027-06-23", "breakfast", "Pancakes and fruit"], ["2027-06-23", "lunch", "Leftover soup"], ["2027-06-23", "dinner", "Tacos, rice and salad"],
+    ["2027-06-23", "snack", "Apples and peanut butter"], ["2027-06-20", "dinner", "Roast chicken, potatoes and green beans"], ["2027-06-26", "dinner", "Pizza"],
+  ]);
+}
+
+// The meal overlay in the other views at the reference screen (#179): each meal is a touch target in its date's place,
+// after the date's events and clear of them. Meals have no limit, so the diagnostics say what room a date with every
+// slot filled leaves the events under it.
+test("at 1920 by 1080, with four all-day events, seven timed events and four meals on one date, the week, day and agenda views draw every meal whole as a touch target after the date's all-day events, over no other entry, and every timed event can be scrolled to", { timeout: 90_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  storeFullDate(household.dataDirectory);
+  let wall = household.wall;
+  for (const view of ["week", "day", "agenda"]) {
+    wall = await replaceWithNewPage(wall, `${household.origin}/wall/calendar?view=${view}&date=2027-06-23`);
+    await wall.setViewportSize({ width: 1920, height: 1080 });
+    await wall.getByRole("list", { name: "Meals" }).first().waitFor();
+    const drawn = await wall.evaluate(async () => {
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      const box = (element: Element) => element.getBoundingClientRect();
+      const meals = [...document.querySelectorAll<HTMLElement>(".meals a")].map((link) => ({
+        says: link.innerText.replace(/\s+/g, " "), list: link.closest("li:has(> h2), .day-view")!, box: box(link), cut: link.scrollWidth > link.clientWidth || link.scrollHeight > link.clientHeight,
+      }));
+      const problems: string[] = [];
+      for (const [index, { says, list, box: meal, cut }] of meals.entries()) {
+        if (meal.width < 48 || meal.height < 48) problems.push(`${says} is ${meal.width} by ${meal.height}`);
+        if (cut) problems.push(`${says} is cut off`);
+        // An agenda date's heading stands beside what is under it.
+        const above = [...list.querySelectorAll(":scope:not(.agenda > li) > h2, .lanes > li, .events > li")];
+        for (const element of above) if (box(element).bottom > meal.top + 0.5) problems.push(`${says} is not under "${element.textContent?.trim().slice(0, 20)}"`);
+        for (const { says: other, box: another } of meals.slice(index + 1)) {
+          if (meal.left < another.right && another.left < meal.right && meal.top < another.bottom && another.top < meal.bottom) problems.push(`${says} lies over ${other}`);
+        }
+        // In the column of its date, or of its date's other entries.
+        const column = list.querySelector(document.querySelector(".week") ? ":scope > h2" : ".events");
+        if (column && (meal.left < box(column).left - 0.5 || meal.right > box(column).right + 0.5)) problems.push(`${says} lies outside its column`);
+        const hours = document.querySelector(".hours");
+        if (hours && meal.bottom > box(hours.querySelector("li")!).top + 0.5) problems.push(`${says} reaches into the timed region`);
+      }
+      const scrolls = document.querySelector(".week-view, .meals-and-hours") ?? document.querySelector("main")!;
+      const foot = Math.min(box(document.querySelector("nav.navigation-bar")!).top, box(scrolls).bottom);
+      const hours = [...document.querySelectorAll(".hours > li")].filter((hour) => box(hour).bottom <= foot).length;
+      const blocksIn = [...document.querySelectorAll(".blocks > li")].filter((block) => box(block).bottom <= foot).length;
+      const lastBlock = [...document.querySelectorAll(".blocks > li")].at(-1);
+      lastBlock?.scrollIntoView({ block: "nearest" });
+      const last = lastBlock && box(lastBlock);
+      if (last && (last.bottom > foot + 0.5 || last.top < box(scrolls).top)) problems.push("the last timed event cannot be scrolled to");
+      scrolls.scrollTop = 0;
+      return { says: meals.map(({ says }) => says), problems, hours, blocksIn, timedRegion: document.querySelector(".timed-region") && Math.round(foot - box(scrolls).top) };
+    });
+    assert.deepEqual(drawn.problems, [], view);
+    const wednesday = ["Breakfast Pancakes and fruit", "Lunch Leftover soup", "Dinner Tacos, rice and salad", "Snack Apples and peanut butter"];
+    assert.deepEqual(drawn.says, { week: ["Dinner Roast chicken, potatoes and green beans", ...wednesday, "Dinner Pizza"], day: wednesday, agenda: [...wednesday, "Dinner Pizza"] }[view]);
+    t.diagnostic(`${view}: ${drawn.hours} whole hours and ${drawn.blocksIn} of 7 timed events in sight as it opens${drawn.timedRegion ? `, the timed region ${drawn.timedRegion} px clear of the navigation bar` : ""}`);
+  }
+});
+
+// A date's meals have no limit, so in the day view they scroll away with the hours, as in the week view, and never keep
+// the hours under the navigation bar (#179, the owner's ruling).
+test("at 1920 by 1080 with text at 200%, the day view of a date with four all-day events, seven timed events and four meals scrolls to each meal and each timed event, whole and clear of the navigation bar, and opens at its first meal", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
+  storeFullDate(household.dataDirectory);
+  const wall = await replaceWithNewPage(household.wall, `${household.origin}/wall/calendar?view=day&date=2027-06-23`);
+  await wall.getByRole("list", { name: "Meals" }).waitFor();
+  const entries = await wall.evaluate(async () => {
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    // Whole: nothing lies over it at its corners or its middle.
+    const whole = (element: Element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const points = [[left + 9, top + 9], [right - 9, top + 9], [(left + right) / 2, (top + bottom) / 2], [left + 9, bottom - 9], [right - 9, bottom - 9]];
+      return points.every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
+    };
+    const opensAt = [...document.querySelectorAll(".meals a")].slice(0, 1).map((meal) => meal.getBoundingClientRect().top < document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top);
+    return { opensAt, reached: [...document.querySelectorAll<HTMLElement>(".meals a, .blocks > li")].map((entry) => {
+      entry.scrollIntoView({ block: "nearest" });
+      return `${entry.innerText.trim().split(/\s+/).slice(0, 2).join(" ")}: ${whole(entry) ? "whole" : "covered"}`;
+    }) };
+  });
+  assert.deepEqual(entries, { opensAt: [true], reached: ["Breakfast Pancakes", "Lunch Leftover", "Dinner Tacos,", "Snack Apples",
+    ...Array.from({ length: 7 }, (_, index) => `Errand ${index + 1}`)].map((entry) => `${entry}: whole`) });
+});
+
 // The meal overlay's toggle sits after the view selector in the toolbar's row of controls, and the month view's toolbar
 // keeps its one fixed height, one row, 72 px, at the reference screen with it, pressed or not (owner's decision on
 // the spec #86 flow-down: "Show meals" and "Hide meals" were too long for the row). navigation-bar.test.ts measures it
