@@ -9,12 +9,14 @@ import { openAdministration } from "./administration.ts";
 import { applicationVersion } from "./application-version.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
+import { DataDirectoryInUse, dataDirectoryInUseText } from "./directory-lock.ts";
 import { errorName, ownWords, reportCrashes } from "./error-name.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { ProfileDeletionCheck } from "./household-profiles.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { loggedPath } from "./served-paths.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
+import { systemClock } from "./system-clock.ts";
 
 interface ServerOptions {
   directory: string;
@@ -73,6 +75,11 @@ const idleTimeout = 30_000;
  * the body is cancelled, which the handler observes as its stream's cancellation.
  */
 async function sendReply(reply: Response, response: ServerResponse) {
+  if (response.destroyed) {
+    // The browser went away while its request was answered.
+    await reply.body?.cancel();
+    return;
+  }
   // As a list of names and values: a reply that sets two cookies has two headers of one name.
   response.writeHead(reply.status, [...reply.headers].flat());
   if (!reply.body) {
@@ -87,16 +94,40 @@ function readTlsFile(path: string, setting: "OPENSKYFRAME_TLS_CERT" | "OPENSKYFR
   try {
     return readFileSync(path);
   } catch (error) {
-    throw new Error(`The file that ${setting} names could not be read (${errorName(error)}).`, { cause: error });
+    throw new Error(`The file that ${setting} names could not be read.`, { cause: error });
   }
 }
 
+/** How many lines of failed requests are logged in a minute, so that a browser that asks for a failing page again and again fills no log. */
+const failedRequestLines = 20;
+const minute = 60_000;
+
+/** Logs failed requests, each by its path as the log may show it, and only so many of them in a minute. */
+function failedRequestLog(log: OperationalLog, now: () => number) {
+  let since = -Infinity;
+  let lines = 0;
+  return (address: string | undefined, outcome: "failed" | "cut-short", status: number, error?: string) => {
+    const at = now();
+    // A clock that was set back begins a new minute, too.
+    if (at - since >= minute || at < since) {
+      since = at;
+      lines = 0;
+    }
+    lines += 1;
+    if (lines <= failedRequestLines) log({ step: "request", outcome, path: loggedPath(address), status, error });
+    else if (lines === failedRequestLines + 1) log({ step: "request", outcome: "more-not-logged" });
+  };
+}
+
+/** What a reply's sending fails with when the browser went away before or during it, rather than by a fault of the server's. */
+const browserLeft: readonly string[] = ["ERR_STREAM_PREMATURE_CLOSE", "ERR_STREAM_UNABLE_TO_PIPE"];
+
 /** Starts the HTTPS listener and answers every request it accepts with the handler `open` returns for its origin. */
 export async function startHttpsListener(
-  options: Pick<ServerOptions, "host" | "port" | "certPath" | "keyPath" | "origin" | "log">,
+  options: Pick<ServerOptions, "host" | "port" | "certPath" | "keyPath" | "origin" | "log" | "now">,
   open: (origin: string) => RequestHandler,
 ) {
-  const { log = noOperationalLog } = options;
+  const logFailedRequest = failedRequestLog(options.log ?? noOperationalLog, options.now ?? systemClock);
   const server = createServer({
     cert: readTlsFile(options.certPath, "OPENSKYFRAME_TLS_CERT"),
     key: readTlsFile(options.keyPath, "OPENSKYFRAME_TLS_KEY"),
@@ -135,7 +166,12 @@ export async function startHttpsListener(
       }
       let body: string | undefined;
       if (request.method === "POST") {
-        body = await readForm(request);
+        try {
+          body = await readForm(request);
+        } catch {
+          // The browser went away before it had sent its form.
+          return void response.destroy();
+        }
         if (body === undefined) return reject(response, 413, "The form submission is too large.");
       }
       const headers = new Headers();
@@ -143,24 +179,22 @@ export async function startHttpsListener(
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
       }
       const reply = await handler.handle(new Request(origin + request.url, { method: request.method, headers, body }));
-      if (reply.status === 500) log({ step: "request", outcome: "failed", path: loggedPath(request.url), status: 500 });
-      await sendReply(reply, response);
-    }
-
-    /** Logs a request that failed, unless it is the browser that went away, before it had sent its form or been sent the reply. */
-    function logFailure(request: IncomingMessage, response: ServerResponse, error: unknown) {
-      const name = errorName(error);
-      if (!request.complete || name === "ERR_STREAM_PREMATURE_CLOSE") return;
-      const path = loggedPath(request.url);
-      if (response.headersSent) log({ step: "request", outcome: "cut-short", path, status: response.statusCode, error: name });
-      else log({ step: "request", outcome: "failed", path, status: 500, error: name });
+      if (reply.status === 500) logFailedRequest(request.url, "failed", 500);
+      try {
+        await sendReply(reply, response);
+      } catch (error) {
+        // Before its first byte a reply that fails is a request that failed, as below.
+        if (!response.headersSent) throw error;
+        const name = errorName(error);
+        if (reply.status !== 500 && !browserLeft.includes(name)) logFailedRequest(request.url, "cut-short", reply.status, name);
+        response.destroy();
+      }
     }
 
     server.on("request", (request, response) => {
       void serve(request, response).catch((error: unknown) => {
-        logFailure(request, response, error);
-        if (!response.headersSent) reject(response, 500, "OpenSkyframe could not complete the request.");
-        else response.destroy();
+        logFailedRequest(request.url, "failed", 500, errorName(error));
+        reject(response, 500, "OpenSkyframe could not complete the request.");
       });
     });
 
@@ -227,7 +261,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await main();
   } catch (error) {
-    console.error(ownWords(error) ?? `OpenSkyframe could not start: ${errorName(error)}.`);
+    console.error(error instanceof DataDirectoryInUse ? dataDirectoryInUseText : ownWords(error) ?? `OpenSkyframe could not start: ${errorName(error)}.`);
     process.exitCode = 1;
   }
 }

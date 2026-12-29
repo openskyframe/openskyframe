@@ -5,10 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 /** The lock's own file in the data directory, beside the household database. */
 export const serverLockFile = "server.lock";
 
+export const dataDirectoryInUseText = "A server is already using this data directory.";
+
 /** A second server, or a command that needs the data directory to itself, is refused while a server holds it. */
 export class DataDirectoryInUse extends Error {
   constructor() {
-    super("A server is already using this data directory.");
+    super(dataDirectoryInUseText);
     this.name = "DataDirectoryInUse";
   }
 }

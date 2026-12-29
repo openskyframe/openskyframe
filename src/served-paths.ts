@@ -12,12 +12,12 @@ import { stylesheetPath } from "./stylesheet.ts";
 import { wallLayoutPaths } from "./wall-layout.ts";
 import { wallPinPaths } from "./wall-pin.ts";
 
-/** Every path the server serves, the wall's by the names that end in `Path` in the module that declares them. */
+/** Every path the server serves, the wall's by being a text that begins with a slash in the module that declares them. */
 export const servedPaths: ReadonlySet<string> = new Set([
   "/", "/setup", "/sign-in", "/sign-out", "/admin", "/admin/calendar", "/admin/displays", "/admin/displays/revoke",
   displayAppearancePath, displayIdlePath, healthPath, stylesheetPath,
   ...[backupPaths, choresPaths, diagnosticsPaths, profilesPaths, restoredPaths, wallLayoutPaths, wallPinPaths].flatMap((paths) => Object.values(paths)),
-  ...Object.entries(wallAddresses).flatMap(([name, value]) => name.endsWith("Path") && typeof value === "string" ? [value] : []),
+  ...Object.values(wallAddresses).filter((value) => typeof value === "string").filter((value) => value.startsWith("/")),
 ]);
 
 /**

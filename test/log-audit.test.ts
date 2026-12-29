@@ -2,7 +2,7 @@
 // start and as they crash holds nothing of the household and no secret. That nobody adds a line that writes a value
 // unseen is told by `test/source-contract.test.ts`, which holds the list of every value a line of output carries.
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
@@ -10,11 +10,12 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { readClientConfiguration } from "../src/client/client-configuration.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { runDisplayPower } from "../src/client/idle-session.ts";
-import { errorName } from "../src/error-name.ts";
+import { errorName, ownWords } from "../src/error-name.ts";
 import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { prepareIntegrationSecretStore } from "../src/integration-secret-store.ts";
 import { operationalLog } from "../src/operational-log.ts";
@@ -31,10 +32,10 @@ const ca = readFileSync(certificates.caPath);
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A listener whose handler answers every request as given, with the lines it logged at a fixed time. */
-async function listening(t: { after(done: () => Promise<void>): void }, handle: (request: Request) => Promise<Response>) {
+async function listening(t: { after(done: () => Promise<void>): void }, handle: (request: Request) => Promise<Response>, now?: () => number) {
   const lines: string[] = [];
   const log = operationalLog((line) => lines.push(line), () => Date.UTC(2027, 5, 11, 14, 30));
-  const listener = await startHttpsListener({ host: "127.0.0.1", port: 0, ...certificates, log }, () => ({ handle, close() {} }));
+  const listener = await startHttpsListener({ host: "127.0.0.1", port: 0, ...certificates, log, now }, () => ({ handle, close() {} }));
   t.after(() => listener.close());
   const ask = (path: string, body?: string) => new Promise<number>((resolve, reject) => {
     const asked = httpsRequest(listener.origin, {
@@ -115,6 +116,99 @@ test("a reply that fails after it has begun is logged as cut short, and a browse
   assert.equal(lines.length, 1);
 });
 
+test("a browser that leaves before its reply begins, or while it sends its form, is not logged", { timeout: 10_000 }, async (t) => {
+  let asked!: () => void;
+  let answer!: () => void;
+  let cancelled = 0;
+  const { lines, ask, origin } = await listening(t, async (request) => {
+    if (new URL(request.url).pathname === "/about") return new Response("here");
+    asked();
+    await new Promise<void>((resolve) => { answer = resolve; });
+    return new Response(new ReadableStream({ cancel: () => { cancelled += 1; } }));
+  });
+  for (const fields of [undefined, "password=MARKER"]) {
+    const reached = new Promise<void>((resolve) => { asked = resolve; });
+    const leaving = httpsRequest(new URL("/sign-in", origin), { ca, agent: false, method: fields ? "POST" : "GET" });
+    leaving.on("error", () => undefined);
+    leaving.end(fields);
+    await reached;
+    leaving.destroy();
+    await wait(50);
+    answer();
+  }
+  const sending = httpsRequest(new URL("/sign-in", origin), { ca, agent: false, method: "POST", headers: { "Content-Length": "100" } });
+  sending.on("error", () => undefined);
+  sending.write("password=");
+  await wait(50);
+  sending.destroy();
+  await wait(50);
+
+  assert.equal(await ask("/about"), 200);
+  assert.deepEqual(lines, []);
+  // Each reply nobody waits for is told so, and keeps nothing running.
+  assert.equal(cancelled, 2);
+});
+
+test("a failed request is logged once: with a form it has not sent whole, and when the reply that says so breaks off too", { timeout: 5_000 }, async (t) => {
+  const { lines, ask, origin } = await listening(t, async (request) => {
+    if (new URL(request.url).pathname === "/about") throw new Error("MARKER");
+    return new Response(new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode("begun")), pull: (controller) => controller.error(new Error("MARKER")) }, { highWaterMark: 1 }), { status: 500 });
+  });
+  const unfinished = httpsRequest(new URL("/about", origin), { ca, agent: false, method: "GET", headers: { "Content-Length": "100" } });
+  const status = new Promise((resolve) => { unfinished.on("response", (reply) => { reply.resume(); resolve(reply.statusCode); }); });
+  unfinished.on("error", () => undefined);
+  unfinished.write("MARKER");
+  assert.equal(await status, 500);
+  unfinished.destroy();
+  // The connection can break before the browser has the reply's headers.
+  await ask("/admin").catch(() => undefined);
+  await wait(50);
+
+  assert.deepEqual(lines.map((line) => line.replace(/^\S+ /, "")), [
+    "step=request outcome=failed path=/about status=500 error=Error", "step=request outcome=failed path=/admin status=500",
+  ]);
+});
+
+test("requests that fail one after another fill no log: after twenty lines in a minute, one says that no more are logged, until the minute is over", { timeout: 10_000 }, async (t) => {
+  let time = 1_000_000;
+  const { lines, ask } = await listening(t, failing, () => time);
+  for (let count = 0; count < 25; count++) await ask("/wall/calendar");
+  assert.equal(lines.length, 21);
+  assert.match(lines[20] ?? "", /step=request outcome=more-not-logged$/);
+  time += 59_999;
+  await ask("/about");
+  assert.equal(lines.length, 21);
+  time += 1;
+  await ask("/about");
+  assert.match(lines[21] ?? "", /outcome=failed path=\/about/);
+  // A clock set back does not keep the log silent.
+  for (let count = 0; count < 25; count++) await ask("/about");
+  time -= 60 * 60_000;
+  await ask("/admin");
+  assert.match(lines.at(-1) ?? "", /path=\/admin/);
+});
+
+test("the package check reads the service's journal whole: a code in it, a journal it cannot read and one without the server's lines each fail", () => {
+  const check = (inside: string) => spawnSync("bash", ["-c", `
+    set -euo pipefail
+    fail() { echo "FAILED: $*" >&2; exit 1; }
+    inside() { ${inside}; }
+    . "${fileURLToPath(new URL("server-package/journal.sh", import.meta.url))}"
+    journal_lacks CODE "the log holds the code"
+    echo passed`], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env.PATH } });
+  const starting = "echo 'OpenSkyframe 0.1.0 is available at https://127.0.0.1:8443/'";
+
+  assert.equal(check(starting).stdout, "passed\n");
+  for (const [inside, why] of [
+    [`${starting}; echo CODE; head -c 1000000 /dev/zero | tr '\\0' x`, /the log holds the code/],
+    ["echo '-- No entries --'", /holds no line of the server/], [":", /holds no line of the server/], [`${starting}; return 3`, /could not be read/],
+  ] as const) {
+    const { status, stderr } = check(inside);
+    assert.equal(status, 1, inside);
+    assert.match(stderr, why);
+  }
+});
+
 /** A program run to its end by this Node: its exit status and everything it wrote, on both streams. */
 function ran(args: string[], environment: Record<string, string> = {}) {
   return new Promise<{ status: number; written: string }>((resolve) => {
@@ -129,6 +223,8 @@ const source = (file: string) => fileURLToPath(new URL(`../src/${file}`, import.
 const skippedWhereNodeIsUnsupported = { skip: nodeVersionRefusal(process.versions.node) };
 
 test("an error is named by its code, its exit status, its signal or its class, and never by a text it carries", () => {
+  const circular = new Error("MARKER");
+  circular.cause = circular;
   const cases: [unknown, string][] = [
     [Object.assign(new Error("MARKER"), { code: "ENOENT" }), "ENOENT"],
     [Object.assign(new Error("MARKER"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), "ERR_SQLITE_ERROR/5"],
@@ -137,9 +233,21 @@ test("an error is named by its code, its exit status, its signal or its class, a
     [new RangeError("MARKER"), "RangeError"],
     [Object.assign(new Error("MARKER"), { code: "MARKER with a space" }), "Error"],
     [Object.assign(new Error("MARKER"), { name: "MARKER\nMARKER" }), "Error"],
+    [new DOMException("MARKER", "TimeoutError"), "TimeoutError"], [new DOMException("MARKER", "MARKER"), "DOMException"], [Object.assign(new Error("MARKER"), { code: 23 }), "Error"],
+    [new Error("MARKER", { cause: Object.assign(new Error("MARKER"), { code: "ENOENT" }) }), "Error:ENOENT"],
+    [new Error("MARKER", { cause: new Error("MARKER", { cause: new RangeError("MARKER") }) }), "Error:Error:RangeError"],
+    [new Error("MARKER", { cause: "MARKER" }), "Error:no-error-object"], [circular, "Error:Error:Error:Error"],
+    [Object.defineProperty(new Error("MARKER"), "code", { get() { throw new Error("MARKER"); } }), "unnamed-error"],
     ["MARKER", "no-error-object"], [undefined, "no-error-object"], [null, "no-error-object"], [{ constructor: { name: "MARKER\n" } }, "Error"],
   ];
   for (const [error, name] of cases) assert.equal(errorName(error), name);
+});
+
+test("only a plain Error is taken at its word, as its text is one the source lists, and the kind of what caused it is told with it", () => {
+  class Refused extends Error {}
+  assert.equal(ownWords(new Error("Set the address.")), "Set the address.");
+  assert.equal(ownWords(new Error("The file could not be read.", { cause: Object.assign(new Error("MARKER"), { code: "ENOENT" }) })), "The file could not be read (ENOENT).");
+  for (const error of [new Refused("MARKER"), new TypeError("MARKER"), Object.assign(new Error("MARKER"), { code: "ENOENT" }), "MARKER", undefined]) assert.equal(ownWords(error), undefined);
 });
 
 test("a client configuration that is not JSON is reported by its file, with nothing of what the file holds", () => {
@@ -171,7 +279,7 @@ test("what the client's page server reports of a display that takes no power and
   const full = () => { throw Object.assign(new Error("ENOSPC: MARKER"), { code: "ENOSPC" }); };
   const link = idleLink({
     remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, watched: () => true },
-    displayPower: async () => { throw Object.assign(new Error("Command failed: MARKER"), { code: 124 }); },
+    displayPower: async () => { throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
     clock: { now: () => 0, wait: async () => undefined }, report: (line) => lines.push(line),
   });
 
@@ -216,6 +324,9 @@ test("a program that crashes writes the kind of error and where in the source it
     "in a callback": "setTimeout(() => JSON.parse('MARKER\\n    at MARKER (file:///MARKER.ts:1:1)'))",
     "in a promise nobody awaits": "void Promise.reject(new Error('MARKER\\n    at MARKER (file:///MARKER.ts:1:1)', { cause: new Error('MARKER') }))",
     "as its own module is run": "await Promise.reject(Object.assign(new Error('MARKER'), { detail: 'MARKER' }))",
+    "with no text": "setTimeout(() => { const error = new Error(); error.message = undefined; throw error; })",
+    "with a code that cannot be read": "setTimeout(() => { throw Object.defineProperty(new Error('MARKER'), 'code', { get() { throw new Error('MARKER'); } }); })",
+    "with a stack that cannot be read": "setTimeout(() => { throw Object.defineProperty(new Error('MARKER'), 'stack', { get() { throw new Error('MARKER'); } }); })",
     "with a text for an error": "setTimeout(() => { throw 'MARKER' })",
   };
   for (const [where, crash] of Object.entries(crashes)) {
@@ -223,9 +334,9 @@ test("a program that crashes writes the kind of error and where in the source it
     writeFileSync(program, `import { reportCrashes } from ${JSON.stringify(source("error-name.ts"))};\nreportCrashes("OpenSkyframe");\n${crash};\nexport {};\n`);
     const { status, written } = await ran([program]);
     assert.equal(status, 1, `${where}: ${written}`);
-    assert.match(written, /^OpenSkyframe stopped unexpectedly: (?:SyntaxError|Error|no-error-object)\n/, where);
+    assert.match(written, /^OpenSkyframe stopped unexpectedly: (?:SyntaxError|Error(?::Error)?|no-error-object|unnamed-error)\n/, where);
     assert.doesNotMatch(written, /MARKER/, where);
-    if (where !== "with a text for an error") assert.match(written, new RegExp(`^ {4}at .*${where.replaceAll(" ", "-")}\\.ts:\\d+`, "m"), where);
+    if (!where.startsWith("with ")) assert.match(written, new RegExp(`^ {4}at .*${where.replaceAll(" ", "-")}\\.ts:\\d+`, "m"), where);
   }
 });
 

@@ -77,7 +77,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     clock: { now: () => now, timeOfDay: () => (now - midnight) % (24 * 60 * minutes) },
     async displayPower(command) {
       done.push(command);
-      if (powerFails) throw Object.assign(new Error("wlopm has no display"), { code: 1 });
+      if (powerFails) throw Object.assign(new Error("wlopm has no display"), { code: 1, signal: null });
       if (command !== "show") power = command;
     },
     watchInput(listener) {

@@ -345,8 +345,17 @@ test("the benchmark household generator writes nothing except through the househ
 // so no line of it holds anything of the household, a password, a credential or a key. Text the source writes out in full
 // is harmless: what matters is each value put into it. So every place that writes to standard output or error, or that
 // hands a line on to one that does, is listed here by the values it carries, each file with why they are harmless. A new
-// value, or a new way to write, fails the test until somebody has looked at it and listed it.
-const writesOutput = /\bconsole\b(?:\.\w+)?|\bprocess\.(?:stdout|stderr|report|emitWarning|_rawDebug)\b(?:\.\w+)?|\b(?:debuglog|emitWarning|dump)\b|\breport(?=\()|\bnew Error(?=\()/g;
+// value fails the test until somebody has looked at it and listed it. It is a look at the text of the source, for the ways
+// to write named here: it does not follow a value from one variable to another, nor a log function given another name.
+const writesOutput = new RegExp([
+  String.raw`\bconsole\b(?:\.\w+)?`, String.raw`\bprocess\.(?:stdout|stderr|report|emitWarning|_rawDebug)\b(?:\.\w+)?`,
+  // The process taken apart, given away or asked by a computed name, by which its streams could be reached.
+  String.raw`\bprocess\b(?!\s*\??\.\s*\w|\w)(?!\s*:)`,
+  String.raw`\b(?:debuglog|emitWarning|dump)\b`,
+  // Standard output and error by their numbers.
+  String.raw`\b\w*(?:[wW]rite|[aA]ppend)\w*(?=\(\s*[12]\s*,)`, String.raw`\bfd:\s*[12]\b`,
+  String.raw`\breport(?=\()`, String.raw`\b(?:standardOutputLog|log)(?:\?\.)?(?=\()`, String.raw`\b(?:new )?Error(?=\()`,
+].join("|"), "g");
 
 /** The text of a call from its opening parenthesis to the one that closes it, of a source with its strings blanked. */
 function callAt(blanked: string, open: number) {
@@ -365,23 +374,40 @@ function outputs(text: string) {
     const end = match.index + match[0].length;
     const given = blanked[end] === "(" ? callAt(blanked, end) : "";
     return { line: lineAt(text, match.index), wrote: `${match[0]} ${given.replace(/["'`]/g, " ").replace(/\s+/g, " ").replace(/\( | \)/g, (at) => at.trim())}`.trim() };
-  }).filter(({ wrote }) => !/^(?:report|new Error) \((?: ?[+] ?)*\)$/.test(wrote) && !/^console\.\w+ \(\)$/.test(wrote));
+  }).map(({ line, wrote }) => ({
+    // A field of the log whose value is written out in full, such as its step, carries nothing.
+    line, wrote: /^(?:standardOutputLog|log)\b/.test(wrote) ? wrote.replace(/\w+: ?(?=[,}])/g, "").replace(/(?:[{,] ?)+(?=[,}])/g, (at) => at[0] as string).replace(/\{ ?,? ?/, "{ ") : wrote,
+  })).filter(({ wrote }) => !/^(?:report|(?:new )?Error) \((?: ?[+] ?)*\)$/.test(wrote) && !/^console\.\w+ \(\)$/.test(wrote) && !/^(?:standardOutputLog|log)(?:\?\.)? \(\{ \}\)$/.test(wrote));
 }
 
 test("the look for what a line of output carries finds each way to write one, and leaves out text without a value", () => {
   const sample = [
     "console.log(`Started ${version}.`); // console.log(comment)", 'console.error("console.log(text)");', "const { log } = console;",
     "report = console.warn", "process.stdout.write(line + `\\n`)", "report(`Kept (${kind(error)}).`)", 'report("Fixed " + "text")', "throw new Error(`No ${title}`)",
+    "const { stdout } = process;", "stdout.write(title);", "writeSync(1, title); writeSync(marker, title);", "process[`stdout`]", 'log({ step: "widget", outcome: "failed", type: title });',
+    'log({ step: "stop", outcome: "stopped" });', "options.log?.({ title });", "process.exitCode = 1;", "Error(title)",
   ].join("\n");
 
   assert.deepEqual(outputs(sample).map(({ line, wrote }) => `${line}: ${wrote}`), [
     "1: console.log (${version})", "3: console", "4: console.warn", "5: process.stdout.write (line +)", "6: report (${kind(error)})", "8: new Error (${title})",
+    "9: process", "11: writeSync (1, title)", "12: process", "13: log ({ type: title })", "15: log?. ({ title })", "17: Error (title)",
   ]);
 });
 
 const ownFixedTexts = "an error's own text, made of names, numbers and versions of the source's own";
 
+const loggedWords = "words from the fixed lists of operational-log.ts, numbers and versions";
+
 const carriedValues: Record<string, { why: string; values: string[] }> = {
+  "administration.ts": {
+    why: loggedWords,
+    values: [
+      "log ({ reason: inUse ? : })", "log ({ version, schemaVersion: store.checkedSchemaVersion() })", "log ({ outcome: check.outcome })",
+      "log ({ reason: ({, : } as const)[confirmed],})",
+    ],
+  },
+  "backup-schedule.ts": { why: loggedWords, values: ["log ({ reason: running ? : })"] },
+  "backups.ts": { why: loggedWords, values: ["log ({ kind })", "log ({ kind, reason })"] },
   "benchmark-household.ts": { why: "the generator's own name for a group of events, in a tool no household runs", values: ["new Error (${group})"] },
   "browser-script.ts": { why: "a file of the source and what is wrong with it, told to whoever changes the source", values: ["new Error (${file})", "new Error (${file} ${problem})"] },
   "client/client-configuration.ts": { why: "the configuration file's path, with nothing the file holds", values: ["report (${file})", "console.error (line)"] },
@@ -409,16 +435,22 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
     ],
   },
   "command.ts": {
-    why: "the prompt for the recovery key, which never shows what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal and to no log",
-    values: ["process.stderr", "process.stdout", "process.stderr"],
+    why: "the prompt for the recovery key, which never shows what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal and to no log. In the log, words from fixed lists, numbers and versions",
+    values: [
+      "log ({ archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion })", "log ({ reason: restored.reason })",
+      "log ({ version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion })", "log ({ reason: prepared.reason, backupReason: prepared.backupFailureReason })",
+      "log ({ reason: prepared.reason })", "log ({ ...completed.to })", "log ({ reason: completed.reason })", "log ({ reason, ...rolledBack.to })",
+      "log ({ reason: rolledBack.reason })", "log ({ outcome: asked.told.result, part: asked.told.part })", "log ({ outcome: answer.status === 0 ? : })",
+      "process.stderr", "process.stdout", "process.stderr",
+    ],
   },
   "design-tokens.ts": { why: "a colour of the source's own", values: ["new Error (${hex})"] },
-  "error-name.ts": { why: "the kind of an error and places in the source", values: ["console.error ([ ${program} ${errorName(error)} , ...places(error)].join())"] },
+  "error-name.ts": { why: "the kind of an error and places in the source", values: ["console.error (${program} ${errorName(error)})", "console.error (line)"] },
   "household-migrations.ts": {
     why: ownFixedTexts,
     values: [
       "new Error (${table})", "new Error (${table})", "new Error (${table})", "new Error (${householdDatabaseFile})", "new Error (${schemaVersion})",
-      "new Error (${schemaVersion} + ${supported})", "new Error (${number} ${name} ${schemaVersion} , { cause })",
+      "new Error (${schemaVersion} + ${supported})", "log ({ number, name })", "log ({ number, name })", "new Error (${number} ${name} ${schemaVersion} , { cause })",
     ],
   },
   "household-store.ts": { why: ownFixedTexts, values: ["new Error (${process.versions.node} + ${supportedNodeRange})"] },
@@ -428,12 +460,13 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
   "operational-log.ts": { why: "a line of the operational log, whose fields are checked below", values: ["process.stdout.write (line +)"] },
   "part-written-file.ts": { why: "a file's path, in an error with a code, which a log names by the code alone", values: ["new Error (${path})"] },
   "server.ts": {
-    why: "the setting that names a file, the version, the server's address, and the command that shows the setup code, never the code",
+    why: "the setting that names a file, a path the server serves, a status and the kind of an error, the version, the server's address, and the command that shows the setup code, never the code",
     values: [
-      "new Error (${setting} ${errorName(error)} , { cause: error })", "new Error (refusal)", "console.log (${applicationVersion})",
-      "console.log (${applicationVersion} ${running.origin})", "console.log (${commandLine})", "console.error (ownWords(error) ?? ${errorName(error)})",
+      "new Error (${setting} , { cause: error })", "log ({ outcome, path: loggedPath(address), status, error })", "new Error (refusal)", "console.log (${applicationVersion})",
+      "console.log (${applicationVersion} ${running.origin})", "console.log (${commandLine})", "console.error (error instanceof DataDirectoryInUse ? dataDirectoryInUseText : ownWords(error) ?? ${errorName(error)})",
     ],
   },
+  "wall-layout.ts": { why: "the widget's registered type, which the source names", values: ["log ({ type: type.type })"] },
 };
 
 test("every value that a line of output or an error's own text carries is listed with why it is harmless", () => {
@@ -449,16 +482,30 @@ test("a program that writes on this program's own output is started only where i
   assert.deepEqual(found, ["client/kiosk-idle.ts", "client/launcher.ts"]);
 });
 
+test("no module reaches standard output or error by the modules of Node or the files of the system that also give them", () => {
+  const found = sourceFiles().flatMap((file) => segments(read(file))
+    .filter(({ kind, text }) => kind === "string" && /^(?:node:)?(?:process|console)$|^\/dev\/(?:std|fd|tty|pts|kmsg|log)|^\/proc\/self\/fd/.test(text)).map(({ text }) => `${file}: ${text}`));
+
+  assert.deepEqual(found, []);
+});
+
 test("a field of the operational log that takes any text, not a word from a fixed list, is listed with where its text comes from", () => {
   const entry = /export type LogEntry =([\s\S]*?);\n\n/.exec(without(read("operational-log.ts"), ["comment"]))?.[1] ?? "";
-  const takingAnyText = new Set([...entry.matchAll(/(\w+)\??: (?:string|any|unknown|object)\b/g)].map(([, name]) => name));
+  // Each field's type but for words and numbers written out: a new name for a type, such as one that is any text, is not listed yet.
+  const types = new Map<string, Set<string>>();
+  for (const [, field, type] of entry.matchAll(/(\w+)\??: ([^;}]+)/g)) {
+    for (const part of (type as string).split("|").map((one) => one.trim()).filter((one) => !/^"[a-z-]+"$|^number$/.test(one))) {
+      types.set(part, (types.get(part) ?? new Set()).add(field as string));
+    }
+  }
+  const { string: anyText, ...lists } = Object.fromEntries([...types].map(([type, fields]) => [type, [...fields].sort().join(" ")]));
 
   // version: the application's own. name: a migration's, in the source. path: loggedPath. error: errorName. type: a widget's registered type.
-  assert.deepEqual([...takingAnyText].sort(), ["error", "name", "path", "type", "version"]);
-  const requests = matches("server.ts", ["comment", "string"], /\blog\(\{[^}]*\}/g);
-  assert.equal(requests.length, 3, requests.join("\n"));
-  assert.match(requests[0] ?? "", /path: loggedPath\(request\.url\), status: 500 \}$/);
-  for (const logged of requests.slice(1)) assert.match(logged, / path, status: [\w.]+, error: name \}$/);
+  assert.equal(anyText, "error name path type version");
+  assert.deepEqual(Object.keys(lists).sort(), [
+    "BackupFailureReason", "BackupKind", "DestinationNotConfirmedReason", "InstallStepPartName", "RecoveryKeyCheckOutcome", "RestoreFailureReason",
+    "ScheduledBackupCheckFailureReason", "StartFailureReason", "UpdateNotStartedReason", "UpdateRefusalReason", "UpdateRolledBackReason",
+  ]);
 });
 
 test("every program of the source reports its own crash, which Node would otherwise write with the error's text", () => {
@@ -473,14 +520,17 @@ test("every program of the source reports its own crash, which Node would otherw
 test("every path the source spells is among those the log knows by name", () => {
   // The client's own page server, whose requests no log names, and the ends of the paths that wall-addresses.ts puts together.
   const files = sourceFiles().filter((file) => !file.startsWith("client/") && !file.startsWith("browser/"));
-  const spelled = files.flatMap((file) => segments(read(file)).filter(({ kind, text }) => kind === "string" && /^\/(?:[a-z][a-z-]*(?:\/[a-z][a-z-]*)*(?:\.js|\.css)?)?$/.test(text)).map(({ text }) => text));
+  const spelled = files.flatMap((file) => segments(read(file)).filter(({ kind, text }) => kind === "string" && /^\/(?:[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*(?:\.js|\.css)?)?$/.test(text)).map(({ text }) => text));
   assert.ok(spelled.includes("/admin/displays/revoke"));
 
   // "/tree/v" is a part of the address of the source code, on the About page.
   assert.deepEqual([...new Set(spelled)].filter((path) => !servedPaths.has(path)), ["/tree/v"]);
   assert.ok(servedPaths.has("/wall/events/edit") && servedPaths.has("/wall/screensaver/frame"));
   // A path is a fixed text, so it carries no event, name, pairing code or token.
-  for (const path of servedPaths) assert.match(path, /^\/(?:[a-z][a-z-]*(?:\/[a-z][a-z-]*)*(?:\.js|\.css)?)?$/);
+  for (const path of servedPaths) assert.match(path, /^\/(?:[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*(?:\.js|\.css)?)?$/);
+  // Each is compared whole: a route for every path that begins or looks a certain way would be served and not known here. This one only leads to the wall's own.
+  assert.deepEqual(matches("administration.ts", ["comment"], /\b(?:path|pathname)\.(?:startsWith|endsWith|includes|match|split|slice|replace)\(.*?\)|\.(?:test|exec)\((?:url\.)?path(?:name)?\)/g).map((match) => match.replace(/^.*?: /, "")),
+    ['pathname.startsWith(wallRootPath + "/")']);
 });
 
 /** What the scripts of the two packages and the Compose path write: for each, the variables its output commands carry. */
