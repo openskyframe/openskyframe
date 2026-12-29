@@ -2037,13 +2037,12 @@ export const walkedPages: ReadonlyMap<PageAddress, string> = new Map(entries.toR
 /**
  * The walk runs in three parts, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split, and in two halves the first half took 326 to 359 s in CI (#409).
- * The second part starts at the wall layout editor in a refusal period and the third at the confirmation that removes
- * checked items, after the refusals of the lists pages (#379), so that the parts take about as long as each other: the
- * entries they check take about 217 s, 226 s and 206 s on a development machine, with the end of the third, from the
- * lists index, as measured for #409. Every part after the first also opens the earlier parts' entries, which takes
- * about 20 s in the second and 35 s in the third.
+ * The second part starts at the wall layout editor in a refusal period and the third at the item form, after the
+ * refusals of the lists pages (#379) and the rename form, so that the parts take about as long as each other: with the
+ * third at the confirmation before the rename form, it took about 40 s more than the second. Every part after the first
+ * also opens the earlier parts' entries, which takes about 20 s in the second and 35 s in the third.
  */
-const partsStartAt = ["wall layout editor in a refusal period", "remove checked items confirmation"];
+const partsStartAt = ["wall layout editor in a refusal period", "item form"];
 export const walkParts = ["first", "second", "third"] as const;
 export type WalkPart = typeof walkParts[number];
 

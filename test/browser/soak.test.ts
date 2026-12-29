@@ -15,10 +15,10 @@ import { test } from "node:test";
 import { firefoxWallDisplay } from "../install-check.ts";
 import { ChangedByHousehold } from "../soak-run.ts";
 import { householdOnAWallDisplay, soak } from "../soak.ts";
-import { addEvent, eventsHeld, householdWithEvents, rehearsal, todayOf } from "./soak-household.ts";
-import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword } from "./support.ts";
+import { addEvent, administered, eventsHeld, householdWithEvents, rehearsal, todayOf } from "./soak-household.ts";
+import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword, unclaimedHousehold } from "./support.ts";
 
-test("a rehearsal against a household that holds an earlier run's events, more on today's date than the month view draws, recovers from every interruption, renames and removes its own events there, leaves every other event, and turns wall editing off and unpairs its wall displays again, as a run that cannot start does", { timeout: 240_000 }, async (t) => {
+test("a rehearsal against a household that holds an earlier run's events, more on today's date than the month view draws, recovers from every interruption, renames and removes its own events there, leaves every other event and the household's settings, and unpairs its wall displays again, as a run that cannot start does", { timeout: 240_000 }, async (t) => {
   const { origin, certificateAuthority, before, after } = await householdWithEvents(t);
   const log: string[] = [];
   const asked = { ...rehearsal, address: origin, certificateAuthority };
@@ -34,6 +34,26 @@ test("a rehearsal against a household that holds an earlier run's events, more o
   const wallDisplay = { ...firefoxWallDisplay, start: async () => { throw new Error("the wall display did not start"); } };
   await assert.rejects(soak({ ...asked, wallDisplay }, { write: () => undefined }), /^Error: the wall display did not start$/);
   assert.deepEqual(await after(), before);
+});
+
+test("a run against a household whose wall displays may not edit events stops at its start, pairing nothing and changing no setting, and says what to turn on and where; in a household it claims itself the run turns that on, and leaves it so for the next run", { timeout: 120_000 }, async (t) => {
+  const { origin, certificateAuthority, before, after } = await householdWithEvents(t, { wallEditing: false });
+  let started = false;
+  const wallDisplay = { ...firefoxWallDisplay, start: async () => { started = true; throw new Error("the wall display did not start"); } };
+  const log: string[] = [];
+  await assert.rejects(soak({ ...rehearsal, address: origin, certificateAuthority, wallDisplay }, { write: (line) => log.push(line) }),
+    /^Error: "Allow wall editing" is off in this household, .*turn it on in Household administration, under "Native calendar", and start the run again/);
+  assert.equal(started, false);
+  assert.ok(!log.some((line) => line.includes("put back:") || line.includes("turned ")), log.join("\n"));
+  assert.deepEqual(await after(), before);
+
+  const unclaimed = await unclaimedHousehold(t);
+  const adapter = { ...rehearsal.adapter, setupCode: async () => unclaimed.setupCode! };
+  const own = { ...rehearsal, adapter, address: unclaimed.origin, certificateAuthority: join(unclaimed.dataDirectory, "..", "ca.pem"), wallDisplay };
+  for (const run of ["the run that claims it", "the next run"]) {
+    await assert.rejects(soak(own, { write: () => undefined }), /^Error: the wall display did not start$/, run);
+    assert.deepEqual(await administered(unclaimed.admin, unclaimed.origin), { wallEditing: true, displays: [] }, run);
+  }
 });
 
 /** Resolves once what is read holds, asking again until the time given, in milliseconds, is over. */
