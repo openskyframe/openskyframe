@@ -61,7 +61,7 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
-test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths and the month that never scrolls (#443), are another, so each stays well under the limit", () => {
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
@@ -69,7 +69,8 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
   const meals = groupOf("test/browser/meals-disconnected.test.ts");
   assert.ok(meals);
-  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts", "test/browser/month-never-scrolls.test.ts"]);
+  // What the wall page tells the packaged client (#405) is here because CI had the most room in this group (run 52433303613).
+  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
 });
 
 test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event is a group apart from the panel, so each stays well under the limit", () => {
@@ -104,7 +105,7 @@ test("the month view, the month fitting the screen (#134), the install check and
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/day-view-place.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-view.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/day-view-place.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-never-scrolls.test.ts", "test/browser/month-view.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);

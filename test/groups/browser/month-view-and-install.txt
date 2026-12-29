@@ -2,4 +2,5 @@ test/browser/certificate-setup.test.ts
 test/browser/day-view-place.test.ts
 test/browser/install-check.test.ts
 test/browser/month-fit.test.ts
+test/browser/month-never-scrolls.test.ts
 test/browser/month-view.test.ts

@@ -48,14 +48,14 @@ The picture a **Wall display** draws over its page once nobody has touched it fo
 _Avoid_: Ambient mode, idle animation
 
 **Falling pieces**
-The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
+The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap under a large clock, and are dealt back in date order, each to its own date and, in the week and the day view, its own hour.
 
 **Screensaver plugin**
 A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place.
 _Avoid_: Add-on, extension (for a screensaver)
 
 **Still calendar**
-The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion, and in place of a **Screensaver plugin** that failed. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
+The unmoving picture of the calendar view on screen, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion, and in place of a **Screensaver plugin** that failed. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
