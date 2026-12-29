@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
+import { longestDeparture } from "../src/browser/wall-connection-timing.ts";
 import { stylesheetFirst } from "../src/page-shell.ts";
 import { calendarFallbackScript } from "../src/wall-view.ts";
 import { lesson, seriesHousehold } from "./series-fixture.ts";
@@ -33,6 +34,7 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
   const requests: string[] = [];
   const waiting: (() => void)[] = [];
   const listeners: { type: string; listener: () => void }[] = [];
+  const timers: { action: () => void; delay: number }[] = [];
   const element = (more = {}) => ({
     hidden: true, textContent: "", dataset: {}, elements: {}, querySelector: () => null, querySelectorAll: () => [], closest: () => null,
     hasAttribute: () => false, addEventListener() {}, ...more,
@@ -65,7 +67,7 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
       locks: { request: (_name: string, action: () => unknown) => new Promise((resolve) => { waiting.push(() => resolve(action())); }) },
     },
     localStorage: kept, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    addEventListener: listen, setTimeout() {}, clearTimeout() {},
+    addEventListener: listen, setTimeout(action: () => void, delay: number) { timers.push({ action, delay }); }, clearTimeout() {},
     fetch(url: string) { requests.push(url); return new Promise(() => undefined); },
   };
   window.window = window;
@@ -80,6 +82,13 @@ function openFormPage({ wholeForm = true, looksFor = (_selector: string): void =
     },
     /** The browser has read the page to its end. */
     pageRead() { for (const { type, listener } of listeners) if (type === "DOMContentLoaded") listener(); },
+    /** The browser starts to leave the page while it is still arriving: it ends the page and says that it has read it. */
+    startLeaving() {
+      for (const { type, listener } of listeners) if (type === "beforeunload") listener();
+      this.pageRead();
+    },
+    /** The browser has not left the page after this long. */
+    stillThereAfter(delay: number) { for (const timer of timers) if (timer.delay <= delay) timer.action(); },
     /** The page is given its turn to clear the snapshot. */
     async giveLock() { for (const go of waiting.splice(0)) go(); await settled(); },
     /** The browser puts the page away and brings it back from its back-forward cache. */
@@ -124,6 +133,20 @@ test("an event form whose wall script never ran is shown once the page is read w
   assert.deepEqual([inPart.form.hidden, inPart.status.hidden, inPart.returnLink.hidden], [true, false, false]);
   assert.equal(inPart.statusText.textContent, "This page did not load completely.");
   assert.deepEqual([whole.requests, inPart.requests], [[], []]);
+});
+
+test("an event form's page shows nothing new while the browser leaves it before all of it arrived, and shows what it has when the browser stays after all", async (t) => {
+  const { fallback } = await deletionScripts(t);
+  for (const { wholeForm, shown } of [{ wholeForm: true, shown: [false, true] }, { wholeForm: false, shown: [true, false] }]) {
+    const page = openFormPage({ wholeForm });
+    page.run(fallback);
+    page.startLeaving();
+    page.stillThereAfter(longestDeparture - 1);
+    assert.deepEqual([page.form.hidden, page.status.hidden], [true, true], `whole form: ${wholeForm}, while the browser leaves the page`);
+    page.stillThereAfter(longestDeparture);
+    assert.deepEqual([page.form.hidden, page.status.hidden], shown, `whole form: ${wholeForm}, when the browser stays`);
+    assert.deepEqual(page.requests, []);
+  }
 });
 
 test("an event form whose wall script runs is shown only once the snapshot is cleared, however long after the page is read, and the fallback does nothing", async (t) => {

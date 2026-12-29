@@ -181,9 +181,9 @@ const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnec
 const allowedNames: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"],
-  // The browser's: the script that stands in for a wall script that failed, and so can be handed nothing by it. It waits
-  // for a browser that began to leave the page and may not leave it after all (#468).
-  "browser/calendar-fallback.ts": ["setTimeout"],
+  // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
+  // browser that began to leave the page and may not leave it after all (#468, #498).
+  "browser/page-read.ts": ["setTimeout"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // Of the worker of a screensaver plugin, which it keeps to functions.

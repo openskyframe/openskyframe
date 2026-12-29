@@ -2,7 +2,7 @@ import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from ".
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
-import type { FallbackSelectors } from "./browser/form-fallback.ts";
+import type { FormFallbackPage } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { longestDeparture } from "./browser/wall-connection-timing.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
@@ -43,7 +43,8 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   status: hookSelector(wallHooks.mutationStatus),
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
-} satisfies FallbackSelectors)});\n`;
+  longestDeparture,
+} satisfies FormFallbackPage)});\n`;
 
 /**
  * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script

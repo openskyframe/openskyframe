@@ -3,8 +3,9 @@
 // failed never asks the server again, and has not found whether the page is older than a disconnection, so its calendar
 // is taken off the page instead, with the regions around it. The wall script says so itself when it cannot keep the
 // calendar.
-// Browser source (ADR-0013). A script of its own, in the page's head, which imports nothing: it shares one scope with
-// the wall script, which has the same functions, and must run whatever became of that one.
+// Browser source (ADR-0013). A script of its own, in the page's head: it shares one scope with the wall script, which has
+// the same functions, and must run whatever became of that one. So what it imports declares functions alone.
+import { whenPageRead, type PageReadWindow } from "./page-read.ts";
 
 type CalendarFallbackElement = {
   hidden: boolean;
@@ -25,11 +26,7 @@ type CalendarFallbackDocument = {
 };
 
 /** The parts of a browser window the fallback uses. A page passes its own global object. */
-export type CalendarFallbackWindow = {
-  document: CalendarFallbackDocument & { addEventListener(type: "DOMContentLoaded", listener: () => void): void };
-  addEventListener(type: "beforeunload", listener: () => void): void;
-  setTimeout(action: () => void, delay: number): unknown;
-};
+export type CalendarFallbackWindow = PageReadWindow & { document: CalendarFallbackDocument };
 
 /** What the fallback looks for: selectors from the declared hooks, and the id of the page's centre. */
 export type CalendarFallbackPage = {
@@ -62,22 +59,12 @@ export function putCalendarNotShown(document: CalendarFallbackDocument, page: Pi
 }
 
 /**
- * Waits for the browser to have read the page to its end, however long that takes: by then the wall script has run, or
- * never will. So nothing here goes by time, and a slow script is never overtaken. A calendar that is on screen already
- * stays, whatever the wall script did after showing it.
- * Firefox ends a page that is still arriving as it begins to leave it, for a link that was pressed or to load it again,
- * and keeps it on screen until the next page is there. Nothing has failed then: the page says nothing, unless the
- * browser has not left it after all.
+ * Says it once the page is read (`whenPageRead`), when the wall script has not undertaken to show the calendar by then. A
+ * calendar that is on screen already stays, whatever the wall script did after showing it.
  */
 export function sayCalendarNotShown(browser: CalendarFallbackWindow, page: CalendarFallbackPage) {
   const { document } = browser;
-  let leaving = false;
-  const say = () => {
+  whenPageRead(browser, page.longestDeparture, () => {
     if (document.querySelector(page.fallback) && document.querySelector("main")?.hidden !== false) putCalendarNotShown(document, page);
-  };
-  browser.addEventListener("beforeunload", () => { leaving = true; });
-  document.addEventListener("DOMContentLoaded", () => {
-    if (leaving) browser.setTimeout(say, page.longestDeparture);
-    else say();
   });
 }
