@@ -1,2 +1,1 @@
-test/browser/kiosk-link.test.ts
 test/browser/screensaver-plugin.test.ts

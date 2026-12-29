@@ -29,7 +29,10 @@ export function launchTrustedFirefox(profile: string, caPath: string, { textSize
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs = { ...textSize !== undefined && { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 }, ...firefoxSettings };
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
+  // Firefox lays a label over the bottom left corner while a page loads, and a recording shows it. In kiosk mode, as on a
+  // household's display, it does not.
+  const unlabelled = preferences.recordVideo && { args: ["--kiosk"] };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences, ...unlabelled });
 }
 
 /**

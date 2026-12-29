@@ -207,6 +207,8 @@ for (const { what, chosen, field, values, says } of [
       // Once, and in the form of the wall display it is about.
       assert.equal(page.split('id="page-error"').length, 2, name);
       assert.ok(/<form class="idle"[^>]*>\s*<input type="hidden" name="displayId" value="2">(?:(?!<\/form>)[^])*id="page-error"/.test(page), name);
+      // Directly before the label of its control: nothing comes between them.
+      assert.ok(new RegExp(`id="page-error">[^<]*</p>\\s*<label>(?:(?!</label>)[^])* name="${field}"`).test(page), name);
       const invalid = page.match(/<(?:select|input)\b[^>]*aria-invalid="true"[^>]*>/g) ?? [];
       assert.equal(invalid.length, 1, name);
       for (const marked of [new RegExp(` name="${field}"`), / autofocus/, / aria-describedby="page-error/]) assert.match(invalid[0], marked, name);

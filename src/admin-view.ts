@@ -155,7 +155,7 @@ function options<Value extends string>(labels: Record<Value, string>, chosen: Va
 /**
  * A paired wall display in Household administration: its appearance and its idle settings, which the administrator
  * changes and saves, and the way to revoke it. Each control's name says which wall display it belongs to. After idle
- * settings that were refused, their form holds what was typed and says why, above the control it is about: the top of the
+ * settings that were refused, their form holds what was typed and says why, directly above the control it is about: the top of the
  * page can be far from there.
  */
 function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: PageError<FieldInError>, refused?: RefusedIdleSettings) {
@@ -165,12 +165,11 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: 
     fieldErrorAttributes(typeof inError === "object" && inError.display === id && inError.field === field, help);
   const typed = refused?.display === id ? refused : undefined;
   const chosen = typed && Object.hasOwn(idleChoiceLabels, typed.whenIdle) ? typed.whenIdle as IdleChoice : idleSettings.whenIdle;
-  const minutes = (field: "screensaverAfter" | "darkAfter", label: string, stored: number) => `
+  const whyBefore = (field: keyof typeof idleFields) => typed && error && typeof inError === "object" && inError.field === field ? `
+          ${errorMessage(error.message)}` : "";
+  const minutes = (field: "screensaverAfter" | "darkAfter", label: string, stored: number) => `${whyBefore(field)}
           <label>${label} (minutes)<span class="visually-hidden"> of ${which}</span><input name="${idleFields[field]}" type="number" required min="${idleMinutes.min}" max="${idleMinutes.max}" step="1" inputmode="numeric" value="${escapeHtml(typed?.[field] ?? String(stored))}"${errorOn(field)}></label>`;
   const idleHelp = `idle-help-${id}`;
-  const choiceInError = typeof inError === "object" && inError.field === "whenIdle";
-  const why = typed && error ? `
-          ${errorMessage(error.message)}` : "";
   return `
       <li><span class="display-name">Wall display ${id}</span>
         <form class="appearance" method="post" action="${displayAppearancePath}">
@@ -180,9 +179,9 @@ function pairedDisplay({ id, appearance, idleSettings }: PairedDisplay, error?: 
           <button type="submit" aria-label="Save appearance of ${which}">Save appearance</button>
         </form>
         <form class="idle" method="post" action="${displayIdlePath}">
-          <input type="hidden" name="displayId" value="${id}">${choiceInError ? why : ""}
+          <input type="hidden" name="displayId" value="${id}">${whyBefore("whenIdle")}
           <label>When idle<span class="visually-hidden"> of ${which}</span><select name="${idleFields.whenIdle}"${errorOn("whenIdle", idleHelp)}>${options(idleChoiceLabels, chosen)}</select></label>
-          <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${choiceInError ? "" : why}${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
+          <div id="${idleHelp}" class="help">In an ordinary browser, dark is a black page and the screen stays powered.</div>${minutes("screensaverAfter", "Screensaver after", idleSettings.screensaverAfterMinutes)}${minutes("darkAfter", "Dark after", idleSettings.darkAfterMinutes)}
           <button type="submit" aria-label="Save idle settings of ${which}">Save idle settings</button>
         </form>
         <form method="post" action="/admin/displays/revoke">

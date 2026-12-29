@@ -1,0 +1,4 @@
+test/browser/chores-disconnected.test.ts
+test/browser/kiosk-link.test.ts
+test/browser/meal-plan-width.test.ts
+test/browser/meals-disconnected.test.ts
