@@ -4,17 +4,19 @@ import { startIdleDisplay } from "./idle-display.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
-import { monthCalendar } from "./screensaver-calendar.ts";
+import { shorterHeadings, shownDates } from "./calendar-heading.ts";
+import { calendarOfView, datesOfView } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import { readPluginStatus } from "./screensaver-plugin.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
-import { calendarViewMarked, wallScreensaverFramePath } from "./wall-addresses.ts";
-import { monthLaidOut } from "./wall-connection-browser.ts";
+import { calendarViewMarked, calendarViewNamed, wallScreensaverFramePath } from "./wall-addresses.ts";
+import { calendarLaidOut } from "./wall-connection-browser.ts";
 import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
-import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
-import type { ReadElement } from "./screensaver-calendar.ts";
+import type { CalendarData, CalendarPlace, PaintedCanvas, PlaceBox, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
+import type { OtherView, ReadElement } from "./screensaver-calendar.ts";
 import type { FrameMessage } from "./screensaver-frame.ts";
+import type { CalendarViewAddress } from "./wall-addresses.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { WallHook } from "./wall-markup.ts";
 
@@ -23,6 +25,7 @@ type IdleElement = Omit<ReadElement, "querySelector" | "querySelectorAll"> & {
   closest(selector: string): unknown;
   querySelector(selector: string): IdleElement | null;
   querySelectorAll(selector: string): Iterable<IdleElement>;
+  scrollTop?: number;
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
@@ -106,8 +109,11 @@ const pictureColours = {
   hairline: "--picture-hairline", shadow: "--picture-shadow",
 };
 
+/** What scrolls the hours of each view that has them. */
+const hoursScroller = { week: ".week-view", day: ".meals-and-hours, .timed-region" } as const;
+
 /**
- * Starts the idle module on a wall page, live or disconnected. A page without the month view shows no picture, counts its touches
+ * Starts the idle module on a wall page, live or disconnected. A page without a calendar view shows no picture, counts its touches
  * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
@@ -125,8 +131,34 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   const calendarHook = find(hookSelector(wallHooks.pairedCalendar)) ? wallHooks.pairedCalendar : wallHooks.snapshotCalendar;
   const calendarOnPage = () => find(hookSelector(calendarHook));
 
+  type OnIt = Omit<CalendarPlace["calendar"], "x" | "y" | "width" | "bottom">;
+
+  /** Where the page has the dates of a week, a day or an agenda and what is on them, with the hours as if they were scrolled to their start. */
+  function datesOfOther(view: OtherView, calendar: IdleElement, corner: { x: number; y: number }): OnIt {
+    const scrolled = view === "agenda" ? 0 : calendar.querySelector(hoursScroller[view])?.scrollTop ?? 0;
+    const boxOf = (element: IdleElement | null, down = 0): PlaceBox => {
+      const { x, y, width, bottom } = element?.getBoundingClientRect() ?? { ...corner, width: 0, bottom: corner.y };
+      return { x: x - corner.x, y: y - corner.y + down, width, height: bottom - y };
+    };
+    const itemBox = (item: IdleElement) => boxOf(item, item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
+    const [first, second] = Array.from(calendar.querySelectorAll(".hours li"), (hour) => boxOf(hour, scrolled).y);
+    // The planned meals stand over the hours and scroll with them.
+    const meals = calendar.querySelector(".meals");
+    const above = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
+    return {
+      dates: datesOfView(view, calendar).map(({ row, heading, entries, counts }) => {
+        const short = heading?.querySelector(".short-date");
+        return {
+          row: boxOf(row), heading: boxOf(heading), ...short && short.getBoundingClientRect().width > 0 && { shown: short.textContent?.trim() ?? "" },
+          events: entries.map(itemBox), counts: counts.map(itemBox),
+        };
+      }),
+      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above } },
+    };
+  }
+
   /** Where the page has the dates of a month, and what they draw. */
-  function datesOf(calendar: IdleElement, calendarTop: number): Omit<CalendarPlace["calendar"], "x" | "y" | "width" | "bottom"> {
+  function datesOfMonth(calendar: IdleElement, calendarTop: number): OnIt {
     const cells = Array.from(calendar.querySelectorAll("tbody td"));
     const below = (selector: string) => cells.flatMap((cell) => {
       const part = cell.querySelector(selector)?.getBoundingClientRect();
@@ -147,30 +179,38 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     };
   }
 
-  function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
+  /** The form of its name that a view's heading has room for, where that is a shorter one, for the view that is to be shown. */
+  function shorterTitle(heading: IdleElement, shows: CalendarViewAddress) {
+    const form = Array.from(heading.querySelectorAll("span")).findIndex((span) => span.getBoundingClientRect().width > 0);
+    return form > 0 ? shorterHeadings(shows.kind, shownDates(shows))[form - 1] : undefined;
+  }
+
+  function placeOf(calendar: IdleElement, heading: IdleElement, shows: CalendarViewAddress): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
     const title = heading.getBoundingClientRect();
+    const shown = shorterTitle(heading, shows);
     const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
-      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom), ...datesOf(calendar, y) },
-      title: { x: title.x, y: title.y },
+      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom),
+        ...shows.kind === "month" ? datesOfMonth(calendar, y) : datesOfOther(shows.kind, calendar, { x, y }) },
+      title: { x: title.x, y: title.y, ...shown !== undefined && { shown } },
       ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
     };
   }
 
-  function read(calendar: IdleElement, title: string) {
-    const place = placeOf(calendar, find("h1") ?? calendar);
+  function read(calendar: IdleElement, title: string, shows: CalendarViewAddress): CalendarData | undefined {
+    const place = placeOf(calendar, find("h1") ?? calendar, shows);
     // The calendar has no size until the page shows it.
-    return place.calendar.width === 0 ? undefined : { ...monthCalendar(calendar, title), place };
+    return place.calendar.width === 0 ? undefined : { ...calendarOfView(shows.kind, calendar, title), place };
   }
   const titleOf = (heading: IdleElement) => heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? "";
 
-  function monthOnPage() {
+  function viewOnPage() {
     const calendar = calendarOnPage();
     const heading = find("h1");
     const mark = calendar?.dataset[hookDataKey(calendarHook)];
-    return calendar && heading && mark && calendarViewMarked(mark).kind === "month" ? { calendar, title: titleOf(heading) } : undefined;
+    return calendar && heading && mark ? { calendar, title: titleOf(heading), shows: calendarViewMarked(mark) } : undefined;
   }
 
   return {
@@ -178,21 +218,22 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
     idleSettings: () => statedIdleSettings(root) ?? defaultIdleSettings,
     calendar() {
-      const month = monthOnPage();
-      return month && read(month.calendar, month.title);
+      const shown = viewOnPage();
+      return shown && read(shown.calendar, shown.title, shown.shows);
     },
     laidOut(snapshot) {
-      const shown = monthOnPage();
-      // The snapshot of a month alone names it so.
-      if (!shown || snapshot && snapshot.month === undefined) return undefined;
+      const shown = viewOnPage();
+      const shows = snapshot ? calendarViewNamed(snapshot) : shown?.shows;
+      // A reply of another kind of view is not laid out in the page of this one.
+      if (!shown || shows?.kind !== shown.shows.kind) return undefined;
       const title = snapshot?.title ?? shown.title;
-      return monthLaidOut(browser as unknown as BrowserWindow, shown.calendar as unknown as PageElement, snapshot?.calendarHtml, (element) => {
+      return calendarLaidOut(browser as unknown as BrowserWindow, shown.calendar as unknown as PageElement, snapshot?.calendarHtml, (element) => {
         const calendar = element as unknown as IdleElement;
-        const measured = read(calendar, title);
+        const measured = read(calendar, title, shows);
         if (measured || !snapshot) return measured;
         // How much a date has room for is not known: it draws no entry, and counts them all.
-        const asWritten = monthCalendar(calendar, title);
-        return { ...asWritten, days: asWritten.days.map((day) => ({ ...day, events: [], more: day.more + day.events.length })) };
+        const asWritten = calendarOfView(shows.kind, calendar, title);
+        return { ...asWritten, days: asWritten.days.map(({ counts: _, ...day }) => ({ ...day, events: [], more: day.more + day.events.length })) };
       });
     },
     time() {
