@@ -14,6 +14,9 @@
 #                                                          container engine as the server's machine restart, and then
 #                                                          its variant whose wall display is kept from recovering,
 #                                                          which must fail naming the interruption
+#   test/compose-path.sh measure                          stop the server, generate the benchmark household on a fresh
+#                                                          installation of the same version, and run the measurement
+#                                                          harness against it, keeping its record beside the installation
 #   test/compose-path.sh set-up-backups                   set up backups, as an update needs them
 #   test/compose-path.sh install-step <version>           install a version with the install step, by hand
 #   test/compose-path.sh update <version> <expected>      run the update script as root without Node, recording what
@@ -45,11 +48,16 @@ fresh=$INSTALL-fresh
 fresh_tls=$INSTALL-fresh-tls
 fresh_backup_dir=$INSTALL-fresh-backups
 fresh_project=$COMPOSE_PROJECT_NAME-fresh
+# The fresh installation the measurement harness measures, which holds the benchmark household.
+measured=$INSTALL-measured
+measured_tls=$INSTALL-measured-tls
+measured_project=$COMPOSE_PROJECT_NAME-measured
 documentation=docs/installation/backup-restore-and-update.md
 event_title="Install check appointment"
 
 compose_in() { local directory=$1 project=$2; shift 2; (cd "$directory" && COMPOSE_PROJECT_NAME=$project docker compose "$@"); }
 compose() { compose_in "$INSTALL" "$COMPOSE_PROJECT_NAME" "$@"; }
+measured_compose() { compose_in "$measured" "$measured_project" "$@"; }
 fresh_compose() { compose_in "$fresh" "$fresh_project" "$@"; }
 setting() { sed -n "s/^$1=//p" "$INSTALL/.env" | tail -n 1; }
 
@@ -187,6 +195,26 @@ soak_rehearsal() {
   done
   if [ "${runs[0]}" = "${runs[1]}" ]; then echo "Two soak rehearsals titled their events alike: ${runs[0]}"; exit 1; fi
   echo "The soak rehearsal kept from recovering failed, naming the interruption, and both rehearsals removed their events and put back what else they changed."
+}
+
+# The measurement harness (spec #91, #249) on a fresh installation that holds the benchmark household, generated as an
+# administrator generates it, before the server's first start. It fails when an interaction does not complete, and
+# never for a time it measured: slow switches between views end after MEASURE_MINUTES, 10 unless set, and the record says
+# how many there were. The record and its report are kept beside the installation.
+measure() {
+  local password="benchmark lantern meadow river" seed=91 record=$INSTALL-measurement.json report=$INSTALL-measurement.md
+  compose stop openskyframe
+  new_installation "$measured" "$measured_tls" "$(setting OPENSKYFRAME_VERSION)" "$measured_project"
+  measured_compose run --rm certificate-setup set-up-certificates 127.0.0.1
+  measured_compose run --rm --no-deps -T openskyframe node src/command.ts benchmark-household --seed "$seed" <<<"$password"
+  measured_compose up --detach --wait --wait-timeout 120 openskyframe
+  rm -f "$record" "$report"
+  (cd "$checkout" && OPENSKYFRAME_ADMINISTRATOR_PASSWORD=$password npm run measure -- "$origin" \
+    --certificate-authority "$measured_tls/ca.pem" --seed "$seed" --minutes "${MEASURE_MINUTES:-10}" --record "$record" --report "$report")
+  test -s "$report"
+  # The record is of the installation's own version, as the image was built.
+  jq --exit-status --arg version "$(setting OPENSKYFRAME_VERSION)" --argjson seed "$seed" \
+    '.configuration | .artefactVersion == $version and .datasetSeed == $seed' "$record" >/dev/null || { echo "The measurement record is of another installation"; exit 1; }
 }
 
 set_up_backups() {
@@ -388,13 +416,15 @@ restore_check() {
 # and its directories.
 remove() {
   local project
-  for project in "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" "label=com.docker.compose.project=$fresh_project"; do
+  for project in "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" "label=com.docker.compose.project=$fresh_project" \
+    "label=com.docker.compose.project=$measured_project"; do
     docker ps --all --quiet --filter "$project" | xargs -r docker rm --force || true
     docker volume ls --quiet --filter "$project" | xargs -r docker volume rm || true
     docker network ls --quiet --filter "$project" | xargs -r docker network rm || true
   done
   docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGE" | xargs -r docker image rm || true
-  $as_root rm -rf "$INSTALL" "$tls_dir" "$backup_dir" "$recovery_key_file" "$fresh" "$fresh_tls" "$fresh_backup_dir"
+  $as_root rm -rf "$INSTALL" "$tls_dir" "$backup_dir" "$recovery_key_file" "$fresh" "$fresh_tls" "$fresh_backup_dir" \
+    "$measured" "$measured_tls" "$INSTALL-measurement.json" "$INSTALL-measurement.md"
 }
 
 command=${1:-}
@@ -404,6 +434,7 @@ case $command in
   install) install_path "$@" ;;
   install-check) install_check ;;
   soak-rehearsal) soak_rehearsal ;;
+  measure) measure ;;
   set-up-backups) set_up_backups ;;
   install-step) install_step "$@" ;;
   update) update "$@" ;;

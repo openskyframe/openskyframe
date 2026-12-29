@@ -69,6 +69,12 @@ test("the soak test's runs in Firefox that pass and are stopped, and those that 
   }
 });
 
+test("the measurement harness's runs in Firefox, against the whole benchmark household, are a group of their own, as no other group has room for them (#249)", () => {
+  const group = groups.find((each) => filesOf(each).includes("test/browser/measurement.test.ts"));
+  assert.ok(group);
+  assert.deepEqual(filesOf(group), ["test/browser/measurement.test.ts"]);
+});
+
 test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");

@@ -86,7 +86,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing", "measurement"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -119,6 +119,7 @@ jobs:
           - { node: pinned, group: meals-and-chores, runner: ubuntu-24.04-arm }
           - { node: pinned, group: soak, runner: ubuntu-24.04-arm }
           - { node: pinned, group: soak-server-and-pairing, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: measurement, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -461,6 +462,10 @@ jobs:
   # display can cause, once, the server's machine restart being a restart of the container engine, and then a
   # rehearsal whose wall display never gets its network back, which must fail naming that interruption. The 72-hour
   # run itself is never run in CI: it is done on the reference wall display (README.md).
+  #
+  # The job has room, so the measurement harness (#249) runs in it too, against a fresh installation of the same image
+  # that holds the benchmark household. It fails when an interaction does not complete and never for a time measured:
+  # its record is attached to the run, and shown on the run's page.
   soak-rehearsal:
     name: soak rehearsal (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
@@ -536,11 +541,23 @@ jobs:
       - name: Run the soak rehearsal, and the rehearsal kept from recovering
         timeout-minutes: 12
         run: timeout --signal=TERM --kill-after=10s 600s test/compose-path.sh soak-rehearsal
+      - name: Measure the wall display against the benchmark household
+        timeout-minutes: 20
+        run: test/compose-path.sh measure
+      - name: Show the measurement on the run's page
+        run: cat "$INSTALL-measurement.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Attach the measurement record to the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurement-record-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/openskyframe-measurement.*
+          if-no-files-found: error
       - name: Show the soak rehearsals' logs and the server's log
         if: always()
         run: |
           for log in "$INSTALL-soak.log" "$INSTALL-soak-prevented.log"; do if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi; done
           if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+          if [ -f "$INSTALL-measured/compose.yaml" ]; then (cd "$INSTALL-measured" && COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-measured" docker compose logs openskyframe); fi
 
   # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built by
   # the one package build (packaging/packages.ts) from release trees of the checkout and the pinned Node, checked

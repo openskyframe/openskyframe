@@ -365,6 +365,10 @@ _Avoid_: Beta, pre-release
 The per-release document listing every acceptance checklist item, non-functional target and architecture gate with its owning component, its evidence and its result, which the owner signs for one **Release candidate**.
 _Avoid_: Sign-off sheet, QA report
 
+**Measurement record**
+What one run of the measurement harness wrote: how long taps, switches between calendar views and the client's launch took on one configuration, how far the samples spread, and how they were taken. It judges none of them; the targets are judged on the **Reference hardware**.
+_Avoid_: Benchmark result, performance test
+
 **Soak test**
 The 72-hour run of repeated blank and wake, restarts and network interruption on the reference wall display, whose log records each interruption and whether the **Wall display** recovered from it without a touch. Its **Soak rehearsal** is the same run compressed to minutes, which CI runs.
 _Avoid_: Stress test, burn-in
