@@ -161,6 +161,32 @@ async function darkAfterMinutes(shell: KioskShell) {
   return remembered === undefined ? undefined : (JSON.parse(remembered) as KioskIdleSettings).darkAfterMinutes ?? undefined;
 }
 
+/** The longest idle time, in minutes, that a run waits for at each blank and wake on a display whose settings it did not make. */
+const longestDarkTimeKept = 5;
+/** How long the page of a display just opened is given to tell the kiosk session its settings, which may have changed since. */
+const settingsToldWithin = 30_000;
+
+/**
+ * After how many idle minutes a wall display that kept its pairing goes dark, by the household's idle settings, which
+ * the run leaves as they are. Fails when that is late or never, saying what to set and where, so that the run stops at
+ * its start and not after hours at its first blank and wake.
+ */
+export async function darkTimeKept(read: () => Promise<number | undefined>, { clock = realClock }: { clock?: Clock } = {}) {
+  const deadline = clock.now() + settingsToldWithin;
+  for (;;) {
+    const minutes = await read();
+    if (minutes !== undefined && minutes <= longestDarkTimeKept) return minutes;
+    if (clock.now() >= deadline) {
+      throw new Error(`the wall display kept its pairing and the household's idle settings: ${minutes === undefined
+        ? "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"
+        : `it goes dark ${minutes} min after its last touch, and every blank and wake would wait that long`}. `
+        + "The run leaves the household's idle settings as they are. In Household administration, under \"Wall displays\", set \"When idle\" of this wall display "
+        + "to \"Dark only\" and \"Dark after\" to 1 minute, start the run again, and set them back after it");
+    }
+    await clock.pause(1_000);
+  }
+}
+
 /** The kiosk session's display, on its machine reached through the shell, with the wall display's page Playwright drives. */
 export function kioskDisplay(shell: KioskShell, page: () => Page): KioskDisplay {
   return {

@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
 import { recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
-import { blankAndWake, kioskDisplay, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
+import { blankAndWake, darkTimeKept, kioskDisplay, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
 
 /** A clock whose pauses pass at once, moving its time on. */
 function steppedClock() {
@@ -109,6 +109,23 @@ test("the idle time a blank and wake waits for is the one the wall page last tol
   assert.equal(await idleSeconds('{"darkAfterMinutes":1,"nightHours":null}\n'), 60);
   assert.equal(await idleSeconds('{"darkAfterMinutes":null,"nightHours":null}\n'), undefined);
   assert.equal(await idleSeconds(""), undefined);
+});
+
+test("a run whose wall display kept its pairing goes on when the household has it go dark within 5 minutes, also when its page tells the kiosk session so only a moment later", async () => {
+  assert.equal(await darkTimeKept(async () => 1, { clock: steppedClock() }), 1);
+  assert.equal(await darkTimeKept(async () => 5, { clock: steppedClock() }), 5);
+  const clock = steppedClock();
+  assert.equal(await darkTimeKept(async () => clock.now() < 10_000 ? 360 : 1, { clock }), 1);
+});
+
+test("a run whose wall display kept its pairing stops at its start when the household has it go dark late or never, saying what to set and where, and that the run changes nothing of it", async () => {
+  const toSet = 'The run leaves the household\'s idle settings as they are. In Household administration, under "Wall displays", set "When idle" of this wall display to "Dark only" and "Dark after" to 1 minute, start the run again, and set them back after it';
+  for (const [minutes, why] of [[360, "it goes dark 360 min after its last touch, and every blank and wake would wait that long"], [6, "it goes dark 6 min after its last touch, and every blank and wake would wait that long"],
+    [undefined, "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"]] as const) {
+    const clock = steppedClock();
+    await assert.rejects(darkTimeKept(async () => minutes, { clock }), { message: `the wall display kept its pairing and the household's idle settings: ${why}. ${toSet}` });
+    assert.ok(clock.now() <= 60_000, `Expected the run to stop within a minute, not after ${clock.now() / 1000} s`);
+  }
 });
 
 /** A stand-in for the command that reaches the wall display's machine: it records what it was given, and answers. */

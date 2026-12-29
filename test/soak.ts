@@ -47,7 +47,7 @@ import {
   type Look, type PuttingBack, type Sampler, type SoakResult, type WallReading, type Watcher,
 } from "./soak-run.ts";
 import { until } from "./client-package/kiosk-display.ts";
-import { kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
+import { darkTimeKept, kioskAdapter, type KioskAdapter } from "./soak-kiosk.ts";
 
 /** How long the run waits for any one thing a browser should show while it sets up and changes events. */
 const shownWithin = 90_000;
@@ -613,7 +613,8 @@ export async function soak(asked: SoakArguments, { write = console.log, signal }
         await wallPage.reload();
         await until("the wall page telling the kiosk session that it goes dark after 1 minute", 120, async () => await kiosk.darkAfterMinutes() === 1 ? true : undefined);
       }
-      const minutes = await kiosk.darkAfterMinutes();
+      // Only a blank and wake waits for the display to go dark.
+      const minutes = await (watched === "kept" && asked.kinds.includes("blank and wake") ? darkTimeKept(kiosk.darkAfterMinutes) : kiosk.darkAfterMinutes());
       header(`the watched wall display ${minutes === undefined ? "has told the kiosk session of no time after which it goes dark" : `goes dark ${minutes} min after its last touch`}`
         + (watched === "kept" ? ", by the household's idle settings, which the run leaves as they are" : ", which the run set for its own wall display"));
     }

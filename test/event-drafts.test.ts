@@ -439,6 +439,8 @@ test("whether the answer to a save was lost stays in the draft as the connection
   assert.equal(sentWith(() => {}), true);
   // Nor of a later one that the browser sends by itself after one the module knew of.
   assert.equal(sentWith((panel) => { panel.keepDraft(false, "sent"); panel.submit(); }), true);
+  // Nor of one after a draft that was kept as the panel closed, which sent nothing, on a page the browser then restored.
+  assert.equal(sentWith((panel) => panel.keepDraft(false)), true);
 });
 
 test("a deletion that the browser sends, its script having thrown, takes the drafts about the event with it once the calendar says it was done", () => {

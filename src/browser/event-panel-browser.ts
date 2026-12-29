@@ -89,10 +89,10 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
 
   // An event that is gone, or may not be shown, has no draft any more, whatever its form still holds.
   let gone = false;
-  // What the draft was kept with last: whether a save of it was sent whose answer has not come.
+  // What the draft was kept with as the connection module had the form sent: whether that is a save whose answer is awaited.
   let keptAnswerLost: boolean | undefined;
   function keepDraft(answerLost: boolean, sent?: "sent") {
-    keptAnswerLost = answerLost;
+    if (sent) keptAnswerLost = answerLost;
     if (gone) return;
     if (!holdsDraft) {
       if (sent) drafts.markGoneAsSent(subject);
