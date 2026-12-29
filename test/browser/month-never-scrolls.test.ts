@@ -407,6 +407,33 @@ for (const pixels of [1, 1.25, 1.5]) test(`the month still does not scroll as it
   assert.deepEqual(problems, []);
 });
 
+// Neither changes the size of the window, of the centre or of the month: its weeks hold it as tall as they are.
+test("the month still does not scroll as the profile filter, or with no region the navigation bar, takes more room while the window stays", { timeout: 90_000 }, async (t) => {
+  const { admin, origin, dataDirectory, wall: paired } = await pairedEditingWall(t);
+  crowd(dataDirectory);
+  await addProfiles(admin, origin);
+  let wall = paired;
+  const problems: string[] = [];
+  for (const [layout, regions, grows] of [
+    ["the default layout", defaultRegions, "form.profile-filter"],
+    ["no region", { top: off, right: off, bottom: off, left: off }, "form.profile-filter"],
+    ["no region", { top: off, right: off, bottom: off, left: off }, ".navigation-bar"],
+  ] as const) {
+    storeRegions(dataDirectory, regions);
+    wall = await newMonth(wall);
+    await openMonth(wall, origin, "2027-05");
+    const week = () => wall.evaluate(() => document.querySelector("tbody > tr")!.getBoundingClientRect().height);
+    const before = await week();
+    for (const more of [66, 0]) {
+      await wall.locator(grows).evaluate((element, more) => { (element as HTMLElement).style.minHeight = more ? `${element.getBoundingClientRect().height + more}px` : ""; }, more);
+      const by = await scrollsBy(wall);
+      if (by > 0) problems.push(`${layout}, ${grows} by ${more} px: scrolls by ${by} px`);
+      if (more ? await week() > before - 5 : Math.abs(await week() - before) > 0.5) problems.push(`${layout}, ${grows} by ${more} px: weeks of ${await week()} px, before ${before} px`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
 test("while the centre changes size, the month is fitted once a frame, and not at all once it stays", { timeout: 60_000 }, async (t) => {
   const { origin, dataDirectory, wall: paired } = await pairedEditingWall(t);
   crowd(dataDirectory);
