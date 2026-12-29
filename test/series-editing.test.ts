@@ -641,6 +641,13 @@ test("a series form that is out of date and posted by a script that never heard 
   const event = await post(repeat.path, withFields(repeat.fields, { revision: "out-of-date", answerLost: "yes" }), wall);
   assert.equal(event.status, 409);
   assert.match(await event.text(), /data-mutation-error>This event has changed since you opened this form\. Review the current event before saving your changes\.<\/p>/);
+
+  // The save whose answer was lost made the event a series: the next post of the same form is answered about the series.
+  const weekly = withFields(repeat.fields, { repeats: "weekly", password });
+  assert.equal((await post(repeat.path, weekly, wall)).status, 303);
+  const series = await post(repeat.path, withFields(weekly, { answerLost: "yes" }), wall);
+  assert.equal(series.status, 409);
+  assert.match(await series.text(), /data-mutation-error>This series has changed since you opened this form\. Review the current series before saving your changes\.<\/p>/);
 });
 
 test("Cancel on a series review that is out of date returns to the series form with the draft and the current series, as a stale save does, and on one whose series is gone it is answered as missing", async (t) => {

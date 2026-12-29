@@ -649,6 +649,22 @@ test("when a deletion that reached the server was sent as the connection dropped
   assert.equal(deletionRequests().length, 1);
 });
 
+test("a deletion that was stored and answered with a server error by something in front of the server pauses deleting, does not say that it was refused, and the next reply says that the event is gone (#456)", async () => {
+  for (const status of [500, 502, 504]) {
+    const { display, network, deletion, form, deletionRequests } = await deletingConfirmation();
+    deletion.reply(status, "<h1>Bad gateway</h1>");
+    await settled();
+    assert.deepEqual(form.shown, { ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false });
+
+    display.clock.advance(15_000);
+    await settled();
+    network.requests[3].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+    await settled();
+    assert.deepEqual(form.shown, eventGone);
+    assert.equal(deletionRequests().length, 1);
+  }
+});
+
 test("a deletion with no reply after 4 seconds shows the connection as lost and is not sent again", async () => {
   const { display, form, deletionRequests } = await deletingConfirmation();
 

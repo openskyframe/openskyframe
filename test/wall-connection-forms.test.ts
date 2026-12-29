@@ -747,7 +747,7 @@ test("a change refused because the household is being updated shows the server's
 test("a refusal that carries no message is shown in the display's own words", async () => {
   const { change, form } = await savingForm();
 
-  change.reply(500, {});
+  change.reply(400, {});
   await settled();
 
   assert.deepEqual(form.shown, { ...savingAllowed, error: "The calendar server did not accept this change." });
@@ -946,8 +946,8 @@ const notChangeReplies: [string, unknown][] = [
   ["stale with a revision that is not text", { outcome: "stale", message: "Another wall display changed this event.", currentEventHtml: "<h2>Dentist at 4 pm</h2>", revision: 2 }],
 ];
 
-test("a change answered with a body that is not the declared change reply shows \"The calendar server did not accept this change.\" on the error line for any status that is not 2xx, with the draft, the revision and the current-event panel as they were, and asks nothing", async () => {
-  for (const status of [400, 403, 404, 409, 500]) {
+test("a change answered with a body that is not the declared change reply shows \"The calendar server did not accept this change.\" on the error line for a status that says the request was refused, with the draft, the revision and the current-event panel as they were, and asks nothing", async () => {
+  for (const status of [400, 403, 404, 409]) {
     for (const [name, body] of notChangeReplies) {
       const { change, form, moments, network } = await savingForm();
 
@@ -966,8 +966,8 @@ test("a change answered with a body that is not the declared change reply shows 
   }
 });
 
-test("a change answered with a body that is not the declared change reply says the calendar server is unavailable for a 2xx status: the change may have been applied, so nothing says it was refused", async () => {
-  for (const status of [200, 201, 204, 299]) {
+test("a change answered with a body that is not the declared change reply says the calendar server is unavailable for a 2xx status and for a server error: the change may have been applied, so nothing says it was refused", async () => {
+  for (const status of [200, 201, 204, 299, 500, 502, 503, 504]) {
     for (const [name, body] of notChangeReplies) {
       const { change, form, moments, network } = await savingForm();
 
@@ -1182,13 +1182,22 @@ for (const [failure, fail, lostAt] of [
   });
 }
 
-test("a current-event reply that is not the declared change reply is shown as a change answered so is: the calendar server did not accept this change for a status that is not 2xx, and the calendar server is unavailable for a form page answered 200", async () => {
+test("a current-event reply that is not the declared change reply is shown as a change answered so is: the calendar server did not accept this change for a status that says the request was refused, and the calendar server is unavailable for a server error and for a form page answered 200", async () => {
   const refused = await askingForCurrentEvent();
-  refused.currentEventRequest.reply(500, "<html>Server error</html>");
+  refused.currentEventRequest.reply(400, "<html>Bad request</html>");
   await settled();
   assert.deepEqual(refused.form.shown, { ...currentEventOffered, error: "The calendar server did not accept this change." });
   assert.equal(refused.form.currentEvent, undefined);
   assert.equal(refused.form.revision, "revision-1");
+
+  // The review is offered again once the server answers.
+  const failed = await askingForCurrentEvent();
+  failed.currentEventRequest.reply(502, "<html>Bad gateway</html>");
+  await settled();
+  assert.deepEqual(failed.form.shown, savingPaused);
+  assert.equal(failed.form.revision, "revision-1");
+  await nextReply(failed, "changed");
+  assert.deepEqual(failed.form.shown, currentEventOffered);
 
   // A server from before the request for the current event answers the GET with the form page.
   const page = await askingForCurrentEvent();
@@ -1630,6 +1639,8 @@ for (const each of editForms) {
       const opened = await open();
       (await pressSave(opened)).reply(status, body);
       await settled();
+      assert.deepEqual(opened.form.shown, savingPaused);
+      assert.deepEqual(opened.form.fields, typed);
       await nextReply(opened, "changed");
       assert.equal(opened.form.shown?.message, changedAfterLostAnswer);
       await review(opened, each, "revision-2");
@@ -1663,6 +1674,21 @@ for (const each of editForms) {
     assert.equal(opened.form.shown?.error, errorAfterLostAnswer);
   });
 }
+
+test("the form that makes a single event repeat, whose save the browser sent and nobody heard the outcome of, does not say who made the change it is told of (#456)", async () => {
+  const opened = openForm(wallDisplay(), "edit", {}, undefined, "series");
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  opened.page.pressSubmit();
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(opened.form.nativeSubmissions, 1);
+  await nextReply(opened, "changed");
+  // The save, had it been stored, has made the event a series.
+  assert.equal(opened.form.shown?.message, "This series has changed since you opened this form.");
+});
 
 for (const each of editForms) {
   test(`${each.name} that shows the current event goes on showing it when a snapshot reply that was asked for before the review says that the event was changed, and the next press saves (#456)`, async () => {

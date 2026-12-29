@@ -382,10 +382,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // The server answered, but not with a change reply. With a status that says the request succeeded it may
         // have applied the change, and so it may with a server error, which something in front of the server can answer
         // with once the change is stored: the next reply tells the household. With any other it did not.
-        const succeeded = reply.status >= 200 && reply.status <= 299;
-        const failed = reply.status >= 500;
-        if (saves && (succeeded || failed)) answerLost = true;
-        if (succeeded || (failed && event === undefined)) showServerUnavailable();
+        const mayBeStored = (reply.status >= 200 && reply.status <= 299) || reply.status >= 500;
+        if (saves && mayBeStored) answerLost = true;
+        if (mayBeStored) showServerUnavailable();
         else if (asksAfresh) showAskedInVain("");
         else showRefusal(words.notAccepted);
       } else if (change.outcome === "applied") {

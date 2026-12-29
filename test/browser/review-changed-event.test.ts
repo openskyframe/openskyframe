@@ -97,7 +97,7 @@ test("pressing \"Review current event\" after a second wall display changed the 
 });
 
 /** Adds an event on June 9, 2027, from an open calendar, and opens the form that `edit` names about it. */
-async function openFormAbout(wall: Page, title: string, edit: "Edit" | "Edit entire series") {
+async function openFormAbout(wall: Page, title: string, edit: "Edit" | "Edit entire series" | "Make this repeat") {
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill(title);
   await wall.getByLabel("Start", { exact: true }).fill("2027-06-09T09:00");
@@ -108,7 +108,7 @@ async function openFormAbout(wall: Page, title: string, edit: "Edit" | "Edit ent
   await openForm(wall, title, edit);
 }
 
-async function openForm(wall: Page, title: string, edit: "Edit" | "Edit entire series") {
+async function openForm(wall: Page, title: string, edit: "Edit" | "Edit entire series" | "Make this repeat") {
   await wall.getByRole("link", { name: title }).first().click();
   await wall.getByRole("link", { name: edit, exact: true }).click();
   await wall.getByLabel("Title").waitFor();
@@ -116,9 +116,10 @@ async function openForm(wall: Page, title: string, edit: "Edit" | "Edit entire s
 
 /**
  * The server is given the next save this wall display's browser sends and stores it, and the connection drops before the
- * browser hears so. Returns the status it was stored with, once it was.
+ * browser hears so, or something in front of the server answers `answeredInstead`. Returns the status it was stored with,
+ * once it was.
  */
-async function loseNextAnswer(display: BrowserContext) {
+async function loseNextAnswer(display: BrowserContext, answeredInstead?: number) {
   let stored: number | undefined;
   await display.route((url) => url.pathname === "/wall/events/edit", async (route) => {
     const request = route.request();
@@ -127,7 +128,8 @@ async function loseNextAnswer(display: BrowserContext) {
       headers: await request.allHeaders(), data: request.postData() ?? "", ignoreHTTPSErrors: true, maxRedirects: 0,
     });
     stored = answer.status();
-    await route.abort();
+    if (answeredInstead === undefined) await route.abort();
+    else await route.fulfill({ status: answeredInstead, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
   });
   return () => stored;
 }
@@ -191,4 +193,36 @@ test("a form that is opened again with the draft of a save whose answer was lost
   await wall.getByRole("alert").filter({ hasText: "This series has changed since you opened this form. Review the current series before saving your changes." }).waitFor();
   assert.equal(await saysAnotherDisplay(wall), false);
   assert.equal(await wall.getByLabel("Title").inputValue(), "Cello lesson");
+});
+
+test("a save answered 502 after it was stored does not read as refused, and neither the edit form nor the form that makes the event repeat then says that another wall display changed it (#456)", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin, display } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await openFormAbout(wall, "Dentist", "Edit");
+  await wall.getByLabel("Title").fill("Dentist, moved");
+  const eventStoredWith = await loseNextAnswer(display, 502);
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByText("The calendar server is unavailable. Saving is paused.", { exact: true }).waitFor();
+  assert.equal(eventStoredWith(), 200);
+  assert.equal(await wall.getByText("did not accept").count(), 0);
+  await wall.getByRole("button", { name: "Review current event" }).waitFor({ timeout: 25_000 });
+  await wall.getByText("This event has changed since you opened this form.", { exact: true }).waitFor();
+  assert.equal(await saysAnotherDisplay(wall), false);
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.locator("[data-paired-calendar]").waitFor();
+
+  await openForm(wall, "Dentist, moved", "Make this repeat");
+  await wall.getByRole("combobox", { name: "Repeats", exact: true }).selectOption({ label: "Weekly" });
+  await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+  const seriesStoredWith = await loseNextAnswer(display);
+  await wall.getByRole("button", { name: "Save series" }).click();
+  for (let waited = 0; seriesStoredWith() === undefined && waited < 50; waited++) await wall.waitForTimeout(100);
+  assert.equal(seriesStoredWith(), 303);
+  await wall.waitForTimeout(500);
+  await wall.goto(origin + june);
+  await openForm(wall, "Dentist, moved", "Edit entire series");
+  await wall.getByText("This series has changed since you opened this form.", { exact: true }).waitFor();
+  await wall.getByRole("button", { name: "Review current series" }).click();
+  await wall.getByRole("alert").filter({ hasText: "This series has changed since you opened this form. Review the current series before saving your changes." }).waitFor();
+  assert.equal(await saysAnotherDisplay(wall), false);
 });
