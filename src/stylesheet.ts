@@ -180,11 +180,14 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 /* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
    bar's one row, as at 200% text or as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto
    a row of its own, and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does
-   it wrap between its words. */
-.navigation-bar .access { margin-right: var(--space-8); }
+   it wrap between its words. It stands further from the switch than the bar's controls do from each other, so that it
+   does not read as part of it, and further still from the reference screen's width up, where every layout has room. */
+.navigation-bar .access { margin: 0 var(--space-4); }
+@media (min-width: ${frame.width}px) { .navigation-bar .access { margin: 0 var(--space-8); } }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
-   calendar is shown with and leads nowhere, and its label is the size of theirs. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
-   text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
+   calendar is shown with and leads nowhere, and its label is the size of theirs. Where a row of the bar cannot hold its
+   label, as at 320 px wide with 200% text, the label wraps between its words and the button grows taller, so that it
+   stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
 .navigation-bar button { margin: 0; padding: 0 var(--space-12); font-size: var(--type-label); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
