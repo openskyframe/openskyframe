@@ -3,6 +3,7 @@
 import { putCalendarNotShown, type CalendarFallbackWindow } from "./calendar-fallback.ts";
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
   calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
@@ -550,13 +551,20 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null, release: ((
   }
 }
 
+/** Keeps the headings of a week whole for once, on a calendar that is gone before any of them can change its size. */
+function fitWeekHeadingsNow(within: PageElement) {
+  const week = within.querySelector(".week-view") as Sized | null;
+  if (week) keepWeekHeadingsWhole({ headings: Array.from(within.querySelectorAll(".week h2 > :first-child")) as Sized[], week, property: weekHeadingProperty, outline: focusOutlineRoom, whenResized: () => {} });
+}
+
 /**
- * Has the page lay out the month of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
- * that; without a reply, the month it shows, fitted anew. The reply's calendar takes the place of the page's own for as
- * long as this takes, in which the browser draws nothing: how many entries a date has room for depends on the text size,
- * the display's fonts and the date's meals, which the page alone can measure.
+ * Has the page lay out the calendar of a snapshot reply, as it would show it (drawReadOnly), and gives what `read` makes of
+ * that; without a reply, the calendar it shows, a month fitted anew. The reply's calendar takes the place of the page's own
+ * for as long as this takes, in which the browser draws nothing: how many entries a date has room for, and where each of
+ * them is, depends on the text size, the display's fonts and the date's meals, which the page alone can measure. The hours
+ * of a week and of a day are scrolled as the page has them.
  */
-export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
+export function calendarLaidOut<Read>(browser: Scrolled, calendar: PageElement, calendarHtml: string | undefined, read: (calendar: PageElement) => Read): Read {
   const place = placeOf(browser);
   const centre = calendar.closest("main");
   const [hidden, centreHidden] = [calendar.hidden, centre?.hidden ?? false];
@@ -577,7 +585,12 @@ export function monthLaidOut<Read>(browser: Scrolled, calendar: PageElement, cal
     calendar.hidden = true;
     reply.hidden = false;
     if (centre) centre.hidden = false;
+    fitWeekHeadingsNow(reply);
     fitMonthNow(reply);
+    for (const [index, [left, top]] of (place.within ?? []).entries()) {
+      const scroller = reply.querySelector(scrollers[index]);
+      if (scroller && top > 0) Object.assign(scroller, { scrollLeft: left, scrollTop: top });
+    }
     return read(reply);
   } finally {
     reply?.remove();
@@ -724,7 +737,10 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
-/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+/**
+ * Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs.
+ * Its years are not marked: no receipt stands beside it.
+ */
 function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
   const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
   heading.setAttribute("aria-label", title);
@@ -772,8 +788,11 @@ const placeKey = "openskyframe.wall.place";
 /** Where it leaves how a calendar view is scrolled, for the calendar behind an event panel that is opened from it. */
 const calendarPlaceKey = "openskyframe.wall.calendarPlace";
 
-/** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
-const scrollers = [".wall-calendar main", ".week-view", ".timed-region"];
+/**
+ * What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. A day with meals
+ * scrolls them together with its hours, in the element around both, which is the first of the two in the document.
+ */
+const scrollers = [".wall-calendar main", ".week-view", ".meals-and-hours, .timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
 type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
@@ -978,6 +997,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         if (value === undefined) root.removeAttribute(hook);
         else root.setAttribute(hook, value);
       }
+    },
+    idleSettings: () => statedIdleSettings(browser.document.documentElement),
+    applyIdleSettings(settings) {
+      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
     sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },

@@ -5,10 +5,11 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import type { Appearance } from "../src/browser/appearance.ts";
+import { defaultIdleSettings, type IdleSettings } from "../src/browser/idle-settings.ts";
 import { invalidationKey, snapshotKey, snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
 import { calendarViewNamed, type CalendarViewAddress } from "../src/browser/wall-addresses.ts";
 import { connectWallDisplay, type CalendarView, type DisconnectedScreen, type WallClock } from "../src/browser/wall-connection.ts";
-import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+import { inMemoryClock, inMemoryIdleness, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
 const noon = Date.UTC(2027, 5, 1, 12);
@@ -17,6 +18,7 @@ const juneWithSwimming = "<table><tr><td>Dentist</td><td>Swimming</td></tr></tab
 const privateJune = "<table><tr><td>Private appointment</td></tr></table>";
 const darkAndReduced: Appearance = { theme: "dark", effects: "reduced" };
 const lightAndFull: Appearance = { theme: "light", effects: "full" };
+const darkAfterAnHour: IdleSettings = { whenIdle: "dark", screensaverAfterMinutes: 5, darkAfterMinutes: 60 };
 const disconnectedJune = "go to /wall/calendar?disconnected=1&month=2027-06";
 
 /** What the server answers a snapshot request with. */
@@ -49,6 +51,7 @@ function wallDisplay(now = noon) {
     rendered: Partial<CalendarView> = {},
     browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
     appearance?: Appearance,
+    idleSettings?: IdleSettings,
   ) {
     const network = inMemoryNetwork(clock, browser);
     const moments: Moment[] = [];
@@ -68,7 +71,7 @@ function wallDisplay(now = noon) {
       kept: snapshots.lastKept(),
       markedDisconnected: snapshots.wasDisconnected(),
       requests: network.requests.length,
-    }), appearance);
+    }), appearance, { idleSettings });
     connectWallDisplay({ storage, clock, network, page });
     const moment = (told: string) => moments.filter((each) => each.told === told);
     return { network, page, moments, moment };
@@ -2399,6 +2402,87 @@ for (const ending of ["its 24 hours are up", "another page clears it", "the disp
 
     assert.equal(page.screen()?.calendar, undefined);
     assert.equal(page.appearance(), undefined);
+  });
+}
+
+// #366: the wall display's idle settings, which travel as its appearance does.
+for (const { view } of livePages) {
+  const kind = (view as { kind: string }).kind;
+
+  test(`a page of kind "${kind}" states the idle settings a snapshot reply carries, and then those a later reply carries, tells what is idle of each, and stays open`, async () => {
+    const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+    const network = inMemoryNetwork(clock);
+    const idleness = inMemoryIdleness({ covered: false });
+    const page = inMemoryPage(view as Parameters<typeof inMemoryPage>[0], undefined, lightAndFull, { idleSettings: defaultIdleSettings });
+    connectWallDisplay({ storage, clock, network, page, idleness });
+    await settled();
+    const seen = [page.idleSettings()];
+    const later: IdleSettings = { whenIdle: "screensaver", screensaverAfterMinutes: 1440, darkAfterMinutes: 1 };
+    for (const [index, idleSettings] of [darkAfterAnHour, later].entries()) {
+      network.requests[index].reply(200, { ...snapshotReply(june, noon), eventState: "current", idleSettings });
+      await settled();
+      seen.push(page.idleSettings());
+      assert.equal(idleness.timesSettingsChanged(), index + 1);
+      clock.advance(15_000);
+      await settled();
+    }
+
+    assert.deepEqual(seen, [defaultIdleSettings, darkAfterAnHour, later]);
+    assert.equal(page.revealed(), true);
+    assert.deepEqual(page.instructions.filter((told) => told !== "show form"), ["reveal"]);
+  });
+}
+
+test("a snapshot reply's idle settings are kept with the snapshot, and an opened month view has kept those it states by the time it is revealed", async () => {
+  const display = wallDisplay();
+  const { network, moment } = display.openMonthView({}, {}, lightAndFull, darkAfterAnHour);
+  await settled();
+  assert.deepEqual(moment("reveal")[0].kept?.idleSettings, darkAfterAnHour);
+
+  network.requests[0].reply(200, { ...snapshotReply(june, noon), idleSettings: defaultIdleSettings });
+  await settled();
+  assert.deepEqual(display.snapshots.lastKept()?.idleSettings, defaultIdleSettings);
+});
+
+for (const [what, idleSettings] of [
+  ["an unknown choice", { ...darkAfterAnHour, whenIdle: "never" }],
+  ["no choice", { screensaverAfterMinutes: 10, darkAfterMinutes: 360 }],
+  ["a time of 0 minutes", { ...darkAfterAnHour, screensaverAfterMinutes: 0 }],
+  ["a time of 1,441 minutes", { ...darkAfterAnHour, darkAfterMinutes: 1441 }],
+  ["a time that is no whole number", { ...darkAfterAnHour, darkAfterMinutes: 60.5 }],
+  ["a time written as text", { ...darkAfterAnHour, darkAfterMinutes: "60" }],
+  ["a time left out", { whenIdle: "both", screensaverAfterMinutes: 10 }],
+  ["dark no later than the screensaver in the choice of both", { whenIdle: "both", screensaverAfterMinutes: 60, darkAfterMinutes: 60 }],
+  ["another shape", "dark"],
+  ["nothing in it", null],
+] as const) {
+  test(`a snapshot reply whose idle settings have ${what} is neither kept nor applied`, async () => {
+    const display = wallDisplay();
+    const { network, page } = display.openMonthView({}, {}, lightAndFull, darkAfterAnHour);
+    await settled();
+
+    network.requests[0].reply(200, { ...snapshotReply(juneWithSwimming, noon, "revision-2"), idleSettings });
+    await settled();
+
+    assert.deepEqual(page.idleSettings(), darkAfterAnHour);
+    assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+  });
+}
+
+for (const [what, kept, expected] of [
+  ["the kept idle settings", darkAfterAnHour, darkAfterAnHour],
+  ["the default ones when the kept snapshot has none", undefined, defaultIdleSettings],
+] as const) {
+  test(`a disconnected calendar page has ${what} from its opening, before it has waited for anything, and goes on with them once its snapshot's 24 hours are up`, async () => {
+    const display = wallDisplay();
+    await display.snapshots.keep({ ...snapshotReply(june, noon), idleSettings: kept }, noon);
+
+    const { page } = display.openDisconnectedPage();
+    assert.deepEqual(page.idleSettings(), expected);
+    display.clock.advance(day);
+    await settled();
+    assert.equal(page.screen()?.title, "Connection lost");
+    assert.deepEqual(page.idleSettings(), expected);
   });
 }
 

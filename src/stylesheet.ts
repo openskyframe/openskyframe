@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  endRegionsAttribute, headingFormClasses, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
+  endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
   toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
@@ -67,8 +67,8 @@ const timedRegionPlaces = [
 ].join("\n");
 
 // The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
-// its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
-// timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// its all-day region draws, one as tall as the longest list of meals under them, then one for the dates' timed regions. The
+// headings and the lanes stay in place while the meals and the timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
 // The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
 // measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
 // dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
@@ -78,12 +78,12 @@ const timedRegionPlaces = [
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
 const weekPlaces = [
-  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}min-content auto; }
 .week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
 .week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
     const date = hook(wallHooks.dayOfWeek, day);
-    return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
+    return `${date} > h2, ${date} > .blocks, ${date} > .meals, ${date}::before, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
   }),
   ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
@@ -221,7 +221,7 @@ ${heldFrame} > main:has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${n
    pass beneath the bar, with the same room after the last. */
 ${heldFrame} > main:has(.week-view, .day-view) { padding-bottom: var(--frame-margin); }
 ${heldFrame} > main:has(.week-view, .day-view)::after { content: none; }
-${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .timed-region) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
+${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .timed-region, .meals-and-hours) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > main:has(~ .navigation-bar) .week-view > .hours { margin-bottom: calc(var(${navigationBarHeightProperty}) + var(--space-8)); }
 ${heldFrame} > main:has(~ .navigation-bar) .timed-region { padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > .navigation-bar { grid-area: top-bar; justify-self: center; margin-bottom: var(--frame-gap); }
@@ -362,12 +362,15 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* A calendar view's heading takes its capsule beside any receipt and keeps to one line, showing the longest
    of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
    size, against the width each form needs, so that a larger text size asks for more room. It keeps the room its
-   shortest form needs, "Sep 2027" or "12/27/26 – 1/2/27", and a receipt beside it takes a second line in its pill for
-   the rest, inside the toolbar's one height. Should even its shortest form not fit, it ends in an ellipsis. */
-.wall-calendar ${toolbar} h1 { flex: 1 1 0; min-width: min(6em, 100%); container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
-.wall-calendar ${toolbar} h1[${wallHooks.shortHeadingNeeds}] { min-width: min(10em, 100%); }
-.wall-calendar ${toolbar} .receipt { flex: 0 1 auto; padding: var(--space-4) var(--space-12); line-height: 1.2; }
+   shortest form needs, "Sep 2027" or "12/15/27 – 1/11/28", in figures of its own font, and a receipt beside it takes a
+   second line in its pill for the rest, inside the toolbar's one height. Beside a receipt the figures of a week or an
+   agenda leave out the year, so that they fit beside the receipt's longest word in a wide font too. Should even that
+   not fit, the heading gives way and ends in an ellipsis. */
+.wall-calendar ${toolbar} h1 { flex: 1 1 6em; min-width: 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar ${toolbar} h1[${wallHooks.shortHeadingNeeds}] { flex-basis: 15ch; }
+.wall-calendar ${toolbar} .receipt { flex: 0 9999 auto; min-width: min-content; padding: var(--space-4) var(--space-12); line-height: 1.2; }
 ${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
+${toolbar} h1:has(~ .receipt) .${headingYearClass} { display: none; }
 ${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
   ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
   ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[1]} { display: inline; }
@@ -516,7 +519,7 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
 /* The meal overlay's toggle (meals-view.ts), beside the view selector: an outlined pill, as a segment of the selector
-   is, since it changes what the month shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
+   is, since it changes what the calendar shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
    open view's segment is, so that its state shows by more than colour. */
 .meal-overlay-switch { display: flex; margin: 0; }
 .meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); border-radius: var(--radius-pill);
@@ -648,6 +651,22 @@ td > .events { margin-top: var(--space-4); }
 .meals a:hover { background: var(--fill-accent); }
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
+/* In the agenda and the day view the meals stand beside each other under the date's events, in the events' columns. */
+.agenda .meals, .meals-and-hours > .meals { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); margin: 0; }
+/* The rule parts them from the events they follow, and is not drawn where they follow none. */
+.agenda h2 + .meals { padding-top: 0; border-top: 0; }
+/* In the day view they scroll away with the timed region, for the reason the week's do (below), between the line under
+   the all-day events and one of their own. */
+.meals-and-hours { flex: 1; min-height: 0; overflow-y: auto; }
+.meals-and-hours > .meals { padding: var(--space-4) var(--space-24) var(--space-4) calc(var(--space-24) + var(--hour-axis) + var(--space-8)); border-top: 0;
+  border-bottom: 2px solid var(--color-border); }
+.meals-and-hours > .timed-region { overflow: visible; }
+/* In the week view each date's are the last of its all-day region, in the row under the lanes. That row scrolls away
+   with the timed regions, since a date's meals have no limit and what stays in place takes its room from the hours. A
+   line under it, as under the lanes, ends the all-day region, and each date has its column in it, with meals or none. */
+.week .meals { grid-row: -3 / -2; align-content: start; min-width: 0; margin: 0; padding: var(--space-4); border-top: 0; }
+.week-view:has(.meals) .week > li::before { content: ""; grid-row: -3 / -2; border-left: 1px solid var(--color-border); }
+.week-view:has(.meals)::after { content: ""; grid-column: 1 / -1; grid-row: -3 / -2; align-self: end; border-bottom: 2px solid var(--color-border); }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 /* A month with nothing in it says so inside its grid, at the foot of its last week, where no date draws anything, so
    that it takes no height from the weeks. */
@@ -684,7 +703,7 @@ td > .events { margin-top: var(--space-4); }
 .timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
 /* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
-.timed-region:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
+.timed-region:focus-visible, .meals-and-hours:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
 .timed-region > ol { display: contents; }
 .timed-region li { display: block; }
 /* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
@@ -750,7 +769,7 @@ ${timedRegionPlaces}
 .week h2 time[aria-current] { padding-inline: var(--space-4); border-radius: var(--radius-date); text-align: center; }
 .week h2 a { border-radius: var(--radius-date); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
-${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
+${weekend.map((date) => `${date} > .blocks, ${date}::before`).join(", ")} { background: var(--fill-weekend); }
 .week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);
   grid-template-columns: 0 repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
 .week-view > .hours { grid-column: 1 / -1; grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none;
@@ -971,7 +990,7 @@ ${panel} ${eventDetails} .profile-label { padding: var(--space-4) var(--space-12
 }
 }
 
-/* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
+/* The pairing code is what its page is read for, from the wall, by someone approving it elsewhere. */
 output { display: block; margin-bottom: var(--space-24); padding: var(--space-32) var(--space-24); border-radius: var(--radius-card);
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -984,13 +1003,22 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+/* Each paired wall display: its name, its appearance and its idle settings, each with the control that saves it, and the control that revokes it. */
 .displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
 .displays .display-name { font-weight: 600; }
 .displays form { display: block; }
-.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
-.displays form.appearance > label { flex: 1 1 8em; }
-.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
+/* A wall display waiting to pair: its code, drawn as the wall draws it, to be compared with the wall. */
+.displays.waiting { margin: 0 0 var(--space-24); }
+.displays.waiting code { font: 700 var(--type-heading)/1.2 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+.displays :is(form.appearance, form.idle) { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays :is(form.appearance, form.idle) > label { flex: 1 1 8em; }
+.displays :is(form.appearance, form.idle) > button { flex: none; max-width: 100%; margin-top: 0; }
+/* The longest choice is read whole, and what is said of it stands under it, before the two times. */
+.displays form.idle > :is(label:first-of-type, .help, .error) { flex-basis: 100%; }
+.displays form.idle > .error { margin-block: 0; }
+.displays form.idle > label > select { text-overflow: ellipsis; }
+.displays form.idle > .help { margin-top: calc(-1 * var(--space-8)); }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
    tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */

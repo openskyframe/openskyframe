@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { runInNewContext, Script } from "node:vm";
-import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { calendarRetryAnswerTimeout, calendarRetryInterval, longestDeparture } from "../src/browser/wall-connection-timing.ts";
@@ -332,6 +332,51 @@ test("a press right after the touch that wakes a dark display is left alone by t
   await lit.wait(5);
   await lit.tap();
   assert.equal(lit.loads(), 5);
+});
+
+test("in the kiosk, where dark powers the screen off and so hides the page, the calendar comes back behind the screen, which is told of nothing but dark", async (t) => {
+  const { fallback } = await calendarPage(t, views.month);
+  const [clock, storage, session] = [inMemoryClock(Date.UTC(2027, 5, 10, 17)), inMemoryStorage(), inMemoryStorage()];
+  const told: string[] = [];
+  let [off, repaired, loads] = [false, false, 0];
+  const open = (state: unknown = null) => {
+    const [layer, screen, idle] = [inMemoryLayer(), inMemoryScreen(), inMemoryPage(repaired ? {} : { calendar: "none" })];
+    if (off) idle.hide();
+    const page = repaired ? undefined : failedPage(fallback, { state, session, hidden: off, displayTime: () => clock.now(), covered: () => layer.over() !== "nothing" });
+    startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), layer, screensaver: inMemoryScreensaver(), page: idle, screen });
+    return { screen, idle, page };
+  };
+  let shown = open();
+  const wait = async (minutes: number) => {
+    for (let minute = 0; minute < minutes; minute++) {
+      clock.advance(60_000);
+      shown.page?.coverChanged();
+      const words = shown.screen.told.splice(0);
+      told.push(...words);
+      if (words.includes("dark")) {
+        off = true;
+        shown.idle.hide();
+        shown.page?.coverChanged();
+      }
+      await shown.page?.advance(60_000);
+      shown.page?.requests.at(-1)?.reply();
+      await settled();
+      const next = shown.page?.opened[0];
+      if (!next) continue;
+      loads++;
+      shown = open(next.state);
+    }
+  };
+  await wait(365);
+  assert.equal(off, true);
+  const before = loads;
+  await wait(5);
+  assert.equal(loads, before + 5, "it goes on behind the screen");
+  repaired = true;
+  await wait(1);
+  assert.equal(shown.page, undefined, "the calendar is there before anybody touches the display");
+  await wait(400);
+  assert.deepEqual([...told, ...shown.screen.told], ["dark"]);
 });
 
 test("a page that opens itself again while it is hidden leaves no mark, as the wall display's other pages leave none", async (t) => {

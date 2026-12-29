@@ -7,9 +7,11 @@ test/client-package.test.ts
 test/compose-renew-certificate-script.test.ts
 test/compose-update-script.test.ts
 test/development-tools.test.ts
+test/display-backstop.test.ts
 test/install-check.test.ts
 test/kiosk-autostart.test.ts
 test/kiosk-client.test.ts
+test/kiosk-idle.test.ts
 test/kiosk-setup.test.ts
 test/kiosk-state.test.ts
 test/maintainer-scripts.test.ts

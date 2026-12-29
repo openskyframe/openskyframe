@@ -5,7 +5,7 @@
 // moment as the fullest part of the screen asks for. That holds for any month and any screen: there is no arrangement of
 // pieces that cannot go slowly enough. ADR-0025 has how it was measured.
 // Browser source (ADR-0013). Calculation alone.
-import { limited, poseAt, roundLasts, stillFrom, turned } from "./falling-motion.ts";
+import { limited, poseAt, roundLasts, sizeAt, stillFrom, turned } from "./falling-motion.ts";
 import type { Fall, FallingPiece } from "./falling-motion.ts";
 
 /**
@@ -14,6 +14,8 @@ import type { Fall, FallingPiece } from "./falling-motion.ts";
  * count leaves out is little, and has the room from here to 2.
  */
 export const mostInASecond = 1.75;
+/** The same for a week, a day or an agenda, whose cards are larger, with more lines on each, so that the picture comes as near to its count as it never does over a month. */
+export const mostInOtherViews = 1.4;
 /** The same for the opening, in which all letters are on their way at once, and the entries take on their colours. */
 export const mostInOpening = 1.6;
 /** The moments of a round are looked at in bins of so many seconds. */
@@ -157,7 +159,17 @@ export function flashCount(screen: { width: number; height: number }, lasts: num
 export function* flashesOf(falls: readonly Fall[], pieces: readonly FallingPiece[], edges: readonly Edges[], screen: { width: number; height: number }): Generator<void, Float32Array> {
   const { counts, add } = flashCount(screen, roundLasts);
   for (const fall of falls) {
-    const { width, height } = pieces[fall.index];
+    const { width, height, inPlace } = pieces[fall.index];
+    /** The two sides that a piece draws in as it folds, or puts out as it unfolds, each as a line on its way. It lies still in its place meanwhile. */
+    const sidesAt = (time: number) => {
+      const { x, y, loose } = poseAt(fall, time);
+      const size = sizeAt(pieces[fall.index], loose);
+      const [left, top] = [x - width / 2, y - height / 2];
+      return [
+        { x: left + size.width, y: top + size.height / 2, angle: 0, width: 1, height: size.height },
+        { x: left + size.width / 2, y: top + size.height, angle: 0, width: size.width, height: 1 },
+      ] as const;
+    };
     const placeAt = (time: number) => ({ ...poseAt(fall, time), width, height });
     for (const [from, to] of [[fall.releasedAt, stillFrom(fall)], [fall.dealtAt, fall.dealtAt + fall.fliesFor]]) {
       const first = Math.floor(from / bin);
@@ -165,6 +177,11 @@ export function* flashesOf(falls: readonly Fall[], pieces: readonly FallingPiece
       for (let at = first; at * bin < Math.min(to, roundLasts); at++) {
         const next = placeAt((at + 1) * bin);
         add(at, edges[fall.index], last, next);
+        if (inPlace && (at + 1) * bin > from) {
+          const [[side, foot], [sideNext, footNext]] = [sidesAt(at * bin), sidesAt((at + 1) * bin)];
+          add(at, { along: side.height, across: 0 }, side, { ...sideNext, width: side.width });
+          add(at, { along: 0, across: foot.width }, foot, { ...footNext, width: foot.width });
+        }
         last = next;
       }
     }
