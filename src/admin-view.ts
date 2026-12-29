@@ -2,7 +2,7 @@ import { applicationVersion } from "./application-version.ts";
 import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/appearance.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics-fields.ts";
-import { listedWaitingDisplays, shownPairingCode, type WaitingDisplays } from "./display-pairing.ts";
+import { shownPairingCode, type WaitingDisplays } from "./display-pairing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
 import { choresPaths } from "./chores.ts";
@@ -130,13 +130,13 @@ export const approvalFields = { typed: "code", chosen: "chosenCode" } as const;
 /**
  * The wall displays waiting to pair, each with its code as the wall shows it, the time it asked and a button of its
  * own. Anyone who can reach the server can put a display here, so the page says to compare the code with the wall's, and
- * when more are waiting than are listed it says so, as the household's own display may be one of them.
+ * when more are waiting than are listed it says how many, as the household's own display may be one of them.
  */
 function waitingDisplays({ listed, more }: WaitingDisplays, timezone: string) {
   const checkAgain = '<p><a href="/admin">Check for waiting displays</a></p>';
   if (!listed.length) return `<p>No wall display is waiting to pair.</p>${checkAgain}`;
   return `<p>Approve a wall display only when the wall shows the same code.</p>
-    ${more ? `<p>More wall displays are waiting than the ${listedWaitingDisplays} listed here. If the wall shows a code that is not listed, type it under Pairing code.</p>` : ""}
+    ${more ? `<p>${more} more wall ${more === 1 ? "display is" : "displays are"} waiting to pair. If the wall shows a code that is not listed, type it under Pairing code.</p>` : ""}
     <ul class="displays waiting">${listed.map(({ code, askedAt }) => `
       <li><code>${shownPairingCode(code)}</code>
         <span>Asked ${time(askedAt, timezone)}</span>
@@ -183,7 +183,7 @@ export function householdPage(
   displays: { id: number; appearance: Appearance }[],
   calendar: CalendarSettings,
   {
-    error, waiting = { listed: [], more: false }, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
+    error, waiting = { listed: [], more: 0 }, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
     wallLayout = "", version = applicationVersion,
   }: {
     error?: PageError<FieldInError>; waiting?: WaitingDisplays; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;

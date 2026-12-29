@@ -57,7 +57,8 @@ function reject(response: ServerResponse, status: number, message: string) {
 
 /** What answers the listener's requests: one handler, opened once the listener knows its origin. */
 export interface RequestHandler {
-  handle(request: Request): Promise<Response>;
+  /** `address` is the one the request's connection comes from, or "" when the client was gone before it was read. */
+  handle(request: Request, address: string): Promise<Response>;
   close(): void;
 }
 
@@ -113,6 +114,8 @@ export async function startHttpsListener(
     const handler = open(origin);
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
+      // Read before anything is awaited: a connection that has closed no longer tells it.
+      const address = request.socket.remoteAddress ?? "";
       if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {
         return reject(response, 400, "Open the configured OpenSkyframe server address.");
       }
@@ -128,7 +131,7 @@ export async function startHttpsListener(
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
       }
-      await sendReply(await handler.handle(new Request(origin + request.url, { method: request.method, headers, body })), response);
+      await sendReply(await handler.handle(new Request(origin + request.url, { method: request.method, headers, body }), address), response);
     }
 
     server.on("request", (request, response) => {

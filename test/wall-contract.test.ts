@@ -176,11 +176,11 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
 // Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
-// display's password check waits its turn, the health command's pause before it asks the server again, and the
-// backup scheduler's wait for its next check.
+// display's password check waits its turn, the health command's pause before it asks the server again, the
+// backup scheduler's wait for its next check, and how long the address of a wall display that waits to pair is held.
 const notTheBrowsers: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"], "command.ts": ["setTimeout"],
-  "backup-schedule.ts": ["setTimeout", "clearTimeout"],
+  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // Of the worker of a screensaver plugin, which it keeps to functions.

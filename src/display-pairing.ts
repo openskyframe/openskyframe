@@ -9,16 +9,22 @@ export const pairingDurationMinutes = 5;
 /** How many waiting wall displays are listed, however many wait: anyone who can reach the server can add to them. */
 export const listedWaitingDisplays = 10;
 
+/**
+ * How many wall displays may wait at once from one address, so that whoever asks from one cannot fill the list. There
+ * is no limit in all, which a stranger could use to keep the household's own display from getting a code (ADR-0005).
+ */
+export const waitingDisplaysPerAddress = 5;
+
 /** A wall display that shows its pairing code and waits for an administrator to approve it. */
 export interface WaitingDisplay {
   code: string;
   askedAt: number;
 }
 
-/** The waiting wall displays that are listed, and whether more are waiting than those. */
+/** The waiting wall displays that are listed, and how many more are waiting than those. */
 export interface WaitingDisplays {
   listed: WaitingDisplay[];
-  more: boolean;
+  more: number;
 }
 
 /** A pairing code as people read it, in groups of four, on the wall display and in Household administration alike. */
@@ -42,6 +48,46 @@ export const displayPairingTables: readonly TableDeclaration[] = [{
   },
 }];
 
+/**
+ * The places that waiting wall displays take, counted by the address each asked from and named by the display's
+ * credential hash. They are held in memory alone and only while a display waits, so that no address reaches the
+ * household database or a backup archive. A restart clears them: a display that was waiting then keeps its code and
+ * takes no place any more.
+ */
+export function addressPlaces(now: () => number) {
+  const places = new Map<string, Map<string, number>>();
+  const addresses = new Map<string, string>();
+  // An IPv4 address has a second form, which a listener on IPv6 reports it in.
+  const counted = (address: string) => address.toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+
+  function free(credentialHash: string) {
+    const address = addresses.get(credentialHash);
+    if (address === undefined) return;
+    addresses.delete(credentialHash);
+    const taken = places.get(address);
+    taken?.delete(credentialHash);
+    if (!taken?.size) places.delete(address);
+  }
+
+  return {
+    free,
+    /** Whether an address has a place left. A place whose pairing code expired is free, by the clock the code expires by. */
+    hasFree(address: string) {
+      for (const [credentialHash, expiresAt] of places.get(counted(address)) ?? []) if (expiresAt <= now()) free(credentialHash);
+      return (places.get(counted(address))?.size ?? 0) < waitingDisplaysPerAddress;
+    },
+    /** Takes a place until it is freed or the pairing code expires, when the timer frees it even if nobody asks again. */
+    take(credentialHash: string, address: string) {
+      const from = counted(address);
+      addresses.set(credentialHash, from);
+      places.set(from, (places.get(from) ?? new Map<string, number>()).set(credentialHash, now() + pairingDurationMinutes * 60_000));
+      setTimeout(free, pairingDurationMinutes * 60_000, credentialHash).unref();
+    },
+    /** How many addresses are held, which nothing but a test asks. */
+    addressesHeld: () => places.size,
+  };
+}
+
 /** How many wall displays are paired, for diagnostics: none before there is a table of them. */
 export function pairedDisplayCount(database: DatabaseSync) {
   if (!holdsTable(database, "wall_display")) return 0;
@@ -58,17 +104,19 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     SELECT pairing_code FROM wall_display WHERE credential_hash = ? AND pairing_expires_at > ?
   `);
   const waiting = database.prepare(`
-    SELECT pairing_code, pairing_expires_at FROM wall_display WHERE pairing_expires_at > ? ORDER BY id LIMIT ?
+    SELECT pairing_code, pairing_expires_at, COUNT(*) OVER () AS waiting FROM wall_display WHERE pairing_expires_at > ? ORDER BY id LIMIT ?
   `);
   const approve = database.prepare(`
     UPDATE wall_display SET pairing_code = NULL, pairing_expires_at = NULL
-    WHERE pairing_code = ? AND pairing_expires_at > ? RETURNING id
+    WHERE pairing_code = ? AND pairing_expires_at > ? RETURNING id, credential_hash
   `);
   const paired = database.prepare("SELECT id FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
   const list = database.prepare("SELECT id, theme, effects FROM wall_display WHERE pairing_code IS NULL ORDER BY id");
   const revoke = database.prepare("DELETE FROM wall_display WHERE id = ? AND pairing_code IS NULL");
   const appearanceOf = database.prepare("SELECT theme, effects FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
   const setAppearance = database.prepare("UPDATE wall_display SET theme = ?, effects = ? WHERE id = ? AND pairing_code IS NULL");
+
+  const places = addressPlaces(now);
 
   function appearance(row: Record<string, unknown>): Appearance {
     const { theme, effects } = row;
@@ -77,13 +125,21 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
   }
 
   return {
-    request(credentialHash: string) {
+    /**
+     * Gives the wall display with this credential a pairing code to wait with. False when as many as may already wait
+     * from its address, and nothing is stored. The place is looked for and taken in one go, with nothing awaited
+     * between, so that two requests at the same moment cannot both take the last one.
+     */
+    request(credentialHash: string, address: string) {
+      if (!places.hasFree(address)) return false;
       const requestedAt = now();
       prune.run(requestedAt);
       for (;;) {
         const code = randomBytes(6).toString("hex").toUpperCase();
-        if (insert.run(credentialHash, code, requestedAt + pairingDurationMinutes * 60_000).changes === 1) return;
+        if (insert.run(credentialHash, code, requestedAt + pairingDurationMinutes * 60_000).changes === 1) break;
       }
+      places.take(credentialHash, address);
+      return true;
     },
     pendingCode(credentialHash: string) {
       const code = pending.get(credentialHash, now())?.pairing_code;
@@ -91,12 +147,12 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     },
     /** The first wall displays to ask whose pairing codes can still be approved, in that order. It grants them nothing. */
     waiting(): WaitingDisplays {
-      const rows = waiting.all(now(), listedWaitingDisplays + 1);
+      const rows = waiting.all(now(), listedWaitingDisplays);
       return {
-        listed: rows.slice(0, listedWaitingDisplays).map((row) => ({
+        listed: rows.map((row) => ({
           code: String(row.pairing_code), askedAt: Number(row.pairing_expires_at) - pairingDurationMinutes * 60_000,
         })),
-        more: rows.length > listedWaitingDisplays,
+        more: Number(rows[0]?.waiting ?? 0) - rows.length,
       };
     },
     paired(credentialHash: string) {
@@ -111,8 +167,10 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     approve(submittedCode: string) {
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
       if (!/^[A-F0-9]{12}$/.test(code)) return undefined;
-      const id = approve.all(code, now())[0]?.id;
-      return typeof id === "number" ? id : undefined;
+      const approved = approve.all(code, now())[0];
+      if (typeof approved?.id !== "number") return undefined;
+      places.free(String(approved.credential_hash));
+      return approved.id;
     },
     /** Every paired wall display, with its appearance, in the order they were paired. */
     list() {

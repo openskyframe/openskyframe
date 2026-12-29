@@ -16,7 +16,7 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  allowWallEditing, holdAttribute, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, takeEveryWaitingPlace, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -1618,6 +1618,19 @@ const entries: Entry[] = [
     assert.ok(unpaired);
     await unpaired.getByRole("button", { name: "Connect display" }).click();
     await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    return unpaired;
+  } },
+  // The connect page again for a wall display that is refused a code, as many as may wait from its address already.
+  { screen: "connect refused while too many wall displays wait", async arrive({ admin, unpaired, origin }) {
+    assert.ok(unpaired);
+    // Away from the pairing code page first, which would leave by itself once its cookie is gone.
+    await unpaired.goto("about:blank");
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await unpaired.goto(origin + "/wall");
+    await takeEveryWaitingPlace(unpaired, origin);
+    await unpaired.getByLabel("Server URL").fill(origin);
+    await unpaired.getByRole("button", { name: "Connect display" }).click();
+    await unpaired.getByRole("alert").filter({ hasText: "Too many wall displays are waiting to pair." }).waitFor();
     return unpaired;
   } },
 ];
