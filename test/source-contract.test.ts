@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 
 const source = new URL("../src/", import.meta.url);
 
@@ -258,27 +259,6 @@ test("a page's error and the field it is about reach the page as one PageError, 
   assert.deepEqual(found, []);
 });
 
-/**
- * The terms GLOSSARY.md lists after _Avoid_. A term that any entry qualifies, with a parenthesis, a following
- * "which" or "on its own", is avoided only in one sense and right in another (a snapshot, a backup, a schedule),
- * so it is left to review; a following "because" gives a reason and names no term.
- */
-function avoidedTerms() {
-  const glossary = readFileSync(new URL("../GLOSSARY.md", import.meta.url), "utf8");
-  const terms = new Set<string>();
-  const qualified = new Set<string>();
-  for (const [, list] of glossary.matchAll(/^_Avoid_:\s*(.+)$/gm)) {
-    const pieces = list.replace(/\([^)]*\)/g, "(…)").split(/[,;]/).map((piece) => piece.trim());
-    pieces.forEach((piece, index) => {
-      if (/^(?:which|because)\b/.test(piece)) return;
-      const term = piece.replace(/\(…\)| on its own$/g, "").trim().toLowerCase();
-      const inOneSense = piece.includes("(…)") || piece.endsWith(" on its own") || /^which\b/.test(pieces[index + 1] ?? "");
-      (inOneSense ? qualified : terms).add(term);
-    });
-  }
-  return [...terms].filter((term) => !qualified.has(term));
-}
-
 // A word that the glossary avoids, used in another sense, with that sense. The phrase is matched case-insensitively
 // within the comment or string that holds the word.
 const otherSenses: { phrase: string; sense: string }[] = [
@@ -299,10 +279,7 @@ test("no comment or user-visible string in the source uses a term the glossary s
   assert.ok(terms.includes("admin") && terms.includes("maintenance mode") && terms.includes("lockout"), "The glossary's avoided terms were not found");
   assert.ok(!terms.includes("snapshot") && !terms.includes("backup") && !terms.includes("schedule"), "A term avoided only in one sense was taken");
 
-  // Whole words, case-insensitively. A word joined to a path, a file name, an identifier, a hyphenated name or a
-  // backquoted code name is part of a name, not prose: "/admin", "__Host-openskyframe-admin", "owner-only", `import`.
-  const notProse = String.raw`[\w$\-/.\x60]`;
-  const avoided = new RegExp(String.raw`(?<!${notProse})(?:${terms.map((term) => term.replace(/[-.]/g, "\\$&").replace(/ /g, String.raw`(?:\s|\*|//)+`)).join("|")})(?!${notProse})`, "gi");
+  const avoided = avoidedTermPattern(terms);
   const usedSenses = new Set<string>();
 
   const found = sourceFiles().flatMap((file) => {

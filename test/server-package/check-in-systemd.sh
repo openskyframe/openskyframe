@@ -51,8 +51,9 @@ inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@";
 inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1//-/\~}"_*.deb)")"; }
 administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
-# Runs a block of commands of the backup, restore and update documentation (#104) as it shows them, as root in the
-# container's /root, with the shell variables given, which the documentation names, and this check's standard input:
+# Runs a block of commands of the backup, restore and update documentation (#104) or of the administrator guide (#260)
+# as it shows them, as root in the container's /root, with the shell variables given, which the documentation names,
+# and this check's standard input:
 # documented native <name> [<name>=<value>...].
 documented() {
   local runner=$1 block=$2 commands variable
@@ -60,7 +61,7 @@ documented() {
   commands=$(node test/documented-commands.ts "$runner" "$block")
   local settings=()
   for variable in "$@"; do settings+=(--env "$variable"); done
-  printf '\n--- %s, as docs/installation/backup-restore-and-update.md shows it, with %s:\n%s\n' "$block" "${*:-no variables}" "$commands" >&2
+  printf '\n--- %s, as the documentation shows it, with %s:\n%s\n' "$block" "${*:-no variables}" "$commands" >&2
   timeout --signal=TERM --kill-after=10s 600s docker exec --interactive --workdir /root "${settings[@]}" "$name" sh -e -c "$commands"
 }
 
@@ -148,9 +149,12 @@ log "the setup command prints the HTTPS address and the command that shows the s
 inside openskyframe-setup 127.0.0.1 | tee "$out/setup.txt"
 grep -F "OpenSkyframe is running at $origin/ and starts at boot." "$out/setup.txt"
 grep -F "openskyframe setup-code" "$out/setup.txt"
-code=$(inside openskyframe setup-code)
+code=$(documented native setup-code)
+test -n "$code" || fail "the setup-code command, as the administrator guide shows it, showed no code"
 if grep -qF "$code" "$out/setup.txt"; then fail "the setup command printed the setup code"; fi
-if inside journalctl --unit openskyframe.service --no-pager | grep -qF "$code"; then fail "the server's log holds the setup code"; fi
+server_log=$(documented native server-log)
+grep -F "is available at $origin/" <<<"$server_log"
+if grep -qF "$code" <<<"$server_log"; then fail "the server's log holds the setup code"; fi
 docker cp "$name:/etc/openskyframe/tls/ca.pem" "$ca"
 test "$(answering_version 30)" = "$first"
 

@@ -45,7 +45,6 @@ fresh=$INSTALL-fresh
 fresh_tls=$INSTALL-fresh-tls
 fresh_backup_dir=$INSTALL-fresh-backups
 fresh_project=$COMPOSE_PROJECT_NAME-fresh
-documentation=docs/installation/backup-restore-and-update.md
 event_title="Install check appointment"
 
 compose_in() { local directory=$1 project=$2; shift 2; (cd "$directory" && COMPOSE_PROJECT_NAME=$project docker compose "$@"); }
@@ -66,7 +65,8 @@ household_data() {
     }'
 }
 
-# The commands of a block of the backup, restore and update documentation (#104), as it shows them.
+# The commands of a block of the backup, restore and update documentation (#104) or of the administrator guide (#260),
+# as it shows them.
 documented_commands() { (cd "$checkout" && node test/documented-commands.ts "$1" "$2"); }
 
 # Runs a block of commands of the documentation as it shows them, as root in an installation directory, with the
@@ -76,7 +76,7 @@ documented() {
   local runner=$1 name=$2 directory=$3 commands
   shift 3
   commands=$(documented_commands "$runner" "$name")
-  printf '\n--- %s, as %s shows it, in %s with %s:\n%s\n' "$name" "$documentation" "$directory" "${*:-no variables}" "$commands" >&2
+  printf '\n--- %s, as the documentation shows it, in %s with %s:\n%s\n' "$name" "$directory" "${*:-no variables}" "$commands" >&2
   (cd "$directory" && $as_root env -u COMPOSE_PROJECT_NAME "$@" sh -e -c "$commands")
 }
 
@@ -120,6 +120,15 @@ install_path() {
 
   # Without the backup destination: the server starts and has none.
   compose up --detach --wait --wait-timeout 120 openskyframe
+
+  # The setup code and the server's log, as the administrator guide shows them. The log never holds the code.
+  local code server_log
+  code=$(documented compose setup-code "$INSTALL")
+  test -n "$code"
+  server_log=$(documented compose server-log "$INSTALL")
+  grep -F "is available at $origin/" <<<"$server_log"
+  if grep -qF "$code" <<<"$server_log"; then echo "The server's log holds the setup code"; exit 1; fi
+
   compose exec -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}" && test ! -e /var/lib/openskyframe-backups'
   compose run --rm --no-deps -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}"'
 

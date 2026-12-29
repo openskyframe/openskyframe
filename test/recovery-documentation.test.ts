@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { documentedBlocks, recoveryDocumentation, type Runner } from "./documented-commands.ts";
+import { administratorGuide, allDocumentedBlocks, documentedBlocks, recoveryDocumentation, type Runner } from "./documented-commands.ts";
 
-const documentation = readFileSync(recoveryDocumentation, "utf8");
-const { blocks, unmarked, malformed } = documentedBlocks(documentation);
+// The administrator guide (#260) shows commands of both paths too, held to the same rule.
+const blocks = allDocumentedBlocks();
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 // The fast suite's fixture: an archive of a schema version 2 household, with the recovery key it was encrypted to.
@@ -30,8 +30,11 @@ function runIn(script: string, runner: Runner) {
 }
 
 test("every block of commands the documentation shows names what runs it as written", () => {
-  assert.deepEqual(unmarked, [], "Expected a run by: marker before each code block, on the lines given");
-  assert.deepEqual(malformed, [], "Expected each marker to name a runner and to stand on the line before a code block");
+  for (const document of [recoveryDocumentation, administratorGuide]) {
+    const { unmarked, malformed } = documentedBlocks(readFileSync(document, "utf8"));
+    assert.deepEqual(unmarked, [], `Expected a run by: marker before each code block of ${document.pathname}, on the lines given`);
+    assert.deepEqual(malformed, [], `Expected each marker of ${document.pathname} to name a runner and to stand on the line before a code block`);
+  }
   assert.ok(named("compose").length > 0 && named("native").length > 0 && named("stock-tool").length > 0);
   const names = blocks.map((block) => `${block.runner} ${block.name}`);
   assert.deepEqual(names.filter((name, at) => names.indexOf(name) !== at), [], "Expected each block's name once");

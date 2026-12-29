@@ -1,0 +1,218 @@
+# Administrator guide
+
+This guide describes OpenSkyframe 0.1.0. It takes the administrator from an installed server to a working household: claim it, add household profiles, pair the wall displays, decide what they show and may edit, and arrange their layout. It also says where to look when something is wrong.
+
+Administration shows the version your server runs. Read the guide that came with that version.
+
+Words in **bold** are words you see on the screen. Other terms are those of the [glossary](../../GLOSSARY.md).
+
+## Requirements
+
+OpenSkyframe supports one runtime, Node.js 24.23.0, which the runtime image, the native server package and the packaged client carry, so no Node.js of your own is needed; the server refuses to start on a Node.js outside the range it supports, and running it on any Node.js other than the one carried is not a supported installation.
+
+Before you start, you need:
+
+- a server installed and running, by the Compose path or the native server path. The [README](../../README.md#install-the-native-server-package) has the native server package, and [`compose.yaml`](../../packaging/compose/compose.yaml) says at its top how to install the Compose path;
+- the server's HTTPS address on your LAN, and a browser that trusts its certificate. The [README](../../README.md#claim-the-first-administrator) says how to issue the certificate and trust its certificate authority;
+- a device with a browser for each wall display, or a machine with the [packaged client](../../README.md#use-the-packaged-client-as-the-wall-display).
+
+Do administration in a browser of your own, not in the browser of a wall display.
+
+## Claim the household
+
+A new server belongs to nobody until someone claims it with its one-time setup code. Only a person who can run commands on the server can show the code.
+
+First show the setup code. On the Compose path, as root in the installation directory:
+
+<!-- run by: compose setup-code -->
+```sh
+docker compose exec openskyframe node src/command.ts setup-code
+```
+
+On the native server path, as root:
+
+<!-- run by: native setup-code -->
+```sh
+openskyframe setup-code
+```
+
+Then claim the household:
+
+1. Open the server's address in your browser. It shows **Claim this installation**.
+2. Enter the **Setup code**.
+3. Choose an **Administrator password** of 15 to 256 characters, and keep it in a password manager.
+4. Choose the **Household timezone**. Event times are shown in it, and it decides which date is today.
+5. Choose **Create administrator**.
+
+The code stops working once the household is claimed.
+
+Choose the password and the timezone with care: OpenSkyframe 0.1.0 has no page or command that changes either of them, and none that resets a forgotten password. A restore brings the same password back.
+
+## Sign in
+
+Open the server's address and enter the administrator password under **Administrator sign-in**. You arrive at **Household administration**, where the rest of this guide begins.
+
+A sign-in ends 24 hours after your last request, and 7 days after you signed in however much you use it. **Sign out** ends it at once. Restarting the server signs every browser out.
+
+### When sign-in is refused
+
+After five wrong passwords in a row, a refusal period begins: sign-in is refused for one minute, even with the correct password. Each further wrong password after a period has ended starts a longer one, of 2, 4, 8 and then 15 minutes. A correct password outside a refusal period clears the count.
+
+A browser you have signed in from within the last year keeps a count of its own. All other browsers share one. So when the page says **Sign-in is refused for 1 minute in browsers the administrator has not signed in from before.**, sign in from a browser you have used before, or wait.
+
+If someone keeps entering wrong passwords and you have no such browser, restarting the server is not enough, because the shared count fills again. Block outside access to the sign-in page first, then restart the server and sign in.
+
+## Add household profiles
+
+A household profile is a person that events and chores can be for: a name and a colour. It is not an account, and it grants no access.
+
+1. Under Household administration, open **Household profiles**.
+2. Under **Add a profile**, type a **Name** of up to 24 characters and choose a **Colour**.
+3. Choose **Add profile**.
+
+A household has at most 12 profiles, each with a name of its own. **Move earlier** and **Move later** change their order, and **Edit** changes a name or colour.
+
+**Delete** first shows how many events, series and changed occurrences the profile is assigned to. Deleting the profile removes it from them, and the events themselves stay. When something else still needs the profile, such as a chore assigned to it, the page says so and does not delete it.
+
+## Decide what wall displays show and may edit
+
+The settings under **Native calendar** hold for every wall display.
+
+**Calendar visibility** has three choices:
+
+- **Full details** shows each event with everything entered for it. A new household starts with this.
+- **Busy only** shows when something is on, and nothing about what it is.
+- **Hidden** leaves the calendar's events out.
+
+**Allow wall editing** lets anyone at a paired wall display add, change and delete events. It is off in a new household, and it works only together with **Full details**.
+
+Choose **Save calendar settings** to apply both. The wall display's navigation bar then says **Calendar editing permitted** or **Calendar read-only**.
+
+The calendar is edited at a wall display only; administration has no page for events. Leave wall editing off only when the calendar should stay as it is.
+
+Lists, meals and completing chores do not depend on this setting: anyone at a paired wall display can use them.
+
+## Pair a wall display
+
+A device shows the household's calendar only after you approve it. In an ordinary browser on the wall display:
+
+1. Use a regular browser profile that keeps cookies and site data, not a private window. Turn off password saving in it, as the [README](../../README.md#pair-a-wall-display) describes, so that the browser never offers the administrator password to someone standing at the wall.
+2. Open the server's address followed by `/wall`. It shows **Connect this wall display**.
+3. Enter the server's HTTPS address as the **Server URL** and choose **Connect display**. The page shows a pairing code.
+
+Then, in your own browser, within 5 minutes:
+
+4. Under **Wall displays**, enter the **Pairing code** and choose **Approve display**.
+
+The wall display opens the calendar by itself, and administration lists it by number, such as **Wall display 1**. If administration says **That pairing code is invalid, expired, or already used.**, enter the code the wall display shows now.
+
+The packaged client shows its pairing code without asking for the server's address again; approve it in the same way.
+
+To take a display's access away, choose **Revoke** beside it. A display that can reach the server then loses the calendar and goes back to pairing. One that cannot reach the server may show its last calendar, read-only, for up to 24 hours after its last contact.
+
+## The administrator password at a wall display
+
+Anyone at a wall display with wall editing can add events and series, and change or delete a single event or one occurrence of a series. Two things need you, because they change more than one entry at once:
+
+- changing or deleting an entire series, which includes making a single event repeat;
+- deleting an entire shared list.
+
+For these the wall display asks for the **Administrator password**. It authorizes that one action, and the page adds: **It does not sign this wall display in.**
+
+After five wrong passwords in a row at one wall display, a refusal period begins there, as long as the ones at sign-in. The page says **Too many wrong passwords were entered at this wall display.** and in how many minutes to try again. Only these actions are refused, only at that display, and the rest of the calendar goes on working.
+
+## Set each display's theme, effects and idle settings
+
+Each wall display has its own settings beside its number under **Wall displays**.
+
+**Theme** is **Light** or **Dark**. **Effects** is **Full** or **Reduced**: reduced makes every surface opaque and stops blur and animation, which suits a slow machine or someone who is disturbed by motion. Choose **Save appearance**. A new display starts light with full effects.
+
+**When idle** says what the display does once nobody touches it:
+
+- **Screensaver, then dark**, which a new display starts with;
+- **Screensaver only**;
+- **Dark only**.
+
+**Screensaver after** and **Dark after** are minutes since the last touch, from 1 to 1440. A new display starts its screensaver after 10 minutes and goes dark after 360 minutes, which is six hours. When it does both, dark must come later than the screensaver. Choose **Save idle settings**.
+
+In an ordinary browser, dark is a black page and the screen stays powered. A kiosk with the packaged client also powers the screen off. A touch brings the calendar back and does nothing else.
+
+## Arrange the wall layout
+
+Every paired wall display shows the one layout of the household: the calendar in the middle, up to four regions around it that hold widgets, and the navigation bar.
+
+1. Under **Wall layout**, open **Edit the wall layout**.
+2. Start from a layout preset if you like: **Right rail**, **Top strip** or **Left agenda**.
+3. For each region, choose **Turn on** or **Turn off** and its size, and add, move or remove widgets. Each region shows how many of its units are used.
+4. Choose the **Navigation bar position**, then **Move**.
+5. Check the drawing under **The wall display with this draft**.
+6. Choose **Save wall layout**.
+
+Nothing changes on a wall display until you save. If the draft does not fit, the page lists each problem to fix first. **Restore default** puts the first layout back into the draft.
+
+**Hide widgets** turns calendar-only mode on: every wall display shows the calendar without its regions, and the arrangement is kept. **Show widgets** brings the regions back. Anyone at a paired wall display can do the same from its navigation bar.
+
+## Let the wall layout be changed at a wall display
+
+Without a wall PIN, the layout is changed only in administration. To let someone change it at the wall without giving them your password, set a wall PIN:
+
+1. Under **Wall PIN**, enter 4 to 8 digits.
+2. Choose **Set wall PIN**.
+
+Each paired wall display then offers **Edit layout** in its navigation bar. The PIN is typed with each save. It authorizes that one save and opens nothing else.
+
+After five wrong PINs in a row at one wall display, a refusal period begins for the PIN there, and the page says **Too many wrong wall PINs were entered at this wall display.** Wrong PINs and wrong administrator passwords are counted apart.
+
+**Change wall PIN** replaces the PIN. **Remove wall PIN** takes **Edit layout** away again.
+
+## Set up chores
+
+You decide which chores there are; anyone at a paired wall display marks them done.
+
+1. In administration, open **Chores**.
+2. Under **Add a chore**, enter a **Title** and, if you like, **Notes**.
+3. Under **Assigned to**, choose a household profile, or the household for a shared chore that one completion covers.
+4. Choose a **Schedule**: **Once on a date**, **Every day** or **Every week on the weekdays selected**.
+5. Choose **Add chore**.
+
+**Edit** changes a chore; a new schedule or assignment applies from tomorrow. **Archive** retires a chore for good and keeps its history: an archived chore cannot be edited or brought back.
+
+**Overdue chores** lists what nobody completed by its date, and lets you skip what no longer needs doing. **Chore history** shows each month, and undoes a skip.
+
+## Backups, restore and updates
+
+Set up backups before you rely on the household's data. They are off until you choose **Set up backups**, and an update cannot start without them. All of it is described in one place, [Backups, restore, updates and recovery](../installation/backup-restore-and-update.md):
+
+- [set up backups and keep the recovery key](../installation/backup-restore-and-update.md#set-up-backups-and-keep-the-recovery-key);
+- [choose where backup archives go](../installation/backup-restore-and-update.md#where-backup-archives-go);
+- [restore onto a fresh server](../installation/backup-restore-and-update.md#restore-onto-a-fresh-server);
+- [update](../installation/backup-restore-and-update.md#update), and [finish or roll back an unfinished update](../installation/backup-restore-and-update.md#finish-or-roll-back-an-unfinished-update).
+
+After a restore, access has to be given again:
+
+- Each wall display is paired again, and its theme, effects and idle settings are set again.
+- Each integration needs fresh authorization. A backup archive carries no live credentials, and not the key of the integration secret store.
+
+## Diagnostics, logs and the version
+
+**OpenSkyframe version:** in Household administration says what your server runs. **About OpenSkyframe** adds the licence, the notices and where to get the source of that version.
+
+**Diagnostics** shows what the installation is running and has been doing: its versions, its backups, its last update and restore, and how many wall displays are paired. Choose **Download the diagnostics report** to attach it to a request for help. It holds no household content and no secret. When the server does not start, print the same report [from the server's shell](../installation/backup-restore-and-update.md#read-the-diagnostics-report).
+
+The server also writes a log. On the Compose path, as root in the installation directory:
+
+<!-- run by: compose server-log -->
+```sh
+docker compose logs openskyframe
+```
+
+On the native server path, as root:
+
+<!-- run by: native server-log -->
+```sh
+journalctl --unit openskyframe.service
+```
+
+The log has a line for each start and stop, each migration, each backup, and each restore and update step. Most lines carry the time in UTC and an outcome, with a reason when something failed. Node.js adds a warning about an experimental feature at each start, which needs nothing from you. OpenSkyframe never writes an event, a person's name, a password, a PIN, a pairing code, the setup code or the recovery key to it.
+
+To ask whether the server is working, [read its health reply](../installation/backup-restore-and-update.md#read-the-health-reply).

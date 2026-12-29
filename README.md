@@ -1,6 +1,6 @@
 # OpenSkyframe
 
-OpenSkyframe is a self-hosted family calendar for a shared wall display. The first checkpoint starts with setting up the household administrator on a private LAN. See the [product requirements](docs/product/PRD.md) and [first-run decision](docs/adr/0006-first-run-administration-on-a-private-lan.md).
+OpenSkyframe is a self-hosted family calendar for a shared wall display. The first checkpoint starts with setting up the household administrator on a private LAN. The [administrator guide](docs/guides/administrator-guide.md) takes an installed server to a working household. See the [product requirements](docs/product/PRD.md) and [first-run decision](docs/adr/0006-first-run-administration-on-a-private-lan.md).
 
 ## Claim the first administrator
 
