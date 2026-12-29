@@ -20,7 +20,7 @@ const [calendar, picture, black] = [{ picture: 0, black: 0 }, { picture: 1, blac
  * A wall display whose clock is `slow` by so much, with a server whose clock goes with it. `pass` moves both, and `until`
  * moves them to a time of the household.
  */
-async function nightWall(t: TestContext, { slow = 0, ...options }: HouseholdOptions & { slow?: number } = {}) {
+async function nightWall(t: TestContext, { slow = 0, ...options }: HouseholdOptions = {}) {
   let now = evening;
   const household = await idleWall(t, { ...options, slow, now: () => now });
   const { wall } = household;

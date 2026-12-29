@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow } from "./household-clock.ts";
 import { idleWall, jump, minutes, replaced, run, runningPicture, showsReadOnly } from "./idle-wall.ts";
 import { setWallAppearance } from "./support.ts";
 
@@ -70,7 +71,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`before anything moves, the picture is the page that it covers, ${theme}: its wash, the glass of its heading, and every date and entry where it was, in the same colours`, { timeout: 120_000 }, async (t) => {
     const { wall, admin, canvas, dataDirectory } = await idleWall(t);
     withDatabase(dataDirectory, (database) => {
-      const now = new Date();
+      const now = new Date(householdNow());
       for (const [day, title] of [[4, "Clarinet"], [9, "Swimming lesson"], [17, "Lake day"], [23, "Parents' evening"]] as const) {
         const starts = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), day, 21, 30));
         database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")

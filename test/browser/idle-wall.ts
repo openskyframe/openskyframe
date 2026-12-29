@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { BrowserContext, Page } from "playwright-core";
 import { wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { householdNow, runHouseholdClock } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage, type HouseholdOptions } from "./support.ts";
 
 export const minutes = 60_000;
@@ -87,10 +88,15 @@ export async function run(wall: Page, time: number) {
   }
 }
 
-/** A month view with three events today, on a wall display whose clock the test alone moves, and which is `slow` by so much. */
-export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], { slow = 0, ...options }: HouseholdOptions & { slow?: number } = {}) {
-  const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
-  const now = (options.now ?? Date.now)();
+/**
+ * A month view with three events today, about noon unless `now` is brought, on a wall display whose clock the test alone
+ * moves, and which is `slow` by so much.
+ */
+export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
+  runHouseholdClock();
+  const time = options.now ?? householdNow;
+  const household = await pairedEditingWall(t, { ...options, now: time, viewport: { width: 1920, height: 1080 } });
+  const now = time();
   // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
   // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one
   // (#134).
@@ -103,7 +109,7 @@ export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], { slo
   });
   await countAsked(household.display);
   const wall = await replaceWithNewPage(household.wall);
-  await wall.clock.install({ time: now - slow });
+  await wall.clock.install({ time: now - (options.slow ?? 0) });
   await wall.goto(household.origin + "/wall/calendar");
   const event = wall.getByRole("link", { name: "Dentist" }).first();
   await event.waitFor();
@@ -181,7 +187,7 @@ export async function runningPicture(t: Parameters<typeof pairedEditingWall>[0])
     }
   }, inputEvents);
   const wall = await replaceWithNewPage(household.wall);
-  await wall.clock.install({ time: Date.now() });
+  await wall.clock.install({ time: householdNow() });
   await wall.goto(household.origin + "/wall/calendar");
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   await holdClock(wall);

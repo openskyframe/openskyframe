@@ -170,17 +170,18 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
 
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
- * household profile is deleted, the text of the screensaver plugin the wall displays run, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * household profile is deleted, the text of the screensaver plugin the wall displays run, the clock that the server has and
+ * that the wall displays' browsers start at, in place of the real one, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
 export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
-  & { prepareWallProfile?: (profile: string) => Promise<void> };
+  & { slow?: number; prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, slow = 0, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -199,6 +200,8 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     if (role === "wall") await prepareWallProfile?.(join(directory, role));
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
+  // Before any page of it opens: a wall page keeps when it was last touched.
+  if (now) await contexts[1].clock.install({ time: now() - slow });
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
@@ -209,6 +212,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
+      if (now) await context.clock.install({ time: now() - slow });
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
@@ -231,6 +235,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async restartWallBrowser() {
       await contexts[1].close();
       contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
+      if (now) await contexts[1].clock.install({ time: now() - slow });
       return contexts[1].newPage();
     },
     async restartServer() {
