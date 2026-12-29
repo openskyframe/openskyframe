@@ -982,6 +982,13 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     };
     view.panel = panel;
   }
+  /** Has the root element state this under this name, or nothing under it. */
+  function stateOnRoot(hook: string, value: string | undefined) {
+    const root = browser.document.documentElement;
+    if (value === undefined) root.removeAttribute(hook);
+    else root.setAttribute(hook, value);
+  }
+
   return {
     view,
     appearance() {
@@ -992,15 +999,12 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       return isAppearance(stated) ? stated : undefined;
     },
     applyAppearance(appearance) {
-      const root = browser.document.documentElement;
-      for (const [hook, value] of [[wallHooks.appearanceTheme, appearance?.theme], [wallHooks.appearanceEffects, appearance?.effects]] as const) {
-        if (value === undefined) root.removeAttribute(hook);
-        else root.setAttribute(hook, value);
-      }
+      stateOnRoot(wallHooks.appearanceTheme, appearance?.theme);
+      stateOnRoot(wallHooks.appearanceEffects, appearance?.effects);
     },
     idleSettings: () => statedIdleSettings(browser.document.documentElement),
     applyIdleSettings(settings) {
-      for (const [hook, value] of idleSettingsAttributes(settings)) browser.document.documentElement.setAttribute(hook, value);
+      for (const [hook, value] of idleSettingsAttributes(settings)) stateOnRoot(hook, value);
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
     sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },

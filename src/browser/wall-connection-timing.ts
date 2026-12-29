@@ -1,5 +1,6 @@
 // How long the wall display's connection behaviour waits, each value named once.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { longestReplacement } from "./last-touch.ts";
 
 /**
  * How long the server has to answer a request in full before the wall display counts it as unreachable. A page the wall
@@ -28,8 +29,11 @@ export const longestDeparture = 30_000;
 /** How long after it says that the calendar is not shown, and after each try, a calendar view tries to open it again (calendar-fallback.ts). */
 export const calendarRetryInterval = 60_000;
 
-/** How long the server has to answer such a try in full. It is a whole page, so longer than any other request has. */
-export const calendarRetryAnswerTimeout = 30_000;
+/**
+ * How long the server has to answer such a try in full. It is a whole page, so longer than any other request has. A page
+ * that takes longer than this to come would count as opened by somebody, and keep the display from going dark.
+ */
+export const calendarRetryAnswerTimeout = longestReplacement;
 
 /** These, as the page that says that the calendar is not shown is given them. */
 export const calendarRetryTimes = { longestDeparture, retryInterval: calendarRetryInterval, answerTimeout: calendarRetryAnswerTimeout };

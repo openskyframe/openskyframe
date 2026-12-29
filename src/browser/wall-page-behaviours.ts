@@ -218,6 +218,7 @@ export function startWallPage(browser: WallPageWindow) {
     screen: kioskLink({
       fragment: browser.location.hash,
       storage: browserStorage(browser),
+      session: browserSession(browser),
       clock: browserClock(browser),
       paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
       idleSettings: () => statedIdleSettings(page) ?? defaultIdleSettings,

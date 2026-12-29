@@ -7,7 +7,7 @@ import {
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
-import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime } from "./browser/idle-settings.ts";
+import { goesDarkInOrder, idleMinutes, isIdleChoice, isIdleTime, isNightTime, type IdleSettings } from "./browser/idle-settings.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -531,9 +531,9 @@ export function openAdministration({
    * extended one. A session that ended while its request was answered, by a sign-out or another sign-in, is sent
    * nothing: the browser may hold the cookie of a newer session by then.
    */
-  function extendingSession(answer: (request: Request) => Promise<Response>) {
-    return async (request: Request) => {
-      const reply = await answer(request);
+  function extendingSession(answer: (request: Request, address: string | null) => Promise<Response>) {
+    return async (request: Request, address: string | null = "no connection") => {
+      const reply = await answer(request, address);
       const id = extendedBy.get(request);
       const session = id === undefined ? undefined : sessions.get(id);
       const token = cookieValue(request, sessionCookie);
@@ -2220,7 +2220,7 @@ export function openAdministration({
     const idleSettings = store.displays.idleSettings(display);
     if (!appearance || !idleSettings || !response.headers.get("content-type")?.startsWith("text/html")) return response;
     const page = statingAppearance(await response.text(), appearance, screensaverPlugin !== undefined);
-    return new Response(statingIdleSettings(page, idleSettings), { status: response.status, headers: response.headers });
+    return new Response(statingIdleSettings(page, idleSettings, now()), { status: response.status, headers: response.headers });
   }
 
   /** The frame of a screensaver plugin, the same for every display, or the plugin's text, of a type that no browser runs. */
@@ -2230,7 +2230,7 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
-  async function handleWall(request: Request, url: URL) {
+  async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
@@ -2313,7 +2313,9 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
       const token = randomBytes(32).toString("base64url");
-      store.displays.request(digest(token).toString("hex"));
+      if (!store.displays.request(digest(token).toString("hex"), address)) {
+        return wallHtml(connectDisplayPage({ message: "Too many wall displays are waiting to pair. Try again in a few minutes." }, origin), 429);
+      }
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
     return html(adminPage("Page unavailable", ""), 404);
@@ -2371,9 +2373,11 @@ export function openAdministration({
     const notPaired = () => administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
     // Its form is not on the page, and so an error about a field of it would be about nothing.
     if (!store.displays.list().some((display) => display.id === id)) return notPaired();
-    const [whenIdle, screensaverAfter, darkAfter] = [idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter].map((field) => form.get(field) ?? "");
+    const [whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo] = [
+      idleFields.whenIdle, idleFields.screensaverAfter, idleFields.darkAfter, idleFields.nightFrom, idleFields.nightTo,
+    ].map((field) => form.get(field) ?? "");
     const refused = (field: keyof typeof idleFields, message: string) => administrationPage(household, {
-      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter },
+      error: { message, field: { display: id, field } }, refusedIdleSettings: { display: id, whenIdle, screensaverAfter, darkAfter, nightFrom, nightTo },
     }, 400);
     const { min, max } = idleMinutes;
     // Digits alone: Number would take "1e2" and "0x10" too, which no one means as minutes.
@@ -2382,8 +2386,15 @@ export function openAdministration({
     if (!isIdleChoice(whenIdle)) return refused("whenIdle", "Choose what the wall display does when idle.");
     if (!isIdleTime(screensaverAfterMinutes)) return refused("screensaverAfter", `Enter the minutes until the screensaver as a whole number from ${min} to ${max}.`);
     if (!isIdleTime(darkAfterMinutes)) return refused("darkAfter", `Enter the minutes until dark as a whole number from ${min} to ${max}.`);
-    const settings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
+    const settings: IdleSettings = { whenIdle, screensaverAfterMinutes, darkAfterMinutes };
     if (!goesDarkInOrder(settings)) return refused("darkAfter", "The display must go dark later than its screensaver starts.");
+    if (nightFrom !== "" || nightTo !== "") {
+      const orNone = ", or leave both empty for no night hours.";
+      if (!isNightTime(nightFrom)) return refused("nightFrom", "Enter the time the night starts" + orNone);
+      if (!isNightTime(nightTo)) return refused("nightTo", "Enter the time the night ends" + orNone);
+      if (nightFrom === nightTo) return refused("nightTo", "The night must end at another time than it starts.");
+      settings.nightHours = { from: nightFrom, to: nightTo, timezone: household.timezone };
+    }
     if (!store.displays.setIdleSettings(id, settings)) return notPaired();
     return redirect(`/admin?${idleSavedParameter}=${id}`);
   }
@@ -2655,7 +2666,12 @@ export function openAdministration({
 
   return {
     get setupCode() { return setupCode; },
-    handle: extendingSession(async (request) => {
+    /**
+     * Answers a request. `address` is the one its connection comes from, by which waiting wall displays are counted. No
+     * forwarded-address header is read (ADR-0019). A connection that tells none is null, and gets no pairing code. Only a
+     * test, which has no connection, leaves it out: its requests count as from one address.
+     */
+    handle: extendingSession(async (request, address) => {
       const url = new URL(request.url);
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
@@ -2666,7 +2682,7 @@ export function openAdministration({
       }
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
-      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
+      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url, address);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);

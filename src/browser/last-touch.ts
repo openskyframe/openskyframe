@@ -17,7 +17,7 @@ const replacedKey = "openskyframe.wall.replacedAt";
  * 4 seconds a server that sends nothing is waited for, and time to start in. A page that takes longer to arrive over a
  * slow network counts as opened.
  */
-const longestReplacement = 10_000;
+export const longestReplacement = 10_000;
 
 /**
  * A page that leaves the mark as it goes to another by itself. It leaves none while it is hidden: whatever comes then is
@@ -52,23 +52,45 @@ export function cameByItself({ clock, session }: ReplacementMark) {
 
 const darkSaidKey = "openskyframe.wall.darkSaid";
 
+/** Kept for the window while the packaged client has not taken a word of awake (kiosk-link.ts): a page can be replaced meanwhile. */
+export const awakeUntakenKey = "openskyframe.wall.awakeUntaken";
+
+/** What was so as the page went dark, or as the screen behind a hidden one was told of dark. */
+export type DarkSaid = {
+  /** When that was, by the server's clock. */
+  at: number;
+  /** When the display had been touched last, by its own clock, and how long that was ago. */
+  lastTouch: number;
+  idleFor: number;
+  /** The idle settings by which it was due, as JSON. */
+  settings: string;
+  /** The page had nobody to tell, as the disconnected calendar page. */
+  untold?: boolean;
+};
+
 /**
- * That dark was the last thing the screen behind the page was told, so that its power is off, and when the display had
- * been touched last by then. It is kept for the window: a page that is hidden by that is replaced as its calendar changes,
- * and the one that comes counts as a touch of its own.
+ * That dark was the last thing to come of the pages of this window, so that a hidden one has a screen without power, and
+ * what was so by then. It is kept for the window: a page that is hidden by that is replaced as its calendar changes, and
+ * the one that comes counts as a touch of its own. A word of awake from before it that was never taken is out of date.
  */
 export function keptDarkSaid(session: ReplacementMark["session"]) {
-  let touchedLast: number | undefined;
-  try { touchedLast = Number(session.getItem(darkSaidKey)) || undefined; } catch { /* This page knows of its own dark alone. */ }
+  let dark: DarkSaid | undefined;
+  try {
+    const kept = JSON.parse(session.getItem(darkSaidKey) ?? "null") as DarkSaid | null;
+    if (typeof kept?.settings === "string") dark = kept;
+  } catch { /* This page knows of its own dark alone. */ }
   return {
-    /** When the display had been touched last as dark was said, or undefined with that not the last word. */
-    read: () => touchedLast,
-    said(lastTouch: number) {
-      touchedLast = lastTouch;
-      try { session.setItem(darkSaidKey, String(lastTouch)); } catch { /* As above. */ }
+    /** Undefined with dark not the last word. */
+    read: () => dark,
+    said(now: DarkSaid) {
+      dark = now;
+      try {
+        session.removeItem(awakeUntakenKey);
+        session.setItem(darkSaidKey, JSON.stringify(now));
+      } catch { /* As above. */ }
     },
     over() {
-      touchedLast = undefined;
+      dark = undefined;
       try { session.removeItem(darkSaidKey); } catch { /* As above. */ }
     },
   };

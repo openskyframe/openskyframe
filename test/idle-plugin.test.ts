@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryPlugin, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { markReplacements } from "../src/browser/last-touch.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
 import type { IdleSettings } from "../src/browser/idle-settings.ts";
@@ -15,18 +16,21 @@ const minute = 60 * second;
 const frameTime = 34;
 const noon = Date.UTC(2027, 5, 10, 17);
 
-/** A page of a wall display whose screensaver is a plugin, or Falling pieces with `plugin: false`. */
-function open({ takes, plugin: hasPlugin = true, lessMotion = false, calendar }: { takes?: Partial<PluginTakes>; plugin?: boolean; lessMotion?: boolean; calendar?: CalendarData } = {}) {
-  const clock = inMemoryClock(noon);
+/** A wall display's clock and storage, and what its browser keeps for its window alone. */
+const newDisplay = () => ({ clock: inMemoryClock(noon), storage: inMemoryStorage(), session: inMemoryStorage() });
+
+/** A page of a wall display whose screensaver is a plugin, or Falling pieces with `plugin: false`. The display is a new one unless it is given. */
+function open({ display = newDisplay(), takes, plugin: hasPlugin = true, lessMotion = false, calendar }: { display?: ReturnType<typeof newDisplay>; takes?: Partial<PluginTakes>; plugin?: boolean; lessMotion?: boolean; calendar?: CalendarData } = {}) {
+  const { clock } = display;
   const plugin = inMemoryPlugin({ takes });
   const [inputs, page, builtIn] = [inMemoryInputs(), inMemoryPage({ calendar }), inMemoryScreensaver()];
   const layer = inMemoryLayer(hasPlugin ? { plugin } : {});
   page.follow(clock);
   if (lessMotion) page.setLessMotion(true);
-  const idleness = startIdleDisplay({ clock, storage: inMemoryStorage(), session: inMemoryStorage(), inputs, page, layer, screensaver: builtIn });
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver: builtIn });
   let time = 0;
   return {
-    clock, plugin, inputs, page, layer, idleness, builtIn,
+    display, clock, plugin, inputs, page, layer, idleness, builtIn,
     /** The next moment that the screen is drawn at, a frame later or as much later as is said. */
     draws(after = frameTime) { layer.draws(time += after); },
     reply(changed: Partial<CalendarSnapshot>) { idleness.showCalendar({ title: "June 2027", month: "2027-06", calendarHtml: "[]", ...changed } as CalendarSnapshot); },
@@ -135,7 +139,10 @@ test("a frame is asked for only after all that was asked before is done, and abo
   }
 });
 
-/** The still calendar shows, the plugin's run was ended without being told, and says no more, and a touch brings the calendar back. */
+/**
+ * The still calendar shows, the plugin's run was ended without being told, and says no more. A touch brings the calendar
+ * back, and the still calendar takes the plugin's place at the next two idle times as well: it is not started again.
+ */
 function assertFailed(wall: ReturnType<typeof open>) {
   assert.deepEqual([wall.layer.over(), wall.plugin.started(), wall.plugin.running()], ["still calendar", 1, 0]);
   assert.equal(wall.plugin.told.filter((call) => call === "stop").length, 0);
@@ -144,20 +151,23 @@ function assertFailed(wall: ReturnType<typeof open>) {
   for (const status of ["failed", "done", "moved"] as const) wall.plugin.says({ status }, 0);
   wall.draws();
   assert.deepEqual([wall.layer.over(), wall.layer.stills.length, wall.plugin.running()], ["still calendar", drawn, 0]);
-  // Until wake: neither minutes, nor changed calendars, nor a changed theme bring it back.
+  // Neither minutes, nor changed calendars, nor a changed theme start it again.
   wall.clock.advance(20 * minute);
   wall.reply({ calendarHtml: JSON.stringify([{ events: [{ title: "Dentist" }] }]) });
   wall.page.setTheme({ name: "dark", colours: {} });
   wall.page.stateAppearanceAgain();
   assert.deepEqual([wall.layer.over(), wall.plugin.started()], ["still calendar", 1]);
   assert.equal(wall.idleness.holdsPage(), true);
-  const touch = wall.inputs.press();
-  assert.equal(wall.layer.over(), "clear layer");
-  touch.lift();
-  assert.equal(touch.reachedPage(), false);
-  wall.clock.advance(10 * minute);
-  // The next time that nobody touches the display is another run.
-  assert.equal(wall.plugin.started(), 2);
+  for (let idleTime = 0; idleTime < 2; idleTime++) {
+    const touch = wall.inputs.press();
+    assert.equal(wall.layer.over(), "clear layer");
+    touch.lift();
+    assert.equal(touch.reachedPage(), false);
+    wall.clock.advance(10 * minute - 1);
+    assert.equal(wall.layer.over(), "nothing");
+    wall.clock.advance(1);
+    assert.deepEqual([wall.layer.over(), wall.plugin.started(), wall.builtIn.told], ["still calendar", 1, []]);
+  }
 }
 
 for (const [call, asks] of Object.entries({
@@ -170,7 +180,7 @@ for (const [call, asks] of Object.entries({
   theme: (wall) => { wall.plugin.answers(); wall.page.setTheme({ name: "dark", colours: {} }); },
   timer: (wall) => wall.plugin.answers(),
 } satisfies Record<string, ((wall: ReturnType<typeof open>) => void) | undefined>)) {
-  test(`an error in a plugin's ${call} ends the run once and shows the still calendar until wake`, () => {
+  test(`an error in a plugin's ${call} ends the run once and shows the still calendar, then and at the next two idle times`, () => {
     const wall = idle();
     asks?.(wall);
     assert.equal(wall.plugin.asked()[0], call === "timer" ? undefined : call.endsWith("frame") ? "frame" : call);
@@ -179,7 +189,7 @@ for (const [call, asks] of Object.entries({
   });
 }
 
-test("a plugin that has drawn no frame 5 seconds after it was started is ended, started or not, and the still calendar shows; one that draws just before goes on", () => {
+test("a plugin that has drawn no frame 5 seconds after it was started is ended, started or not, and the still calendar shows, then and at the next two idle times; one that draws just before goes on", () => {
   for (const started of [false, true]) {
     const wall = idle();
     if (started) wall.plugin.answers("first");
@@ -195,7 +205,7 @@ test("a plugin that has drawn no frame 5 seconds after it was started is ended, 
   assert.deepEqual([wall.layer.over(), wall.plugin.running()], ["plugin", 1]);
 });
 
-test("a later call that takes more than 2 seconds ends the run and shows the still calendar; a frame of 1.9 seconds does not, nor do several calls that take 1.9 seconds each", () => {
+test("a later call that takes more than 2 seconds ends the run and shows the still calendar, then and at the next two idle times; a frame of 1.9 seconds does not, nor do several calls that take 1.9 seconds each", () => {
   for (const ask of [
     (wall: ReturnType<typeof open>) => { wall.draws(); wall.draws(); },
     (wall: ReturnType<typeof open>) => wall.page.setTheme({ name: "dark", colours: {} }),
@@ -222,6 +232,58 @@ test("a later call that takes more than 2 seconds ends the run and shows the sti
   }
   wall.clock.advance(10 * second);
   assert.deepEqual([wall.layer.over(), wall.plugin.running()], ["plugin", 1]);
+});
+
+/** Each way that a plugin fails, on a page whose plugin has just been asked for its start and first frame. */
+const failures: [string, (wall: ReturnType<typeof open>) => void][] = [
+  ["an error", (wall) => wall.plugin.says({ status: "failed" })],
+  ["no first frame", (wall) => wall.clock.advance(5 * second)],
+  ["a slow call", (wall) => { wall.plugin.answers(); wall.draws(); wall.draws(); wall.clock.advance(2 * second + 1); }],
+];
+
+test("a page that is opened after a plugin failed starts it at its idle time, whether a person opened that page or it came in place of the other by itself", () => {
+  for (const [failure, fail] of failures) {
+    for (const [opened, touchedBefore, untilIdle] of [
+      ["by a person", false, 10 * minute],
+      ["by a person", true, 10 * minute],
+      // Such a page is no touch: nobody has touched the display for ten minutes already, or for four.
+      ["by itself", false, 0],
+      ["by itself", true, 6 * minute],
+    ] as const) {
+      const name = `${failure}, then a page opened ${opened}${touchedBefore ? " after a touch" : ""}`;
+      const wall = idle();
+      fail(wall);
+      assert.equal(wall.layer.over(), "still calendar", name);
+      if (touchedBefore) {
+        wall.inputs.press().lift();
+        wall.clock.advance(4 * minute);
+      }
+      if (opened === "by itself") markReplacements({ goTo() {}, reload() {} }, () => false, wall.display).reload();
+      const next = open({ display: wall.display });
+      if (untilIdle) {
+        next.clock.advance(untilIdle - 1);
+        assert.deepEqual([next.layer.over(), next.plugin.started()], ["nothing", 0], name);
+        next.clock.advance(1);
+      }
+      assert.equal(next.plugin.started(), 1, name);
+      next.plugin.answers();
+      assert.deepEqual([next.layer.over(), next.plugin.running()], ["plugin", 1], name);
+    }
+  }
+});
+
+test("a plugin that failed stays off on its page after the display was hidden, with the server lost and back, and after Reduced effects were on", () => {
+  for (const [what, act] of [
+    ["hidden and shown", (wall) => { wall.page.hide(); wall.page.show(); wall.clock.advance(10 * minute); }],
+    ["the server lost", (wall) => { wall.inputs.press().lift(); wall.idleness.loseServer(); wall.clock.advance(10 * minute); }],
+    ["the server back", (wall) => { wall.idleness.loseServer(); wall.inputs.press().lift(); wall.reply({}); wall.clock.advance(10 * minute); }],
+    ["Reduced effects on and off", (wall) => { wall.page.setLessMotion(true); wall.page.setLessMotion(false); }],
+  ] satisfies [string, (wall: ReturnType<typeof open>) => void][]) {
+    const wall = drawing();
+    wall.plugin.says({ status: "failed" });
+    act(wall);
+    assert.deepEqual([wall.layer.over(), wall.plugin.started(), wall.builtIn.told], ["still calendar", 1, []], what);
+  }
 });
 
 test("a plugin without update, resize or theme is started again when one is due, with what is new, and the picture before stays on screen until the new one has drawn; one without clock is not told the time", () => {
@@ -291,7 +353,7 @@ test("a running plugin goes on with the server lost, under \"Connection lost\"; 
   assert.equal(wall.plugin.started(), 2);
 });
 
-test("a plugin whose text the server does not send has not failed: Falling pieces shows in its place until wake, and the plugin is asked for again after that", () => {
+test("a plugin whose text the server does not send has not failed: Falling pieces shows in its place until the next touch, and the plugin is asked for again at the idle time after that", () => {
   const wall = idle();
   wall.plugin.says({ status: "unavailable" });
   assert.deepEqual([wall.layer.over(), wall.plugin.running(), wall.builtIn.told[0]], ["picture", 0, "start June 2027 12:10 PM"]);
@@ -365,7 +427,7 @@ test("idle settings that leave a dark display its plugin have one start with no 
   assert.deepEqual([wall.layer.over(), wall.plugin.told.slice(2), wall.builtIn.told], ["plugin", ["update June 2027: Dentist"], []]);
 });
 
-test("a plugin that failed is not tried again by other idle settings: the still calendar shows, also after dark, until a touch", () => {
+test("a plugin that failed is not tried again by other idle settings: the still calendar shows, also after dark and after a touch", () => {
   const wall = drawing();
   wall.plugin.says({ status: "failed" });
   assert.equal(wall.layer.over(), "still calendar");
@@ -377,5 +439,5 @@ test("a plugin that failed is not tried again by other idle settings: the still 
   assert.deepEqual([wall.layer.over(), wall.plugin.started()], ["still calendar", 1]);
   wall.inputs.press().lift();
   wall.clock.advance(10 * minute);
-  assert.equal(wall.plugin.started(), 2);
+  assert.deepEqual([wall.layer.over(), wall.plugin.started()], ["still calendar", 1]);
 });

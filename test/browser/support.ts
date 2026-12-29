@@ -156,6 +156,23 @@ export async function connectAndApproveWall(admin: Page, wall: Page, origin: str
 }
 
 /**
+ * Asks for pairing codes as other wall displays at the browser's address would, until one is refused, so that as many
+ * wait from that address as may. `page` is open on a page of the server, and keeps the cookies it had.
+ */
+export async function takeEveryWaitingPlace(page: Page, origin: string) {
+  const answers = await page.evaluate(async (serverUrl) => {
+    const statuses: number[] = [];
+    while (statuses.length < 20 && statuses.at(-1) !== 429) {
+      // A code is given with a redirect, which is not followed and tells no status: 0.
+      const reply = await fetch("/wall/connect", { method: "POST", credentials: "omit", redirect: "manual", body: new URLSearchParams({ serverUrl }) });
+      statuses.push(reply.status);
+    }
+    return statuses;
+  }, origin);
+  assert.deepEqual(answers.filter((status) => status !== 0), [429], "Expected codes until every place was taken, and then a refusal");
+}
+
+/**
  * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
  * the code in administration and waits for the calendar.
  */
@@ -171,17 +188,17 @@ export async function approveShownPairingCode(admin: Page, wall: Page, { timeout
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
  * household profile is deleted, the text of the screensaver plugin the wall displays run, the clock that the server has and
- * that the wall displays' browsers start at, in place of the real one, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * that the wall displays' browsers start at, in place of the real one, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
 export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
-  & { prepareWallProfile?: (profile: string) => Promise<void> };
+  & { slow?: number; prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, slow = 0, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -201,7 +218,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
   // Before any page of it opens: a wall page keeps when it was last touched.
-  if (now) await contexts[1].clock.install({ time: now() });
+  if (now) await contexts[1].clock.install({ time: now() - slow });
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
@@ -212,7 +229,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
-      if (now) await context.clock.install({ time: now() });
+      if (now) await context.clock.install({ time: now() - slow });
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
@@ -235,7 +252,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async restartWallBrowser() {
       await contexts[1].close();
       contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
-      if (now) await contexts[1].clock.install({ time: now() });
+      if (now) await contexts[1].clock.install({ time: now() - slow });
       return contexts[1].newPage();
     },
     async restartServer() {
@@ -274,16 +291,22 @@ export function idleControls(admin: Page, display: number) {
     whenIdle: admin.getByRole("combobox", { name: `When idle ${which}`, exact: true }),
     screensaverAfter: admin.getByRole("spinbutton", { name: `Screensaver after (minutes) ${which}`, exact: true }),
     darkAfter: admin.getByRole("spinbutton", { name: `Dark after (minutes) ${which}`, exact: true }),
+    nightStarts: admin.getByLabel(`Night starts ${which}`, { exact: true }),
+    nightEnds: admin.getByLabel(`Night ends ${which}`, { exact: true }),
     save: admin.getByRole("button", { name: `Save idle settings ${which}`, exact: true }),
   };
 }
 
 /** Saves the idle settings of a paired wall display as an administrator does who is signed in: what `settings` leaves out stays as it is. */
-export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<IdleSettings>) {
-  const { whenIdle, screensaverAfter, darkAfter, save } = idleControls(admin, display);
+export async function setWallIdleSettings(admin: Page, display: number, settings: Partial<Omit<IdleSettings, "nightHours">> & { nightHours?: { from: string; to: string } }) {
+  const { whenIdle, screensaverAfter, darkAfter, nightStarts, nightEnds, save } = idleControls(admin, display);
   if (settings.whenIdle) await whenIdle.selectOption(settings.whenIdle);
   if (settings.screensaverAfterMinutes) await screensaverAfter.fill(String(settings.screensaverAfterMinutes));
   if (settings.darkAfterMinutes) await darkAfter.fill(String(settings.darkAfterMinutes));
+  if (settings.nightHours) {
+    await nightStarts.fill(settings.nightHours.from);
+    await nightEnds.fill(settings.nightHours.to);
+  }
   // The page it is saved from may show the status message of an earlier save, which may say the same.
   const answered = admin.waitForResponse((reply) => new URL(reply.url()).pathname === "/admin" && reply.status() === 200);
   await save.click();

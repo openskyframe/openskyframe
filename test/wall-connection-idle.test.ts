@@ -583,6 +583,37 @@ for (const [over, opened, elsewhere] of [["black", darkDisplay, {}], ["picture",
   });
 }
 
+for (const [name, overnight, morning] of [
+  ["a calendar that did not change overnight is on screen, and is not loaded anew", { revision: "revision-1" }, []],
+  ["one that did has the page loaded then", { revision: "revision-2" }, ["reload"]],
+  ["with the server lost overnight the disconnected calendar page comes, with the calendar as it was", "lost", ["go to /wall/calendar?disconnected=1&month=2027-06"]],
+  ["with a server that was lost and is back the live calendar comes", "lost and back", ["go to /wall/calendar?month=2027-06"]],
+] as const) {
+  test(`as the night hours end with nobody touching the display, ${name}`, async () => {
+    // It is noon for the household as the display is opened.
+    const settings = { ...defaultIdleSettings, nightHours: { from: "22:00", to: "06:00", timezone: "UTC" } };
+    const { clock, layer, network, page, seen, snapshots, pass, answered } = await idleDisplay({ idleSettings: settings });
+    const check = async (outcome: "lost" | Partial<SnapshotReply>) => {
+      await pass(15_000);
+      if (outcome === "lost") network.requests.at(-1)?.fail();
+      else await answered(200, reply({ calendarHtml: "[]", idleSettings: settings, refreshedAt: clock.now(), expiresAt: clock.now() + 24 * 60 * minute, ...outcome }));
+      await pass(0);
+    };
+    const until = async (hoursAfterNoon: number, outcome: Parameters<typeof check>[0]) => {
+      while (clock.now() < noon + hoursAfterNoon * 60 * minute - 15_000) await check(outcome);
+    };
+    await until(14, {});
+    if (typeof overnight === "string") await until(16, "lost");
+    await until(18, overnight === "lost" ? "lost" : overnight === "lost and back" ? {} : overnight);
+    assert.equal(layer.over(), "black");
+    seen.length = 0;
+    await pass(noon + 18 * 60 * minute - clock.now());
+    assert.deepEqual(seen.filter((told) => /reload|go to/.test(told)).map((told) => told.split(" under ")[0]), morning);
+    if (morning.length === 0) assert.deepEqual([layer.over(), page.revealed()], ["nothing", true]);
+    assert.equal(snapshots.wasDisconnected(), overnight === "lost");
+  });
+}
+
 test("an unchanged calendar is on screen again as a dark display is touched, and is not loaded anew", async () => {
   const { layer, checks, tap } = await darkDisplay();
   await checks(400);
