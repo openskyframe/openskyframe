@@ -51,7 +51,7 @@ _Avoid_: Ambient mode, idle animation
 The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap under a large clock, and are dealt back in date order, each to its own date and, in the week and the day view, its own hour.
 
 **Screensaver plugin**
-A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place.
+A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place until the display opens another page.
 _Avoid_: Add-on, extension (for a screensaver)
 
 **Still calendar**

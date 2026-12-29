@@ -239,7 +239,7 @@ export function inMemoryPlugin({ takes = {} }: { takes?: Partial<PluginTakes> } 
       return {
         tell(asked) {
           if (asked.call === "stop") {
-            run.stop = () => drawing?.stop();
+            run.stop = () => drawing?.stop?.();
             return;
           }
           run.asked.push(asked);
