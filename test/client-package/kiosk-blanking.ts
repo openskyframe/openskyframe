@@ -22,6 +22,8 @@
 //   - an event created by another wall display while the display was blank is shown after the wake with no other
 //     touch (criterion 5);
 //   - a second touch over the control activates it (criterion 3);
+//   - a client whose window is hidden while the display is blank, for 75 seconds counted from the blank, longer than the
+//     kiosk session gives a client to show its window, is not taken for one without a window and started again (#421);
 //   - with an idle time of 0, from the next session start, the display stays powered up (criterion 4).
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,6 +32,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
+import { sessionProcessesScript } from "./kiosk-state.ts";
 import { approveShownPairingCode, launchTrustedFirefox, pairWall, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
@@ -155,6 +158,11 @@ async function blankingState(since: number) {
     + ` ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
 }
 
+/** The process number of the kiosk's Firefox. */
+async function kioskFirefox() {
+  return (await inContainer(["pgrep", "--oldest", "--uid", account, "--exact", "firefox-esr"])).trim();
+}
+
 /** Removes the saved idle time from the kiosk account's configuration, keeping the saved server address. */
 async function forgetIdleTime() {
   const script = `const f = require("os").homedir() + "/.config/openskyframe-client/client.json"; const c = JSON.parse(require("fs").readFileSync(f, "utf8")); delete c.idleMinutes; require("fs").writeFileSync(f, JSON.stringify(c))`;
@@ -187,18 +195,7 @@ async function until<T>(what: string, seconds: number, read: () => Promise<T | u
  * window from a listing of the windows that failed.
  */
 async function sessionProcesses() {
-  const script = [
-    `uid=$(id -u ${account})`,
-    `echo "Wayland sockets: $(timeout -s KILL 5 ls -l /run/user/$uid/wayland-* 2>&1 | tr -s ' ' | tr '\\n' ';')"`,
-    `timeout -s KILL 5 ps -u ${account} -o pid,stat,wchan:32,etimes,args --sort=start_time 2>&1`
-      + ` | awk 'NR == 1 || (/labwc|firefox-esr/ && !/-contentproc/)' | cut -c1-200`,
-    `newest=$(timeout -s KILL 5 ps -u ${account} -o pid=,args= --sort=start_time | awk '/firefox-esr/ && !/-contentproc/ { pid = $1 } END { print pid }')`,
-    `if [ -n "$newest" ]; then`
-      + ` echo "newest firefox-esr, $newest: $(timeout -s KILL 5 tr '\\0' '\\n' < /proc/$newest/environ 2>&1 | grep '^WAYLAND_DISPLAY=' || echo 'no WAYLAND_DISPLAY'),`
-      + ` $(timeout -s KILL 5 ps --ppid $newest --no-headers | wc -l) child process(es)";`
-      + ` else echo "no firefox-esr runs"; fi`,
-  ].join("\n");
-  return within(30, "reading the kiosk session's processes", inContainer(["sh", "-c", script]));
+  return within(30, "reading the kiosk session's processes", inContainer(["sh", "-c", sessionProcessesScript(account)]));
 }
 
 /** The titles of the windows labwc lists in the kiosk session, with why the listing failed when it did. */
@@ -481,9 +478,22 @@ try {
     if (power !== "off") throw new Error(`labwc reported the display's power as ${power}`);
     return elapsed;
   });
+  const blankSince = Date.now();
   if (blankAfter < 55) throw new Error(`the display was powered down ${blankAfter} seconds after the last input, before the 1 minute idle time`);
   if (!await windowMinimized()) throw new Error("the wall display's window is still shown on the blank display");
   report(`Passed: the display is reported powered down ${blankAfter.toFixed(0)} seconds after the last input, and was on ${lastOn.toFixed(0)} seconds after it.`);
+
+  // A window hidden by the blank is not a missing one (#421): the client runs on, hidden for longer than the 60 seconds
+  // kiosk-client gives a client to show its window. They are counted from the blank and not from Firefox's start, which
+  // was about 65 seconds before the blank in CI job 161545569655.
+  const hiddenClient = await kioskFirefox();
+  const hiddenFor75 = await until("the client's window staying hidden for 75 seconds after the blank", 120, async () => {
+    const now = await kioskFirefox();
+    if (now !== hiddenClient) throw new Error(`the client was started again while the display was blank (its Firefox was ${hiddenClient} and is ${now})`);
+    await inSession(["wlrctl", "toplevel", "find", "state:minimized"]);
+    const seconds = (Date.now() - blankSince) / 1_000;
+    return seconds >= 75 ? seconds : undefined;
+  });
 
   // While the display is blank, another wall display creates an event.
   await other.getByRole("link", { name: "Add event" }).click();
@@ -520,6 +530,10 @@ try {
   await wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${today}"]`) })
     .getByText(eventTitle, { exact: true }).waitFor({ timeout: 40_000 });
   report("Passed: the event created while the display was blank is shown after the wake, with no touch beyond the waking one.");
+
+  const wokenClient = await kioskFirefox();
+  if (wokenClient !== hiddenClient) throw new Error(`the client was started again while its window was hidden (its Firefox was ${hiddenClient} and is ${wokenClient})`);
+  report(`Passed: the client, whose window was still hidden ${hiddenFor75.toFixed(0)} seconds after the blank, was not started again.`);
 
   // Criterion 3: a second touch activates the control.
   await pointAt(wall, addEvent);

@@ -24,6 +24,13 @@
 //     screenshot taken with grim, shows something other than before and other than one colour: the keyboard, drawn
 //     above the window. The field removed, the window fills the screen again.
 //
+//     A session with no window is named as that and not as a keyboard that does not come up (#421), and whatever fails,
+//     the windows labwc lists, the active one and the keyboard's state are printed with it (kiosk-state.ts).
+//
+//   node test/client-package/kiosk-session.ts window <port> <seconds> <command that runs a program in the kiosk session>
+//     Waits until labwc lists a window of the kiosk session, and prints it. "shows" reads the page alone, and
+//     does not see that Firefox has no window (#421). Exits 1 when labwc lists none within the seconds given.
+//
 //   node test/client-package/kiosk-session.ts attach <port>
 //     Stands in for Firefox when the install check starts its wall display: it says where the kiosk's Firefox listens,
 //     as a Firefox started over WebDriver BiDi does, and exits once that Firefox has exited, so that the install
@@ -32,6 +39,7 @@ import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { assertWindow, describedSession, sessionProcessesScript, windowListed } from "./kiosk-state.ts";
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
@@ -245,6 +253,7 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
   try {
     const shown = (await session.pages()).find(({ url }) => url !== "about:blank");
     if (!shown) throw new Error("the kiosk's Firefox shows no page");
+    await assertWindow(run, "before a text field is focused");
     await session.send("browsingContext.activate", { context: shown.context });
     const found = (...match: string[]) => run(["wlrctl", "toplevel", "find", "app_id:firefox-esr", ...match]).then(() => true, () => false);
     const sizes = async () => JSON.parse(await session.evaluate(shown.context,
@@ -294,6 +303,7 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
       during = await sizes();
     }
     if (during.height >= before.screenHeight) {
+      await assertWindow(run, "with a text field focused");
       throw new Error(`a focused text field left the page ${during.width}x${during.height} for 60 seconds: squeekboard's keyboard did not come up, or the window was not shrunk to the space it leaves`);
     }
     if (await found("state:fullscreen")) throw new Error("the kiosk's window is full-screen while the keyboard shows");
@@ -361,11 +371,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log("The keyboard shortcuts for a new window, a new tab and the address bar open nothing in the kiosk session.");
     } else if (action === "keyboard" && Number.isInteger(port) && rest.length === 1) {
       const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
-      await keyboardShowsAboveTheWall(port, async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
-        { timeout: 30_000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout);
+      const inSession: KioskProgram = async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
+        { timeout: 30_000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout;
+      try {
+        await keyboardShowsAboveTheWall(port, inSession);
+      } catch (error) {
+        throw new Error(`${error instanceof Error ? error.message : error}\nWhen it failed, ${await describedSession(inSession)}.`);
+      }
       console.log("The on-screen keyboard comes up above the wall display when a text field is focused, and goes away after.");
+    } else if (action === "window" && Number.isInteger(port) && rest.length === 2) {
+      const [program, ...args] = (rest[1] as string).split(/\s+/).filter(Boolean);
+      const inSession: KioskProgram = async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
+        { timeout: 30_000, encoding: "buffer" })).stdout;
+      // The healthy starts that CI's logs time had their window within about 2 seconds, and the session ends a client after 60.
+      const windows = await windowListed(inSession, Number(rest[0]), () => pause(1_000), { after: 20, tell: async () => {
+        const processes = await inSession(["sh", "-c", sessionProcessesScript("openskyframe-kiosk")]).then(String, (error) => `could not be read (${error})`);
+        console.log(`The wall display still has no window (#421): ${await describedSession(inSession)}. The kiosk session's processes:\n${processes.trim()}`);
+      } });
+      console.log(`labwc lists ${windows.join("; ")}.`);
     } else {
-      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <session command> | keyboard <port> <session command> | attach <port>");
+      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <session command> | keyboard <port> <session command> | window <port> <seconds> <session command> | attach <port>");
       process.exitCode = 2;
     }
   } catch (error) {
