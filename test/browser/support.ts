@@ -20,7 +20,7 @@ export { testCertificates };
  */
 export type BrowserPreferences =
   Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId" | "recordVideo">
-  & { textSize?: number; firefoxSettings?: Record<string, number | boolean> };
+  & { textSize?: number; firefoxSettings?: Record<string, string | number | boolean> };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, firefoxSettings, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });

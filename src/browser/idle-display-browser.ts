@@ -111,9 +111,9 @@ const pictureColours = {
  * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
-export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, displayTimeAtRefresh, whenResized, pluginText }: OfThePage, screensaver: Screensaver) {
+export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, screen, displayTimeAtRefresh, whenResized, pluginText }: OfThePage, screensaver: Screensaver) {
   const { inputs, layer } = coveredInputs(browser, pluginText);
-  return startIdleDisplay({ clock, storage, session, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
+  return startIdleDisplay({ clock, storage, session, screen, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
 }
 
 function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtRefresh: number, whenResized: OfThePage["whenResized"]): IdlePage {
