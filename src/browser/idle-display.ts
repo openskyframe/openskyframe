@@ -215,8 +215,14 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   let giveFocusBack = () => {};
   /** No picture starts before the next touch: the last one failed, or what it showed may not be shown any more. */
   let awaitsTouch = false;
-  /** What shows in place of the display's plugin until the next touch: it failed, or the server did not send it. */
-  let inPlaceOfPlugin: "still calendar" | "built-in screensaver" | undefined;
+  /**
+   * The display's plugin failed on this page. It stays off until the display opens another page, and the still calendar takes
+   * its place at every idle time. So nothing sets this back: no touch, and nothing else that counts as one or has another
+   * picture start, such as the end of the night hours (#367).
+   */
+  let pluginFailed = false;
+  /** The server did not send the plugin. It has not failed by that: the built-in screensaver takes its place until the next touch. */
+  let pluginNotSent = false;
   let serverLost = false;
   /** Whether the picture says so, since when it does or does not, and the wait until it may change that. */
   const label: { shown: boolean; changedAt: number; stopWaiting?: () => void } = { shown: false, changedAt: -Infinity };
@@ -279,7 +285,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   function touched() {
     awaitsTouch = false;
-    inPlaceOfPlugin = undefined;
+    pluginNotSent = false;
     lastTouch.touched();
     // A look that waits for the calendar's end finds the later touch and waits again. One that waits for dark is too late.
     if (!stopWaiting || due !== "calendar") look();
@@ -389,7 +395,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
         if (place) running.resize?.(layer.size(), place);
       },
       frame: (time) => running.frame(time),
-      stop: () => running.stop(),
+      stop: () => running.stop?.(),
     };
   }
 
@@ -405,16 +411,19 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     const run = cover((said) => {
       if (!over) hear(said);
     });
-    const giveWay = (to: typeof inPlaceOfPlugin) => {
-      inPlaceOfPlugin = to;
+    const fail = () => {
+      pluginFailed = true;
       changePicture();
     };
-    const waitFor = (time: number) => clock.wait(time, () => giveWay("still calendar"));
+    const waitFor = (time: number) => clock.wait(time, fail);
     let stopWaiting = waitFor(longestToFirstFrame);
 
     function hear(said: PluginSays) {
-      if (said.status === "failed") return giveWay("still calendar");
-      if (said.status === "unavailable") return giveWay("built-in screensaver");
+      if (said.status === "failed") return fail();
+      if (said.status === "unavailable") {
+        pluginNotSent = true;
+        return changePicture();
+      }
       if (said.status === "moved" || unanswered === 0) return;
       unanswered--;
       if (said.status === "started") {
@@ -485,8 +494,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     };
   }
 
-  /** Whether a picture that starts now is a still one: less motion is asked for, or the plugin has failed since the last touch. */
-  const showsStill = () => page.wantsLessMotion() || inPlaceOfPlugin === "still calendar";
+  /** Whether a picture that starts now is a still one: less motion is asked for, or the plugin has failed on this page. */
+  const showsStill = () => page.wantsLessMotion() || pluginFailed;
 
   /** Puts another picture in the place of the one that is there, with what that one had. The page under it may be hidden by now. */
   function changePicture() {
@@ -530,7 +539,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       const theme = page.theme(data);
       const { coverWithPlugin } = layer;
       const started = still ? startStillCalendar({ data, now, theme })
-        : coverWithPlugin && !serverLost && !inPlaceOfPlugin ? startPlugin(coverWithPlugin, { data, now, theme }, replaces)
+        : coverWithPlugin && !serverLost && !pluginNotSent ? startPlugin(coverWithPlugin, { data, now, theme }, replaces)
         : startScreensaver({ data, now, theme }, replaces);
       drawing = started;
       picture = { still, data, theme, covers: started.covers ?? (() => true), tell: started.tell, attempt, end };
