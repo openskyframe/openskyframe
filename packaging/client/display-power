@@ -27,8 +27,12 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ] && (: >>"$lock") 2>/dev/null; then
 fi
 # What wlopm says of the outputs, a line for each that ends in "on" or "off". When it cannot be read, none of these holds.
 # labwc lets one program at a time have an output's power. wlopm 0.1.0 does not say that its listing was refused for that,
-# and calls the output off whatever it is, so "off" is believed only when it is read twice.
-listed() { known=; outputs=$(run wlopm 2>&1) && ! printf '%s\n' "$outputs" | grep -q '^ERROR' && known=1; }
+# and calls the output off whatever it is, so "off" is believed only when it is read twice. It can exit with 0 having
+# listed nothing for an error, which it only writes.
+listed() {
+  known=
+  outputs=$(run wlopm 2>/dev/null) && { [ -n "$outputs" ] || ! run wlopm 2>&1 | grep -q '^ERROR'; } && known=1
+}
 reads_off() { listed && printf '%s\n' "$outputs" | grep -q ' off$'; }
 some_off() { reads_off && reads_off; }
 all_on() { listed && [ -n "$outputs" ] && ! printf '%s\n' "$outputs" | grep -qv ' on$'; }

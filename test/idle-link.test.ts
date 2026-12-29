@@ -26,7 +26,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     restartedAt: undefined as number | undefined,
   };
   const lines: string[] = [];
-  const watcher = { there: watched, touchedAt: -Infinity };
+  const watcher = { there: watched, wokenAt: -Infinity };
   const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
@@ -54,7 +54,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
         dark() { write(); session.darkAt = now; },
         restart() { write(); session.restartedAt = now; },
         watched: () => watcher.there,
-        touchedSince: (at) => watcher.touchedAt >= at,
+        wokenSince: (at) => watcher.wokenAt >= at,
       },
       clock: { now: () => now, wait },
       report: (line) => { lines.push(line); },
@@ -81,7 +81,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   return {
     session, send, lines, watcher,
     /** A touch begins, and the backstop notes it. It ends when `watcher.there` is true again. */
-    touch() { Object.assign(watcher, { there: false, touchedAt: now }); },
+    touch() { Object.assign(watcher, { there: false, wokenAt: now }); },
     says: (message: unknown) => send({ body: JSON.stringify(message) }),
     now: () => now,
     close: () => pages.close(),
@@ -257,19 +257,20 @@ test("a power-up that fails for longer is tried again each minute, however long 
   const { session, says, pass, lines } = await clientPages(t, { powerUpFails: 65 });
   await says({ kind: "awake" });
   await pass(8_000);
-  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on"]);
+  // The window is looked at once, after the quick tries.
+  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
   await pass(59_000);
-  assert.equal(session.powered.length, 5);
-  await pass(1_000);
   assert.equal(session.powered.length, 6);
+  await pass(1_000);
+  assert.equal(session.powered.length, 7);
   // An hour after the page's word the screen still has no power.
   await pass(59 * 60_000);
-  assert.deepEqual([session.powered.length, session.powered.includes("show"), session.restartedAt], [65, false, undefined]);
+  assert.deepEqual([session.powered.length, session.powered.slice(6).includes("show"), session.restartedAt], [66, false, undefined]);
   await pass(60_000);
-  assert.deepEqual(session.powered.slice(64), ["on", "on", "show"]);
+  assert.deepEqual(session.powered.slice(65), ["on", "on", "show"]);
   assert.ok(session.restartedAt !== undefined);
   await pass(10 * 60_000);
-  assert.equal(session.powered.length, 67);
+  assert.equal(session.powered.length, 68);
   // The log has the quick tries, and one line for all that came after them.
   assert.equal(lines.filter((line) => line.includes("could not be changed (on)")).length, 5, lines.join("\n"));
   assert.equal(lines.filter((line) => line.includes("each minute")).length, 1, lines.join("\n"));
@@ -280,21 +281,21 @@ test("a newer word of the page is followed at once between two of the tries made
   const { session, says, pass, waiting } = await clientPages(t, { powerUpFails: 7 });
   await says({ kind: "awake" });
   await pass(30_000);
-  assert.equal(session.powered.length, 5);
+  assert.equal(session.powered.length, 6);
   await says({ kind: "dark" });
   await pass(0);
-  assert.deepEqual([session.powered.slice(5), waiting()], [["off"], 0]);
+  assert.deepEqual([session.powered.slice(6), waiting()], [["off"], 0]);
   assert.notEqual(session.darkAt, undefined);
   await pass(10 * 60_000);
-  assert.deepEqual([session.powered.length, session.restartedAt], [6, undefined]);
+  assert.deepEqual([session.powered.length, session.restartedAt], [7, undefined]);
   await says({ kind: "awake" });
   await pass(0);
-  assert.equal(session.powered.length, 7);
+  assert.equal(session.powered.length, 8);
   await says({ kind: "awake" });
   await pass(1_000);
-  assert.deepEqual(session.powered.slice(7), ["on"]);
+  assert.deepEqual(session.powered.slice(8), ["on"]);
   await pass(2_000);
-  assert.deepEqual(session.powered.slice(8), ["on", "show"]);
+  assert.deepEqual(session.powered.slice(9), ["on", "show"]);
 });
 
 test("a page that goes dark while a power-up is tried again ends the tries, and the screen stays off", async (t) => {
@@ -391,6 +392,28 @@ test("a touch during a try of a power-off leaves the screen on, also when the tr
   assert.deepEqual([[...failed.session.powered], failed.waiting()], [["off", "on", "show"], 0]);
 });
 
+test("a touch just before a hidden page says that it is dark keeps the screen on, however long the touch goes on", async (t) => {
+  for (const goesOn of [0, 5_000]) {
+    const { session, says, pass, watcher, touch } = await clientPages(t);
+    touch();
+    await pass(200);
+    await says({ kind: "dark" });
+    await pass(goesOn);
+    watcher.there = true;
+    await pass(10 * 60_000);
+    assert.ok(!session.powered.includes("off"), `powered ${session.powered.join(", ")}`);
+  }
+});
+
+test("a power-up that goes on failing has the window looked at after the quick tries, since the screen may be lit and only not be read", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: 7 });
+  await says({ kind: "awake" });
+  await pass(8_000);
+  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
+  await pass(10 * 60_000);
+  assert.deepEqual(session.powered.slice(6), ["on", "on", "on", "show"]);
+});
+
 test("neither a touch from before the page went dark nor a watching that starts again ends the tries of a power-off, and nothing is tried while no touch would be seen", async (t) => {
   const { session, says, pass, watcher, touch } = await clientPages(t, { powerOffFails: 1 });
   touch();
@@ -428,22 +451,22 @@ test("a page that goes dark just after one of the tries made each minute has the
   const { session, says, pass } = await clientPages(t, { powerUpFails: Infinity });
   await says({ kind: "awake" });
   await pass(68_000);
-  assert.equal(session.powered.length, 6);
+  assert.equal(session.powered.length, 7);
   await pass(5);
   await says({ kind: "dark" });
   await pass(994);
-  assert.deepEqual(session.powered.slice(5), ["on"]);
+  assert.deepEqual(session.powered.slice(6), ["on"]);
   await pass(1);
-  assert.deepEqual(session.powered.slice(5), ["on", "off"]);
+  assert.deepEqual(session.powered.slice(6), ["on", "off"]);
 });
 
 test("a page server that closes between two of the tries made each minute, or during one, leaves no wait behind and makes no further try", async (t) => {
   for (const underWay of [false, true]) {
     const { session, says, pass, close, waiting } = await clientPages(t, { powerUpFails: Infinity, powerTakes: underWay ? 500 : 0 });
     await says({ kind: "awake" });
-    // The fifth try ends after 8 seconds, or 10.5 with the time each takes, and the sixth begins a minute later.
-    await pass(underWay ? 70_600 : 30_000);
-    assert.deepEqual([session.powered.length, waiting()], [underWay ? 6 : 5, 1]);
+    // The fifth try ends after 8 seconds, or 10.5 with the time each takes, and the look at the window after it 0.5 more. The sixth begins a minute later.
+    await pass(underWay ? 71_100 : 30_000);
+    assert.deepEqual([session.powered.length, waiting()], [underWay ? 7 : 6, 1]);
     await close();
     await pass(underWay ? 400 : 0);
     assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");

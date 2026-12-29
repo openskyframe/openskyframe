@@ -25,8 +25,8 @@ export interface IdleLinkAdapters {
     restart(): void;
     /** Whether a touch is known to be seen now, and so to wake a screen that is off. */
     watched(): boolean;
-    /** Whether a touch is known to have begun at the time given or later. A page that is hidden does not say so. */
-    touchedSince(at: number): boolean;
+    /** Whether a touch is known to have begun, or the backstop to have lit the screen, at the time given or later. A page that is hidden does not say so. */
+    wokenSince(at: number): boolean;
   };
   /** A wait is over at once when `ended` is aborted, and leaves no timer that would keep the program from ending. */
   clock: { now(): number; wait(milliseconds: number, ended?: AbortSignal): Promise<void> };
@@ -115,6 +115,8 @@ function readBody(request: IncomingMessage) {
 
 export function idleLink({ remembered, displayPower, backstop, clock, report = () => undefined }: IdleLinkAdapters) {
   let wanted: "dark" | "awake" | "client started" | undefined;
+  /** When the page said that last. */
+  let wantedAt = -Infinity;
   let changing = false;
   let changedAt = -Infinity;
   const closing = new AbortController();
@@ -151,6 +153,8 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
           return true;
         }
         if (tries === quickTries) report(`The display could not be ${done}, which is tried again each minute.`);
+        // A screen that is lit, and only cannot be read, is not to be left without its window. One that is off stays as it is.
+        if (tries === quickTries && command === "on") await power("show");
       }
       if (wanted || closing.signal.aborted || over()) return false;
       const waiting = new AbortController();
@@ -160,16 +164,21 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     }
   }
 
-  /** Powers the screen off, unless somebody touches it meanwhile: whoever has just woken the screen must not see it go black. */
-  async function powerOff() {
-    // A touch is called over a second after it ends at the soonest, and was over just now: one that began since then is new.
-    const since = clock.now() - 1_000;
-    const touched = () => backstop.touchedSince(since);
-    await powered("off", touched);
-    if (wanted || closing.signal.aborted || !touched()) return;
-    // The touch may have powered the screen up before it was powered off, also by a try that is said to have failed.
+  /**
+   * Powers the screen off for a page that said so at the time given, unless it is woken meanwhile: whoever has just
+   * touched it must not see it go black, and the backstop that lights it in the morning has the last word of a silent page.
+   */
+  async function powerOff(saidAt: number) {
+    // The page that is hidden does not know of a touch just before its word, which shows it a second after it ends at the soonest.
+    const woken = () => backstop.wokenSince(saidAt - 1_000);
+    if (woken()) return;
+    report("The wall page went dark, so the display is powered off.");
+    keep(() => backstop.dark());
+    await powered("off", woken);
+    if (wanted || closing.signal.aborted || !woken()) return;
+    // The screen may have been powered up before it was powered off, also by a try that is said to have failed.
     if (!await powered("on")) return;
-    // The rest of that touch is to reach no page.
+    // The rest of a touch is to reach no page.
     for (const until = clock.now() + watchedWithin; !backstop.watched() && clock.now() < until;) {
       await clock.wait(1_000, closing.signal);
       if (wanted || closing.signal.aborted) return;
@@ -201,6 +210,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
   async function change(next: NonNullable<typeof wanted>) {
     wanted = next;
+    wantedAt = clock.now();
     endWait();
     if (changing) return;
     changing = true;
@@ -210,14 +220,13 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
       // The page is gone with its page server, and the next client powers the screen up as it starts.
       if (closing.signal.aborted) return;
       const now: NonNullable<typeof wanted> = wanted;
+      const saidAt = wantedAt;
       wanted = undefined;
       changedAt = clock.now();
       if (now === "dark") {
         // A page that is black on a lit screen wakes at a touch. A screen that is off with nobody to see the touch does not.
         if (!await watchedSoon()) continue;
-        report("The wall page went dark, so the display is powered off.");
-        keep(() => backstop.dark());
-        await powerOff();
+        await powerOff(saidAt);
       } else {
         if (now === "awake") report("The wall page is awake, so the display is powered up.");
         if (!await powered("on")) continue;

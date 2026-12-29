@@ -538,6 +538,31 @@ test("a display whose power cannot be read is not taken to be off, and is taken 
   }
 });
 
+test("a power-up that labwc refuses is a failure also when the display's power cannot be read after it", (t) => {
+  const session = kioskAccount(t);
+  standIn(session.bin, "wlopm", `[ $# -gt 0 ] || exit 1\n${notMade["is refused"]}`);
+  assert.notEqual(session.run("display-power", "on").status, 0);
+});
+
+test("a listing that labwc refuses once, which calls a lit display off, does not keep its window hidden", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 1);
+  session.run("display-power", "off");
+  standIn(session.bin, "wlopm", `[ -e "$MACHINE/read" ] || { echo >"$MACHINE/read"; echo "HEADLESS-1 off"; exit; }; echo "HEADLESS-1 on"`);
+  assert.equal(session.run("display-power", "show").status, 0);
+  assert.deepEqual(windows(), { shown: 1, minimized: 0 });
+});
+
+test("a warning that wlopm writes beside its listing is not taken for an output: an input on a lit display asks nothing of it", (t) => {
+  const session = kioskAccount(t);
+  const works = readFileSync(join(session.bin, "wlopm"), "utf8").replace("#!/bin/sh\n", "");
+  standIn(session.bin, "wlopm", `echo "a library's warning" >&2\n${works}`);
+  assert.deepEqual([session.run("display-power", "on").output, session.asked()], ["", []]);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.equal(session.run("display-power", "on").status, 0);
+  assert.equal(session.read("power"), "on");
+});
+
 test("of several outputs, one that stays lit is a failure to power the display down, and one that is gone is not", (t) => {
   const several = (outputs: string) => {
     const session = kioskAccount(t);
@@ -561,7 +586,7 @@ test("the client tries again a power-up and a power-off that labwc did not make,
       const waits: number[] = [];
       const link = idleLink({
         remembered: { read: () => undefined, save() {}, forget() {} },
-        backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, touchedSince: () => false },
+        backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false },
         clock: {
           now: () => now,
           async wait(time) {
@@ -610,7 +635,7 @@ test("a display-power that never lets go does not keep a touch from waking the d
 });
 
 test("a swayidle that cannot start, or ends each time, leaves no word that the input is watched; one that runs does", async (t) => {
-  const note = (session: ReturnType<typeof kioskAccount>) => session.read("runtime/openskyframe-client/input-watched.json");
+  const note = (session: ReturnType<typeof kioskAccount>) => /"at":\d+/.exec(session.read("runtime/openskyframe-client/input-watched.json"))?.[0] ?? "";
   const watched = kioskAccount(t);
   watched.startBackstop();
   await until("the input being watched", () => note(watched) || undefined);
