@@ -903,7 +903,8 @@ export function openAdministration({
    * repeat apart before its turn would tell a guess at the new password apart, uncounted, to whoever knows the old one.
    * Once the change is made it finds its session ended, and is told what everyone without a session is told: to sign in,
    * with the new password if they have just changed it. No cookie is cleared, as the browser may have been given the
-   * first answer's meanwhile.
+   * first answer's meanwhile. A press sent with that cookie comes in the new session, where the old password is a wrong
+   * current one, and is counted.
    */
   async function changeAdministratorPassword(request: Request) {
     const form = new URLSearchParams(await request.text());
@@ -942,7 +943,7 @@ export function openAdministration({
     if (!validAdministratorPasswordLength(current)) return wrongPassword();
     // Nothing was checked, so nothing is counted.
     if (!await passwordTurn.takeOrWait("passwordChange", session)) {
-      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429, retryAfter(busyRetrySeconds));
+      return refused(passwordChangeFields.current, "Another password is being checked. This attempt changed nothing. If you pressed the button more than once, first try to sign in with the new password. Otherwise try again.", 429, retryAfter(busyRetrySeconds));
     }
     try {
       const refusedAtItsTurn = refusedSince() ?? refusedInPeriod();

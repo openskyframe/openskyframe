@@ -481,7 +481,7 @@ test("a change whose turn does not come within ten seconds is told to try again:
     assert.equal(atWall.status, 303);
     assert.equal(title(), renamed);
     assert.equal(busy.headers.get("retry-after"), "5");
-    await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. The password was not changed\. Try again\./);
+    await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. This attempt changed nothing\./);
   }
   assert.deepEqual(limit.waits, [10_000, 10_000]);
   await assertInForce(password, newPassword);
@@ -588,6 +588,21 @@ test("a double press makes one change, and ends on the sign-in page, which says 
     assert.match(page, askedToSignIn, when);
     assert.equal(page, stranger, `${when}: what anybody without a session is told`);
   }
+  await assertInForce(newPassword, password);
+});
+
+test("a second press while the first still waits is told only that this attempt changed nothing and to try the new password first, as whoever finds every place to wait taken is, and the first is made", async (t) => {
+  const { browser, change, changed, seriesEdit, assertErrorAt, assertInForce } = await passwordHousehold(t);
+  const [here, second, third] = [await browser(), await browser(), await browser()];
+  const edit = await seriesEdit();
+
+  const [, first, again, , busy] = await Promise.all([edit(password), change(here), change(here), change(second, { current: wrongPassword }), change(third)]);
+
+  await changed(first, here);
+  const message = /id="page-error">Another password is being checked\. This attempt changed nothing\. If you pressed the button more than once, first try to sign in with the new password\. Otherwise try again\.</;
+  const pages = [await assertErrorAt(again, "currentPassword", 429, message), await assertErrorAt(busy, "currentPassword", 429, message)];
+  for (const page of pages) assert.doesNotMatch(page, /The password was not changed/);
+  assert.equal(again.headers.get("retry-after"), busy.headers.get("retry-after"));
   await assertInForce(newPassword, password);
 });
 

@@ -369,7 +369,7 @@ export class StandInCanvas implements PaintedCanvas {
         if (size * Math.hypot(state.matrix[0], state.matrix[1]) < 5) paint(state.matrix, box, undefined, [r * 0.35, g * 0.35, b * 0.35, 0.35]);
         else paint(state.matrix, box, stroke, colour);
         const [px, py] = at(state.matrix, left, y);
-        if (screen.every === 1 || screen.every === Infinity) canvas.words.push({ text, x: px, y: py, alpha: state.globalAlpha, colour: String(state.fillStyle) });
+        if ((screen.every === 1 || screen.every === Infinity) && state.clips.every(({ inside }) => inside(px, py))) canvas.words.push({ text, x: px, y: py, alpha: state.globalAlpha, colour: String(state.fillStyle) });
       },
       measureText(text: string) { return { width: [...text].length * fontSize() * 0.54 }; },
       getImageData(x: number, y: number, width: number, height: number) {
