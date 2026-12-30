@@ -182,8 +182,50 @@ function idleSettingsInWords({ whenIdle, screensaverAfterMinutes, darkAfterMinut
 /** The idle settings that were posted for a wall display and refused, as they were typed. */
 export type RefusedIdleSettings = { display: number } & Record<keyof typeof idleFields, string>;
 
+/** Where the administrator posts a change of the administrator password. */
+export const passwordChangePath = "/admin/password";
+
+/** The fields of the form that changes the administrator password: the current one, and the new one typed twice. */
+export const passwordChangeFields = { current: "currentPassword", next: "newPassword", again: "repeatedPassword" } as const;
+
+type PasswordChangeField = typeof passwordChangeFields[keyof typeof passwordChangeFields];
+
+function isPasswordChangeField(field: FieldInError | undefined): field is PasswordChangeField {
+  return (Object.values(passwordChangeFields) as unknown[]).includes(field);
+}
+
+/**
+ * The query parameter of Household administration that says, with this value, that the administrator password was just
+ * changed, and the id of the section that then says so, which the page opens at: its top can be far from there.
+ */
+export const passwordChangedNotice = { parameter: "password", value: "changed", section: "administrator-password" } as const;
+
+/**
+ * The administrator password's section of Household administration: the form that changes it, whose fields are always
+ * empty as the server sends them. A refused change says why directly above the field it is about, as idle settings do:
+ * the top of the page can be far from there.
+ */
+function administratorPasswordSection(changed: boolean, error?: PageError<FieldInError>) {
+  const { min, max } = administratorPasswordLength;
+  const field = (name: PasswordChangeField, label: string, attributes: string, help?: string) => {
+    const inError = error?.field === name;
+    return `${inError ? errorMessage(error?.message) : ""}
+      <label>${label}<input name="${name}" type="password" required ${attributes}${fieldErrorAttributes(inError, help)}></label>`;
+  };
+  const newPassword = `minlength="${min}" maxlength="${max}" autocomplete="new-password"`;
+  return `
+    <h2 id="${passwordChangedNotice.section}">Administrator password</h2>
+    ${changed ? '<p role="status">Administrator password changed. Every other browser was signed out.</p>' : ""}
+    <p>Changing the password signs out every other browser. A backup archive made before the change brings the old password back when it is restored.</p>
+    <form method="post" action="${passwordChangePath}" class="password-change">
+      ${administratorAccount}${field(passwordChangeFields.current, "Current password", `maxlength="${max}" autocomplete="current-password"`)}${field(passwordChangeFields.next, "New password", newPassword, "new-password-help")}
+      <div id="new-password-help" class="help">Use ${min} to ${max} characters.</div>${field(passwordChangeFields.again, "New password again", newPassword)}
+      <button type="submit">Change password</button>
+    </form>`;
+}
+
 /** The field of Household administration that the page's error is about. */
-export type FieldInError = "visibility" | "code" | typeof wallPinField | { display: number; field: keyof typeof appearanceFields | keyof typeof idleFields };
+export type FieldInError = "visibility" | "code" | typeof wallPinField | PasswordChangeField | { display: number; field: keyof typeof appearanceFields | keyof typeof idleFields };
 
 type PairedDisplay = { id: number; appearance: Appearance; idleSettings: IdleSettings };
 
@@ -241,11 +283,11 @@ export function householdPage(
   calendar: CalendarSettings,
   {
     error, waiting = { listed: [], more: 0 }, approved, calendarSaved, appearanceSaved, idleSaved, refusedIdleSettings, backups = "", backupFailure = "", updates = "", restored = "",
-    wallLayout = "", version = applicationVersion,
+    wallLayout = "", passwordChanged = false, version = applicationVersion,
   }: {
     error?: PageError<FieldInError>; waiting?: WaitingDisplays; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
     refusedIdleSettings?: RefusedIdleSettings; backups?: string;
-    backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
+    backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; passwordChanged?: boolean; version?: string;
   } = {},
 ) {
   const saved = displays.find(({ id }) => id === appearanceSaved);
@@ -254,7 +296,7 @@ export function householdPage(
   const fieldInError = error?.field;
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
-    ${refusedIdleSettings ? "" : errorMessage(error?.message)}
+    ${refusedIdleSettings || isPasswordChangeField(fieldInError) ? "" : errorMessage(error?.message)}
     ${restored}
     ${updates}
     ${backupFailure}
@@ -283,6 +325,7 @@ export function householdPage(
     ${displays.length ? `<h3>Paired wall displays</h3>
     <ul class="displays">${displays.map((display) => pairedDisplay(display, error, refusedIdleSettings)).join("")}</ul>` : ""}
     ${wallLayout}
+    ${administratorPasswordSection(passwordChanged, error)}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
     <p><a href="${profilesPaths.page}">Household profiles</a></p>

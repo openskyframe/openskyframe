@@ -40,6 +40,8 @@ node src/command.ts setup-code
 
 Enter it, choose an administrator password and household timezone, and sign in. The server never prints the setup code: it keeps it in a file in the data directory readable only by the server's account, and deletes the file once the first administrator is claimed. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
+To change the password, use **Administrator password** in Household administration. It asks for the current one, and signs out every other browser.
+
 After five wrong passwords in a row, sign-in is refused for one minute even with the correct one, and for longer after each further wrong one, up to 15 minutes. A browser the administrator has signed in from within the last year keeps its own count, so wrong passwords entered elsewhere do not keep it out. Restarting the server clears every count, but if someone keeps entering wrong passwords and you have no such browser, block outside access to the sign-in page first, for example at your tunnel provider or firewall, then restart the server and sign in: otherwise the shared count is full again within seconds ([ADR-0019](docs/adr/0019-wrong-passwords-at-sign-in-counted-per-recognized-browser.md)).
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.

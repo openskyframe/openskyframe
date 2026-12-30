@@ -97,6 +97,8 @@ What does not come back, and what to do about each:
 - **The TLS certificate and its key**, and the certificate authority that issued them. Issue a certificate on the fresh server, as below. Then trust its new certificate authority file, `ca.pem`, on the administrator's devices, and choose it on each packaged client's setup screen (`openskyframe-client --setup`, or `sudo openskyframe-client-kiosk-setup` on a kiosk) with the server's address.
 - **The installation's own records**: its backup runs, update records, recovery key checks and backup destination confirmation. To keep using a backup destination, choose **Use this destination** again. Every browser signs in again.
 
+The administrator password that comes back is the one the household had when the archive was made. An archive made before the password was changed brings the old password back, even one that was changed because someone else knew it: after restoring such an archive, sign in with the old password and change it again in Household administration. Choose **Back up now** after a change, so that the newest archive holds the new password. A change of the password leaves the recovery key as it is, and every archive opens with it as before.
+
 The recovery key is asked for at the prompt; type or paste it and press Enter. It is never given as an argument, where other accounts and the shell's history could see it.
 
 ### On the Compose path
@@ -131,7 +133,7 @@ openskyframe-setup "$address"
 
 ### After the restore
 
-Sign in with the household's administrator password. Administration says that the household was restored, from which archive and when, until you dismiss the notice. Then pair the wall displays and authorize the integrations again, and check the recovery key.
+Sign in with the administrator password the household had when the archive was made. Administration says that the household was restored, from which archive and when, until you dismiss the notice. Then pair the wall displays and authorize the integrations again, and check the recovery key.
 
 If the fresh server was already started, stop it first, with `docker compose stop openskyframe` or `systemctl stop openskyframe`. If it already has a household, the restore refuses to replace it unless `--replace-household` follows the archive's name; the household that was there is then set aside, owner-only, under a dated name in the data directory.
 

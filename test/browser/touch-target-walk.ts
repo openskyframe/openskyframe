@@ -442,6 +442,13 @@ async function saveWithWrongPin(wall: Page, error: RegExp) {
   await wall.getByRole("button", { name: "Save wall layout" }).click();
   await wall.getByRole("alert").filter({ hasText: error }).waitFor();
 }
+/** Posts the form that changes the administrator password, with the new password typed twice unless told otherwise. */
+async function changePassword(admin: Page, { current = testAdministratorPassword, next = testAdministratorPassword, again = next }: { current?: string; next?: string; again?: string } = {}) {
+  await admin.getByLabel("Current password", { exact: true }).fill(current);
+  await admin.getByLabel("New password", { exact: true }).fill(next);
+  await admin.getByLabel("New password again", { exact: true }).fill(again);
+  await admin.getByRole("button", { name: "Change password" }).click();
+}
 const editorSizes = { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 };
 
 /** Reveals the status line a form shows while its change is unconfirmed, to be measured. Returns what hides it again. */
@@ -509,6 +516,14 @@ const entries: Entry[] = [
     await admin.getByRole("alert").waitFor();
     return admin;
   } },
+  { screen: "sign-in after a change without a session", async arrive({ admin }) {
+    // What the late one of a double press on "Change password" ends at. The page posts there as that form would.
+    await admin.locator("form").evaluate((form, path) => form.setAttribute("action", path), "/admin/password");
+    await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await admin.getByRole("button", { name: "Sign in" }).click();
+    await admin.getByRole("alert").filter({ hasText: "If you have just changed it, sign in with the new password." }).waitFor();
+    return admin;
+  } },
   { screen: "household administration", async arrive({ admin }) {
     await signInTestAdministrator(admin);
     return admin;
@@ -564,6 +579,46 @@ const entries: Entry[] = [
     await admin.getByRole("button", { name: "Set wall PIN" }).click();
     await admin.getByRole("status").filter({ hasText: "Wall PIN saved." }).waitFor();
     await admin.getByRole("button", { name: "Remove wall PIN" }).waitFor();
+    return admin;
+  } },
+
+  // The administrator password: each answer that refuses a change, a change, to the password the walk goes on with, and
+  // the refusal period that the fifth wrong one starts, in which nothing of the walk signs in.
+  { screen: "household administration with a wrong current password", fieldInError: "currentPassword", async arrive({ admin }) {
+    await changePassword(admin, { current: "not the administrator password" });
+    await admin.getByRole("alert").filter({ hasText: "The current password is incorrect." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with a new password that is too short", fieldInError: "newPassword", async arrive({ admin }) {
+    // The browser itself refuses to post one, by the field's shortest length.
+    await admin.locator("input[name=newPassword], input[name=repeatedPassword]").evaluateAll((fields) => fields.forEach((field) => field.removeAttribute("minlength")));
+    await changePassword(admin, { next: "too short" });
+    await admin.getByRole("alert").filter({ hasText: "Use a new password of 15 to 256 characters." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with two new passwords that differ", fieldInError: "repeatedPassword", async arrive({ admin }) {
+    await changePassword(admin, { again: "another password altogether" });
+    await admin.getByRole("alert").filter({ hasText: "The two new passwords are not the same." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with a changed administrator password", async arrive({ admin }) {
+    await changePassword(admin);
+    await admin.getByRole("status").filter({ hasText: "Administrator password changed." }).waitFor();
+    // The page is longer than the screen, and opens where it says so.
+    await admin.waitForFunction(() => {
+      const said = [...document.querySelectorAll("[role=status]")].find((status) => status.textContent?.startsWith("Administrator password changed."));
+      const place = said?.getBoundingClientRect();
+      return place !== undefined && place.top >= 0 && place.bottom <= innerHeight;
+    });
+    return admin;
+  } },
+  { screen: "household administration in a refusal period", fieldInError: "currentPassword", async arrive({ admin }) {
+    for (let failure = 1; failure <= 5; failure++) {
+      await changePassword(admin, { current: `not the administrator password ${failure}` });
+      await admin.getByRole("alert").filter({ hasText: "The current password is incorrect." }).waitFor();
+    }
+    await changePassword(admin);
+    await admin.getByRole("alert").filter({ hasText: "Too many wrong passwords were entered in this browser." }).waitFor();
     return admin;
   } },
 
@@ -1704,10 +1759,14 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
-  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "sign-in after a change without a session",
+  "household administration",
   "household administration with a status message", "household administration with an error",
   "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
+  "household administration with a wrong current password", "household administration with a new password that is too short",
+  "household administration with two new passwords that differ", "household administration with a changed administrator password",
+  "household administration in a refusal period",
   "household administration with a saved appearance", "household administration with an error in idle settings",
   "household administration with an error in night hours",
   "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",

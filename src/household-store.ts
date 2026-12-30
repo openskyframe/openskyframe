@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
+import type { StoredAdministratorPassword } from "./administrator-password.ts";
 import { backupDestinationTables, prepareBackupDestinations } from "./backup-destination.ts";
 import { backupTables, prepareBackups } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
@@ -44,7 +45,7 @@ export const householdDiagnostics: DiagnosticsSectionSource = {
 };
 
 interface Household {
-  administrator: { passwordHash: string; salt: string };
+  administrator: StoredAdministratorPassword;
   timezone: string;
 }
 
@@ -139,6 +140,7 @@ export function openHouseholdStore(
       VALUES (1, ?, ?, ?)
       ON CONFLICT (singleton) DO NOTHING
     `);
+    const changePassword = database.prepare("UPDATE household SET administrator_hash = ?, administrator_salt = ? WHERE singleton = 1");
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
     const displays = prepareDisplayPairing(database, now);
@@ -524,6 +526,14 @@ export function openHouseholdStore(
       },
       claim({ administrator, timezone }: Household) {
         return claim.run(administrator.passwordHash, administrator.salt, timezone).changes === 1;
+      },
+      /**
+       * Stores a new administrator password in place of the old one, its hash and salt in one step, and leaves the rest
+       * of the household as it is. It gives false, and stores nothing, when the household is not claimed. Whoever
+       * changes it also sees to what the old password opened: a running server's administrator sessions.
+       */
+      changeAdministratorPassword({ passwordHash, salt }: StoredAdministratorPassword) {
+        return changePassword.run(passwordHash, salt).changes === 1;
       },
       close() { database.close(); },
     };
