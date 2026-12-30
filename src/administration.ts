@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -488,11 +488,7 @@ export function openAdministration({
    * When each administrator session ends unless a request extends it, and its cap, which no request moves, under the
    * hash of its token.
    */
-  const sessions = new Map<string, { ends: number; cap: number; openedBy?: string }>();
-  // The change of the administrator password each session has under way, running or waiting its turn, for a repeat of it.
-  const changesUnderWay = new Map<string, { typed: string; answer: Promise<Response> }>();
-  // Keys the digest by which a repeat of a change is known, so that the digest is worth nothing outside this process.
-  const typedChangeKey = randomBytes(32);
+  const sessions = new Map<string, { ends: number; cap: number }>();
   /** The administrator session that a request extended, whose cookie the reply extends with it. */
   const extendedBy = new WeakMap<Request, string>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
@@ -809,17 +805,14 @@ export function openAdministration({
     return { recognized, count: recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage) };
   }
 
-  /**
-   * Opens an administrator session, whose lifetime starts now, and gives the cookie that carries it. `openedBy` is the
-   * digest of the change of the password that opened it, if one did.
-   */
-  function openSession(openedBy?: string) {
+  /** Opens an administrator session, whose lifetime starts now, and gives the cookie that carries it. */
+  function openSession() {
     const openedAt = now();
     for (const [id, session] of sessions) {
       if (session.ends <= openedAt) sessions.delete(id);
     }
     const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), { ends: openedAt + sessionIdleLimit * 1000, cap: openedAt + sessionCap * 1000, openedBy });
+    sessions.set(digest(token).toString("hex"), { ends: openedAt + sessionIdleLimit * 1000, cap: openedAt + sessionCap * 1000 });
     return cookie(sessionCookie, token, sessionIdleLimit);
   }
 
@@ -906,13 +899,11 @@ export function openAdministration({
    * storing: a copied cookie opens nothing from then on, and this browser goes on with a new session. A server that
    * ends between the two has ended every session too, as they are held in memory. Recognized browsers stay recognized.
    *
-   * A double press sends the change twice, and the browser shows only the last answer. A repeat, one with the same
-   * passwords from the same browser, is therefore told what the change was told, new session included: while the change
-   * is under way by waiting for its answer, and in the session that the change opened by that session. Its passwords are
-   * looked at only once a refusal period has been ruled out, and one that differs is a change of its own, so a repeat
-   * gives nobody a guess that is not counted. A repeat in the session that the change ended, which has not had the
-   * new cookie, is told what everyone without a session is told: to sign in, with the new password if they changed it.
-   * No cookie is cleared then, as the browser may have been given the new one meanwhile.
+   * A second press of the same form is a change like any other. Nothing compares it with the first: whatever told a
+   * repeat apart before its turn would tell a guess at the new password apart, uncounted, to whoever knows the old one.
+   * Once the change is made it finds its session ended, and is told what everyone without a session is told: to sign in,
+   * with the new password if they have just changed it. No cookie is cleared, as the browser may have been given the
+   * first answer's meanwhile.
    */
   async function changeAdministratorPassword(request: Request) {
     const form = new URLSearchParams(await request.text());
@@ -949,44 +940,25 @@ export function openAdministration({
       return refused(passwordChangeFields.current, "The current password is incorrect. The password was not changed.", 401);
     };
     if (!validAdministratorPasswordLength(current)) return wrongPassword();
-    const changedPath = `/admin?${passwordChangedNotice.parameter}=${passwordChangedNotice.value}#${passwordChangedNotice.section}`;
-    const typed = createHmac("sha256", typedChangeKey).update(JSON.stringify([count, current, next])).digest("hex");
-    if (sessions.get(session)?.openedBy === typed) return redirect(changedPath);
-    const underWay = changesUnderWay.get(session);
-    if (underWay?.typed === typed) return (await underWay.answer).clone();
-
-    const changeAtItsTurn = async () => {
-      // Nothing was checked, so nothing is counted.
-      if (!await passwordTurn.takeOrWait("passwordChange", session)) {
-        return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429, retryAfter(busyRetrySeconds));
-      }
-      try {
-        const refusedAtItsTurn = refusedSince() ?? refusedInPeriod();
-        if (refusedAtItsTurn) return refusedAtItsTurn;
-        if (!await isAdministratorPassword(current)) return wrongPassword();
-        wrongPasswords.clear(count);
-        const stored = await newAdministratorPassword(next, passwordCost);
-        const refusedMeanwhile = refusedSince();
-        if (refusedMeanwhile) return refusedMeanwhile;
-        if (!store.changeAdministratorPassword(stored)) {
-          return administrationPage(household, { error: { message: "The password could not be stored. It was not changed." } }, 500);
-        }
-        sessions.clear();
-        return redirect(changedPath, openSession(typed));
-      } finally {
-        passwordTurn.pass();
-      }
-    };
-
-    const answer = changeAtItsTurn();
-    // A change that is under way already keeps its place here: a different one from its session does not replace it.
-    if (underWay) return answer;
-    changesUnderWay.set(session, { typed, answer });
+    // Nothing was checked, so nothing is counted.
+    if (!await passwordTurn.takeOrWait("passwordChange", session)) {
+      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429, retryAfter(busyRetrySeconds));
+    }
     try {
-      // Each is given a copy, since the body of an answer can be read once.
-      return (await answer).clone();
+      const refusedAtItsTurn = refusedSince() ?? refusedInPeriod();
+      if (refusedAtItsTurn) return refusedAtItsTurn;
+      if (!await isAdministratorPassword(current)) return wrongPassword();
+      wrongPasswords.clear(count);
+      const stored = await newAdministratorPassword(next, passwordCost);
+      const refusedMeanwhile = refusedSince();
+      if (refusedMeanwhile) return refusedMeanwhile;
+      if (!store.changeAdministratorPassword(stored)) {
+        return administrationPage(household, { error: { message: "The password could not be stored. It was not changed." } }, 500);
+      }
+      sessions.clear();
+      return redirect(`/admin?${passwordChangedNotice.parameter}=${passwordChangedNotice.value}#${passwordChangedNotice.section}`, openSession());
     } finally {
-      changesUnderWay.delete(session);
+      passwordTurn.pass();
     }
   }
 
