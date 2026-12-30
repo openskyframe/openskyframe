@@ -24,7 +24,7 @@ export function monthLine(rem: number) {
   return Math.max(monthSizes.touch, 1.25 * 1.0625 * rem);
 }
 
-/** The height of a date's number, and its least width: touch at the least, and its figures' line where that is taller. */
+/** The height of a date's number: touch at the least, and its figures' line where that is taller. */
 export function numberHeight(rem: number) {
   return Math.max(monthSizes.touch, 1.75 * rem);
 }

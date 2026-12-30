@@ -80,7 +80,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       const dayIndex = week * 7 + index;
       const { entries, more } = drawn[dayIndex];
       const place = { dayIndex, x: 1 + index * column + 8.5 };
-      const taken = Math.max(numberTall, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 2 * besideFigures(rem) + (day.today ? 4 : 0));
+      const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 2 * besideFigures(rem) + (day.today ? 4 : 0));
       // A page short of room says where the number is, and "+N more" beside it.
       const row = onPage && calendar.oneRow?.[dayIndex];
       const beside = row !== undefined || wideEnough;

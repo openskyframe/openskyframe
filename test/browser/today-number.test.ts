@@ -1,13 +1,17 @@
 // Today's number in the month view, in Firefox at 1920 by 1080 (#515): its digits lie wholly inside its filled shape at
 // each text size up to 200%, for a date of one digit and of two, on the page, on the disconnected calendar and in the
-// picture that an idle wall display begins with, and the shape grows over nothing else that its date draws.
+// picture that an idle wall display begins with, and the shape grows over nothing else that its date draws. So it does on
+// larger screens with regions so large that the month is short of room, where "+N more" stands beside the number.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { sizes } from "../../src/design-tokens.ts";
+import { prepareWallLayout, type RegionLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { drawnIn, isDrawnIn } from "./all-day-view.ts";
 import { differences, idleWall, jump, minutes, run } from "./idle-wall.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { widgetFonts } from "./widget-layout.ts";
 
 const month = "/wall/calendar?month=2027-06";
 
@@ -67,10 +71,16 @@ async function todaysNumbers(wall: Page) {
         const { left, right, top, bottom } = entry.getBoundingClientRect();
         return Math.min(right, shape.right) - Math.max(left, shape.left) > 0.1 && Math.min(bottom, shape.bottom) - Math.max(top, shape.top) > 0.1;
       }).map((entry) => entry.textContent!.trim());
+      const more = drawn.find((entry) => /^\+\d/.test(entry.textContent!.trim()));
+      const moreBox = more?.getBoundingClientRect();
+      if (more) range.selectNodeContents(more.querySelector("a, span")!);
+      const words = range.getBoundingClientRect();
       const list = cell.querySelector(".events")?.getBoundingClientRect().top;
       return {
         says, outside, covered, touch: { width, height }, inkHeight: ink.bottom - ink.top, fontSize: parseFloat(style.fontSize), filled: style.backgroundColor,
-        week: within.height, entries: drawn.length, more: drawn.some((entry) => /^\+\d/.test(entry.textContent!.trim())),
+        week: within.height, entries: drawn.length, more: more !== undefined,
+        // How far "+N more" beside the number is from the shape, and the least room beside its words.
+        beside: moreBox && moreBox.top < shape.bottom ? { gap: moreBox.left - shape.right, room: Math.min(words.left - moreBox.left, moreBox.right - words.right) } : undefined,
         inside: shape.left >= within.left && shape.right <= within.right && shape.top >= within.top && shape.bottom <= within.bottom,
         place: { top: shape.top - within.top, height: shape.height, listBelow: list === undefined ? undefined : list - shape.bottom },
       };
@@ -118,6 +128,44 @@ for (const theme of ["light", "dark"] as const) {
       await check("the disconnected calendar");
     });
   }
+}
+
+const largest: RegionLayout[] = [{ on: true, size: "tall", placements: [] }, { on: true, size: "wide", placements: [] }];
+const storeLargestRegions = (dataDirectory: string) => withDatabase(dataDirectory, (database) => {
+  const [end, side] = largest;
+  prepareWallLayout(database).storeRegions({ top: end, right: side, bottom: end, left: side });
+});
+
+// The widths in between are those of a text size at which a screen just never scrolls, and one with a little to spare.
+for (const [textSize, width, height] of [[110, 2112, 1188], [125, 2400, 1350], [133, 2560, 1440], [150, 2880, 1620], [175, 3360, 1891]] as const) {
+  test(`with text at ${textSize}% on a screen of ${width} by ${height} whose regions leave the month short of room, today's digits lie inside their filled shape whatever the date, beside "+14 more", in both fonts`, { timeout: 90_000 }, async (t) => {
+    const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width, height }, textSize });
+    storeLargestRegions(dataDirectory);
+    withDatabase(dataDirectory, (database) => {
+      for (let day = 1; day <= 30; day++) for (let which = 0; which < 15; which++) {
+        database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
+          .run(`${day} ${which}`, `2027-05-${String(day).padStart(2, "0")}T14:00:00.000Z`, `2027-05-${String(day).padStart(2, "0")}T15:00:00.000Z`, `Visit ${which}`);
+      }
+    });
+    let wall = paired;
+    for (const font of widgetFonts) {
+      wall = await replaceWithNewPage(wall);
+      await drawnIn(wall, font);
+      await wall.goto(`${origin}/wall/calendar?month=2027-05`);
+      const dates = (await todaysNumbers(wall)).filter(({ more }) => more);
+      assert.ok(await isDrawnIn(wall, font), `${font} is not the font drawn`);
+      assert.equal(dates.length, 30, font);
+      assert.ok(["close", "beside", "numbers"].includes(await wall.locator(".calendar").getAttribute("data-month-room") ?? ""), `${font}: expected a month short of room`);
+      const worst = (of: (date: typeof dates[number]) => number) => Math.max(...dates.map(of)).toFixed(1);
+      t.diagnostic(`${font}: digits ${worst(({ outside }) => outside)} px outside; "+N more" at least ${-Number(worst(({ beside }) => -beside!.gap))} px from the shape, with ${-Number(worst(({ beside }) => -beside!.room))} px beside its words`);
+      assert.deepEqual(dates.filter(({ outside }) => outside > 0).map(({ says, outside }) => `${says} by ${outside.toFixed(1)} px`), [], `${font}: digits reach out of the filled shape`);
+      assert.deepEqual(dates.filter(({ beside }) => !beside || beside.gap < 3.5).map(({ says, beside }) => `${says} ${beside?.gap}`), [], `${font}: "+N more" is not beside the shape`);
+      // The focus outline inside "+N more" takes 3 px, and its first and last letter have half a px of nothing at their sides.
+      assert.deepEqual(dates.filter(({ beside }) => beside!.room < 2.5).map(({ says, beside }) => `${says} ${beside!.room}`), [], `${font}: "+N more" is too narrow for its words`);
+      assert.deepEqual(dates.filter(({ covered, inside }) => covered.length || !inside).map(({ says }) => says), [], `${font}: the shape lies over an entry, or out of its date`);
+      assert.deepEqual(dates.filter(({ touch }) => touch.width < sizes.touch || touch.height < sizes.touch).map(({ says }) => says), [], `${font}: too small to touch`);
+    }
+  });
 }
 
 for (const day of [9, 10]) {
