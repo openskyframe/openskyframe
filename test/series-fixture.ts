@@ -252,6 +252,15 @@ export async function seriesHousehold(
       app.close();
       app = open();
     },
+    /** The server stops, a command does its work on the data directory, and the server starts again. */
+    async whileStopped<Result>(work: () => Promise<Result>) {
+      app.close();
+      try {
+        return await work();
+      } finally {
+        app = open();
+      }
+    },
     /** Lets time pass on the clock that the limit on wrong passwords runs on. */
     pass(duration: number) { time += duration; },
   };

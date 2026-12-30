@@ -1,13 +1,15 @@
 // What CI does as the administrator of a Compose installation after the install check has claimed it (spec #90):
 // sets up backups, as an update needs them, keeping the recovery key in the file given; uses the configured backup
 // destination; asks for a backup now; reads the Updates section of administration; and, after a restore (#104),
-// checks that administration says the household was restored. It signs in with the install check's administrator
+// checks that administration says the household was restored, and after a reset of the administrator password (#521)
+// that the new one signs in and the old one does not. It signs in with the install check's administrator
 // password, over HTTPS that trusts the certificate authority NODE_EXTRA_CA_CERTS names.
 //
 //   node test/compose-path.ts set-up-backups <address> [<recovery key file>]
 //   node test/compose-path.ts use-destination | back-up-now | updates | restored <address>
+//   node test/compose-path.ts password-reset <address>, with the new administrator password on standard input
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { testAdministratorPassword } from "./browser/support.ts";
 
@@ -54,6 +56,16 @@ export async function restored(address: string) {
   assert.match(page, /Backups are set up\. Recovery key fingerprint/, "Expected backups set up after the restore");
 }
 
+/** That a new administrator password signs in, and the one from before its reset is refused as wrong. */
+export async function passwordReset(address: string, newPassword: string) {
+  const origin = new URL(address).origin;
+  const signIn = async (password: string) => (await fetch(origin + "/sign-in", {
+    method: "POST", redirect: "manual", body: new URLSearchParams({ password }), headers: { Origin: origin },
+  })).status;
+  assert.equal(await signIn(newPassword), 303, "Expected the new administrator password to sign in");
+  assert.equal(await signIn(testAdministratorPassword), 401, "Expected the old administrator password to be refused");
+}
+
 /** The Updates section of administration, as text. */
 export async function updatesSection(address: string) {
   const page = await (await (await administrator(address)).get("/admin")).text();
@@ -75,10 +87,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (command === "restored" && address) {
     await restored(address);
     console.log("Administration says the household was restored.");
+  } else if (command === "password-reset" && address) {
+    await passwordReset(address, readFileSync(0, "utf8").replace(/\n$/, ""));
+    console.log("The new administrator password signs in, and the old one does not.");
   } else if (command === "updates" && address) {
     console.log(await updatesSection(address));
   } else {
-    console.error("Usage: node test/compose-path.ts set-up-backups <address> [<recovery key file>] | use-destination | back-up-now | updates | restored <address>");
+    console.error("Usage: node test/compose-path.ts set-up-backups <address> [<recovery key file>] | use-destination | back-up-now | updates | restored | password-reset <address>");
     process.exitCode = 2;
   }
 }

@@ -1021,7 +1021,6 @@ const hoursPlacesKey = "openskyframe.wall.hoursPlaces";
 const hoursPlacesKept = 10;
 
 /**
-/**
  * What scrolls on a calendar view besides the window: its centre, the hours of a week and of a day with what is scrolled
  * together with them, and the profile filter where it is one row.
  */

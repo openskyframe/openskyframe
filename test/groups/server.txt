@@ -1,5 +1,6 @@
 test/administration.test.ts
 test/administrator-password-change.test.ts
+test/administrator-password-reset.test.ts
 test/administrator-password.test.ts
 test/administrator-session.test.ts
 test/backup-archive.test.ts

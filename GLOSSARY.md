@@ -295,7 +295,7 @@ What marks an update as unfinished, from when it is prepared until it is complet
 _Avoid_: Update lock, maintenance flag
 
 **Operational log**
-The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore** and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
+The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore**, reset of the administrator password and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
 _Avoid_: Debug log, audit log
 
 **Backup run**
