@@ -104,6 +104,7 @@ export function signInPage(error?: PageError<"password">) {
       <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"${fieldErrorAttributes(error?.field === "password")}></label>
       <button type="submit">Sign in</button>
     </form>
+    <p class="help">Forgotten the password? It is reset on the server, with the reset-administrator-password command.</p>
     <p class="actions"><a href="${wallPairingPath}">Set up a wall display</a></p>`);
 }
 

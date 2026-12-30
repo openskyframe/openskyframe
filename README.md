@@ -73,6 +73,7 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 - `back-up-now`: with the server stopped, writes an on-demand backup archive to the backup destination, as **Back up now** in administration does, and prints the archive's name. While the server is running it refuses: use **Back up now** in administration instead. It refuses until backups are set up.
 - `open-archive <backup archive> <output file>`: opens a backup archive with the recovery key, asked for at the prompt or read from standard input, and writes the household database it holds.
 - `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
+- `reset-administrator-password`: with the server stopped, stores a new administrator password in place of a forgotten one. It asks for it twice at the prompt, or reads it as one line from standard input, and never takes it as an argument.
 - `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
 ## Install the native server package

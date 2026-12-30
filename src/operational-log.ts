@@ -1,8 +1,9 @@
 // The operational log: one line on standard output for each start, stop, migration, backup run, recovery key check,
-// backup destination confirmation, restore and update step, and for each failed write to the recognized browsers. Every line is written through `operationalLog`, which takes named
+// backup destination confirmation, restore, reset of the administrator password and update step, and for each failed write to the recognized browsers. Every line is written through `operationalLog`, which takes named
 // fields whose values come from fixed lists, numbers and versions, so that no free text from the household, and no
 // key, password, credential or pairing code, can reach the log. Collecting and rotating the output is the service
 // manager's or the container runtime's job.
+import type { PasswordResetRefusalReason } from "./administrator-password-reset.ts";
 import type { BackupFailureReason, BackupKind } from "./backups.ts";
 import type { RecoveryKeyCheckOutcome } from "./recovery-key-check.ts";
 import type { RestoreRefusalReason } from "./restore.ts";
@@ -33,6 +34,9 @@ export type UpdateRefusalReason =
  */
 export type RestoreFailureReason = RestoreRefusalReason | "recovery-key-as-argument" | "not-restored";
 
+/** Why the administrator password was not reset, with an argument given to the command among the reasons. */
+export type PasswordResetFailureReason = PasswordResetRefusalReason | "argument-given" | "household-database-not-opened";
+
 /** One line of the operational log: its step, its outcome, and the named fields of that step. */
 export type LogEntry =
   | { step: "start"; outcome: "started"; version: string; schemaVersion: number }
@@ -57,6 +61,8 @@ export type LogEntry =
   /** A restore, with the schema version of the archive restored and the one the household is at now. */
   | { step: "restore"; outcome: "restored"; archiveSchemaVersion: number; schemaVersion: number }
   | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason }
+  | { step: "reset-administrator-password"; outcome: "reset" }
+  | { step: "reset-administrator-password"; outcome: "refused"; reason: PasswordResetFailureReason }
   /**
    * A write to the recognized browsers failed: a sign-in succeeded without making the browser recognized, or the
    * token a presented one replaced was not withdrawn and stays valid until it expires or a later presentation
