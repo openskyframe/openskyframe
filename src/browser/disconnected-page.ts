@@ -3,12 +3,16 @@
 // Browser source (ADR-0013). The Firefox suite is what proves it.
 import { fallingPieces } from "./falling-pieces.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
+import { openedByClient } from "./kiosk-link.ts";
+import { giveBrowserSignsOfLife } from "./signs-of-life-browser.ts";
 import { browserClock, browserSession, browserStorage, connectBrowserWallDisplay, resizeWatcher } from "./wall-connection-browser.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 /** Starts the page's script. The page passes its own global object. */
 export function startDisconnectedPage(browser: BrowserWindow) {
+  // So that a packaged client does not take a lost server for a Firefox that hangs.
+  if (openedByClient({ fragment: "", storage: browserStorage(browser) })) giveBrowserSignsOfLife(browser);
   const [clock, whenResized] = [browserClock(browser), resizeWatcher(browser)];
   const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
     clock,

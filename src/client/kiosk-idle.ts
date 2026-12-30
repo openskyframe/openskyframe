@@ -135,7 +135,9 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
       if (inputGoesOn) lastInput = now;
       const settings = remembered();
       const time = clock.time();
-      const screen = off ? "off" : (said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on";
+      // A page that came behind a screen without power does not know that it is to light it as the night ends.
+      const darkAt = said.darkAt ?? -Infinity;
+      const screen = off ? "off" : darkAt > lastInput ? (said.darkStartAt ?? -Infinity) > darkAt ? "off" : "off by the page" : "on";
       // An approval counts as a touch. Its page says so 2 seconds after these settings: too late for a screen that is lit
       // and was not touched for longer than they allow.
       if (settings && !paired) lastInput = now;

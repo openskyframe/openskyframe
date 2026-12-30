@@ -22,6 +22,9 @@
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
+# With KIOSK_CHECK=hang in its environment, parts 1 and 2 are followed by a Firefox that hangs, in place of the rest
+# (#512, kiosk-hang.ts). It waits for minutes at a time, so CI runs it as a job of its own.
+#
 # The container has no display: its drop-in starts the kiosk session's labwc on a headless output, and has the
 # client's Firefox listen for WebDriver BiDi on 127.0.0.1:9222, where this check reads what the kiosk shows. It runs
 # from the checkout, with Node, the Node dependencies and Playwright's Firefox installed, against a running server
@@ -204,6 +207,13 @@ npm run install-check -- "$origin" --certificate-authority "$ca" --adapter conta
 # opens the saved server's wall page, which connects with the address handed over and shows a new pairing code (#305).
 # Part 3 types into that page, so it waits for it rather than for the connect page that submits itself.
 kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
+
+if [ "${KIOSK_CHECK-}" = hang ]; then
+  log "a Firefox that hangs is ended and started again, and one that is silent and well is not"
+  timeout --signal=TERM --kill-after=10s 2100s node test/client-package/kiosk-hang.ts "$bidi" "$origin" "$ca" "$name" "$project"
+  log "PASS"
+  exit 0
+fi
 
 log "3. on a 1920x1080 screen, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
 in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
