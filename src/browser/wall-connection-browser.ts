@@ -465,13 +465,21 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
 /** What stops the watch on the day or the week each holder last drew, as for the week headings. */
 const allDayWatches = new WeakMap<PageElement, () => void>();
 
-type Laid = Placed & Scrolling & Pick<Sized, "style"> & { clientHeight: number; scrollHeight: number };
+type Laid = Placed & Scrolling & Pick<Sized, "style"> & {
+  clientHeight: number; scrollHeight: number;
+  ownerDocument?: { defaultView: { getComputedStyle(element: unknown): { overflowY: string } } | null };
+};
 
-/** A day view or a week view as it is laid out, and what scrolls in it. */
+/**
+ * A day view or a week view as it is laid out, and what scrolls it. In a narrow window that is low for its text size that
+ * is the page's centre, with the toolbar and all of the view (`whole`), as the stylesheet has it.
+ */
 function hoursView(within: PageElement) {
   const view = within.querySelector(".day-view, .week-view") as Laid | null;
-  const scroller = (view?.querySelector(".meals-and-hours") ?? view) as Laid | null;
-  return view && scroller ? { view, scroller } : undefined;
+  const hours = (view?.querySelector(".meals-and-hours") ?? view) as Laid | null;
+  if (!view || !hours) return undefined;
+  const centre = hours.ownerDocument?.defaultView?.getComputedStyle(hours).overflowY === "visible" ? view.closest("main") as Laid | null : null;
+  return { view, scroller: centre ?? hours, whole: centre !== null };
 }
 
 const heightOf = (element: unknown) => {
@@ -482,11 +490,12 @@ const heightOf = (element: unknown) => {
 /**
  * What a view's all-day events take of the height they share with its hours, and how high what stays in place above
  * both in the scroller is: a week's dates. None of it depends on whether the all-day events scroll away. Undefined
- * while the view has no size, as on a page that is hidden.
+ * while the view has no size, as on a page that is hidden. A view that is scrolled whole shares no height between them:
+ * whatever stayed in place would be over the hours.
  */
-function allDayRoom(browser: Pick<BrowserWindow, "document">, { view, scroller }: NonNullable<ReturnType<typeof hoursView>>): AllDayRoom & { dates: number } | undefined {
+function allDayRoom(browser: Pick<BrowserWindow, "document">, { view, scroller, whole }: NonNullable<ReturnType<typeof hoursView>>): AllDayRoom & { dates: number } | undefined {
   if (scroller.clientHeight === 0) return undefined;
-  const { top, bottom } = scroller.getBoundingClientRect();
+  const { top, bottom } = (whole ? view : scroller).getBoundingClientRect();
   const allDayRegion = view.querySelector(".all-day-region");
   const heading = view.querySelector(".week h2");
   const blocks = view.querySelector(".blocks") as Placed | null;
@@ -494,7 +503,8 @@ function allDayRoom(browser: Pick<BrowserWindow, "document">, { view, scroller }
   // A week's lanes lie between its dates and its meals, as tall as the longest list of them, over its hours.
   const meals = Math.max(0, ...Array.from(view.querySelectorAll(".week .meals"), heightOf));
   const allDay = allDayRegion ? heightOf(allDayRegion)
-    : blocks ? blocks.getBoundingClientRect().top - top + scroller.scrollTop - dates - meals : 0;
+    : blocks ? blocks.getBoundingClientRect().top - top + (whole ? 0 : scroller.scrollTop) - dates - meals : 0;
+  if (whole) return { allDay, dates, shared: 0 };
   // A view that shows all it holds, as where the window scrolls, takes no room from its hours.
   if (scroller.scrollHeight <= scroller.clientHeight) return { allDay, dates, shared: Infinity };
   // The navigation bar floats over the foot of what scrolls. One at the top of the frame lies above it.
@@ -528,27 +538,31 @@ export function fitAllDay(browser: Pick<BrowserWindow, "ResizeObserver" | "docum
   allDayWatches.delete(within);
   const hours = hoursView(within);
   if (!hours) return;
-  const { view, scroller } = hours;
+  const { view } = hours;
   // A watch tells of every size once as it begins: a view that is as it was fitted is left where it is.
   let fitted: string | undefined;
-  const asMeasured = (room: AllDayRoom) => JSON.stringify([room, sizeOf(scroller)]);
   function fit() {
-    const room = hours && allDayRoom(browser, hours);
-    if (fitted === (room && asMeasured(room))) return;
+    // What scrolls the view can be another element once the window has changed size.
+    const hours = hoursView(within);
+    if (hours?.view !== view) return;
+    const { scroller } = hours;
+    const room = allDayRoom(browser, hours);
+    const measured = room && JSON.stringify([room, sizeOf(scroller)]);
+    if (fitted === measured) return;
     fitted = undefined;
     if (!room) return;
     const untouched = standsAsOpened(within);
     placeAllDay(view, room);
-    fitted = asMeasured(room);
+    fitted = JSON.stringify([room, sizeOf(scroller)]);
     const opened = openings.get(within);
-    if (opened?.scroller !== scroller) return;
+    if (opened?.view !== view) return;
     if (untouched) openHours(browser, within, opened.instant + browser.Date.now() - opened.displayTime, opened.householdTimezone);
-    else opened.size = sizeOf(scroller);
+    else if (opened.scroller === scroller) opened.size = sizeOf(scroller);
   }
   fit();
   const bar = browser.document.querySelector(".navigation-bar");
   // All that decides how much there is to scroll is among them, as `standsAsOpened` needs.
-  const sized = [scroller, bar, view.querySelector(".all-day-region, .week h2"), view.querySelector(".lanes > li"), ...view.querySelectorAll(".hours, .meals")]
+  const sized = [hours.scroller, view, view.querySelector(".meals-and-hours"), bar, view.querySelector(".all-day-region, .week h2"), view.querySelector(".lanes > li"), ...view.querySelectorAll(".hours, .meals")]
     .filter((each) => each !== null);
   allDayWatches.set(within, resizeWatcher(browser)(sized)(fit));
 }
@@ -557,7 +571,7 @@ export function fitAllDay(browser: Pick<BrowserWindow, "ResizeObserver" | "docum
  * How a holder's day or week last opened: where it was scrolled to, with how much to scroll there was, and the server's
  * and the display's clocks then. `scrolled` is whether somebody has scrolled it away from there.
  */
-type Opening = { scroller: Laid; at: number; size: string; scrolled: boolean; instant: number; displayTime: number; householdTimezone: string | undefined };
+type Opening = { view: Laid; scroller: Laid; at: number; size: string; scrolled: boolean; instant: number; displayTime: number; householdTimezone: string | undefined };
 const openings = new WeakMap<PageElement, Opening>();
 
 const sizeOf = ({ clientHeight, scrollHeight }: Laid) => `${clientHeight} ${scrollHeight}`;
@@ -569,16 +583,17 @@ const isAway = ({ scroller, at }: Opening) => Math.abs(scroller.scrollTop - at) 
  */
 function standsAsOpened(within: PageElement) {
   const opened = openings.get(within);
-  if (!opened || hoursView(within)?.scroller !== opened.scroller) return false;
+  if (!opened || hoursView(within)?.view !== opened.view) return false;
   return !(sizeOf(opened.scroller) === opened.size ? isAway(opened) : opened.scrolled);
 }
 
 /** Takes where a day or a week is scrolled to now for where it opened. */
 function noteOpening(browser: Pick<BrowserWindow, "Date">, within: PageElement, instant: number, householdTimezone: string | undefined) {
-  const scroller = hoursView(within)?.scroller;
-  if (!scroller) return;
+  const hours = hoursView(within);
+  if (!hours) return;
+  const { view, scroller } = hours;
   const before = openings.get(within);
-  const opened = { scroller, at: scroller.scrollTop, size: sizeOf(scroller), scrolled: false, instant, displayTime: browser.Date.now(), householdTimezone };
+  const opened = { view, scroller, at: scroller.scrollTop, size: sizeOf(scroller), scrolled: false, instant, displayTime: browser.Date.now(), householdTimezone };
   openings.set(within, opened);
   if (before?.scroller === scroller) return;
   scroller.addEventListener("scroll", () => {
@@ -592,18 +607,19 @@ const firstDateShown = (within: PageElement) => within.querySelector(".day-view 
 
 /**
  * Scrolls a day or a week that has just been put on screen to where it opens (openingPlace). `instant` is the server's
- * clock now, by which the current hour is told on a view that shows today.
+ * clock now, by which the current hour is told on a view that shows today. One that is scrolled whole opens with its
+ * toolbar, as an agenda does.
  */
 function openHours(browser: Pick<BrowserWindow, "document" | "Date">, within: PageElement, instant: number, householdTimezone: string | undefined) {
   const hours = hoursView(within);
   const room = hours && allDayRoom(browser, hours);
   if (!hours || !room) return;
-  const { view, scroller } = hours;
+  const { view, scroller, whole } = hours;
   const now = householdTimezone ? householdHour(instant, householdTimezone) : undefined;
   const showsNow = now && view.querySelector(`h2 time[datetime="${now.date}"]`) !== null;
   const hour = showsNow ? view.querySelector(`.hours > [${wallHooks.startStep}="${now.hour * 60 / timedRegion.stepMinutes}"]`) as Placed | null : null;
   const foot = hour ? hour.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + scroller.scrollTop - room.dates : undefined;
-  scroller.scrollTop = openingPlace(room, foot);
+  scroller.scrollTop = whole ? 0 : openingPlace(room, foot);
   noteOpening(browser, within, instant, householdTimezone);
 }
 

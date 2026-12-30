@@ -71,14 +71,16 @@ async function coveredBy(wall: Page) {
 }
 
 /** Has the picture start over a view as it is, and compares the two: the calendar, and each entry on it that is whole in sight. */
-async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards = 3 } = {}) {
+async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards = 3, limit = 0.02 } = {}) {
   const page = await wall.screenshot();
   const boxes = await wall.evaluate(() => {
     const boxOf = (element: Element | null) => {
       const { x, y, width, height } = element?.getBoundingClientRect() ?? new DOMRect();
       return { x, y, width, height };
     };
-    const calendar = boxOf(document.querySelector(".calendar"));
+    const whole = boxOf(document.querySelector(".calendar"));
+    // Its head can be scrolled out of the window.
+    const calendar = { ...whole, y: Math.max(0, whole.y), height: whole.height + Math.min(0, whole.y) };
     // The navigation bar floats over the calendar's foot, and is higher at large text.
     const foot = Math.min(innerHeight - 120, document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top - 2);
     const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(foot - 10, calendar.y + calendar.height));
@@ -89,7 +91,7 @@ async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards
   const pictures: [Buffer, Buffer] = [page, await wall.screenshot()];
   const found = await differences(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(found));
-  for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? 0.02 : 0.12), `${name}: ${differ}`);
+  for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? limit : 0.12), `${name}: ${differ}`);
   // A card without its words, or none, can differ by less: a card's colour is near the calendar's.
   const words = await written(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(words));
@@ -203,6 +205,20 @@ for (const [view, theme, meals, options] of [
     await pictureIsThePage(t, wall, admin, { cards: 2 });
   });
 }
+
+test("the picture of a day view that a narrow window, low for its text size, scrolls whole begins as the page, with the toolbar and some all-day events gone under the date", { timeout: 90_000 }, async (t) => {
+  const { wall, admin } = await idleView(t, "day", "light", { allDayEvents: 10, textSize: 200 });
+  await wall.setViewportSize({ width: 600, height: 1000 });
+  await run(wall, 1000);
+  const scrolled = await wall.evaluate(() => {
+    const [toolbar, date] = ["main header", ".calendar h2"].map((selector) => document.querySelector(selector)!);
+    document.querySelector("main")!.scrollTop = date.getBoundingClientRect().top + 150;
+    return { toolbar: toolbar.getBoundingClientRect().bottom, date: date.getBoundingClientRect().top };
+  });
+  assert.ok(scrolled.toolbar < 0 && Math.abs(scrolled.date) <= 1, JSON.stringify(scrolled));
+  // Its letters are twice as large, in half as wide a calendar: more of it is the edge of one.
+  await pictureIsThePage(t, wall, admin, { cards: 1, limit: 0.03 });
+});
 
 // The pictures above differ from the page by less than their limit without it: only the shading and the lines between dates depend on it.
 for (const [view, options] of [["day", { allDayEvents: 26 }], ["week", { allDayEvents: 3, textSize: 200 }]] as const) {

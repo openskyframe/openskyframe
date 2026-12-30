@@ -133,9 +133,18 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 
   type OnIt = Omit<CalendarPlace["calendar"], "x" | "y" | "width" | "bottom">;
 
+  /**
+   * How much of a week or a day has gone out of sight under its dates where the page's centre scrolls all of the view, as in
+   * a narrow window that is low for its text size: the dates stay in place at the top, and the picture has the calendar begin there.
+   */
+  function goneUnderDates(calendar: IdleElement) {
+    const [view, date] = [calendar.querySelector(".day-view, .week-view"), calendar.querySelector(".day-view h2, .week-view h2")];
+    return view && date ? Math.max(0, date.getBoundingClientRect().y - view.getBoundingClientRect().y) : 0;
+  }
+
   /** Where the page has the dates of a week, a day or an agenda and what is on them, with the hours as if they were scrolled to their start. */
   function datesOfOther(view: OtherView, calendar: IdleElement, corner: { x: number; y: number }): OnIt {
-    const scrolled = view === "agenda" ? 0 : calendar.querySelector(hoursScroller[view])?.scrollTop ?? 0;
+    const scrolled = view === "agenda" ? 0 : (calendar.querySelector(hoursScroller[view])?.scrollTop ?? 0) + goneUnderDates(calendar);
     const boxOf = (element: IdleElement | null, down = 0): PlaceBox => {
       const { x, y, width, bottom } = element?.getBoundingClientRect() ?? { ...corner, width: 0, bottom: corner.y };
       return { x: x - corner.x, y: y - corner.y + down, width, height: bottom - y };
@@ -191,7 +200,8 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   }
 
   function placeOf(calendar: IdleElement, heading: IdleElement, shows: CalendarViewAddress): CalendarPlace {
-    const { x, y, width, bottom } = calendar.getBoundingClientRect();
+    const { x, y: top, width, bottom } = calendar.getBoundingClientRect();
+    const y = top + goneUnderDates(calendar);
     const title = heading.getBoundingClientRect();
     const shown = shorterTitle(heading, shows);
     const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();

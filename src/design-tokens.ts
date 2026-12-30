@@ -464,6 +464,9 @@ export const sizes = {
     // scrolls between floating bars, 528 px at the default text size and 1056 px at 200%. Below it the bars, the week's
     // dates and its all-day lanes would leave less than an hour of the week view in sight.
     leastHeight: 33,
+    // In the same rem: the least height of a window narrower than the calendar's least width in which a week or a day
+    // scrolls its hours alone. Below it the toolbar, of several rows there, the dates and the navigation bar leave them no room.
+    hoursScrollHeight: 40,
     calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },

@@ -87,3 +87,36 @@ test("Escape on an open event that the dates' foot cut brings it whole into sigh
   addAllDay(dataDirectory, 11, 20);
   opensAtHalf(await shows(wall, 20), "ten more");
 });
+
+test("in a narrow window that is low for its text size a day and a week are scrolled whole: they open with the toolbar in sight, one scroll brings the hours under the dates, they keep that place when loaded again, and open anew in a window that is tall enough", { timeout: 120_000 }, async (t) => {
+  const { wall, dataDirectory, open } = await household(t, { width: 600, height: 630 });
+  addAllDay(dataDirectory, 1, 10);
+  const now = () => wall.evaluate(() => {
+    const [toolbar, dates, hour, bar] = ["main header", ".calendar h2", ".hours > li", "nav.navigation-bar"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    return { place: document.querySelector("main")!.scrollTop, toolbar: toolbar.top, dates: dates.top, room: bar.top - dates.bottom, hour: hour.top - dates.bottom, scrolls: document.querySelector("[data-all-day-scrolls]") !== null };
+  });
+  for (const view of ["day", "week"]) {
+    await wall.setViewportSize({ width: 600, height: 630 });
+    await open(`/wall/calendar?view=${view}&date=${date}`);
+    const opened = await now();
+    assert.ok(opened.place === 0 && opened.toolbar > 0 && opened.scrolls, `${view}: ${JSON.stringify(opened)}`);
+    // Nobody has scrolled it: made tall enough for the hours to scroll alone, it opens as any, and made low again with its toolbar.
+    await wall.setViewportSize({ width: 600, height: 900 });
+    await settled(wall);
+    const tall = await measured(wall);
+    if (view === "day") opensAtHalf(tall, "made taller");
+    else assert.equal(tall.scrollTop, 0, "the week's three rows stay in place in the taller window");
+    await wall.setViewportSize({ width: 600, height: 630 });
+    await settled(wall);
+    assert.equal((await now()).place, 0, `${view}, made low again`);
+
+    const to = opened.dates + opened.hour;
+    await wall.evaluate((to) => { document.querySelector("main")!.scrollTop = to; }, to);
+    await settled(wall);
+    const scrolled = await now();
+    assert.ok(Math.abs(scrolled.dates) <= 1 && scrolled.toolbar < 0 && Math.abs(scrolled.hour) <= 26 && scrolled.room > 200, `${view}: ${JSON.stringify(scrolled)}`);
+    await wall.reload();
+    await shown(wall);
+    assert.equal((await now()).place, scrolled.place, `${view}, loaded again`);
+  }
+});

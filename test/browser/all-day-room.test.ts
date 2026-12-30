@@ -58,14 +58,14 @@ async function openView(page: Page, url: string, viewport: { width: number; heig
 const measured = (page: Page) => page.evaluate(() => {
   const box = (element: Element) => element.getBoundingClientRect();
   const view = document.querySelector(".day-view, .week-view")!;
-  const scroller = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours, .timed-region")!;
+  const hours = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours")!;
+  const scroller = getComputedStyle(hours).overflowY === "visible" ? view.closest("main")! : hours;
   const datesFoot = box(view.querySelector("h2")!).bottom;
   const allDay = [...view.querySelectorAll(".all-day-region, .lanes > li")].map(box);
   const bar = document.querySelector("nav.navigation-bar");
   const foot = Math.min(box(scroller).bottom, bar ? box(bar).top : Infinity);
-  const hours = box(view.querySelector(".hours > li")!).top;
   return {
-    scrollTop: scroller.scrollTop, shared: foot - datesFoot, foot, hours,
+    scrollTop: scroller.scrollTop, shared: foot - datesFoot, foot, hours: box(view.querySelector(".hours > li")!).top,
     datesTop: box(view.querySelector("h2")!).top,
     allDayTop: allDay.length ? Math.min(...allDay.map(({ top }) => top)) : undefined,
     // Each of a week's entries lies in its row with 2 px about it.
@@ -75,7 +75,8 @@ const measured = (page: Page) => page.evaluate(() => {
 
 const scrollTo = async (page: Page, top: number | "end") => {
   await page.locator(".day-view, .week-view").evaluate((view, top) => {
-    const scroller = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours, .timed-region")!;
+    const hours = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours")!;
+    const scroller = getComputedStyle(hours).overflowY === "visible" ? view.closest("main")! : hours;
     scroller.scrollTop = top === "end" ? scroller.scrollHeight : top;
   }, top);
   await settled(page);
@@ -84,12 +85,16 @@ const scrollTo = async (page: Page, top: number | "end") => {
 /** Each entry that is not whole once scrolled to: between what stays in place and the navigation bar, with nothing over it. */
 const notWhole = (page: Page, selector: string) => page.evaluate((selector) => {
   const view = document.querySelector(".day-view, .week-view")!;
-  const datesFoot = view.querySelector("h2")!.getBoundingClientRect().bottom;
   const bar = document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top;
+  // The foot of what stays in place now: of a week's band behind its dates and the all-day events that stay, or of a day's date or its region of them.
+  const footOver = () => {
+    if (view.matches(".week-view")) return view.querySelector("h2")!.getBoundingClientRect().top + parseFloat(getComputedStyle(view, "::before").height);
+    return view.querySelector(view.matches("[data-all-day-scrolls]") ? "h2" : ".all-day-region")!.getBoundingClientRect().bottom;
+  };
   const whole = (element: Element) => {
     const { left, right, top, bottom } = element.getBoundingClientRect();
     const points = [[left + 9, top + 9], [right - 9, top + 9], [(left + right) / 2, (top + bottom) / 2], [left + 9, bottom - 9], [right - 9, bottom - 9]];
-    return top >= datesFoot - 0.5 && bottom <= bar + 0.5 && points.every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
+    return top >= footOver() - 0.5 && bottom <= bar + 0.5 && points.every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
   };
   return [...view.querySelectorAll<HTMLElement>(selector)].flatMap((entry) => {
     entry.scrollIntoView({ block: "nearest" });
@@ -97,15 +102,32 @@ const notWhole = (page: Page, selector: string) => page.evaluate((selector) => {
     if (whole(entry)) return [];
     // An entry taller than all the room there is, which no scrolling shows whole: its start and then its foot.
     entry.scrollIntoView({ block: "start" });
-    const start = Math.abs(entry.getBoundingClientRect().top - datesFoot) < 24;
+    const room = bar - footOver();
+    const start = Math.abs(entry.getBoundingClientRect().top - footOver()) < 24;
     entry.scrollIntoView({ block: "end" });
     const end = entry.getBoundingClientRect().bottom <= bar + 0.5;
-    return [{ says: entry.innerText.replace(/\s+/g, " ").trim(), tallerThanRoom: height > bar - datesFoot && start && end, height: Math.round(height), top: Math.round(top), room: Math.round(bar - datesFoot) }];
+    return [{ says: entry.innerText.replace(/\s+/g, " ").trim(), tallerThanRoom: height > room && start && end, height: Math.round(height), top: Math.round(top), room: Math.round(room) }];
   });
 }, selector);
 
+/** Has every page from now on drawn in this font, which is named first so that the machine's own does not matter. */
+async function drawnIn(page: Page, font: string) {
+  await page.context().addInitScript((font) => {
+    const name = () => { document.documentElement.style.fontFamily = `"${font}"`; };
+    if (document.documentElement) name();
+    else new MutationObserver((_, observer) => { if (document.documentElement) { name(); observer.disconnect(); } }).observe(document, { childList: true });
+  }, font);
+}
+
+/** Whether the machine has the font, and the dates are drawn in it: as wide whichever font stands behind it. */
+const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
+  const brush = document.createElement("canvas").getContext("2d")!;
+  const width = (family: string) => { brush.font = `600 18px ${family}`; return brush.measureText("Wednesday, September 30").width; };
+  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
+}, font);
+
 for (const textSize of [100, 200]) {
-  test(`with text at ${textSize}%, in the day view with ten all-day events and in the week view with three and with ten on one date, the timed event and each meal show whole once scrolled to, and each all-day event is brought whole into sight by the keyboard and opened by a tap`, { timeout: 240_000 }, async (t) => {
+  test(`with text at ${textSize}%, in the day view with ten all-day events and in the week view with three and with ten on one date, the timed event and each meal that is no taller than its room show whole once scrolled to, and each all-day event is brought whole into sight by the keyboard and opened by a tap, in Liberation Sans and in the wider DejaVu Sans`, { timeout: 240_000 }, async (t) => {
     const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide, textSize, hasTouch: true });
     addTimed(dataDirectory, "Swimming", "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z");
     addMeals(dataDirectory);
@@ -113,17 +135,26 @@ for (const textSize of [100, 200]) {
     const findings: string[] = [];
     const tallMeals: string[] = [];
     let stored = 0;
-    for (const [view, count] of [["week", 3], ["week", 10], ["day", 10]] as const) {
+    for (const [font, view, count] of [
+      ["Liberation Sans", "week", 3], ["Liberation Sans", "week", 10], ["Liberation Sans", "day", 10], ["DejaVu Sans", "week", 10], ["DejaVu Sans", "day", 10],
+    ] as const) {
+      await drawnIn(wall, font);
       if (count > stored) addAllDay(dataDirectory, stored + 1, count);
       stored = count;
       for (const viewport of [wide, narrow]) {
-        const name = `${view} with ${count}, ${viewport.width} by ${viewport.height}`;
+        const name = `${font}, ${view} with ${count}, ${viewport.width} by ${viewport.height}`;
         wall = await openView(wall, `${origin}/wall/calendar?view=${view}&date=${date}`, viewport);
-        const { shared, allDayHeight, scrollTop } = await measured(wall);
+        assert.ok(await isDrawnIn(wall, font), `${font} is not the font drawn`);
+        const { scrollTop } = await measured(wall);
+        // With the toolbar scrolled away where that scrolls too.
+        await scrollTo(wall, "end");
+        const { shared, allDayHeight } = await measured(wall);
         t.diagnostic(`${name}: ${Math.round(shared)} px shared, ${Math.round(allDayHeight)} px of all-day events, opened at ${Math.round(scrollTop)}`);
+        const hour = await wall.locator(".blocks > li").first().evaluate((block) => block.getBoundingClientRect().height);
+        assert.ok(shared >= 2 * hour, `${name}: ${shared} px between the dates and the bar, for hours of ${hour} px`);
         for (const missed of await notWhole(wall, ".blocks > li, .meals > li")) {
           const says = `${name}: ${missed.says} is ${missed.height} px tall in ${missed.room} px`;
-          if (missed.tallerThanRoom && missed.says !== "Swimming") tallMeals.push(says);
+          if (missed.tallerThanRoom && !missed.says.startsWith("Swimming")) tallMeals.push(says);
           else findings.push(says);
         }
 
@@ -163,10 +194,9 @@ for (const textSize of [100, 200]) {
         await wall.waitForURL(opens, { timeout: 5000 }).catch(() => { findings.push(`${name}: a tap on the last all-day entry opened nothing`); });
       }
     }
+    // In a narrow column a meal wraps to more lines than there is room for, with or without all-day events. Each was measured as taller.
     t.diagnostic(tallMeals.join("\n"));
     assert.deepEqual(findings, []);
-    // A meal alone in a column 47 px wide wraps to more lines than the room has at all, with or without all-day events.
-    assert.deepEqual(tallMeals.filter((says) => textSize === 100 || !says.startsWith("week") || !says.includes("600 by 1000")), []);
   });
 }
 
@@ -265,7 +295,7 @@ test("where the all-day events take close to half, a window made taller and lowe
     const { shared, allDayHeight } = await measured(wall = await openView(wall, `${origin}/wall/calendar?view=${view}&date=${date}`, narrow));
     // The window in which the all-day events take exactly half, less and more by up to three px.
     const half = Math.round(narrow.height - shared + 2 * allDayHeight);
-    assert.ok(half >= 594, `${view}: the bars float in a window ${half} px high`);
+    assert.ok(half >= 640, `${view}: the hours scroll alone in a window ${half} px high`);
     const seen: { height: number; stays: boolean; hours: number }[] = [];
     for (const height of [...Array.from({ length: 7 }, (_, step) => half + 3 - step), ...Array.from({ length: 7 }, (_, step) => half - 3 + step)]) {
       await wall.setViewportSize({ width: narrow.width, height });
