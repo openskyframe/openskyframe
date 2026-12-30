@@ -93,10 +93,10 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
-test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own, so the layout group stays well under the limit", () => {
+test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own with the meal that just fits between them (#473), so the layout group stays well under the limit", () => {
   const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
   assert.ok(bars);
-  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
+  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts", "test/browser/meal-that-just-fits.test.ts"]);
 });
 
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {

@@ -272,7 +272,10 @@ ${heldFrame} > main:has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${n
    pass beneath the bar, with the same room after the last. */
 ${heldFrame} > main:has(.week-view, .day-view) { padding-bottom: var(--frame-margin); }
 ${heldFrame} > main:has(.week-view, .day-view)::after { content: none; }
-${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .meals-and-hours) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
+/* What they scroll to ends at the bar, with no gap: an entry as high as the room between the dates and the bar is whole
+   there from either side. A link that takes focus has its own margin for the outline. */
+${heldFrame} > main:has(~ .navigation-bar) :is(.week-view, .meals-and-hours) { scroll-padding-bottom: var(${navigationBarHeightProperty}); }
+${heldFrame} > main:has(.week-view, .day-view):has(~ .navigation-bar) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > main:has(~ .navigation-bar) .week-view > .hours { margin-bottom: calc(var(${navigationBarHeightProperty}) + var(--space-8)); }
 ${heldFrame} > main:has(~ .navigation-bar) .timed-region { padding-bottom: calc(var(${navigationBarHeightProperty}) + var(--frame-margin)); }
 ${heldFrame} > .navigation-bar { grid-area: top-bar; justify-self: center; margin-bottom: var(--frame-gap); }

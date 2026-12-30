@@ -23,6 +23,17 @@ export function removeAllDay(dataDirectory: string, from: number) {
   withDatabase(dataDirectory, (database) => { database.prepare("DELETE FROM native_calendar_events WHERE kind = 'all-day' AND CAST(substr(title, 11) AS INTEGER) >= ?").run(from); });
 }
 
+/** Every meal slot of the date filled, with the meal overlay shown. */
+export function addMeals(dataDirectory: string) {
+  withDatabase(dataDirectory, (database) => {
+    const add = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+    for (const [index, [slot, entry]] of [["breakfast", "Pancakes and fruit"], ["lunch", "Leftover soup"], ["dinner", "Tacos, rice and salad"], ["snack", "Apples"]].entries()) {
+      add.run(date, slot, entry, `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5b`);
+    }
+    database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
+  });
+}
+
 export const settled = (page: Page) => page.evaluate(async () => { for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame); });
 
 export async function household(t: TestContext, viewport: { width: number; height: number }) {

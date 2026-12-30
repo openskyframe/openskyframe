@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
-import { drawnIn, isDrawnIn } from "./all-day-view.ts";
+import { addMeals, drawnIn, isDrawnIn } from "./all-day-view.ts";
 import { householdNow } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
@@ -29,17 +29,6 @@ function addTimed(dataDirectory: string, title: string, startsAt: string, endsAt
   withDatabase(dataDirectory, (database) => {
     database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
       .run(`7a8b9c0d-0001-4f60-8a9b-${title.toLowerCase().padEnd(12, "0").replace(/[^0-9a-f]/g, "a").slice(0, 12)}`, startsAt, endsAt, title);
-  });
-}
-
-/** Every meal slot of the date filled, with the meal overlay shown. */
-function addMeals(dataDirectory: string) {
-  withDatabase(dataDirectory, (database) => {
-    const add = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
-    for (const [index, [slot, entry]] of [["breakfast", "Pancakes and fruit"], ["lunch", "Leftover soup"], ["dinner", "Tacos, rice and salad"], ["snack", "Apples"]].entries()) {
-      add.run(date, slot, entry, `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5b`);
-    }
-    database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
   });
 }
 
