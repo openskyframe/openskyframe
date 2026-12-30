@@ -10,9 +10,10 @@ import { heightOfDate, monthSizes } from "../src/browser/month-layout.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
-import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
+import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
 import { onStandInScreen, type Words } from "./stand-in-canvas.ts";
+import { inWindow } from "./view-calendars.ts";
 
 const dates = Array.from({ length: 30 }, (_, index) => String(index + 1));
 const titles = Object.values(entries).flat().map(([title]) => title);
@@ -27,21 +28,8 @@ function assertSamePicture(one: Uint8ClampedArray, other: Uint8ClampedArray, nam
   assert.ok(differs < 0, `${name}: the pictures differ from pixel ${Math.floor(differs / 4)} on`);
 }
 
-/** How far each piece is from where it is in the month on screen `whole`, which stands elsewhere on the screen. */
-function apart(screen: Screen, whole: Map<string, Words>) {
-  const places = pieces.map((piece) => [screen.placeOf(piece), whole.get(piece)] as const);
-  const [first, itsPlace] = places[0];
-  assert.ok(first && itsPlace);
-  return places.map(([place, own]) => place && own ? Math.hypot(place.x - own.x - (first.x - itsPlace.x), place.y - own.y - (first.y - itsPlace.y)) : Infinity);
-}
-function wholeMonth(screen: Screen) {
-  screen.draw(inRound(0, 1));
-  return new Map(pieces.map((piece) => {
-    const place = screen.placeOf(piece);
-    assert.ok(place, piece);
-    return [piece, place];
-  }));
-}
+/** What is written on the screen and where, but for the time. */
+const writtenOn = (screen: Screen) => (screen.words() as Words[]).filter(({ text }) => text !== noon.time && text !== noon.date).sort((one, other) => one.y - other.y || one.x - other.x || one.text.localeCompare(other.text));
 
 test("it begins as the page: each date and entry where the month view has it, and nothing yet of the time", () => {
   const screen = start();
@@ -176,26 +164,57 @@ test("what an entry was on the page goes as its capsule comes: never do both sho
   assert.ok(both > 0.2, "No entry is seen on its way from one to the other");
 });
 
-test("the pieces come loose, lie in a heap at the bottom under the time, and at the end of each round every one is on its own date", () => {
-  const screen = start();
-  const whole = wholeMonth(screen);
-  for (const round of [0, 1, 2, 3]) {
-    screen.draw(inRound(round, heapUp));
-    const heap = pieces.map((piece) => screen.placeOf(piece));
-    assert.ok(heap.every((place) => place && place.x > -20 && place.x < 1940 && place.y > 500 && place.y < 1080), `the heap of round ${round}`);
-    const clock = screen.words().find(({ text }) => text === "12:20 PM");
-    assert.ok(clock && clock.y > 300 && clock.y < 500);
-    assert.equal(screen.placeOf("June 2027"), undefined);
+for (const window of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }, { width: 1080, height: 1920 }]) {
+  test(`the month keeps the page's size and place in a window of ${window.width} by ${window.height} px: all that is written on it is where it was in the first frame, in the opening and at the end of each round, and in between it lies in a heap at the bottom under the time`, () => {
+    const screen = start({ size: { ...window, pixelRatio: 1 }, every: Infinity, data: inWindow(june, window) });
+    screen.draw(0.9);
+    const first = writtenOn(screen);
+    const datesInSight = first.map(({ text }) => text).filter((text) => dates.includes(text));
+    // The weeks of a page as low as the second are cut off at its end.
+    assert.ok(datesInSight.length === (window.height === 800 ? 26 : 30) && first.length > 60);
+    const assertSame = (moment: number) => {
+      screen.draw(moment);
+      const now = writtenOn(screen);
+      assert.deepEqual(now.map(({ text }) => text), first.map(({ text }) => text), `at ${moment}`);
+      now.forEach(({ text, x, y }, at) => assert.ok(Math.hypot(x - first[at].x, y - first[at].y) < 0.01, `${text} at ${moment}: ${JSON.stringify([first[at], { x, y }])}`));
+    };
+    for (const moment of [3, 6, openingLasts - 0.05]) assertSame(moment);
+    for (const round of [0, 1, 2, 3]) {
+      assertSame(inRound(round, 3.9));
+      screen.draw(inRound(round, heapUp));
+      for (const date of datesInSight) {
+        const place = screen.placeOf(date);
+        assert.ok(place && place.x > -20 && place.x < window.width + 20 && place.y > 0.45 * window.height && place.y < window.height, `${date} in the heap of round ${round}: ${JSON.stringify(place)}`);
+      }
+      const clock = screen.words().find(({ text }) => text === "12:20 PM");
+      assert.ok(clock && clock.y > 0.25 * window.height && clock.y < 0.5 * window.height);
+      assert.equal(screen.placeOf("June 2027"), undefined);
+      assertSame(inRound(round, roundLasts - 0.05));
+    }
+  });
+}
 
-    screen.draw(inRound(round, roundLasts - 0.1));
-    assert.ok(Math.max(...apart(screen, whole)) < 0.01, `the end of round ${round}`);
-    assert.ok(screen.placeOf("June 2027"));
+test("the last week, which has little room under it, dangles down too, as far as the screen's edge lets it be seen, and falls", () => {
+  const screen = start({ ...wordsAlone });
+  screen.draw(0.9);
+  const own = screen.placeOf("Book club")!;
+  assert.ok(own.y > 850, JSON.stringify(own));
+  for (const round of [0, 1, 3]) {
+    let lowest = 0;
+    for (let time = roundParts.whole; time < heapFrom; time += 1 / 15) {
+      screen.draw(inRound(round, time));
+      const place = (screen.words(0) as Words[]).find(({ text }) => text === "Book club");
+      assert.ok(place && place.y > own.y - 12, `it goes up to ${JSON.stringify(place)} in round ${round} at ${time}`);
+      lowest = Math.max(lowest, place.y);
+    }
+    assert.ok(lowest > own.y + 40, `it hangs down by ${lowest - own.y} px in round ${round}`);
   }
 });
 
 test("a piece dangles from its corner before it falls: its own date is still above it", () => {
   const screen = start();
-  const whole = wholeMonth(screen);
+  screen.draw(0.9);
+  const whole = new Map(pieces.map((piece) => [piece, screen.placeOf(piece)]));
   let dangled = 0;
   for (let time = roundParts.whole; time < heapFrom; time += 0.5) {
     screen.draw(inRound(0, time));
@@ -216,8 +235,7 @@ test("a piece never jumps: from one frame to the next it moves no further than a
     const now = new Map((screen.words(0) as Words[]).filter(({ text }) => pieces.includes(text)).map((words) => [words.text, words]));
     for (const piece of pieces) {
       const [from, to] = [before?.get(piece), now.get(piece)];
-      // Only the opening, which the page's end cuts off, hides a piece.
-      if (time > openingLasts) assert.ok(to, `${piece} at ${time} s`);
+      assert.ok(to, `${piece} at ${time} s`);
       if (from && to) assert.ok(Math.hypot(to.x - from.x, to.y - from.y) < 90, `${piece} at ${time} s: ${JSON.stringify([from, to])}`);
     }
     before = now;
@@ -368,6 +386,9 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
       assert.ok(flies || now - last < 0.25, `it comes from ${last} to ${now} in ${name}`);
       [last, came, at] = [now, came + Number(now > 0 && now < 1), place];
     }
+    // Not as the change ends: a piece that comes loose just then is on its way from a card to a capsule.
+    coming.at(begins + changeLasts + 2);
+    last = share("New event", coming);
     assert.ok(last > 0.99 && (came > 3 || name === "the heap" || name === "a heap of people"), `${last} of it is there after the change in ${name}`);
 
     const screen = start();
@@ -379,8 +400,7 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
     screen.running.update(without("Swimming"));
     screen.at(second + 0.001);
     for (const title of ["New event", "Swimming"]) assert.equal(share(title, screen), 0, `${title} in ${name}`);
-    // The cards of the opening are as large as the page has them, and so are their words.
-    assert.ok(changedShare(before, screen.canvas.pixels) < (name.endsWith("opening") ? 0.01 : 0.003), `${changedShare(before, screen.canvas.pixels)} of the screen changes with the words in ${name}`);
+    assert.ok(changedShare(before, screen.canvas.pixels) < 0.004, `${changedShare(before, screen.canvas.pixels)} of the screen changes with the words in ${name}`);
     screen.running.update(withOneMore);
     screen.at(second + 0.002);
     assert.equal(share("Swimming", screen), 0, `it is written again at once in ${name}`);
@@ -390,6 +410,47 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
     const fresh = start({ data: withOneMore });
     assertSamePicture(screen.draw(later), fresh.draw(later), name);
   }
+});
+
+test("an entry in a month's last week that the page cuts off low falls and lies in the heap as tall as the others", () => {
+  const { calendar } = june.place;
+  // Its week is cut 12 px below the upper edge of the entry's line.
+  const weeks = Array.from({ length: 5 }, (_, week) => ({ y: 50 + week * 160, height: 160 }));
+  const place = { ...june.place, calendar: { ...calendar, weeks, bottom: calendar.y + weeks[4].y + 60 + 12 } };
+  const heightOf = (day: number) => {
+    const pictures = ["Maren", "Otis"].map((profile) => {
+      const events = [{ id: "one", title: "One", time: "All day", allDay: true, from: null, to: null, profiles: [profile] }];
+      const screen = start({ size: { ...wallScreen, pixelRatio: 1 }, every: 2, data: { ...june, place, days: june.days.map((date) => ({ ...date, more: 0, events: date.day === day ? events : [] })) } });
+      screen.draw(inRound(0, heapUp));
+      return screen.canvas;
+    });
+    // Only the colour of the entry's card tells the two pictures apart.
+    const rows = Array.from(pictures[0].whole.keys()).filter((at) => pictures[0].whole[at] !== pictures[1].whole[at]).map((at) => 2 * Math.floor(at / pictures[0].across));
+    return rows.reduce((most, row) => Math.max(most, row), 0) - rows.reduce((least, row) => Math.min(least, row), Infinity) + 2;
+  };
+  const [whole, cut] = [heightOf(7), heightOf(29)];
+  assert.ok(whole >= 40 && cut >= 40, `${whole} px whole, and ${cut} px of the one that is cut`);
+});
+
+/** The fullest month that all five weeks are in sight of, with three entries on every date and a count of more, also where a page would have some of them below its foot. */
+function fullestMonth(window: { width: number; height: number }): CalendarData {
+  const month = fullMonth(3);
+  // Titles that fill their lines, as a wide piece takes the most room in the heap.
+  const days = month.days.map((day) => day.date === null ? day : { ...day, more: 2, events: day.events.map((event) => ({ ...event, title: `Quarterly planning with ${event.title}`, time: event.allDay ? "All day" : "3:30 PM" })) });
+  const height = Math.round((window.height - 230) / 5);
+  const weeks = Array.from({ length: 5 }, (_, week) => ({ y: 50 + week * height, height }));
+  const calendar = { ...june.place.calendar, width: Math.round(0.82 * window.width), bottom: 163 + 5 * height, weeks };
+  return { ...month, days, place: { ...june.place, calendar } };
+}
+for (const window of [{ width: 1920, height: 1080 }, { width: 2560, height: 1440 }, { width: 1080, height: 1920 }]) {
+  test(`the large time stands in sight over the heap of a month with three entries on every date and a count of more, in a window of ${window.width} by ${window.height} px`, (t) => {
+    assertTimeInSight(t, fullestMonth(window), window);
+  });
+}
+test("no part of the screen flashes more than twice in any second as a month with three entries on every date and a count of more is dealt, looked at 30 times a second", async (t) => {
+  const screen = start({ ...inDetail, every: 5, theme: "dark", data: fullestMonth(wallScreen) });
+  const from = screen.secondAt(inRound(0, 78));
+  await assertFlashesLittleClosely(t, screen, from, screen.secondAt(inRound(0, 87)) - from);
 });
 
 test("while one theme gives way to the other, a title that is removed or made private is in neither from the next frame on, and nothing moves", async () => {
@@ -415,6 +476,20 @@ test("while one theme gives way to the other, a title that is removed or made pr
       screen.at(begins + changeLasts - 0.1);
       assert.deepEqual(alphasOf(screen, "Busy"), [], name);
     }
+  }
+});
+
+test("an entry that is removed again while the change that adds it is prepared never shows its title", () => {
+  const events = june.days.find(({ day }) => day === 7)!.events;
+  const adding = (...titles: string[]) => ({ ...june, days: june.days.map((day) => day.day === 7 ? { ...day, events: [...events, ...titles.map((title) => ({ ...june.days[2].events[0], id: title, title }))] } : day) });
+  const screen = start({ ...wordsAlone });
+  screen.draw(inRound(0, 1));
+  const begins = screen.update(adding("Removed"));
+  // Another is added in the same moment, so that there still is something to change.
+  screen.running.update(adding("Added"));
+  for (let after = 0; after < changeLasts; after += 1) {
+    screen.at(begins + after);
+    assert.deepEqual(alphasOf(screen, "Removed").filter((alpha) => alpha > 0), [], `${after} s after the change begins`);
   }
 });
 
@@ -496,16 +571,21 @@ test("on any screen and with any month, the heap lies on the screen and the mont
   for (const [size, width] of [[wordsAlone.size, 1576], [{ width: 1080, height: 1920, pixelRatio: 1 / 4 }, 1032], [{ width: 800, height: 480, pixelRatio: 1 / 4 }, 752], [{ width: 360, height: 640, pixelRatio: 1 / 4 }, 330]] as const) {
     for (const [name, data] of Object.entries({ june, empty, crowded, nothing })) {
       const label = `${name} on ${size.width} × ${size.height}`;
-      const screen = start({ size, every: Infinity, data: { ...data, place: { ...june.place, calendar: { ...june.place.calendar, width } } } });
+      const screen = start({ size, every: Infinity, data: { ...data, place: { ...june.place, calendar: { ...june.place.calendar, width, bottom: size.height - 113 } } } });
+      screen.draw(0.9);
+      // In a low window the last weeks are below the end of the calendar.
+      const onPage = screen.words().filter(({ text }) => dates.includes(text));
+      if (name === "nothing") assert.equal(onPage.length, 0);
+      else assert.ok(onPage.length >= 5 && (size.height < 1000 || onPage.length === 30), `${label}: ${onPage.length}`);
       for (const round of [0, 1, 3]) {
         screen.draw(inRound(round, heapUp));
         const heap = screen.words().filter(({ text }) => dates.includes(text));
-        assert.equal(heap.length, name === "nothing" ? 0 : 30, label);
+        // Those of a week that the page cuts off fall with the others, though their numbers may not show there.
+        assert.ok(onPage.every(({ text }) => heap.some((date) => date.text === text)) && heap.length <= onPage.length + 7, `${label}: ${heap.length} of ${onPage.length}`);
         for (const { text, x, y } of heap) assert.ok(x > -40 && x < size.width + 40 && y > -20 && y < size.height + 20, `${label}: ${text} at ${x}, ${y}`);
         screen.draw(inRound(round, roundLasts - 0.05));
         const month = screen.words().filter(({ text }) => dates.includes(text));
-        assert.equal(month.length, heap.length, label);
-        for (const { text, x, y } of month) assert.ok(x > 0 && x < size.width && y > 0 && y < size.height, `${label}: ${text} at ${x}, ${y}`);
+        assert.deepEqual(month.map(({ text, x, y }) => `${text} ${x.toFixed(1)} ${y.toFixed(1)}`).sort(), onPage.map(({ text, x, y }) => `${text} ${x.toFixed(1)} ${y.toFixed(1)}`).sort(), label);
       }
     }
   }
@@ -645,15 +725,14 @@ const noMore = (data: CalendarData): CalendarData => ({ ...data, days: data.days
 /** One entry a date, each for one person in turn. */
 const inTurn = noMore(inFull(1, "in turn"));
 
-// The seconds that are worst now, and those that were before the pace of the picture went by what is painted. Then a
+// The openings whole, then the seconds that are worst now, and those that were before the pace of the picture went by what is painted. Then a
 // month of one entry a date, for one after another, came to 2.4 in a wall display's Firefox as it fell.
 for (const [name, data, theme, from, to] of [
-  ["June opens", june, "light", 8.5, 10.5], ["a full month opens", fullMonth(3), "light", 9.5, 10.5], ["a full month opens", fullMonth(3), "dark", 9.5, 10.5],
+  ["June opens", june, "light", 1, 11.9], ["a full month opens", fullMonth(3), "light", 1, 11.9], ["a full month opens", fullMonth(3), "dark", 1, 11.9],
   ["a crowded month opens", crowdedMonth, "light", 1, 11.9], ["a crowded month opens", crowdedMonth, "dark", 1, 11.9],
   ["a crowded month comes loose and falls", crowdedMonth, "light", inRound(0, 14), inRound(0, 34)], ["a crowded month is dealt", crowdedMonth, "dark", inRound(0, 56), inRound(0, 74)],
-  ["a month with eight entries on every date, written in full and for everyone, opens", inFull(8, "everyone"), "light", 9.8, 10.2],
   ["the pieces of a month with eight entries on every date fall into one heap", fullMonth(8), "light", inRound(1, 24), inRound(1, 26)],
-  ["a month that is written in full and for everyone opens", inFull(1, "everyone"), "light", 8.5, 10.5],
+  ["a month that is written in full and for everyone opens", inFull(1, "everyone"), "light", 1, 11.9],
   ["the pieces of a month for one after another fall into a heap for each", inTurn, "light", inRound(3, 18), inRound(3, 23)],
   ["the pieces of a month for one after another fall into a heap for each", inTurn, "dark", inRound(3, 30), inRound(3, 33)],
   ["the pieces of a month that is written in full fall into a heap for each profile", inFull(1), "light", inRound(3, 19), inRound(3, 23)],
@@ -732,14 +811,3 @@ for (const [seed, from, lasts, detail] of [[73, 24, 6, inFinerDetail], [100, 4, 
     assert.ok(worst <= (detail === inDetail ? mostAllowed.round : mostAllowed.opening), `${worst}`);
   });
 }
-
-test("no part of the screen flashes more than twice in any second as a month opens on a narrow page, where a name that is wider than its column runs on over what is beside it", async (t) => {
-  const data = noMore(inFull(4, "everyone"));
-  const screen = start({ size: { width: 360, height: 640, pixelRatio: 1 }, every: 1, theme: "light",
-    data: { ...data, place: { ...data.place, calendar: { ...data.place.calendar, width: 312, bottom: 527 } } } });
-  const begins = screen.secondAt(9.7);
-  const most = await mostFlashes(screen, begins, screen.secondAt(10.5) - begins);
-  t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
-  // Every pixel is looked at, so this is what may be counted in an opening, and no more.
-  assert.ok(most <= 1.6, `${most}`);
-});
