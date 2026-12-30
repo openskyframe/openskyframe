@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
-import { differences, idleWall, jump, minutes, replaced, run, runningPicture, showsReadOnly } from "./idle-wall.ts";
+import { differences, idleWall, jump, minutes, replaced, run, runningPicture, showsReadOnly, throughOpening } from "./idle-wall.ts";
 import { setWallAppearance } from "./support.ts";
 
 test("the picture draws the events that the page draws, and the same count of the rest: as it starts, and after a change that brings a date more than its week holds", { timeout: 120_000 }, async (t) => {
@@ -56,6 +56,11 @@ for (const theme of ["light", "dark"] as const) {
     await wall.getByRole("link", { name: "Clarinet" }).first().waitFor();
     assert.equal(await wall.evaluate(() => document.documentElement.dataset.theme), theme);
     const page = await wall.screenshot();
+    const entries = await wall.evaluate(() => Array.from(document.querySelectorAll(".calendar li:has(a)"), (entry) => {
+      const { x, y, width, height } = entry.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+    assert.ok(entries.length > 3);
     const boxes = await wall.evaluate(() => {
       const boxOf = (selector: string) => {
         const { x, y, width, height } = document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
@@ -77,6 +82,11 @@ for (const theme of ["light", "dark"] as const) {
       // The edges of its letters, which a canvas sets on other fractions of a px, and in the heading, which has little else, those of its lens.
       else assert.ok(differ < (name === "calendar" ? 0.015 : 0.09), `${name}: ${differ}`);
     }
+    // It neither moves nor gets another size as the picture opens: only its entries take on other colours.
+    await throughOpening(wall);
+    const { calendar: { differ } } = await differences(admin, [page, await wall.screenshot()], { calendar: boxes.calendar }, entries);
+    t.diagnostic(`${differ} of the calendar differs after the opening`);
+    assert.ok(differ < 0.01, `after the opening: ${differ}`);
   });
 }
 

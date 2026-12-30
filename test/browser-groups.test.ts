@@ -80,7 +80,7 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   const panel = groupOf("test/browser/event-panel.test.ts");
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
-  assert.deepEqual(filesOf(drafts), ["test/browser/all-day-low-window.test.ts", "test/browser/event-panel-drafts.test.ts"]);
+  assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
@@ -117,7 +117,8 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);
   const night = groupOf("test/browser/idle-night.test.ts");
   assert.ok(night);
-  assert.deepEqual(filesOf(night), ["test/browser/idle-night.test.ts"]);
+  // The least height of the hours (#473) is here because CI had the most room in this group (run 52650854018).
+  assert.deepEqual(filesOf(night), ["test/browser/all-day-low-window.test.ts", "test/browser/idle-night.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);

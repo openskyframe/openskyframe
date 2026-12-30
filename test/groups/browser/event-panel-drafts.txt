@@ -1,2 +1,1 @@
-test/browser/all-day-low-window.test.ts
 test/browser/event-panel-drafts.test.ts

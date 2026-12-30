@@ -9,7 +9,7 @@ import type { PluginCall } from "../../src/browser/screensaver-plugin.ts";
 import { calendarViewUrl, wallScreensaverFramePath } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
-import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, written } from "./idle-wall.ts";
+import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, throughOpening, written } from "./idle-wall.ts";
 import { replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 const views = ["week", "day", "agenda"] as const;
@@ -71,31 +71,49 @@ async function coveredBy(wall: Page) {
 }
 
 /** Has the picture start over a view as it is, and compares the two: the calendar, and each entry on it that is whole in sight. */
-async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards = 3, limit = 0.02 } = {}) {
+async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards = 3, limit = 0.02, wrapsAlike = true } = {}) {
   const page = await wall.screenshot();
-  const boxes = await wall.evaluate(() => {
+  const { boxes, foot, tall, barAcross, entries } = await wall.evaluate(() => {
     const boxOf = (element: Element | null) => {
       const { x, y, width, height } = element?.getBoundingClientRect() ?? new DOMRect();
       return { x, y, width, height };
     };
-    const whole = boxOf(document.querySelector(".calendar"));
+    const box = boxOf(document.querySelector(".calendar"));
+    // A view that the page's centre scrolls whole reaches out of the calendar's box.
+    const ends = [...document.querySelectorAll(".hours-room > *")].map((part) => part.getBoundingClientRect().bottom + 1 - box.y);
+    const whole = { ...box, height: Math.max(box.height, ...ends) };
     // Its head can be scrolled out of the window.
     const calendar = { ...whole, y: Math.max(0, whole.y), height: whole.height + Math.min(0, whole.y) };
     // The navigation bar floats over the calendar's foot, and is higher at large text.
-    const foot = Math.min(innerHeight - 120, document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top - 2);
-    const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(foot - 10, calendar.y + calendar.height));
-    return { calendar: { ...calendar, height: Math.min(calendar.height, foot - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+    const barFrom = Math.min(innerHeight - 120, document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top - 2);
+    const cards = Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf).filter(({ y, height }) => y > calendar.y + 60 && y + height < Math.min(barFrom - 10, calendar.y + calendar.height));
+    const boxes = { calendar: { ...calendar, height: Math.min(calendar.height, barFrom - calendar.y) }, ...Object.fromEntries(cards.map((card, at) => [`card ${at}`, card])) };
+    return { boxes, foot: whole.y + whole.height, tall: innerHeight, barAcross: boxOf(document.querySelector("nav.navigation-bar")), entries: Array.from(document.querySelectorAll(".calendar li:has(.event-title)")).map(boxOf) };
   });
   assert.ok(Object.keys(boxes).length > cards, JSON.stringify(boxes));
   await coveredBy(wall);
   const pictures: [Buffer, Buffer] = [page, await wall.screenshot()];
   const found = await differences(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(found));
+  const { x, width } = boxes.calendar;
+  // The calendar's lower corners are round, on the page and in the picture. An agenda can go on below the window, and has none in sight then.
+  // Nor are they where the navigation bar is as wide as the calendar, as at large text: it lies over them on the page, and no picture has it.
+  if (foot <= tall && barAcross.x > x + 28) {
+    const corners = await differences(admin, pictures, Object.fromEntries([x, x + width - 28].map((left, at) => [`corner ${at}`, { x: left, y: foot - 28, width: 28, height: 28 }])));
+    t.diagnostic(`${foot} of ${tall}: ${JSON.stringify(corners)}`);
+    for (const [name, { differ }] of Object.entries(corners)) assert.ok(differ < 0.06, `${name}: ${differ}`);
+  }
   for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? limit : 0.12), `${name}: ${differ}`);
   // A card without its words, or none, can differ by less: a card's colour is near the calendar's.
   const words = await written(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(words));
   for (const [name, [onPage, onPicture]] of Object.entries(words)) assert.ok(onPage > 0.005 && onPicture > 0.8 * onPage && onPicture < 1.25 * onPage, `${name}: ${onPage} of it is written on the page, and ${onPicture} in the picture`);
+  // The calendar neither moves nor gets another size as the picture opens: only its entries take on other colours.
+  // Where the picture wraps a date otherwise than the page, as a week's at large text, it is held against the picture as it started.
+  await throughOpening(wall);
+  const { calendar: { differ } } = await differences(admin, [wrapsAlike ? page : pictures[1], await wall.screenshot()], { calendar: boxes.calendar }, entries);
+  t.diagnostic(`${differ} of the calendar differs after the opening`);
+  assert.ok(differ < 0.01, `after the opening: ${differ}`);
 }
 
 for (const view of views) {
@@ -192,7 +210,7 @@ for (const [view, theme, meals, options] of [
     const opened = await at();
     t.diagnostic(JSON.stringify(opened));
     assert.ok(opened.scrolls && opened.scrolled > 0, JSON.stringify(opened));
-    await pictureIsThePage(t, wall, admin, { cards: 1 });
+    await pictureIsThePage(t, wall, admin, { cards: 1, wrapsAlike: view === "day" });
     await wall.touchscreen.tap(960, 500);
     await run(wall, 1000);
     await wall.locator("canvas").waitFor({ state: "detached" });
@@ -202,7 +220,7 @@ for (const [view, theme, meals, options] of [
     assert.ok(on.gone > 0 && on.left > 0, JSON.stringify(on));
     // No picture has the planned meals: it keeps their room empty.
     await wall.evaluate(() => { for (const meal of document.querySelectorAll<HTMLElement>(".meals > *")) meal.style.visibility = "hidden"; });
-    await pictureIsThePage(t, wall, admin, { cards: 2 });
+    await pictureIsThePage(t, wall, admin, { cards: 2, wrapsAlike: view === "day" });
   });
 }
 

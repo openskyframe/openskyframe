@@ -1,10 +1,11 @@
 // Paints the week, the day and the agenda view from what a screensaver is told of them (screensaver.ts), as
 // month-painting.ts paints the month. Where everything stands is what the page has measured (CalendarPlace): this knows
 // how each thing looks and not how the page lays it out. A painting has all the hours, also those that the page has
-// scrolled out of sight, and of an agenda the dates that are in sight, as four weeks of them would be too small to read.
+// scrolled out of sight, or only what is in sight, with the hours scrolled as the page has them. Of an agenda it never has
+// more than the dates that are in sight, as four weeks of them would be too small to read.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
-import { drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
-import type { EntryLook, Piece } from "./calendar-painting.ts";
+import { cutPiece, drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
+import type { EntryLook, Piece, Sight } from "./calendar-painting.ts";
 import { paintGlass } from "./glass-painting.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, CalendarPlace, PlaceBox, ScreensaverTheme } from "./screensaver.ts";
 
@@ -19,7 +20,7 @@ const looseRadius = 18;
 const timeRoom = { top: 7, side: 16 } as const;
 
 type DatePlace = NonNullable<CalendarPlace["calendar"]["dates"]>[number];
-type LaidDate = { day: CalendarDay; dayIndex: number; row: PlaceBox; heading: PlaceBox; words: string; entries: { entry: CalendarEntry; box: PlaceBox; beyond: number }[]; counts: { more: number; box: PlaceBox }[] };
+type LaidDate = { day: CalendarDay; dayIndex: number; row: PlaceBox; heading: PlaceBox; words: string; entries: { entry: CalendarEntry; box: PlaceBox; beyond: number }[]; counts: { more: number; stays: boolean; box: PlaceBox }[] };
 
 /** Where the page's heading ends over a calendar that is scrolled under it, from the window's top. */
 export function headingEnds({ title, rem }: CalendarPlace) {
@@ -43,7 +44,7 @@ function reckoned(data: CalendarData): LaidDate[] {
       { x: side, y: dayIndex * (touch + 2 * gap) + gap, width: width / 2 - side, height: 1.2 * size + gap },
       { x: width / 2 + side, y: dayIndex * (touch + 2 * gap) + gap, width: width / 2 - 2 * side, height: touch },
     ];
-    return { day, dayIndex, row, heading, words: day.heading, entries: [], counts: more > 0 ? [{ more, box: count }] : [] };
+    return { day, dayIndex, row, heading, words: day.heading, entries: [], counts: more > 0 ? [{ more, stays: true, box: count }] : [] };
   });
 }
 
@@ -66,7 +67,7 @@ function measured(data: CalendarData, places: DatePlace[]): LaidDate[] {
     return [{
       day, dayIndex, row, heading, words: shown ?? day.heading,
       entries: drawn(day.events, events).map(({ item, box, from }) => ({ entry: item, box, beyond: from.y - box.y })),
-      counts: drawn(day.counts ?? [], counts).map(({ item, box }) => ({ more: item.more, box })),
+      counts: drawn(day.counts ?? [], counts).map(({ item, box }) => ({ more: item.more, stays: item.from === null, box })),
     }];
   });
 }
@@ -79,8 +80,8 @@ export function widened(data: CalendarData, times: number): CalendarData {
   return { ...data, place: { ...data.place, calendar: { ...calendar, width: calendar.width * times, dates } } };
 }
 
-/** Lays a week, a day or an agenda out as the page has it and gives what paints it. `wordless` as for the month. */
-export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>) {
+/** Lays a week, a day or an agenda out as the page has it and gives what paints it. `wordless` and `inSight` as for the month. */
+export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>, inSight?: Sight) {
   const { colours } = theme;
   const { rem, calendar } = data.place;
   const type = typeSizes(rem);
@@ -101,14 +102,21 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   const below = data.view === "agenda" && places ? dates[0]?.row.y ?? 0 : 0;
   /** From the calendar's top on the page to the same place in the painting. */
   const down = titleRow - below;
-  const axis = places && calendar.hours && data.hours ? { ...calendar.hours, labels: data.hours.labels, top: calendar.hours.y + down } : undefined;
-  // Where what scrolls begins: at the first hour, or over it at the room of the planned meals or at the all-day region.
-  const scrollsFrom = axis ? axis.top - axis.above : 0;
-  /** Where that region ends, which has no weekend's shading and no lines between its dates. */
-  const datesFrom = scrollsFrom + (axis?.allDay ?? 0);
+  const axis = places && calendar.hours && data.hours ? { ...calendar.hours, labels: data.hours.labels, top: calendar.hours.y + down - (inSight ? calendar.hours.scrolled : 0) } : undefined;
+  // Where what scrolls begins, under what stays: at the first hour, or over it at the room of the planned meals or at the all-day region.
+  const scrollsFrom = calendar.hours ? calendar.hours.y + down - calendar.hours.above : 0;
+  /** Where that region ends, which has no weekend's shading and no lines between its dates: under what stays, or out of sight there. */
+  const datesFrom = axis ? Math.max(scrollsFrom, axis.top - axis.above + (axis.allDay ?? 0)) : scrollsFrom;
+  /** How far the all-day region has gone up with the hours. */
+  const allDayUp = inSight && axis?.allDay ? axis.scrolled : 0;
   const hoursEnd = axis ? axis.top + axis.labels.length * axis.height : 0;
 
   const pieces: Piece[] = [];
+  /** Adds a piece that is so far below the calendar's top on the page. What stands beside the hours goes with them, under what stands above. */
+  function add(stays: boolean, piece: Piece) {
+    if (stays || !axis || !inSight) pieces.push({ ...piece, y: piece.y + down });
+    else pieces.push(...cutPiece({ ...piece, y: piece.y + down - axis.scrolled }, { top: scrollsFrom, bottom: Infinity }));
+  }
 
   /**
    * The words of an entry from its card's upper left corner, line by line: on a block or a bar the title over the time,
@@ -159,8 +167,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     const loose = { width: Math.min(across, largestLoose.width), height: Math.min(largestLoose.height, Math.max(leastLoose, height)) };
     const radius = Math.min(looseRadius, loose.height / 2);
     const [onPage, onItsOwn] = [wordsOf(entry, inList, box, false, beyond), wordsOf(entry, inList, loose, true)];
-    pieces.push({
-      id: entry.id, kind: "entry", dayIndex, x: box.x, y: box.y + down, width: across, height, loose, radius, profile: entry.profiles[0],
+    add(entry.from === null && !axis?.allDay, {
+      id: entry.id, kind: "entry", dayIndex, x: box.x, y: box.y, width: across, height, loose, radius, profile: entry.profiles[0],
       draw(brush: Brush, look: EntryLook, isLoose: boolean) {
         const size = isLoose ? loose : box;
         const filled = drawCard(brush, entry, { ...size, radius }, theme, colourOf, look, isLoose);
@@ -196,8 +204,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     // The page's own box, where that is no wider than its words.
     const across = (places ? heading.width : taken) + 2 * reach;
     const radius = lines.length > 1 ? 14 : heading.height / 2;
-    pieces.push({
-      id: day.date ?? "", kind: "date", dayIndex, x: heading.x - reach, y: heading.y + down, width: across, height: heading.height, radius,
+    add(true, {
+      id: day.date ?? "", kind: "date", dayIndex, x: heading.x - reach, y: heading.y, width: across, height: heading.height, radius,
       draw(brush, _look, loose) {
         const box = { x: 0, y: 0, width: across, height: heading.height };
         if (loose) paintGlass(brush, box, radius, theme, { moves: true, ...day.today && { fill: colours.accent } });
@@ -212,11 +220,11 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   for (const date of dates) {
     addHeading(date);
     for (const { entry, box, beyond } of date.entries) addEntry(entry, date.dayIndex, box, beyond);
-    date.counts.forEach(({ more, box }, at) => {
+    date.counts.forEach(({ more, stays, box }, at) => {
       const loose = { width: Math.min(box.width, largestLoose.width / 2), height: Math.min(leastLoose, Math.max(leastLoose / 2, box.height)) };
       const radius = loose.height / 2;
-      pieces.push({
-        id: `${date.day.date} +${at}`, kind: "more", dayIndex: date.dayIndex, x: box.x, y: box.y + down, width: box.width, height: box.height, loose, radius,
+      add(stays && !axis?.allDay, {
+        id: `${date.day.date} +${at}`, kind: "more", dayIndex: date.dayIndex, x: box.x, y: box.y, width: box.width, height: box.height, loose, radius,
         draw(brush, _look, isLoose) {
           const size = isLoose ? loose : box;
           drawCount(brush, [fitted(`${more} more`, type.event, 600, size.width - 4)], { width: size.width, height: size.height, radius }, theme, type.event, isLoose);
@@ -230,7 +238,9 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   const ends = Math.max(titleRow + 1, hoursEnd + (axis ? 16 : 0), ...dates.map(({ row }) => row.y + row.height + down),
     ...pieces.map(({ y, height }) => y + height + gap)) + emptyTakes + 1;
   // As tall as the page has it, where all of it is in sight.
-  const height = Math.ceil(places ? Math.max(ends, calendar.bottom - calendar.y - below + titleRow) : ends);
+  const whole = Math.ceil(places ? Math.max(ends, calendar.bottom - calendar.y - below + titleRow) : ends);
+  // A week or a day whose hours scroll ends where the page has its foot, with its corners and what is written there.
+  const height = inSight && axis ? Math.min(whole, Math.round(inSight.bottom + down)) : whole;
 
   function drawGrid(brush: Brush) {
     const tall = height - titleRow;
@@ -251,8 +261,15 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     }
     brush.fillStyle = colours.border;
     if (axis) {
+      const line = (y: number) => brush.fillRect(ofWeek ? side + 1 : 0, y - 2, ofWeek ? width - 2 * side - 2 : width, 2);
+      line(scrollsFrom);
+      brush.save();
+      brush.beginPath();
+      brush.rect(0, scrollsFrom, width, height - 1 - emptyTakes - scrollsFrom);
+      brush.clip();
       // The page has no line between the all-day region of a week and its meals where both scroll.
-      for (const line of new Set([scrollsFrom, ...ofWeek ? [] : [datesFrom], axis.top])) brush.fillRect(ofWeek ? side + 1 : 0, line - 2, ofWeek ? width - 2 * side - 2 : width, 2);
+      if (!ofWeek && axis.allDay) line(axis.top - axis.above + axis.allDay);
+      if (axis.above > 0) line(axis.top);
       axis.labels.forEach((label, at) => {
         const y = axis.top + at * axis.height;
         brush.fillStyle = colours.border;
@@ -261,13 +278,19 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
       });
       brush.fillStyle = colours.border;
       if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), datesFrom, 1, hoursEnd - datesFrom);
+      brush.restore();
     }
     if (data.view === "agenda") for (const { row } of dates.slice(1)) brush.fillRect(0, Math.round(row.y + down), width, 1);
     if (data.view === "day" && places) {
+      brush.save();
+      brush.beginPath();
+      brush.rect(0, allDayUp > 0 ? scrollsFrom : 0, width, height);
+      brush.clip();
       for (const { row } of dates) {
-        onLines("All day", type.label, 600, hourAxis).forEach((words, at) => writeLine(brush, words, side + 1, row.y + row.height + down + gap + 12 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label),
+        onLines("All day", type.label, 600, hourAxis).forEach((words, at) => writeLine(brush, words, side + 1, row.y + row.height + down - allDayUp + gap + 12 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label),
           { size: type.label, weight: 600, colour: colours.secondary }));
       }
+      brush.restore();
     }
     brush.fillStyle = colours.accent;
     for (const { day, row } of dates) if (day.today) brush.fillRect(row.x, row.y + down, ofWeek ? row.width : 4, ofWeek ? 4 : row.height);
@@ -280,6 +303,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     }
     if (emptyLines.length > 0) {
       const top = data.view === "agenda" ? ends - 1 - emptyTakes : height - 1 - emptyTakes;
+      brush.fillStyle = colours.surface;
+      brush.fillRect(0, Math.floor(top), width, emptyTakes);
       brush.fillStyle = colours.border;
       brush.fillRect(0, Math.floor(top), width, 1);
       emptyLines.forEach((words, at) => writeLine(brush, words, side + 1, top + 17 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label), { size: type.label, weight: 400, colour: colours.secondary }));
@@ -292,5 +317,5 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     brush.stroke();
   }
 
-  return paintingOf({ width, height, titleRow, pieces, below, ...axis && { hours: { y: scrollsFrom, scrolled: axis.scrolled } }, drawGrid }, data, theme, letters);
+  return paintingOf({ width, height, titleRow, pieces, below, drawGrid }, data, theme, letters, inSight);
 }
