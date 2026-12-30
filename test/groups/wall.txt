@@ -48,6 +48,7 @@ test/wall-connection-one-press.test.ts
 test/wall-connection.test.ts
 test/wall-contract.test.ts
 test/wall-display-appearance.test.ts
+test/wall-display-guide.test.ts
 test/wall-display-idle-settings.test.ts
 test/wall-display-night-hours.test.ts
 test/wall-frame.test.ts

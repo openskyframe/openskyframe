@@ -11,6 +11,9 @@ export { aboutPath };
 /** Where the source of every version is published. */
 export const sourceRepository = "https://github.com/openskyframe/openskyframe";
 
+/** Where the repository holds the guide for the members of a household at a wall display. */
+export const wallDisplayGuide = "docs/guides/wall-display.md";
+
 /** The marker a development build's version ends with: any build not assembled from a version tag. */
 const developmentMarker = "-dev";
 
@@ -18,12 +21,22 @@ const developmentMarker = "-dev";
 const licence = "GNU Affero General Public License, version 3 only (AGPL-3.0-only)";
 
 /**
- * The address of the source of exactly the running version: a release's, named in the repository by v and its
- * version, or a development build's commit, its build identity. A development build given no build identity names neither, and leads to the repository.
+ * What the repository names the running version by: v and its version for a release, or the commit of a development build,
+ * its build identity. A development build given no build identity names neither.
  */
+function versionInRepository(version: string, buildIdentity: string | undefined) {
+  return version.endsWith(developmentMarker) ? buildIdentity : `v${version}`;
+}
+
+/** The address of the source of exactly the running version, or of the repository for a build that names no version in it. */
 export function sourceAddress(version: string, buildIdentity: string | undefined) {
-  if (!version.endsWith(developmentMarker)) return `${sourceRepository}/tree/v${encodeURIComponent(version)}`;
-  return buildIdentity ? `${sourceRepository}/tree/${encodeURIComponent(buildIdentity)}` : sourceRepository;
+  const named = versionInRepository(version, buildIdentity);
+  return named ? `${sourceRepository}/tree/${encodeURIComponent(named)}` : sourceRepository;
+}
+
+/** The address of the wall display guide as the running version has it, or the newest one for a build that names no version. */
+function guideAddress(version: string, buildIdentity: string | undefined) {
+  return `${sourceRepository}/blob/${encodeURIComponent(versionInRepository(version, buildIdentity) ?? "HEAD")}/${wallDisplayGuide}`;
 }
 
 /** The notices file as the server found it: its text, or that there is none, or that there is one it could not read. */
@@ -51,9 +64,9 @@ function noticesShown(notices: NoticesFile) {
 
 /**
  * The About page. At a paired wall display (`wall`) it is a wall page that leads back to the calendar view its address
- * carries and leaves for the disconnected calendar when the server is lost. It names the source's address without
- * linking it, as a kiosk has no way back from another site (as ruled on 2026-12-27). Anywhere else the page links the
- * source, leads back to administration and carries no script.
+ * carries and leaves for the disconnected calendar when the server is lost. It names the addresses of the source and of
+ * the wall display guide without linking them, as a kiosk has no way back from another site (as ruled on 2026-12-27).
+ * Anywhere else the page links both, leads back to administration and carries no script.
  */
 export function aboutPage(
   { version, buildIdentity, notices, wall }: {
@@ -61,6 +74,7 @@ export function aboutPage(
   },
 ) {
   const source = sourceAddress(version, buildIdentity);
+  const guide = guideAddress(version, buildIdentity);
   const unnamed = version.endsWith(developmentMarker) && !buildIdentity
     ? "<p>This development build was given no build identity, so the commit it was made from is not known.</p>" : "";
   return adminPage("About OpenSkyframe", `
@@ -71,8 +85,11 @@ export function aboutPage(
       <dd>${licence}</dd>
       <dt>Source</dt>
       <dd>${escapeHtml(source)}</dd>
+      <dt>Wall display guide</dt>
+      <dd>${escapeHtml(guide)}</dd>
     </dl>
-    ${wall ? "" : `<p><a href="${escapeHtml(source)}">Get the source of this version</a></p>`}
+    ${wall ? "" : `<p><a href="${escapeHtml(source)}">Get the source of this version</a></p>
+    <p><a href="${escapeHtml(guide)}">Read the ${versionInRepository(version, buildIdentity) ? "wall display guide of this version" : "newest wall display guide"}</a></p>`}
     ${unnamed}
     <h2>Notices</h2>
     ${noticesShown(notices)}

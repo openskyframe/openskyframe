@@ -1,7 +1,7 @@
-// The commands the backup, restore and update documentation shows (#104), each block of them marked with what runs
-// it as written: the Compose path's CI check (test/compose-path.sh), the server package's CI check
-// (test/server-package/check-in-systemd.sh), or the application tests, which follow the stock-tool procedure. A block
-// is a fenced code block on the line after a marker of the form
+// The commands the backup, restore and update documentation (#104) and the administrator guide (#260) show, each block
+// of them marked with what runs it as written: the Compose path's CI check (test/compose-path.sh), the server package's
+// CI check (test/server-package/check-in-systemd.sh), or the application tests, which follow the stock-tool procedure.
+// A block is a fenced code block on the line after a marker of the form
 //
 //   <!-- run by: <runner> <name> -->
 //
@@ -14,6 +14,9 @@ import { pathToFileURL } from "node:url";
 
 /** The documentation whose commands are run as written. */
 export const recoveryDocumentation = new URL("../docs/installation/backup-restore-and-update.md", import.meta.url);
+
+/** The administrator guide, whose commands are run as written too. */
+export const administratorGuide = new URL("../docs/guides/administrator-guide.md", import.meta.url);
 
 /** What runs a block of commands as the documentation shows it. */
 export const runners = ["compose", "native", "stock-tool"] as const;
@@ -60,9 +63,14 @@ export function documentedBlocks(markdown: string) {
   return { blocks, unmarked, malformed: [...new Set(malformed)].sort((a, b) => a - b) };
 }
 
+/** The blocks of every document whose commands are run as written. A runner's names are its own across all of them. */
+export function allDocumentedBlocks() {
+  return [recoveryDocumentation, administratorGuide].flatMap((document) => documentedBlocks(readFileSync(document, "utf8")).blocks);
+}
+
 /** The commands of one block of the documentation, which a CI check runs. */
 export function documentedCommands(runner: Runner, name: string) {
-  const block = documentedBlocks(readFileSync(recoveryDocumentation, "utf8")).blocks.find((found) => found.runner === runner && found.name === name);
+  const block = allDocumentedBlocks().find((found) => found.runner === runner && found.name === name);
   if (!block) throw new Error(`The documentation has no block of commands run by ${runner} named ${name}`);
   return block.commands;
 }

@@ -2,14 +2,14 @@
 // paired wall display and to a signed-in administrator and refused to every other request (the owner's ruling of
 // 2026-12-25). Requests to the application's handler.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
 import { assembleReleaseTree } from "../packaging/release-tree.ts";
 import { openAdministration } from "../src/administration.ts";
-import { aboutPath, sourceRepository } from "../src/about-view.ts";
+import { aboutPath, sourceRepository, wallDisplayGuide } from "../src/about-view.ts";
 import { applicationVersion } from "../src/application-version.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { wallScriptPath } from "../src/browser/wall-addresses.ts";
@@ -161,6 +161,30 @@ test("the About page at a paired wall display names the source as plain text, a 
     assert.deepEqual(addresses.filter((address) => address.origin !== origin).map(String), [], `${version}: links to another site`);
     assert.equal(sourceLink(inAdministration), source, version);
   }
+});
+
+/** The About page's link to the wall display guide: its words and the address it leads to. */
+function guideLink(page: string) {
+  const [, href, words] = page.match(/<a href="([^"]+)">(Read the [^<]*wall display guide[^<]*)<\/a>/) ?? [];
+  return { href, words };
+}
+
+test("the About page leads to the wall display guide of the running version: a link in administration, and its address as plain text at a paired wall display", async (t) => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  for (const [version, buildIdentity, tree] of [["1.4.2", commit, "v1.4.2"], ["1.5.0-dev", commit, commit], ["1.5.0-dev", undefined, "HEAD"]] as const) {
+    const home = await household(t, { version, buildIdentity });
+    const guide = `${sourceRepository}/blob/${tree}/${wallDisplayGuide}`;
+
+    const atWall = await (await home.send(aboutPath, await home.pairWall())).text();
+    const inAdministration = await (await home.send(aboutPath, home.admin)).text();
+
+    assert.deepEqual(guideLink(inAdministration), {
+      href: guide, words: tree === "HEAD" ? "Read the newest wall display guide" : "Read the wall display guide of this version",
+    });
+    for (const page of [atWall, inAdministration]) assert.ok(fields(page).includes(`Wall display guide: ${guide}`), fields(page).join(" | "));
+    assert.ok(!atWall.includes(`href="${guide}"`), "Expected no link to another site at the wall display");
+  }
+  assert.ok(existsSync(new URL(`../${wallDisplayGuide}`, import.meta.url)), "Expected the guide at the path the About page names");
 });
 
 test("the About page of a development build that was given no build identity says so, and links the repository", async (t) => {

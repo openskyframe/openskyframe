@@ -1,5 +1,6 @@
 test/about.test.ts
 test/administration.test.ts
+test/administrator-guide.test.ts
 test/administrator-session.test.ts
 test/backup-archive.test.ts
 test/backup-destination.test.ts
