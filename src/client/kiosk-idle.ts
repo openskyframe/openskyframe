@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
+import { errorName, ownWords, reportCrashes } from "../error-name.ts";
 import { systemClock } from "../system-clock.ts";
 import { clientDirectories, savedIdleMinutes } from "./client-configuration.ts";
 import { backstopDecides, isKioskNight } from "./display-backstop.ts";
@@ -81,7 +82,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   function setWatched(now: boolean) {
     watched = now;
     // With no word given the page server powers nothing off, which is the safe side.
-    try { noteWatched(now); } catch (error) { report(`it could not be noted whether the input is watched: ${error instanceof Error ? error.message : String(error)}`); }
+    try { noteWatched(now); } catch (error) { report(`it could not be noted whether the input is watched: ${errorName(error)}`); }
   }
 
   // What an earlier client of this session said is over.
@@ -111,7 +112,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
           } catch (error) {
             // Tried again in another 30 seconds, and said once.
             if (goneSince !== undefined) goneSince = clock.now();
-            if (first) report(`the display could not be powered up, which is tried again every 30 seconds: ${error instanceof Error ? error.message : String(error)}`);
+            if (first) report(`the display could not be powered up, which is tried again every 30 seconds: ${errorName(error)}`);
           }
         }
         return;
@@ -177,7 +178,7 @@ function watchWithSwayidle(listener: (happened: Watched) => void) {
       console.error(`kiosk-idle: swayidle ended (${why}), so it is started again.`);
       setTimeout(() => { if (!ended) start(); }, looksEvery);
     };
-    child.on("error", (error) => again(error.message));
+    child.on("error", (error) => again(errorName(error)));
     child.on("exit", (code, signal) => again(signal ?? `exit status ${code}`));
   }
   start();
@@ -197,30 +198,31 @@ async function runKioskBackstop(environment: Readonly<Record<string, string | un
     console.log(saved === 0 ? "kiosk-idle: the idle time is 0, so the display is never blanked until a wall page has sent its idle settings."
       : `kiosk-idle: until a wall page has sent its idle settings, the display is blanked after ${saved} idle minutes.`);
   } catch (error) {
-    console.error(`kiosk-idle: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`kiosk-idle: the client's saved configuration could not be read (${errorName(error)}).`);
     console.error("kiosk-idle: the idle time could not be read, so the display is never blanked until a wall page has sent its idle settings.");
   }
   const settings = rememberedSettings(configuration);
   const backstop = kioskBackstop({
     savedIdleMinutes: saved, remembered: settings.read, link: linkState(runtime, machineUptime).read, watchInput: watchWithSwayidle, noteWatched: watchNote(runtime, machineUptime).note,
-    displayPower: runDisplayPower, report: (line) => console.log(`kiosk-idle: ${line}`),
+    displayPower: (command) => runDisplayPower(command), report: (line) => console.log(`kiosk-idle: ${line}`),
     clock: {
       now: machineUptime,
       time: systemClock,
     },
   });
   while (compositorRuns(environment)) {
-    await backstop.look().catch((error: unknown) => console.error(`kiosk-idle: ${error instanceof Error ? error.message : String(error)}`));
+    await backstop.look().catch((error: unknown) => console.error(`kiosk-idle: a look at the display failed: ${errorName(error)}`));
     await new Promise((resolve) => { setTimeout(resolve, looksEvery); });
   }
   backstop.end();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  reportCrashes("kiosk-idle");
   try {
     await runKioskBackstop(process.env);
   } catch (error) {
-    console.error(`kiosk-idle: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`kiosk-idle: ${ownWords(error) ?? errorName(error)}`);
     process.exitCode = 1;
   }
 }

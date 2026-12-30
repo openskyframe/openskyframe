@@ -66,7 +66,7 @@ function savedFile(directory: string, damaged: DamagedConfiguration) {
     return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown } | null;
   } catch (error) {
     if (!(error instanceof SyntaxError) || damaged === "refused") throw error;
-    damaged.report(`The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: ${error.message}`);
+    damaged.report(`The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: it is not JSON.`);
     return undefined;
   }
 }

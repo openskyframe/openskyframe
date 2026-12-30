@@ -27,7 +27,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   };
   const lines: string[] = [];
   const watcher = { there: watched };
-  const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
+  const write = () => { if (fullDisk) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
   const wait = (time: number, ended?: AbortSignal) => new Promise<void>((done) => {
@@ -470,16 +470,20 @@ test("idle settings that are refused are said in the log with the reason, once f
   assert.equal(lines.length, 2);
   assert.match(lines[1]!, /nightHours/);
   assert.doesNotMatch(lines[1]!, /SECRET|\n/);
+  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "21:47", to: "06:13", timezone: "SECRET\n" } } })).status, 400);
+  assert.equal(lines.length, 3);
+  assert.match(lines[2]!, /timezone of nightHours/);
+  assert.doesNotMatch(lines[2]!, /SECRET|\n|21:47|06:13/);
   // So is the first one again once settings have been taken, and only then.
   await says(badTime);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   await says({ kind: "heartbeat", settings });
   await says(badTime);
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 4);
   assert.deepEqual(session.remembered, settings);
   // A refused origin writes nothing.
   await send({ origin: "https://elsewhere.example", body: JSON.stringify(badTime) });
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 4);
 });
 
 test("whatever idle settings the administrator can save, the client takes what the page says of them", async (t) => {
