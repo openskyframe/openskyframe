@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { kioskIdleSettings, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
@@ -28,6 +30,13 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
   let tell: (happened: "input" | "idle" | "gone") => void = () => assert.fail("nothing watches the input");
   let power = "on";
   let noted = false;
+  let notedWoken: number | undefined;
+  /** What the client waits for. */
+  let waits: { until: number; done: () => void }[] = [];
+  let offFails = false;
+  let windowShown = true;
+  let duringPower = () => {};
+  const held = new Map<string, () => Promise<void>>();
   let powerFails = false;
   const lines: string[] = [];
   /** A watcher has just started: with no input, it says within a second that nobody touches the display. */
@@ -37,6 +46,20 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     power: () => power,
     /** What the page server is told: that a touch would be seen now. */
     noted: () => noted,
+    /** How long ago the display was last woken, as the page server is told. */
+    notedWoken: () => notedWoken === undefined ? undefined : now - notedWoken,
+    windowShown: () => windowShown,
+    /** Whether powering the screen off fails from here on, with the window hidden before it. */
+    offFails(now: boolean) { offFails = now; },
+    /** The wall page posts to the client's own page server, which shares the screen and the session with the backstop. */
+    async pagePosts(kind: "dark" | "awake") {
+      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
+      await client.answer(posted as unknown as IncomingMessage, { writeHead() {}, end() {} } as unknown as ServerResponse, "https://192.168.1.20:8443");
+    },
+    /** Happens once, while the next change of the screen's power is under way. */
+    duringPower(happens: () => void) { duringPower = happens; },
+    /** The next change of the kind given is made only once `until` is over. */
+    holdPower(command: "off" | "on" | "show", until: () => Promise<void>) { held.set(command, until); },
     lines,
     /** Whether display-power fails from here on. */
     powerFails(now: boolean) { powerFails = now; },
@@ -68,18 +91,47 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
           now += 4_000;
         } else now += 5_000;
         if (heard && now % minutes === 0) kiosk.wallPage.heard();
+        for (let due; (due = waits.find((one) => one.until <= now));) {
+          waits = waits.filter((one) => one !== due);
+          due.done();
+          await new Promise(setImmediate);
+        }
         await backstop.look();
       }
     },
   };
-  const backstop = kioskBackstop({
-    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: (line) => { lines.push(line); }, noteWatched: (watched) => { noted = watched; },
-    clock: { now: () => now, time: () => now + clock },
-    async displayPower(command) {
-      done.push(command);
-      if (powerFails) throw new Error("wlopm has no display");
-      if (command !== "show") power = command;
+  async function displayPower(command: "off" | "on" | "show") {
+    done.push(command);
+    const happens = duringPower;
+    duringPower = () => {};
+    happens();
+    const until = held.get(command);
+    held.delete(command);
+    await until?.();
+    if (command === "off") windowShown = false;
+    if (powerFails || offFails && command === "off") throw new Error("wlopm has no display");
+    if (command !== "show") power = command;
+    else if (power === "on") windowShown = true;
+  }
+  const client = idleLink({
+    remembered: { read: () => kiosk.settings, save() {}, forget() {} }, displayPower,
+    backstop: {
+      heard() { said.heardAt = now; }, dark() { said.darkAt = now; }, restart() { said.awakeAt = now; },
+      watched: () => noted, wokenSince: (at) => notedWoken !== undefined && notedWoken >= at,
     },
+    clock: {
+      now: () => now,
+      wait: (time, ended) => new Promise((done) => {
+        const one = { until: now + time, done };
+        waits.push(one);
+        ended?.addEventListener("abort", () => { waits = waits.filter((other) => other !== one); done(); });
+      }),
+    },
+  });
+  const backstop = kioskBackstop({
+    savedIdleMinutes, remembered: () => kiosk.settings, link: () => said, report: (line) => { lines.push(line); }, noteWatched: (watched, wokenAt) => { noted = watched; notedWoken = wokenAt; },
+    clock: { now: () => now, time: () => now + clock },
+    displayPower,
     watchInput(listener) {
       watchers++;
       fresh = true;
@@ -164,7 +216,7 @@ test("a power-up that fails as the night hours end is tried again at the next lo
   kiosk.powerFails(true);
   await kiosk.pass(29 * minutes + 20_000).catch(() => undefined);
   await kiosk.pass(20_000).catch(() => undefined);
-  assert.deepEqual([kiosk.power(), kiosk.done.at(-1)], ["off", "on"]);
+  assert.deepEqual([kiosk.power(), kiosk.done.slice(-2)], ["off", ["on", "show"]]);
   kiosk.powerFails(false);
   await kiosk.pass(1 * minutes);
   assert.equal(kiosk.power(), "on");
@@ -297,6 +349,147 @@ test("with the watching gone and the power-up failing, it is tried again every 3
   assert.equal(kiosk.done.length, succeeded);
 });
 
+test("a power-off of the backstop's own that fails is tried again each minute until the screen is off, with a line for the first failure alone; a touch ends the tries", async () => {
+  for (const touched of [false, true]) {
+    const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: null } });
+    kiosk.powerFails(true);
+    await kiosk.pass(7 * minutes + 10_000);
+    assert.deepEqual([kiosk.done, kiosk.lines.length], [["off"], 2]);
+    await kiosk.pass(3 * minutes);
+    assert.deepEqual([kiosk.done, kiosk.lines.length], [["off", "off", "off", "off"], 2]);
+    kiosk.powerFails(false);
+    if (touched) kiosk.touch();
+    await kiosk.pass(5 * minutes);
+    assert.deepEqual([kiosk.power(), kiosk.done.length], touched ? ["on", 4] : ["off", 5]);
+  }
+});
+
+test("a touch during a power-off of the backstop's own, or during a later try of one, leaves the screen on", async () => {
+  for (const fails of [false, true]) {
+    const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: null } });
+    kiosk.powerFails(fails);
+    if (fails) {
+      await kiosk.pass(7 * minutes + 10_000);
+      kiosk.powerFails(false);
+      kiosk.done.length = 0;
+    }
+    kiosk.duringPower(() => kiosk.input());
+    await kiosk.pass(fails ? 1 * minutes : 7 * minutes + 10_000);
+    assert.deepEqual([kiosk.done, kiosk.power()], [["off", "on", "show"], "on"]);
+  }
+});
+
+test("a power-up at the end of the night that fails is tried again until the screen has power, with a line for the first failure alone", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:00" });
+  await kiosk.pass(10 * minutes);
+  assert.equal(kiosk.power(), "off");
+  kiosk.powerFails(true);
+  const before = kiosk.lines.length;
+  await kiosk.pass(20 * minutes);
+  kiosk.done.length = 0;
+  await kiosk.pass(10 * minutes);
+  // Five looks, and then each minute.
+  const tries = kiosk.done.filter((command) => command === "on").length;
+  assert.ok(tries >= 13 && tries <= 15, `${tries} tries in 10 minutes`);
+  assert.equal(kiosk.power(), "off");
+  assert.equal(kiosk.lines.length - before, 2, kiosk.lines.join("\n"));
+  kiosk.powerFails(false);
+  await kiosk.pass(1 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.done.slice(-2)], ["on", ["on", "show"]]);
+});
+
+test("a power-off that failed all night leaves the screen to be lit, and its hidden window shown, as the night ends", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:00" });
+  kiosk.powerFails(true);
+  await kiosk.pass(29 * minutes);
+  assert.ok(kiosk.done.length > 1);
+  kiosk.powerFails(false);
+  kiosk.done.length = 0;
+  kiosk.setClock("06:31");
+  await kiosk.pass(5_000);
+  assert.deepEqual(kiosk.done, ["on", "show"]);
+});
+
+test("a power-off that the client still tries again as the backstop ends the night is tried no more, whether it works again just then or never does: the wall stays lit with its window shown", async () => {
+  for (const worksAgain of [true, false]) {
+    for (const seconds of [0, 15, 30, 45]) {
+      const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:10" });
+      kiosk.offFails(true);
+      await kiosk.pass(1 * minutes + seconds * 1_000);
+      // The page says nothing any more after that, as with the server lost or Firefox hung.
+      await kiosk.pagePosts("dark");
+      await kiosk.pass(19 * minutes - seconds * 1_000 - 5_000);
+      assert.ok(kiosk.done.filter((command) => command === "off").length > 15);
+      assert.equal(kiosk.windowShown(), false);
+      if (worksAgain) kiosk.duringPower(() => kiosk.offFails(false));
+      await kiosk.pass(5 * minutes);
+      assert.deepEqual([kiosk.power(), kiosk.windowShown()], ["on", true], `at ${seconds} seconds`);
+      assert.ok(!kiosk.done.slice(kiosk.done.indexOf("on")).includes("off"));
+    }
+  }
+});
+
+test("a try of the client's that is under way as the backstop ends the night, and powers the screen off just after the backstop's power-up, is put right", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:10" });
+  await kiosk.pass(1 * minutes);
+  kiosk.offFails(true);
+  await kiosk.pagePosts("dark");
+  await kiosk.pass(18 * minutes);
+  kiosk.offFails(false);
+  let powersOff: (() => void) | undefined;
+  kiosk.holdPower("off", () => new Promise((resolve) => { powersOff = resolve; }));
+  // The backstop's power-up finds the screen on. The client's try ends before the backstop has shown the window.
+  let between = false;
+  kiosk.holdPower("show", async () => {
+    between = powersOff !== undefined;
+    powersOff?.();
+    for (let turns = 0; turns < 5; turns++) await new Promise(setImmediate);
+  });
+  await kiosk.pass(5 * minutes);
+  assert.ok(between, "no try was under way");
+  assert.deepEqual([kiosk.power(), kiosk.windowShown()], ["on", true]);
+});
+
+test("a power-off that the client tries again is tried no more once the backstop has lit the wall because nothing watched for a touch", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: null } });
+  await kiosk.pass(1 * minutes);
+  kiosk.offFails(true);
+  await kiosk.pagePosts("dark");
+  await kiosk.pass(1 * minutes);
+  kiosk.watcherEnds();
+  await kiosk.pass(40_000);
+  kiosk.offFails(false);
+  kiosk.watcherReturns();
+  await kiosk.pass(10 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.windowShown()], ["on", true]);
+});
+
+test("a window that a failed power-off hid is shown at the end of the night though the power-up fails, as when the display is lit and cannot be read", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: null, nightHours: overnight }, time: "06:10" });
+  kiosk.powerFails(true);
+  await kiosk.pass(19 * minutes);
+  assert.ok(!kiosk.done.includes("show"));
+  await kiosk.pass(1 * minutes + 10_000);
+  assert.deepEqual(kiosk.done.slice(-2), ["on", "show"]);
+});
+
+test("the page server is told of a touch as it begins, and when the display was last woken, of which the backstop's own start and power-ups are some, and not of a watching that only starts again", async () => {
+  const kiosk = session();
+  await kiosk.pass(1 * minutes);
+  // Its start script lights the display before it starts it again.
+  assert.deepEqual([kiosk.noted(), kiosk.notedWoken()], [true, 1 * minutes]);
+  kiosk.input();
+  assert.deepEqual([kiosk.noted(), kiosk.notedWoken()], [false, 0]);
+  kiosk.inputEnds();
+  await kiosk.pass(1 * minutes);
+  assert.deepEqual([kiosk.noted(), kiosk.notedWoken()], [true, 1 * minutes]);
+  kiosk.watcherEnds();
+  kiosk.watcherReturns();
+  kiosk.wallPage.awake();
+  await kiosk.pass(1 * minutes);
+  assert.deepEqual([kiosk.noted(), kiosk.notedWoken()], [true, 2 * minutes]);
+});
+
 test("someone touching the display, or a watcher that has only just started, is not yet one that would tell of the next touch", async () => {
   const kiosk = session();
   assert.equal(kiosk.noted(), false);
@@ -374,6 +567,13 @@ test("the note that the input is watched counts while it is fresh and the progra
   page.note(true);
   page.note(false);
   assert.equal(page.watched(), false);
+  assert.equal(page.wokenSince(0), false);
+  // A touch is known from its beginning, while the next one would not be told of.
+  for (const watched of [false, true]) {
+    page.note(watched, now - 1_000);
+    assert.deepEqual([page.watched(), page.wokenSince(now - 2_000), page.wokenSince(now - 1_000), page.wokenSince(now)], [watched, true, true, false]);
+  }
+  page.note(false);
   // A program that was killed took nothing back.
   const { pid } = spawnSync("true");
   watchNote(runtime, () => now, pid).note(true);
