@@ -21,7 +21,9 @@ async function silentServer(t: TestContext) {
   const answers: Record<string, { type: string; body: string }> = {
     "/": { type: "text/html", body: "<!doctype html><title>Start</title><h1>Start</h1>" },
     "/half": { type: "text/html", body: '<!doctype html><title>Half</title><link rel="stylesheet" href="/silent.css"><h1>Half</h1>' },
-    "/worker.js": { type: "text/javascript", body: 'addEventListener("activate", (event) => event.waitUntil(clients.claim())); addEventListener("fetch", () => {});' },
+    // One that leaves the page that registered it without a worker in charge, and one in charge whose activation never ends.
+    "/worker.js": { type: "text/javascript", body: 'addEventListener("fetch", () => {});' },
+    "/stuck.js": { type: "text/javascript", body: 'addEventListener("activate", (event) => event.waitUntil(clients.claim().then(() => new Promise(() => {})))); addEventListener("fetch", () => {});' },
   };
   const server = createServer({ cert: readFileSync(certPath), key: readFileSync(keyPath) }, (request, response) => {
     const answer = answers[(request.url ?? "").split("?")[0]];
@@ -56,18 +58,18 @@ async function lateLoad(page: Page, url: string) {
   // Playwright's own lines before it name the address as the test gave it.
   const added = error.message.slice(error.message.indexOf("While the page was loading"));
   assert.doesNotMatch(added, new RegExp(secret));
-  const [, server, browser, worker] = /The server had:(.*)The browser asked for:(.*)\n  (.*)\n$/s.exec(added) ?? assert.fail(added);
-  return { server, browser, worker };
+  const [, server, browser, atTimeout, later] = /The server had:(.*)The browser asked for:(.*)\n  Service workers of the page showing, \S+:\n    at the time-out: (.*)\n    a second later: (.*)\n$/s.exec(added) ?? assert.fail(added);
+  return { server, browser, workers: [atTimeout, later] };
 }
 
-test("a page that does not load in time fails with the requests that reached the server, so that one the server never had is told from one it did not answer, and with whether a service worker was in charge", { timeout: 90_000 }, async (t) => {
+test("a page that does not load in time fails with the requests that reached the server, so that one the server never had is told from one it did not answer, and with the state of each service worker of the page showing, so that a stuck activation is seen", { timeout: 90_000 }, async (t) => {
   const { page, origin } = await silentServer(t);
 
   await t.test("the server had the request and did not answer it", async () => {
-    const { server, browser, worker } = await lateLoad(page, `${origin}/silent?token=${secret}`);
+    const { server, browser, workers } = await lateLoad(page, `${origin}/silent?token=${secret}`);
     assert.match(server, /^ +GET \/silent at \d+ ms, not answered$/m);
     assert.match(browser, /^ +GET \/silent at \d+ ms, not finished$/m);
-    assert.equal(worker, "No service worker was in charge of /.");
+    assert.deepEqual(workers, ["in charge none; none registered", "in charge none; none registered"]);
   });
 
   await t.test("the page came and its stylesheet did not", async () => {
@@ -78,18 +80,19 @@ test("a page that does not load in time fails with the requests that reached the
     assert.match(browser, /^ +GET \/silent\.css at \d+ ms, not finished$/m);
   });
 
-  await t.test("the request never reached the server, with a service worker in charge", async () => {
+  await t.test("the request never reached the server, with an active service worker that is not in charge of the page showing", async () => {
     await page.goto(origin + "/");
-    await page.evaluate(async () => {
-      const claimed = new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve));
-      await navigator.serviceWorker.register("/worker.js");
-      await claimed;
-    });
+    await page.evaluate(async (script) => {
+      await navigator.serviceWorker.register(script);
+      const { active } = await navigator.serviceWorker.ready;
+      while (active?.state !== "activated") await new Promise((resolve) => setTimeout(resolve, 20));
+    }, `/worker.js?token=${secret}`);
     await page.route("**/silent*", () => { /* Held in the browser, for good. */ });
-    const { server, browser, worker } = await lateLoad(page, `${origin}/silent?token=${secret}`);
+    const { server, browser, workers } = await lateLoad(page, `${origin}/silent?token=${secret}`);
     assert.doesNotMatch(server, /\/silent/);
     assert.match(browser, /^ +GET \/silent at \d+ ms, not finished$/m);
-    assert.match(worker, /^A service worker was in charge of \/: \/worker\.js, activat(ing|ed)\.$/);
+    const told = "in charge none; registered for /: installing none, waiting none, active /worker.js activated";
+    assert.deepEqual(workers, [told, told]);
   });
 
   await t.test("a page that loads, and a load that fails otherwise, are left as they are", async () => {
@@ -98,5 +101,19 @@ test("a page that does not load in time fails with the requests that reached the
     const refused: unknown = await page.goto("https://127.0.0.1:1/").catch((error: unknown) => error);
     assert.ok(refused instanceof Error);
     assert.doesNotMatch(refused.message, /While the page was loading/);
+  });
+
+  // Last, as every later load of this browser would wait for it too.
+  await t.test("a service worker whose activation never ends is told as activating both times, and the server never had the request", async () => {
+    await page.goto(origin + "/");
+    await page.evaluate(async (script) => {
+      await (await navigator.serviceWorker.getRegistration())?.unregister();
+      await navigator.serviceWorker.register(script);
+      while (navigator.serviceWorker.controller?.scriptURL !== new URL(script, location.href).href) await new Promise((resolve) => setTimeout(resolve, 20));
+    }, "/stuck.js");
+    const { server, workers } = await lateLoad(page, origin + "/silent");
+    assert.doesNotMatch(server, /\/silent/);
+    const told = "in charge /stuck.js activating; registered for /: installing none, waiting none, active /stuck.js activating";
+    assert.deepEqual(workers, [told, told]);
   });
 });

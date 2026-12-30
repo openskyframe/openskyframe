@@ -5,7 +5,7 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errors, type BrowserContext, type Page, type Request } from "playwright-core";
 
-/** How long a page that did not load is given to tell of its service worker, in ms. */
+/** How long a page that did not load is given to tell of its service workers, each time it is asked, in ms. */
 const workerAnswerTimeout = 2_000;
 
 const pathOf = (address: string, origin: string) => {
@@ -55,18 +55,24 @@ function recordLoad(page: Page, address: string) {
   };
 }
 
-/** Whether a service worker was in charge of the page now showing, which is the one before when the new one never came. */
-async function workerInCharge(page: Page) {
-  const shown = new URL(page.url()).pathname;
+/**
+ * The service workers of the page now showing, which is the one before when the new one never came: the one in charge of
+ * it, and each worker of the registration for its scope, which Firefox asks about a load whether or not the page showing
+ * has one in charge. Never waits longer than `workerAnswerTimeout`.
+ */
+async function workersOf(page: Page) {
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<string>((resolve) => { timer = setTimeout(resolve, workerAnswerTimeout, `The page showing, ${shown}, did not tell whether a service worker was in charge.`); });
-  const told = page.evaluate(() => {
-    const worker = navigator.serviceWorker?.controller;
-    return worker ? `${new URL(worker.scriptURL).pathname}, ${worker.state}` : undefined;
-  }).then(
-    (worker) => worker ? `A service worker was in charge of ${shown}: ${worker}.` : `No service worker was in charge of ${shown}.`,
-    () => `The page showing, ${shown}, could not tell whether a service worker was in charge.`,
-  );
+  const late = new Promise<string>((resolve) => { timer = setTimeout(resolve, workerAnswerTimeout, "the page did not answer"); });
+  const told = page.evaluate(async () => {
+    if (!("serviceWorker" in navigator)) return "the page has no service workers";
+    const described = (worker?: ServiceWorker | null) => worker ? `${new URL(worker.scriptURL).pathname} ${worker.state}` : "none";
+    const { controller } = navigator.serviceWorker;
+    const registration = await navigator.serviceWorker.getRegistration();
+    const registered = registration
+      ? `registered for ${new URL(registration.scope).pathname}: installing ${described(registration.installing)}, waiting ${described(registration.waiting)}, active ${described(registration.active)}`
+      : "none registered";
+    return `in charge ${described(controller)}; ${registered}`;
+  }).catch(() => "the page could not tell");
   try {
     return await Promise.race([told, late]);
   } finally {
@@ -74,10 +80,18 @@ async function workerInCharge(page: Page) {
   }
 }
 
+/** The service workers as the load ran out of time and a second later, by which a worker that is only slow has moved on. */
+async function workersTold(page: Page) {
+  const shown = new URL(page.url()).pathname;
+  const first = await workersOf(page);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  return `Service workers of the page showing, ${shown}:\n    at the time-out: ${first}\n    a second later: ${await workersOf(page)}`;
+}
+
 /**
  * Has every `goto` of the browser's pages, open now or later, that runs out of time say which requests reached the
- * server, what the browser saw of its own, and whether a service worker was in charge. A load that ends any other way is
- * as it was, and none is given longer or tried again.
+ * server, what the browser saw of its own, and the state of its service workers. A load that ends any other way is as it
+ * was, and none is given longer or tried again.
  */
 export function explainLoadTimeouts(context: BrowserContext) {
   const explain = (page: Page) => {
@@ -91,7 +105,7 @@ export function explainLoadTimeouts(context: BrowserContext) {
         if (error instanceof errors.TimeoutError) {
           const plain = error.message;
           const told = load.told();
-          error.message = `${plain.trimEnd()}\n${told}\n  ${await workerInCharge(page)}\n`;
+          error.message = `${plain.trimEnd()}\n${told}\n  ${await workersTold(page)}\n`;
           error.stack = error.stack?.replace(plain, () => error.message);
         }
         throw error;
