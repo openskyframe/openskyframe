@@ -64,7 +64,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
       },
       clock: { now: () => now, wait },
       report: (line) => { lines.push(line); },
-      firefox: { alive: () => { signs.push("alive"); }, left: () => { signs.push("left"); } },
+      firefox: { alive: (page) => { signs.push(`alive ${page}`); }, left: (page) => { signs.push(page === undefined ? "left" : `left ${page}`); } },
     },
   });
   t.after(() => pages.close());
@@ -653,9 +653,15 @@ test("whatever idle settings the administrator can save, the client takes what t
 
 test("a page's sign of life and its leaving reach the watch over Firefox and nothing else: neither the settings, nor the backstop, nor the screen (#512)", async (t) => {
   const { session, says, signs } = await clientPages(t);
-  assert.equal((await says({ kind: "alive" })).status, 204);
-  assert.equal((await says({ kind: "leaving" })).status, 204);
-  assert.deepEqual([signs, session], [["alive", "left"], untouched]);
+  assert.equal((await says({ kind: "alive", page: "p1" })).status, 204);
+  assert.equal((await says({ kind: "leaving", page: "p1" })).status, 204);
+  assert.deepEqual([signs, session], [["alive p1", "left p1"], untouched]);
+});
+
+test("a sign of life with no id of its page, or with one that is none, is refused: the client could not tell whose it is (#512)", async (t) => {
+  const { says, signs } = await clientPages(t);
+  for (const kind of ["alive", "leaving"]) for (const page of [undefined, null, 1, "", "a b", "p".repeat(65)]) assert.equal((await says({ kind, page })).status, 400, `${kind} ${page}`);
+  assert.deepEqual(signs, []);
 });
 
 test("the client's own pages count as ones that say nothing: the setup screen, and the start page that sends Firefox to the server (#512)", async (t) => {
@@ -665,14 +671,14 @@ test("the client's own pages count as ones that say nothing: the setup screen, a
 });
 
 test("a client that starts after a Firefox that hung leaves a screen without power off, tells the backstop, and has the window hidden with the page's first word, whichever it is (#512)", async (t) => {
-  for (const first of [{ kind: "heartbeat", settings }, { kind: "alive" }, { kind: "no settings" }]) {
+  for (const first of [{ kind: "heartbeat", settings }, { kind: "alive", page: "p1" }, { kind: "no settings" }]) {
     const { session, says, clientStarted, pass, now } = await clientPages(t, { off: true });
     const started = now();
     await clientStarted(true);
     await pass(10_000);
     assert.deepEqual([session.powered, session.darkStartAt, session.restartedAt, session.darkAt], [[], started, undefined, undefined]);
     await says(first);
-    await says({ kind: "alive" });
+    await says({ kind: "alive", page: "p1" });
     await pass(10_000);
     assert.deepEqual([session.powered, session.restartedAt, session.darkAt], [["off"], undefined, undefined], first.kind);
   }
@@ -682,11 +688,18 @@ test("a client that starts after a Firefox that hung lights and shows a screen t
   for (const [afterHang, off] of [[true, false], [false, true]] as const) {
     const { session, clientStarted, says, pass } = await clientPages(t, { off });
     await clientStarted(afterHang);
-    await says({ kind: "alive" });
+    await says({ kind: "alive", page: "p1" });
     await pass(10_000);
     assert.deepEqual([session.powered, session.darkStartAt], [["on", "show"], undefined]);
     assert.notEqual(session.restartedAt, undefined);
   }
+});
+
+test("a client that cannot tell the backstop that it starts behind a screen without power lights it, as the backstop would not as the night ends (#512)", async (t) => {
+  const { session, clientStarted, pass } = await clientPages(t, { off: true, fullDisk: true });
+  await clientStarted(true);
+  await pass(10_000);
+  assert.deepEqual(session.powered, ["on", "show"]);
 });
 
 test("a touch while Firefox starts behind a screen without power wins: its page's first word hides nothing (#512)", async (t) => {
@@ -695,7 +708,7 @@ test("a touch while Firefox starts behind a screen without power wins: its page'
   await pass(3_000);
   touch();
   await pass(3_000);
-  await says({ kind: "alive" });
+  await says({ kind: "alive", page: "p1" });
   await pass(10_000);
   assert.deepEqual(session.powered, []);
 });
@@ -704,7 +717,7 @@ test("a page that says that it is awake, as its first word behind a screen witho
   const { session, clientStarted, says, pass } = await clientPages(t, { off: true });
   await clientStarted(true);
   await says({ kind: "awake" });
-  await says({ kind: "alive" });
+  await says({ kind: "alive", page: "p1" });
   await pass(10_000);
   assert.deepEqual(session.powered, ["on", "show"]);
 });

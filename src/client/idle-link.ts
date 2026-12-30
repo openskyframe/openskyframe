@@ -34,7 +34,7 @@ export interface IdleLinkAdapters {
   clock: { now(): number; wait(milliseconds: number, ended?: AbortSignal): Promise<void> };
   report?: (line: string) => void;
   /** What tells a Firefox that hangs from a page that is silent and well (firefox-watch.ts), where the client ends the first. */
-  firefox?: { alive(): void; left(): void };
+  firefox?: { alive(page: string): void; left(page?: string): void };
 }
 
 /** The largest body taken. The page's longest message is under 200 bytes. */
@@ -55,6 +55,9 @@ const betweenQuickTries = 2_000;
 const betweenTries = 60_000;
 
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+/** The id that a page gives itself. */
+const pageId = /^[\w-]{1,64}$/;
 
 /** Idle settings as the page sent them or as they were kept, with nothing else that came with them. Otherwise why they are none, in words of the client's own. */
 function idleSettingsOrRefusal(given: unknown): KioskIdleSettings | string {
@@ -84,7 +87,7 @@ export function readIdleSettings(given: unknown): KioskIdleSettings | undefined 
 
 /** The page's message. Undefined when it is none, and why when it is one whose idle settings are refused. */
 function readMessage(body: string): KioskMessage | { refused: string } | undefined {
-  let given: { kind?: unknown; settings?: unknown } | null;
+  let given: { kind?: unknown; settings?: unknown; page?: unknown } | null;
   try {
     given = JSON.parse(body) as typeof given;
   } catch {
@@ -96,7 +99,8 @@ function readMessage(body: string): KioskMessage | { refused: string } | undefin
       const settings = idleSettingsOrRefusal(given.settings);
       return typeof settings === "string" ? { refused: settings } : { kind: "heartbeat", settings };
     }
-    case "dark": case "awake": case "no settings": case "alive": case "leaving": return { kind: given.kind };
+    case "dark": case "awake": case "no settings": return { kind: given.kind };
+    case "alive": case "leaving": return typeof given.page === "string" && pageId.test(given.page) ? { kind: given.kind, page: given.page } : undefined;
     default: return undefined;
   }
 }
@@ -196,12 +200,14 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     await power("show");
   }
 
-  /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
+  /** Writes what is remembered or noted, and returns whether it was. A disk that takes nothing is no reason to leave the screen as it is. */
   function keep(write: () => void) {
     try {
       write();
+      return true;
     } catch (error) {
       report(`What the wall page says could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -250,15 +256,15 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   }
 
   function follow(message: KioskMessage) {
-    if (message.kind === "leaving") return firefox?.left();
-    if (message.kind === "alive") firefox?.alive();
+    if (message.kind === "leaving") return firefox?.left(message.page);
+    if (message.kind === "alive") firefox?.alive(message.page);
     if (behindDark) {
       behindDark = false;
       // The window that has come with the page is hidden, so that the touch that wakes the screen reaches no page.
       if (message.kind !== "dark" && message.kind !== "awake") void change("still dark");
     }
     if (message.kind === "alive") return;
-    if (message.kind === "no settings") return keep(() => remembered.forget());
+    if (message.kind === "no settings") return void keep(() => remembered.forget());
     keep(() => backstop.heard());
     if (message.kind === "heartbeat") {
       // Each page that opens sends them: they are written only when they are others.
@@ -295,15 +301,16 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
     /**
      * A client that starts counts as a touch, as the page it opens does (#364): a screen that was off as the last one
      * ended has power again, and the backstop's idle time starts. One that starts after a Firefox that hung was ended
-     * is nobody's touch: a screen without power stays so (#512).
+     * is nobody's touch: a screen without power stays so (#512), unless the backstop cannot be told, which would then
+     * not light it as the night ends.
      */
     async clientStarted({ afterHang = false } = {}) {
       const startedAt = clock.now();
       if (!afterHang || !await displayPower("is-off").then(() => true, () => false)) return change("client started");
+      if (!keep(() => backstop.darkStart())) return change("client started");
       report("Firefox is started again behind a display without power, which stays off.");
       darkStartAt = startedAt;
       behindDark = true;
-      keep(() => backstop.darkStart());
     },
     /** Ends every wait, and begins no further change of the screen: the client ends with its page server. */
     close() {

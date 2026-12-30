@@ -210,7 +210,7 @@ kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
 if [ "${KIOSK_CHECK-}" = hang ]; then
   log "a Firefox that hangs is ended and started again, and one that is silent and well is not"
-  timeout --signal=TERM --kill-after=10s 2300s node test/client-package/kiosk-hang.ts "$bidi" "$origin" "$ca" "$name" "$project"
+  timeout --signal=TERM --kill-after=10s 2100s node test/client-package/kiosk-hang.ts "$bidi" "$origin" "$ca" "$name" "$project"
   log "PASS"
   exit 0
 fi

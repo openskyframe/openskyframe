@@ -3,6 +3,7 @@
 // screen through its own loopback address, against a server of this machine whose certificate comes from a private
 // authority. The setup screen as Firefox shows it is tested in test/browser/packaged-client/.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
@@ -474,8 +475,11 @@ function kioskClient() {
   const starts: boolean[] = [];
   return {
     pass(minutes: number) { now += minutes * 60_000; }, starts,
+    runtime: join(runtime, "openskyframe-client"),
+    /** What kiosk-client leaves once labwc lists the client's window. */
+    windowShown() { writeFileSync(join(runtime, "openskyframe-client", "window-shown"), ""); },
     /** Runs the client until its Firefox is ended for hanging or `whileOpen` is over. */
-    async run(whileOpen: (firefox: { says(kind: string): Promise<number>; pass(minutes: number): boolean }) => Promise<void>, environment: Record<string, string> = { OPENSKYFRAME_CLIENT_KIOSK_SESSION: "1" }) {
+    async run(whileOpen: (firefox: { says(kind: string, page?: string): Promise<number>; opens(page: string): Promise<void>; pass(minutes: number): boolean }) => Promise<void>, environment: Record<string, string> = { OPENSKYFRAME_CLIENT_KIOSK_SESSION: "1" }) {
       const reported: string[] = [];
       let look = () => {};
       let looking = false;
@@ -486,8 +490,16 @@ function kioskClient() {
         displayPower: async (command) => { if (command === "is-off") { starts.push(true); throw new Error("exit status 1"); } },
         firefox: async (args, hangs) => {
           const { origin } = new URL(args.at(-1)!);
+          const says = async (kind: string, page = "p1") => (await fetch(`${origin}/idle`, { method: "POST", headers: { origin: server }, body: JSON.stringify({ kind, page }) })).status;
           await whileOpen({
-            says: async (kind) => (await fetch(`${origin}/idle`, { method: "POST", headers: { origin: server }, body: JSON.stringify({ kind }) })).status,
+            says,
+            /** As Firefox starts: it asks for the client's start page, is sent on, and the wall page is there 2 seconds later. */
+            async opens(page) {
+              assert.equal((await fetch(args.at(-1)!, { redirect: "manual" })).status, 303);
+              now += 2_000;
+              look();
+              await says("alive", page);
+            },
             pass(minutes) {
               for (let time = 0; time < minutes * 12 && !hangs?.aborted; time++) { now += 5_000; look(); }
               return hangs?.aborted ?? false;
@@ -502,7 +514,7 @@ function kioskClient() {
   };
 }
 
-test("in the kiosk session, the client has its Firefox ended once the page that said it is alive is silent for 5 minutes, and the next client knows of it, once (#512)", async () => {
+test("in the kiosk session, the client has its Firefox ended once the page that said it is alive is silent for 5 minutes, and the clients after it know of it until one has shown its window (#512)", async () => {
   const kiosk = kioskClient();
   const reported = await kiosk.run(async ({ says, pass }) => {
     assert.equal(pass(60), false);
@@ -520,8 +532,59 @@ test("in the kiosk session, the client has its Firefox ended once the page that 
     assert.equal(pass(6), false, "ended again without the pause");
   });
   assert.deepEqual(kiosk.starts, [true]);
+  // That one showed no window, or ended before it did.
   await kiosk.run(async () => {});
-  assert.deepEqual(kiosk.starts, [true]);
+  assert.deepEqual(kiosk.starts, [true, true]);
+  kiosk.windowShown();
+  await kiosk.run(async () => {});
+  assert.deepEqual(kiosk.starts, [true, true]);
+});
+
+test("a Firefox that hangs within the first minute of every start is ended each time, with the pauses between, though its one word comes 2 seconds after the client's start page (#512)", async () => {
+  const kiosk = kioskClient();
+  const between: number[] = [];
+  for (let start = 0; start < 6; start++) {
+    await kiosk.run(async ({ opens, pass }) => {
+      await opens(`page-${start}`);
+      let minutes = 0;
+      while (!pass(1)) assert.ok((minutes += 1) < 24 * 60, `the Firefox of start ${start} was not ended in a day`);
+      between.push(minutes + 1);
+    });
+    kiosk.windowShown();
+  }
+  assert.ok(between.every((minutes, start) => Math.abs(minutes - [5, 10, 20, 40, 60, 60][start]!) <= 1), between.join(", "));
+});
+
+test("a client starts Firefox, and ends none, with a runtime directory that takes nothing more after a Firefox that hung (#512)", async () => {
+  const kiosk = kioskClient();
+  await kiosk.run(async ({ opens, pass }) => { await opens("p1"); assert.equal(pass(6), true); });
+  chmodSync(kiosk.runtime, 0o500);
+  try {
+    for (let start = 0; start < 3; start++) {
+      let opened = false;
+      await kiosk.run(async ({ opens, pass }) => {
+        opened = true;
+        await opens(`q${start}`);
+        assert.equal(pass(3 * 60), false, "ended, though that could not be noted, and so could not be bounded");
+      });
+      assert.equal(opened, true);
+    }
+  } finally {
+    chmodSync(kiosk.runtime, 0o700);
+  }
+});
+
+test("what the client says of a Firefox that hangs is among the lines that the README's command shows (#512)", async () => {
+  const command = /journalctl _UID=\$\(id -u openskyframe-kiosk\) \| grep (.+?)`/.exec(readFileSync(new URL("../README.md", import.meta.url), "utf8"))?.[1];
+  assert.ok(command, "the README has no such command");
+  const kiosk = kioskClient();
+  const lines: string[] = [];
+  for (let start = 0; start < 2; start++) lines.push(...await kiosk.run(async ({ opens, pass }) => { await opens(`p${start}`); pass(20); }));
+  const said = lines.filter((line) => /seems to hang|taken to hang/.test(line));
+  assert.equal(said.length, 3);
+  const shown = spawnSync("sh", ["-c", `grep ${command}`], { input: [...said, "kiosk-client: labwc listed no window for 60 seconds", "openskyframe-client: The wall page went dark, so the display is powered off."].join("\n"), encoding: "utf8" });
+  assert.deepEqual(shown.stdout.trim().split("\n"), [...said, "kiosk-client: labwc listed no window for 60 seconds"]);
+  for (const line of said) assert.match(line, /^openskyframe-client: The wall page has said nothing for/);
 });
 
 test("a client outside the kiosk session, where nothing starts it again, ends no Firefox for its silence (#512)", async () => {
@@ -539,9 +602,9 @@ test("a Firefox that hangs is asked to end, so that it saves its profile, and is
   process.env.PATH = `${bin}:${path}`;
   try {
     for (const [body, saved] of [
-      [`trap 'echo saved >"${bin}/saved"; exit 0' TERM; echo >"${bin}/runs"; while kill -0 ${process.pid}; do sleep 0.05; done`, true],
-      [`trap '' TERM; echo >"${bin}/runs"; while kill -0 ${process.pid}; do sleep 0.05; done`, false],
-      [`echo >"${bin}/runs"; kill -STOP $$; sleep 60`, false],
+      [`trap 'echo saved >"${bin}/saved"; exit 0' TERM; echo $$ >"${bin}/runs"; while kill -0 ${process.pid}; do sleep 0.05; done`, true],
+      [`trap '' TERM; echo $$ >"${bin}/runs"; while kill -0 ${process.pid}; do sleep 0.05; done`, false],
+      [`echo $$ >"${bin}/runs"; kill -STOP $$; sleep 60`, false],
     ] as const) {
       for (const file of ["runs", "saved"]) rmSync(join(bin, file), { force: true });
       firefox(body);
@@ -551,7 +614,9 @@ test("a Firefox that hangs is asked to end, so that it saves its profile, and is
       await new Promise((resolve) => setTimeout(resolve, 200));
       const asked = performance.now();
       hangs.abort();
+      const stays = setTimeout(() => { process.kill(Number(readFileSync(join(bin, "runs"), "utf8")), "SIGKILL"); }, 5_000);
       await ended;
+      clearTimeout(stays);
       const took = performance.now() - asked;
       assert.equal(existsSync(join(bin, "saved")), saved);
       assert.ok(saved ? took < 900 : took >= 990 && took < 5_000, `it took ${took} ms`);

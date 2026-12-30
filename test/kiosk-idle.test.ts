@@ -53,7 +53,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     offFails(now: boolean) { offFails = now; },
     /** The wall page posts to the client's own page server, which shares the screen and the session with the backstop. */
     async pagePosts(kind: "dark" | "awake" | "alive") {
-      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
+      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind, ...kind === "alive" && { page: "p1" } }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
       await client.answer(posted as unknown as IncomingMessage, { writeHead() {}, end() {} } as unknown as ServerResponse, "https://192.168.1.20:8443");
     },
     /** The client starts again after it ended a Firefox that hung. */

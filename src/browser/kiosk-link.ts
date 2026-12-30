@@ -33,9 +33,9 @@ export type KioskMessage =
   | { kind: "awake" }
   /** The display has no idle settings any more: its pairing was revoked. */
   | { kind: "no settings" }
-  /** The page runs, and the page leaves: what tells it from a Firefox that hangs (signs-of-life.ts). */
-  | { kind: "alive" }
-  | { kind: "leaving" };
+  /** The page runs, and the page leaves: what tells it from a Firefox that hangs (signs-of-life.ts). `page` is an id of its own. */
+  | { kind: "alive"; page: string }
+  | { kind: "leaving"; page: string };
 
 /** What of the display's own idle settings (#366) the kiosk session is told. The one place the session's are taken from. */
 export function kioskIdleSettings({ whenIdle, darkAfterMinutes, nightHours }: IdleSettings): KioskIdleSettings {

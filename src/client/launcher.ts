@@ -120,7 +120,7 @@ export async function runClient(args: readonly string[], {
   // Only the kiosk session starts a client again that ends.
   const runtime = environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION === "1" ? environment.XDG_RUNTIME_DIR : undefined;
   const restarts = runtime ? silentRestarts(runtime) : undefined;
-  const watch = restarts && firefoxWatch({ now: clock.now, restarts, report });
+  const watch = restarts && firefoxWatch({ now: clock.now, restarts, report: (line) => report(`openskyframe-client: ${line}`) });
   let pages;
   try {
     pages = await startSetupScreen({ configuration, profile, certificateTool, port, idle: { ...idleLinkOf(environment, displayPower), firefox: watch } });
@@ -138,7 +138,7 @@ export async function runClient(args: readonly string[], {
     if (setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
     else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
     // Firefox does not wait for the screen.
-    void pages.clientStarted({ afterHang: restarts?.taken() ?? false });
+    void pages.clientStarted({ afterHang: restarts?.afterHang() ?? false });
     return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)), hangs.signal);
   } finally {
     stopLooking?.();

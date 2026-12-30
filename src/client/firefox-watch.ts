@@ -17,8 +17,8 @@ export const looksEvery = 5_000;
 /** The most that one look adds to the silence: a computer that slept, or a client that was held up, heard nothing meanwhile. */
 const mostPerLook = 2 * looksEvery;
 
-/** How soon a page's word may arrive after a later one of the page before it: each is a request of its own. */
-const crossesWithin = 5_000;
+/** How many pages that left are known. A page's last word arrives within seconds, if at all. */
+const mostLeft = 100;
 
 /** The least time from one restart for silence to the next, after the first, the second and so on in a row, up to the last. */
 const pauses = [10, 20, 40, 60].map((minutes) => minutes * minute);
@@ -46,20 +46,30 @@ export function firefoxWatch({ now, restarts, report }: FirefoxWatchAdapters) {
   /** How long the page has been silent. Undefined while no page has said that it is alive, or the last one left. */
   let silence: number | undefined;
   let lookedAt = now();
-  let leftAt = -Infinity;
   let saidWaits = false;
+  /** The page that said last that it is alive, by the id that it gave itself. */
+  let current: string | undefined;
+  /** Pages that left. Each word is a request of its own, so one of these may still arrive after that. */
+  const gone = new Set<string>();
 
   return {
-    /** The page said that it is alive. */
-    alive() {
-      // The word may be of the page that has left. One that stays says it again in a minute.
-      if (silence === undefined && now() - leftAt < crossesWithin) return;
+    /** The page given said that it is alive. */
+    alive(page: string) {
+      if (gone.has(page)) return;
+      current = page;
       silence = 0;
       saidWaits = false;
     },
-    /** The page leaves, or the client serves a page of its own: what comes may say nothing. */
-    left() {
-      leftAt = now();
+    /** The page given leaves, or, with none given, the client serves a page of its own in place of any: what comes may say nothing. */
+    left(page = current) {
+      if (page !== undefined) gone.add(page);
+      for (const oldest of gone) {
+        if (gone.size <= mostLeft) break;
+        gone.delete(oldest);
+      }
+      // The page that came in its place may have been heard before this.
+      if (page !== current) return;
+      current = undefined;
       silence = undefined;
       saidWaits = false;
     },

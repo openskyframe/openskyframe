@@ -24,25 +24,30 @@ async function watchedWall(t: Parameters<typeof standInClient>[0]) {
   await wall.goto(wallHandoverUrl(household.origin));
   await wall.locator("[data-paired-calendar]").waitFor();
   /** The signs of life from the one given on. */
-  const signs = (from = 0) => client.signs.slice(from).map(({ body }) => body);
+  const signs = (from = 0) => client.signs.slice(from).map(({ body }) => (JSON.parse(body) as { kind: string }).kind);
+  /** The ids of the pages that gave them. */
+  const pages = (from = 0) => client.signs.slice(from).map(({ body }) => (JSON.parse(body) as { page: string }).page);
   async function until(what: string, reached: () => boolean) {
     for (const deadline = Date.now() + 20_000; !reached();) {
       if (Date.now() > deadline) assert.fail(`${what}: ${JSON.stringify([...client.sent, ...client.signs].map(({ body }) => body))}`);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
-  return { ...household, client, wall, signs, until };
+  return { ...household, client, wall, signs, pages, until };
 }
-const alive = '{"kind":"alive"}';
-const leaving = '{"kind":"leaving"}';
+const alive = "alive";
+const leaving = "leaving";
 
 test("a page of the packaged client's wall display says that it is alive, and as it leaves, that it does, also for a page that says nothing (#512)", { timeout: 90_000 }, async (t) => {
-  const { wall, origin, client, signs, until } = await watchedWall(t);
+  const { wall, origin, client, signs, pages, until } = await watchedWall(t);
   await until("the calendar page's sign of life", () => signs().includes(alive));
+  const first = pages().at(-1)!;
   let from = client.signs.length;
   await wall.goto(`${origin}/wall/calendar?view=week`);
   await until("the word of the page that left and of the one that came", () => signs(from).length >= 2);
   assert.deepEqual(signs(from).sort(), [alive, leaving]);
+  assert.equal(pages(from)[signs(from).indexOf(leaving)], first, "the page that left said so with another id than before");
+  assert.notEqual(pages(from)[signs(from).indexOf(alive)], first, "the page that came has the id of the one that left");
   from = client.signs.length;
   await wall.goto("about:blank");
   await until("the word of the page that left", () => signs(from).length >= 1);
@@ -69,9 +74,10 @@ test("with the server lost, the disconnected calendar page says that it is alive
   await wall.getByText("Disconnected").first().waitFor();
   await until("the disconnected page's sign of life", () => signs(from).includes(alive));
   await wall.waitForTimeout(1_000);
-  const said = client.signs.slice(from).filter(({ body }) => body !== leaving);
+  const said = client.signs.slice(from).filter(({ body }) => !body.includes(leaving));
   assert.deepEqual(client.sent.slice(told), []);
-  assert.deepEqual(said, [{ method: "POST", host: "127.0.0.1:47380", origin, type: "text/plain;charset=UTF-8", cookie: undefined, body: alive }]);
+  assert.deepEqual(said, [{ method: "POST", host: "127.0.0.1:47380", origin, type: "text/plain;charset=UTF-8", cookie: undefined, body: said[0]?.body }]);
+  assert.match(said[0]!.body, /^\{"kind":"alive","page":"p[a-z0-9]{1,20}"\}$/);
   const back = client.signs.length;
   await restartServer();
   await until("the live page's heartbeat", () => client.sent.slice(told).some(({ body }) => body.includes("heartbeat")));

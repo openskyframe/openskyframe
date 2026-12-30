@@ -2,7 +2,7 @@
 // kiosk account, share: the idle settings the wall page sent last, kept with the client's configuration, and what the
 // page said last in this session, kept in its runtime directory, which is in memory and is gone with the session.
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
@@ -43,25 +43,27 @@ export function rememberedSettings(configuration: string): IdleLinkAdapters["rem
 export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number; darkStartAt?: number };
 
 const restartsFile = "silent-restarts.json";
+/** kiosk-client leaves this once labwc lists a window of the client that it started. */
+const windowShownFile = "window-shown";
 
 /** The last time a client of this session ended a Firefox that hung (firefox-watch.ts), in the runtime directory given. */
 export function silentRestarts(runtime: string) {
   const directory = join(runtime, "openskyframe-client");
-  type Kept = SilentRestart & { taken?: boolean };
-  function read(): Kept | undefined {
-    const kept = readJson(join(directory, restartsFile)) as Partial<Kept> | null | undefined;
-    return typeof kept?.at === "number" && typeof kept.inRow === "number" ? kept as Kept : undefined;
+  function read(): SilentRestart | undefined {
+    const kept = readJson(join(directory, restartsFile)) as Partial<SilentRestart> | null | undefined;
+    return typeof kept?.at === "number" && typeof kept.inRow === "number" ? { at: kept.at, inRow: kept.inRow } : undefined;
   }
   return {
     read,
-    save: (restart: SilentRestart) => writeJson(directory, restartsFile, restart),
-    /** Whether the client before this one ended for that, which the first that asks is told. */
-    taken() {
-      const last = read();
-      if (!last || last.taken) return false;
-      writeJson(directory, restartsFile, { ...last, taken: true });
-      return true;
+    save(restart: SilentRestart) {
+      rmSync(join(directory, windowShownFile), { force: true });
+      writeJson(directory, restartsFile, restart);
     },
+    /**
+     * Whether no client has shown a window since one ended its Firefox for that. A client that starts only reads this:
+     * it has to start whatever the directory takes.
+     */
+    afterHang: () => read() !== undefined && !existsSync(join(directory, windowShownFile)),
   };
 }
 
