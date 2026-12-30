@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Fall, type FallingPiece, planRound, roundLasts, seeded } from "../src/browser/falling-motion.ts";
-import { bin, cells, edgesOf, type Edges, flashesOf, type GivesWay, momentIn, mostInASecond, mostInOpening, paceWithin, secondIn } from "../src/browser/falling-pace.ts";
+import { bin, cells, edgesOf, type Edges, flashesOf, type GivesWay, momentIn, mostInASecond, paceWithin, secondIn } from "../src/browser/falling-pace.ts";
 
 /** All of some work that is done a little at a time. */
 function done<Result>(work: Generator<void, Result>): Result {
@@ -26,12 +26,11 @@ function monthByLot(next: () => number, screen: Screen, dense = false) {
   const perDate = dense ? 6 + Math.floor(next() * 15) : Math.floor(next() * 6);
   const [tall, written, forOne] = [dense ? 24 + next() * 40 : 50 + next() * 170, next() * 14, next() < 0.4];
   const [width, column] = [205 * scale, 225 * scale];
-  const [moreAside, moreDown] = [next() * 40, next() * 20];
   const pieces: FallingPiece[] = [];
   const edges: Edges[] = [];
   const add = (id: string, kind: FallingPiece["kind"], dayIndex: number, wide: number, high: number, down: number) => {
-    const from = { x: (dayIndex % 7 + 0.5) * column + (screen.width - 7 * column) / 2, y: (Math.floor(dayIndex / 7) + 0.6) * screen.height / 5.5 + down };
-    pieces.push({ id, kind, dayIndex, width: wide, height: high, from, to: { x: from.x + moreAside, y: from.y + moreDown }, lane: kind === "date" || next() < 0.2 ? undefined : forOne ? 1 : Math.floor(next() * 3) });
+    const place = { x: (dayIndex % 7 + 0.5) * column + (screen.width - 7 * column) / 2, y: (Math.floor(dayIndex / 7) + 0.6) * screen.height / 5.5 + down };
+    pieces.push({ id, kind, dayIndex, width: wide, height: high, place, lane: kind === "date" || next() < 0.2 ? undefined : forOne ? 1 : Math.floor(next() * 3) });
     edges.push({ along: high * (1 + next() * written), across: wide * (1 + next() * written / 2) });
   };
   for (let day = 0; day < 31; day++) {
@@ -42,7 +41,8 @@ function monthByLot(next: () => number, screen: Screen, dense = false) {
 }
 
 function planned({ pieces, edges }: Pick<Round, "pieces" | "edges">, round: number, screen: Screen, least: number, under?: Round & Pick<GivesWay, "from" | "shares">): Round {
-  const falls = done(planRound(pieces, { round, lanes: 3, screen, underWay: under && { falls: under.falls, time: under.from * bin } }));
+  const time = { left: 0.3 * screen.width, right: 0.7 * screen.width, date: 0.37 * screen.height, bottom: 0.44 * screen.height };
+  const falls = done(planRound(pieces, { round, lanes: 3, screen, time, underWay: under && { falls: under.falls, time: under.from * bin } }));
   const counts = done(flashesOf(falls, pieces, edges, screen));
   return { pieces, edges, falls, counts, seconds: done(paceWithin(counts, least, under)) };
 }
@@ -83,9 +83,8 @@ function fullestSecond({ counts, seconds }: Round, old?: Round & Pick<GivesWay, 
 /** What a second of a round may be counted at, written out: a pace that allows more must fail here, whatever its own number says. */
 const mostCounted = 1.75;
 
-test("a round is counted at no more than 1.75 flashes a second, and the opening at no more than 1.6: what these leave up to 2 is taken (ADR-0025)", () => {
+test("a round is counted at no more than 1.75 flashes a second: what this leaves up to 2 is taken (ADR-0025)", () => {
   assert.equal(mostInASecond, mostCounted);
-  assert.equal(mostInOpening, 1.6);
 });
 
 const screens = [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 800, height: 480 }, { width: 360, height: 640 }];

@@ -579,6 +579,20 @@ function idleSettings(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 27: each wall display's night hours, beside its other idle settings: a start and an end as clock times
+ * such as 22:00 in the household's timezone, which differ, or neither. No wall display has any until the administrator
+ * sets them, the ones already paired when this arrives among them.
+ */
+function nightHours(database: DatabaseSync) {
+  const isTime = (column: string) => `(${column} GLOB '[0-2][0-9]:[0-5][0-9]' AND ${column} < '24:00')`;
+  database.exec(`
+    ALTER TABLE wall_display ADD COLUMN night_from TEXT CHECK (night_from IS NULL OR ${isTime("night_from")});
+    ALTER TABLE wall_display ADD COLUMN night_to TEXT
+      CHECK ((night_from IS NULL) = (night_to IS NULL) AND (night_to IS NULL OR ${isTime("night_to")} AND night_to <> night_from));
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -610,6 +624,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 24, name: "recognized browsers", change: recognizedBrowsers },
   { number: 25, name: "chore assignees", change: choreAssignees },
   { number: 26, name: "idle settings", change: idleSettings },
+  { number: 27, name: "night hours", change: nightHours },
 ];
 
 /**

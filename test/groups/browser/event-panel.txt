@@ -1,2 +1,3 @@
+test/browser/all-day-place.test.ts
 test/browser/event-panel.test.ts
 test/browser/on-screen-keyboard.test.ts

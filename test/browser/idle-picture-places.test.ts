@@ -15,14 +15,16 @@ type Line = [words: string, scale: number, y: number, canvasWidth: number];
 type DrawnDate = { day: string; entries: number; more: string };
 type DateOnPage = DrawnDate & { number: number; lines: number[] };
 
-/** What each date of the month on screen draws, with how far down the window the middle of its number and of each entry is. */
+/** What is in sight of each date of the month on screen, with how far down the window the middle of its number and of each entry is. A date whose number is under the window's foot is not. */
 const datesOnPage = (wall: Page) => wall.evaluate(() => {
   const middle = (element: Element) => { const { top, bottom } = element.getBoundingClientRect(); return (top + bottom) / 2; };
   const calendar = document.querySelector("main:not([hidden]) .calendar") as HTMLElement;
+  const foot = Math.min(innerHeight, (calendar.closest("main") as Element).getBoundingClientRect().bottom);
+  const inSight = (element: Element) => foot - element.getBoundingClientRect().top >= 1;
   return {
     top: calendar.getBoundingClientRect().top, width: calendar.getBoundingClientRect().width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-    dates: Array.from(calendar.querySelectorAll("td:not(.outside)"), (cell): DateOnPage => {
-      const drawn = Array.from(cell.querySelectorAll(".events > li:not([hidden])"));
+    dates: Array.from(calendar.querySelectorAll("td:not(.outside)")).filter((cell) => inSight(cell.querySelector(".day-number") as Element)).map((cell): DateOnPage => {
+      const drawn = Array.from(cell.querySelectorAll(".events > li:not([hidden])")).filter(inSight);
       const entries = drawn.filter((entry) => entry.querySelector(".event-title"));
       const number = cell.querySelector(".day-number") as Element;
       return {

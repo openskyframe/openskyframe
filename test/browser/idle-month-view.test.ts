@@ -223,11 +223,20 @@ test("titles the administrator hides, and a new appearance, reach a running pict
   await admin.getByRole("button", { name: "Save calendar settings" }).click();
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   await setWallAppearance(admin, 1, { theme: "dark" });
-  await wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
+  // Until the answer comes the picture may still prepare its pieces with their titles.
+  await wall.evaluate(() => {
+    const { fetch, written } = globalThis as unknown as { fetch: typeof globalThis.fetch; written: string[] };
+    globalThis.fetch = async (...what) => {
+      const reply = await fetch(...what);
+      globalThis.fetch = fetch;
+      written.length = 0;
+      return reply;
+    };
+  });
 
   await nextCheck();
   await run(wall, 100);
-  // At once no picture has the titles any more: every one that is painted from now on is without them.
+  // At once no picture has the titles any more: every one that is painted from the answer on is without them.
   assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
   await afterOpening();
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Busy"));

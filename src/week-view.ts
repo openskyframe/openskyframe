@@ -168,13 +168,13 @@ export function wallWeek(
   });
   const heading = dateRangeText(period.firstDate, period.lastDate);
   const calendarHtml = `${filterStatus(calendar)}
-      <div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0">
+      <div class="hours-room"><div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0" ${wallHooks.allDayScrolls}>
         <ol class="week">
           ${dates.join("\n          ")}
         </ol>
         <ol class="hours" ${wallHooks.firstHour}="${hours.first}" aria-hidden="true">${labels.join("")}</ol>
       </div>
-      ${emptyMessage(filtered, "this week")}`;
+      ${emptyMessage(filtered, "this week")}</div>`;
   const calendarRevision = calendarRevisionOf({
     view: "week", period: [period.firstDate, period.lastDate], today, timezone, canEdit: calendar.canEdit,
     events: occurrences.map(({ event }) => event), ...filterRevision(calendar, filtered),

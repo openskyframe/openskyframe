@@ -4,22 +4,22 @@
 // (month-layout.ts). The dates and the entries are its pieces, which a screensaver can move.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
 import { drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
-import type { EntryLook, Piece } from "./calendar-painting.ts";
+import type { EntryLook, Piece, Sight } from "./calendar-painting.ts";
 import { paintGlass } from "./glass-painting.ts";
 import { entriesFrom, heightOfDate, headingsHeight, layoutInPlace, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, ScreensaverTheme } from "./screensaver.ts";
 
 /**
  * Lays the month out at the size it has on the page and gives what paints it. The entries in `wordless`, by their `id`,
- * are cards of the same size and colour with nothing written on them.
+ * are cards of the same size and colour with nothing written on them. All of it is painted, or what is `inSight`.
  */
-export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>) {
+export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>, inSight?: Sight) {
   const { colours } = theme;
   const { rem, calendar } = data.place;
   // The page's spacing is in px (design-tokens.ts).
   const type = typeSizes(rem);
   const { touch, padding, gap } = monthSizes;
-  const titleRow = 5.1 * rem;
+  const titleRow = Math.round(5.1 * rem);
   const width = Math.max(7, calendar.width);
   const column = (width - 2) / 7;
   const entryWidth = Math.max(1, column - 17);
@@ -169,5 +169,5 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     brush.stroke();
   }
 
-  return { ...paintingOf({ width, height, titleRow, pieces, below: 0, drawGrid }, data, theme, letters), weeks: rows.map(({ y, height: tall }) => ({ y, height: tall })) };
+  return { ...paintingOf({ width, height, titleRow, pieces, below: 0, drawGrid }, data, theme, letters, inSight), weeks: rows.map(({ y, height: tall }) => ({ y, height: tall })) };
 }

@@ -111,16 +111,17 @@ export type CalendarPlace = {
     /**
      * In the week, day and agenda views, where the page has each of the `days`, from the calendar's corner: the heading's cell
      * of a week or of a day, or the row of an agenda; its date, with the short form that a narrow column shows of it; and each
-     * of its `events` and `counts`. What stands beside the hours is where it is with the hours scrolled to their start.
+     * of its `events` and `counts`. What scrolls with the hours is where it is with them scrolled to their start.
      * Left out where no page has laid them out.
      */
     dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; events: PlaceBox[]; counts: PlaceBox[] }[];
     /**
      * Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page
      * has them scrolled, under what stands above them. `above` is how much scrolls with them over the first hour: the room of the
-     * planned meals, of which a screensaver is told no more, or 0.
+     * planned meals, of which a screensaver is told no more, and over that the all-day region where the page scrolls it away
+     * with the hours. `allDay` is how much of it that region is, and is left out where that stays in place.
      */
-    hours?: { y: number; height: number; scrolled: number; above: number };
+    hours?: { y: number; height: number; scrolled: number; above: number; allDay?: number };
   };
   /** Where the words of the heading begin, and what they are where the page has room only for a shorter form of `title`. */
   title: { x: number; y: number; shown?: string };
@@ -158,10 +159,11 @@ export type RunningScreensaver = {
   /** The display's theme changed: takes the new colours without starting again. */
   theme?(theme: ScreensaverTheme): void;
   /**
-   * The run is over: lets go of what it holds. A plugin is told only when it is started again in its own place, for a
-   * change it has no call for. A touch, a key, dark, the still calendar and a page that is hidden end it without a word.
+   * The run is over: lets go of what it holds. A plugin need not have it, and is told only when it is started again in
+   * its own place, for a change it has no call for. A touch, a key, dark, the still calendar and a page that is hidden end
+   * it without a word.
    */
-  stop(): void;
+  stop?(): void;
 };
 
 export type Screensaver = { start(options: ScreensaverStart): RunningScreensaver };

@@ -554,6 +554,12 @@ export async function wallRenderings() {
     await page("chores-filtered", send(`/wall/chores?profile=${teen}`, wall));
     await listChanges("applied", 200);
     await mealChange("applied", 200);
+    // The display with night hours, which its page and its snapshot reply say, and without them again.
+    const idle = { displayId: "1", whenIdle: "both", screensaverAfter: "10", darkAfter: "360" };
+    assert.equal((await post("/admin/displays/idle", { ...idle, nightFrom: "22:00", nightTo: "06:00" }, admin)).status, 303);
+    await page("month-view-with-night-hours", send("/wall/calendar?month=2027-06", wall));
+    await reply("display-with-night-hours", "month=2027-06");
+    assert.equal((await post("/admin/displays/idle", { ...idle, nightFrom: "", nightTo: "" }, admin)).status, 303);
     // Last, the same server started with a screensaver plugin, which a page says of the display.
     app.close();
     app = openAdministration({ directory, origin, screensaverPlugin: "export function start() {}" });

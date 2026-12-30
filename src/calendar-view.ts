@@ -25,6 +25,7 @@ import {
 import { profileLabel } from "./profiles-view.ts";
 import { wallFrameContents, wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
+import { calendarFallback } from "./wall-view.ts";
 import { weekView } from "./week-view.ts";
 
 /** What one kind of calendar view decides for a view of that kind. */
@@ -228,7 +229,10 @@ export type DrawnCalendarView = Parameters<typeof calendarViewFrame> extends [un
 
 /** The live page of a calendar view. */
 export function calendarViewPage(...drawn: DrawnCalendarView) {
-  return wallFramePage({ ...calendarViewFrame(wallHooks.pairedCalendar, ...drawn), guardLiveView: true });
+  const [view, , , , , , { returnTo }] = drawn;
+  return wallFramePage({
+    ...calendarViewFrame(wallHooks.pairedCalendar, ...drawn), guardLiveView: true, fallback: calendarFallback(returnTo ?? calendarViewUrl(view)),
+  });
 }
 
 /** The same calendar view as the frame behind an event panel holds it (event-panel.ts). */

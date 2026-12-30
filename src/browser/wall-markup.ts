@@ -19,6 +19,12 @@ export const wallHooks = {
   whenIdle: "data-when-idle",
   screensaverAfter: "data-screensaver-after",
   darkAfter: "data-dark-after",
+  // Beside them while the display has night hours: their start and end ("22:00") and the household timezone they are in.
+  // And on a page as the server sends it, the server's clock then, for a page with no calendar element to say it.
+  nightFrom: "data-night-from",
+  nightTo: "data-night-to",
+  nightTimezone: "data-night-timezone",
+  servedAt: "data-served-at",
   // Beside them on a live page, without a value: the display's screensaver is a plugin, which the wall page asks for.
   screensaverPlugin: "data-screensaver-plugin",
 
@@ -31,6 +37,12 @@ export const wallHooks = {
   householdTimezone: "data-household-timezone",
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
+
+  // In the head of a calendar view's page: the script that says the calendar is not shown should the wall script not get
+  // as far as showing it (calendar-fallback.ts), which the wall script takes off the page as it undertakes to show the
+  // calendar itself, and the template of what it says.
+  calendarFallback: "data-calendar-fallback",
+  calendarNotShown: "data-calendar-not-shown",
 
   // On the page of an event form or an event's details: the frame of the calendar view the page leads back to, which the
   // server draws behind the panel that holds them. Its value names the view as `pairedCalendar` does, and so does that of the same hook
@@ -159,6 +171,10 @@ export const wallHooks = {
   dayOfWeek: "data-day-of-week",
   lane: "data-lane",
   days: "data-days",
+  // On a day view and a week view while their all-day events scroll away with the hours. The server writes it on each, so
+  // that every hour can be reached without the script, which takes it off where those events leave the hours half of the
+  // height they share (all-day-room.ts), before the view is on screen.
+  allDayScrolls: "data-all-day-scrolls",
   // The month view's "+N more", the first entry of a day's cell that has an event or a meal, hidden while the cell
   // draws all of them (monthCell below).
   moreOnDate: "data-more-on-date",
@@ -209,6 +225,8 @@ export const wallHooks = {
 export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";
+/** The custom property in which the script gives the page the height of a day view's date, in px, which can stay in place over what the page's centre scrolls. */
+export const dayDateHeightProperty = "--day-date-height";
 /**
  * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
  * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
@@ -235,12 +253,15 @@ export const displayTimeAtRefreshAttribute = "data-display-time-at-refresh";
  */
 export const labelPlaceProperties = { across: "--label-across", down: "--label-down" } as const;
 /**
- * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * The height the week view's tallest date heading needs, which the script keeps on what holds the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
  */
 export const weekHeadingProperty = "--week-date-heading-needed";
 /** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
 export const focusOutlineRoom = 6;
+
+/** The height of a day view's all-day events while they stay in place, which the script keeps on the view: what is scrolled to stops clear of them. */
+export const allDayHeightProperty = "--all-day-height";
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
@@ -467,6 +488,20 @@ export const choreFormFields = {
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
 }
+
+/** The id of a main screen's centre, which the skip link leads to. */
+export const centreId = "centre";
+
+/** What says that a calendar view's calendar is not shown finds the parts of the page by (calendar-fallback.ts). */
+export const calendarNotShownParts = {
+  message: hookSelector(wallHooks.calendarNotShown),
+  regions: "body > " + hookSelector(wallHooks.region),
+  centreId,
+  openedByItself: "calendar opened again by itself",
+  cover: ".idle-layer",
+  calendar: wallHooks.pairedCalendar,
+  withoutAccess: wallHooks.clearCalendarSnapshot,
+} as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */
 export function hookDataKey(hook: WallHook) {

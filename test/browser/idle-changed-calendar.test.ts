@@ -107,8 +107,8 @@ async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, a
   return { words, heading, headingRow: row, differs: await difference(shown, await wall.screenshot(), reader) };
 }
 
-/** The height that the script asks for the week view's row of date headings, on that view. */
-const headingRow = (wall: Page) => wall.evaluate((property) => (document.querySelector(".week-view") as HTMLElement | null)?.style.getPropertyValue(property), weekHeadingProperty);
+/** The height that the script asks for the week view's row of date headings, on what holds that view. */
+const headingRow = (wall: Page) => wall.evaluate((property) => (document.querySelector(".hours-room") as HTMLElement | null)?.style.getPropertyValue(property), weekHeadingProperty);
 
 /** The form of the calendar's heading that is on screen, and its name. */
 const headingShown = (wall: Page) => wall.locator("main h1").evaluate((heading) => ({ form: (heading as HTMLElement).innerText, name: heading.getAttribute("aria-label") }));
@@ -326,7 +326,7 @@ test("a week whose date headings need more room is at its place from the moment 
   await wall.locator(".week-view a").first().waitFor();
   await answered(wall);
   const [fitted, least] = await wall.evaluate((property) => {
-    const [heading, view] = [document.querySelector(".week h2"), document.querySelector<HTMLElement>(".week-view")];
+    const [heading, view] = [document.querySelector(".week h2"), document.querySelector<HTMLElement>(".hours-room")];
     if (!heading || !view) return [0, 0];
     const height = heading.getBoundingClientRect().height;
     const needed = view.style.getPropertyValue(property);

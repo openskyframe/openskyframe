@@ -110,7 +110,7 @@ const pictureColours = {
 };
 
 /** What scrolls the hours of each view that has them. */
-const hoursScroller = { week: ".week-view", day: ".meals-and-hours, .timed-region" } as const;
+const hoursScroller = { week: ".week-view", day: ".meals-and-hours" } as const;
 
 /**
  * Starts the idle module on a wall page, live or disconnected. A page without a calendar view shows no picture, counts its touches
@@ -133,18 +133,32 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 
   type OnIt = Omit<CalendarPlace["calendar"], "x" | "y" | "width" | "bottom">;
 
+  /**
+   * How much of a week or a day has gone out of sight under its dates where the page's centre scrolls all of the view, as in
+   * a window that leaves the hours too little height: the dates stay in place at the top, and the picture has the calendar begin there.
+   */
+  function goneUnderDates(calendar: IdleElement) {
+    const [view, date] = [calendar.querySelector(".day-view, .week-view"), calendar.querySelector(".day-view h2, .week-view h2")];
+    return view && date ? Math.max(0, date.getBoundingClientRect().y - view.getBoundingClientRect().y) : 0;
+  }
+
   /** Where the page has the dates of a week, a day or an agenda and what is on them, with the hours as if they were scrolled to their start. */
   function datesOfOther(view: OtherView, calendar: IdleElement, corner: { x: number; y: number }): OnIt {
-    const scrolled = view === "agenda" ? 0 : calendar.querySelector(hoursScroller[view])?.scrollTop ?? 0;
+    const scrolled = view === "agenda" ? 0 : (calendar.querySelector(hoursScroller[view])?.scrollTop ?? 0) + goneUnderDates(calendar);
     const boxOf = (element: IdleElement | null, down = 0): PlaceBox => {
       const { x, y, width, bottom } = element?.getBoundingClientRect() ?? { ...corner, width: 0, bottom: corner.y };
       return { x: x - corner.x, y: y - corner.y + down, width, height: bottom - y };
     };
-    const itemBox = (item: IdleElement) => boxOf(item, item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
+    // The all-day events stay in place, or scroll away with the hours as the page has fitted them (fitAllDayNow).
+    const allDayScrolls = calendar.querySelector(hookSelector(wallHooks.allDayScrolls)) !== null;
+    const itemBox = (item: IdleElement) => boxOf(item, allDayScrolls || item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
     const [first, second] = Array.from(calendar.querySelectorAll(".hours li"), (hour) => boxOf(hour, scrolled).y);
     // The planned meals stand over the hours and scroll with them.
     const meals = calendar.querySelector(".meals");
-    const above = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
+    const mealsTake = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
+    // Over both stand the day's all-day region or the week's lanes, the first of which begins right under the line at the dates' foot.
+    const regionFrom = allDayScrolls ? Math.min(...Array.from(calendar.querySelectorAll(".all-day-region, .lanes > li"), (each) => boxOf(each, scrolled).y)) : Infinity;
+    const allDay = first === undefined || regionFrom === Infinity ? 0 : first - mealsTake - regionFrom;
     return {
       dates: datesOfView(view, calendar).map(({ row, heading, entries, counts }) => {
         const short = heading?.querySelector(".short-date");
@@ -153,7 +167,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
           events: entries.map(itemBox), counts: counts.map(itemBox),
         };
       }),
-      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above } },
+      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above: allDay + mealsTake, ...allDay > 0 && { allDay } } },
     };
   }
 
@@ -203,13 +217,16 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   }
 
   function placeOf(calendar: IdleElement, heading: IdleElement, shows: CalendarViewAddress): CalendarPlace {
-    const { x, y, width, bottom } = calendar.getBoundingClientRect();
+    const { x, y: top, width, bottom } = calendar.getBoundingClientRect();
+    const y = top + goneUnderDates(calendar);
+    // A week or a day that the page's centre scrolls whole reaches out of the calendar's box, with the calendar's edge, 1 px, about it.
+    const foot = Math.max(bottom, ...Array.from(calendar.querySelectorAll(".hours-room > *"), (part) => part.getBoundingClientRect().bottom + 1));
     const title = heading.getBoundingClientRect();
     const shown = shorterTitle(heading, shows);
     const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
-      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom),
+      calendar: { x, y, width, bottom: Math.min(foot, find("main")?.getBoundingClientRect().bottom ?? foot),
         ...shows.kind === "month" ? datesOfMonth(calendar, { x, y }) : datesOfOther(shows.kind, calendar, { x, y }) },
       title: { x: title.x, y: title.y, ...shown !== undefined && { shown } },
       ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
@@ -256,7 +273,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
       return screensaverNow({
-        householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt)) || undefined,
+        householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt) ?? root.dataset[hookDataKey(wallHooks.servedAt)]) || undefined,
         displayTimeAtRefresh: Number(calendarOnPage()?.getAttribute(displayTimeAtRefreshAttribute)) || displayTimeAtRefresh, displayTime: displayTime(),
       });
     },

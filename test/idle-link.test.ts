@@ -6,17 +6,18 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
+import { defaultIdleSettings, idleChoices, idleMinutes } from "../src/browser/idle-settings.ts";
 import { kioskIdleSettings, kioskLinkPath, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { saveClientConfiguration } from "../src/client/client-configuration.ts";
 import { idleLinkOf } from "../src/client/idle-session.ts";
 import { startSetupScreen } from "../src/client/setup-screen.ts";
+import { householdTimezones } from "../src/household.ts";
 
 const server = "https://192.168.1.20:8443";
-const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30" } };
+const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30", timezone: "America/Chicago" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
-async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0 } = {}) {
+async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0, powerOffFails = 0 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-link-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
@@ -25,7 +26,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     restartedAt: undefined as number | undefined,
   };
   const lines: string[] = [];
-  const watcher = { there: watched };
+  const watcher = { there: watched, wokenAt: -Infinity };
   const write = () => { if (fullDisk) throw new Error("ENOSPC: no space left on device"); };
   let now = 1_000;
   let waits: { until: number; done: () => void }[] = [];
@@ -46,12 +47,14 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
         session.powered.push(command);
         if (powerTakes) await wait(powerTakes);
         if (command === "on" && powerUpFails-- > 0) throw new Error("wlopm did not end");
+        if (command === "off" && powerOffFails-- > 0) throw new Error("labwc refused it");
       },
       backstop: {
         heard() { write(); session.heardAt = now; },
         dark() { write(); session.darkAt = now; },
         restart() { write(); session.restartedAt = now; },
         watched: () => watcher.there,
+        wokenSince: (at) => watcher.wokenAt >= at,
       },
       clock: { now: () => now, wait },
       report: (line) => { lines.push(line); },
@@ -77,6 +80,8 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   }
   return {
     session, send, lines, watcher,
+    /** A touch begins, and the backstop notes it. It ends when `watcher.there` is true again. */
+    touch() { Object.assign(watcher, { there: false, wokenAt: now }); },
     says: (message: unknown) => send({ body: JSON.stringify(message) }),
     now: () => now,
     close: () => pages.close(),
@@ -156,15 +161,16 @@ test("a body that is none of the page's messages is refused, saves nothing and p
   const dark = (darkAfterMinutes: unknown) => JSON.stringify({ kind: "heartbeat", settings: { darkAfterMinutes, nightHours: null } });
   for (const body of [
     "", "dark", "null", "[]", '"dark"', "{}", '{"kind":"off"}', '{"kind":"heartbeat","settings":null}', '{"kind":"heartbeat","settings":{}}',
-    dark(0), dark(1441), dark(1.5), dark("360"), dark(-1), night("22:00"), night({ from: "22:00" }), night({ from: "22:00", to: "22:00" }),
-    night({ from: "24:00", to: "06:00" }), night({ from: "22:60", to: "06:00" }), night({ from: "9:00", to: "10:00" }), night(["22:00", "06:00"]),
+    dark(0), dark(1441), dark(1.5), dark("360"), dark(-1), night("22:00"), night(["22:00", "06:00"]),
+    ...[{ to: undefined }, { to: "22:00" }, { from: "24:00" }, { from: "22:60" }, { from: "9:00", to: "10:00" }, { timezone: undefined }, { timezone: "" }, { timezone: 1 }, { timezone: "Chicago" }, { timezone: "America/Chicago\n" }]
+      .map((wrong) => night({ from: "22:00", to: "06:00", timezone: "America/Chicago", ...wrong })),
   ]) assert.equal((await send({ body })).status, 400, body);
   assert.deepEqual(session, untouched);
 });
 
 test("only what the session knows is kept of the settings sent", async (t) => {
   const { session, says } = await clientPages(t);
-  assert.equal((await says({ kind: "heartbeat", settings: { ...settings, command: "off", nightHours: { ...settings.nightHours, zone: "UTC" } } })).status, 204);
+  assert.equal((await says({ kind: "heartbeat", settings: { ...settings, command: "off", nightHours: { ...settings.nightHours, date: "today" } } })).status, 204);
   assert.deepEqual(session.remembered, settings);
 });
 
@@ -247,12 +253,49 @@ test("a power-up that fails is tried again until the screen has power, since the
   assert.deepEqual([...session.powered], ["off", "on", "on", "on", "show"]);
 });
 
-test("a power-up that never succeeds is given up after five tries", async (t) => {
-  const { session, says, pass, now } = await clientPages(t, { powerUpFails: Infinity });
+test("a power-up that fails for longer is tried again each minute, however long that takes, and the backstop starts again only once the screen has power", async (t) => {
+  const { session, says, pass, lines } = await clientPages(t, { powerUpFails: 65 });
   await says({ kind: "awake" });
-  await pass(60_000);
+  await pass(8_000);
+  // The window is looked at once, after the quick tries.
   assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
-  assert.ok(session.restartedAt !== undefined && session.restartedAt < now() - 30_000, "Expected the backstop started again within seconds");
+  await pass(59_000);
+  assert.equal(session.powered.length, 6);
+  await pass(1_000);
+  assert.equal(session.powered.length, 7);
+  // An hour after the page's word the screen still has no power.
+  await pass(59 * 60_000);
+  assert.deepEqual([session.powered.length, session.powered.slice(6).includes("show"), session.restartedAt], [66, false, undefined]);
+  await pass(60_000);
+  assert.deepEqual(session.powered.slice(65), ["on", "on", "show"]);
+  assert.ok(session.restartedAt !== undefined);
+  await pass(10 * 60_000);
+  assert.equal(session.powered.length, 68);
+  // The log has the quick tries, and one line for all that came after them.
+  assert.equal(lines.filter((line) => line.includes("could not be changed (on)")).length, 5, lines.join("\n"));
+  assert.equal(lines.filter((line) => line.includes("each minute")).length, 1, lines.join("\n"));
+  assert.match(lines.at(-1) ?? "", /powered up after 66 tries/);
+});
+
+test("a newer word of the page is followed at once between two of the tries made each minute: dark powers the screen off, and awake has it tried at once again", async (t) => {
+  const { session, says, pass, waiting } = await clientPages(t, { powerUpFails: 7 });
+  await says({ kind: "awake" });
+  await pass(30_000);
+  assert.equal(session.powered.length, 6);
+  await says({ kind: "dark" });
+  await pass(0);
+  assert.deepEqual([session.powered.slice(6), waiting()], [["off"], 0]);
+  assert.notEqual(session.darkAt, undefined);
+  await pass(10 * 60_000);
+  assert.deepEqual([session.powered.length, session.restartedAt], [7, undefined]);
+  await says({ kind: "awake" });
+  await pass(0);
+  assert.equal(session.powered.length, 8);
+  await says({ kind: "awake" });
+  await pass(1_000);
+  assert.deepEqual(session.powered.slice(8), ["on"]);
+  await pass(2_000);
+  assert.deepEqual(session.powered.slice(9), ["on", "show"]);
 });
 
 test("a page that goes dark while a power-up is tried again ends the tries, and the screen stays off", async (t) => {
@@ -284,6 +327,170 @@ test("a page server that closes ends the tries of a power-up and the wait betwee
     assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");
     await pass(60_000);
     assert.deepEqual([[...session.powered], session.restartedAt], [["on"], undefined]);
+  }
+});
+
+test("a power-off that fails is tried again until the screen is off, since the page it hid does not say again that it is dark", async (t) => {
+  const once = await clientPages(t, { powerOffFails: 1 });
+  await once.says({ kind: "dark" });
+  await once.pass(60_000);
+  assert.deepEqual([[...once.session.powered], once.waiting()], [["off", "off"], 0]);
+  // For minutes, as a power-up is: a few times quickly, and then each minute.
+  const { session, says, pass, lines, waiting } = await clientPages(t, { powerOffFails: 9 });
+  await says({ kind: "dark" });
+  await pass(8_000);
+  assert.equal(session.powered.length, 5);
+  await pass(59_000);
+  assert.equal(session.powered.length, 5);
+  await pass(4 * 60_000 + 1_000);
+  assert.deepEqual([[...session.powered], waiting()], [Array(10).fill("off"), 0]);
+  await pass(60 * 60_000);
+  assert.equal(session.powered.length, 10);
+  assert.equal(lines.filter((line) => line.includes("could not be changed (off)")).length, 5, lines.join("\n"));
+  assert.equal(lines.filter((line) => line.includes("each minute")).length, 1, lines.join("\n"));
+  assert.match(lines.at(-1) ?? "", /powered off after 10 tries/);
+});
+
+test("a page that opens itself again each minute behind a power-off that fails, and says its settings each time, neither ends the tries nor begins them anew; the word of awake ends them in the morning", async (t) => {
+  for (const pages of [false, true]) {
+    const { session, says, pass, waiting } = await clientPages(t, { powerOffFails: Infinity });
+    await says({ kind: "dark" });
+    await pass(8_000);
+    assert.equal(session.powered.length, 5);
+    for (let minutes = 0; minutes < 10; minutes++) {
+      await pass(30_000);
+      if (pages) await says({ kind: "heartbeat", settings });
+      await pass(30_000);
+    }
+    assert.deepEqual([[...session.powered], waiting()], [Array(15).fill("off"), 1], pages ? "with a new page each minute" : "with the same page");
+    await says({ kind: "awake" });
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.slice(15), waiting()], [["on", "show"], 0]);
+  }
+});
+
+test("a touch between two tries of a power-off ends them, though the page hidden by it says nothing of the touch, and a later dark is followed anew", async (t) => {
+  for (const before of [1_000, 30_000]) {
+    const { session, says, pass, watcher, touch, waiting } = await clientPages(t, { powerOffFails: 6 });
+    await says({ kind: "dark" });
+    await pass(before);
+    const tries = session.powered.length;
+    touch();
+    await pass(10_000);
+    assert.ok(!session.powered.slice(tries).includes("off"), "tried during the touch");
+    watcher.there = true;
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.slice(tries), waiting()], [["on", "show"], 0]);
+    await says({ kind: "dark" });
+    await pass(30 * 60_000);
+    assert.deepEqual(session.powered.slice(tries + 2), Array(7 - tries).fill("off"));
+  }
+});
+
+test("a touch during a try of a power-off leaves the screen on, also when the try succeeds, with the window shown once the touch is over", async (t) => {
+  for (const [powerOffFails, during, tries] of [[1, 2_600, 2], [0, 100, 1]] as const) {
+    const { session, says, pass, watcher, touch, waiting } = await clientPages(t, { powerOffFails, powerTakes: 500 });
+    await says({ kind: "dark" });
+    await pass(during);
+    assert.equal(session.powered.length, tries);
+    touch();
+    await pass(5_000);
+    assert.deepEqual(session.powered.slice(tries), ["on"], "the window is shown during the touch");
+    watcher.there = true;
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.slice(tries), waiting()], [["on", "show"], 0]);
+  }
+  // The try that fails as somebody touches the screen is the last one.
+  const failed = await clientPages(t, { powerOffFails: Infinity, powerTakes: 500 });
+  await failed.says({ kind: "dark" });
+  await failed.pass(100);
+  failed.touch();
+  failed.watcher.there = true;
+  await failed.pass(10 * 60_000);
+  assert.deepEqual([[...failed.session.powered], failed.waiting()], [["off", "on", "show"], 0]);
+});
+
+test("a touch just before a hidden page says that it is dark keeps the screen on, however long the touch goes on", async (t) => {
+  for (const goesOn of [0, 5_000]) {
+    const { session, says, pass, watcher, touch } = await clientPages(t);
+    touch();
+    await pass(200);
+    await says({ kind: "dark" });
+    await pass(goesOn);
+    watcher.there = true;
+    await pass(10 * 60_000);
+    assert.ok(!session.powered.includes("off"), `powered ${session.powered.join(", ")}`);
+  }
+});
+
+test("a power-up that goes on failing has the window looked at after the quick tries, since the screen may be lit and only not be read", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: 7 });
+  await says({ kind: "awake" });
+  await pass(8_000);
+  assert.deepEqual([...session.powered], ["on", "on", "on", "on", "on", "show"]);
+  await pass(10 * 60_000);
+  assert.deepEqual(session.powered.slice(6), ["on", "on", "on", "show"]);
+});
+
+test("neither a touch from before the page went dark nor a watching that starts again ends the tries of a power-off, and nothing is tried while no touch would be seen", async (t) => {
+  const { session, says, pass, watcher, touch } = await clientPages(t, { powerOffFails: 1 });
+  touch();
+  await pass(5_000);
+  watcher.there = true;
+  await says({ kind: "dark" });
+  await pass(0);
+  watcher.there = false;
+  await pass(60_000);
+  assert.deepEqual([...session.powered], ["off"]);
+  watcher.there = true;
+  await pass(60_000);
+  assert.deepEqual([...session.powered], ["off", "off"]);
+});
+
+test("a page that is awake, or a page server that closes, ends the tries of a power-off and leaves no wait behind", async (t) => {
+  for (const before of [1_500, 30_000]) {
+    const awake = await clientPages(t, { powerOffFails: Infinity });
+    await awake.says({ kind: "dark" });
+    await awake.pass(before);
+    const tries = awake.session.powered.length;
+    await awake.says({ kind: "awake" });
+    await awake.pass(10 * 60_000);
+    assert.deepEqual([awake.session.powered.slice(tries), awake.waiting()], [["on", "show"], 0]);
+    const closed = await clientPages(t, { powerOffFails: Infinity });
+    await closed.says({ kind: "dark" });
+    await closed.pass(before);
+    await closed.close();
+    await closed.pass(10 * 60_000);
+    assert.deepEqual([closed.session.powered.length, closed.waiting()], [tries, 0]);
+  }
+});
+
+test("a page that goes dark just after one of the tries made each minute has the screen powered off no sooner than a second after that try", async (t) => {
+  const { session, says, pass } = await clientPages(t, { powerUpFails: Infinity });
+  await says({ kind: "awake" });
+  await pass(68_000);
+  assert.equal(session.powered.length, 7);
+  await pass(5);
+  await says({ kind: "dark" });
+  await pass(994);
+  assert.deepEqual(session.powered.slice(6), ["on"]);
+  await pass(1);
+  assert.deepEqual(session.powered.slice(6), ["on", "off"]);
+});
+
+test("a page server that closes between two of the tries made each minute, or during one, leaves no wait behind and makes no further try", async (t) => {
+  for (const underWay of [false, true]) {
+    const { session, says, pass, close, waiting } = await clientPages(t, { powerUpFails: Infinity, powerTakes: underWay ? 500 : 0 });
+    await says({ kind: "awake" });
+    // The fifth try ends after 8 seconds, or 10.5 with the time each takes, and the look at the window after it 0.5 more. The sixth begins a minute later.
+    await pass(underWay ? 71_100 : 30_000);
+    assert.deepEqual([session.powered.length, waiting()], [underWay ? 7 : 6, 1]);
+    await close();
+    await pass(underWay ? 400 : 0);
+    assert.equal(waiting(), 0, underWay ? "closed during a try" : "closed between two");
+    const powered = session.powered.length;
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.length, session.restartedAt], [powered, undefined]);
   }
 });
 
@@ -385,7 +592,7 @@ test("a page that goes dark in the seconds in which the watching starts again ha
 
 test("Screensaver only with night hours is taken, and kept as it was sent", async (t) => {
   const { session, says } = await clientPages(t);
-  const nightOnly: KioskIdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30" } };
+  const nightOnly: KioskIdleSettings = { darkAfterMinutes: null, nightHours: { from: "22:00", to: "06:30", timezone: "America/Chicago" } };
   assert.equal((await says({ kind: "heartbeat", settings: nightOnly })).status, 204);
   assert.deepEqual(session.remembered, nightOnly);
 });
@@ -399,7 +606,7 @@ test("idle settings that are refused are said in the log with the reason, once f
   assert.match(lines[0]!, /idle settings.*refused.*darkAfterMinutes.*kept before stay in force/);
   assert.doesNotMatch(lines[0]!, /98765/);
   // Another reason is another refusal.
-  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "SECRET\n", to: "06:00" } } })).status, 400);
+  assert.equal((await says({ kind: "heartbeat", settings: { darkAfterMinutes: 5, nightHours: { from: "SECRET\n", to: "06:00", timezone: "SECRET\n" } } })).status, 400);
   assert.equal(lines.length, 2);
   assert.match(lines[1]!, /nightHours/);
   assert.doesNotMatch(lines[1]!, /SECRET|\n/);
@@ -426,5 +633,10 @@ test("whatever idle settings the administrator can save, the client takes what t
     }
   }
   assert.equal(session.remembered?.darkAfterMinutes, idleMinutes.max);
-  assert.deepEqual(lines, []);
+  for (const timezone of householdTimezones) {
+    const said = kioskIdleSettings({ ...defaultIdleSettings, nightHours: { from: "23:59", to: "00:00", timezone } });
+    assert.equal((await send({ body: JSON.stringify({ kind: "heartbeat", settings: said }) })).status, 204, timezone);
+    assert.deepEqual(session.remembered?.nightHours, { from: "23:59", to: "00:00", timezone });
+  }
+    assert.deepEqual(lines, []);
 });
