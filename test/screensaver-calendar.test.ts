@@ -284,7 +284,7 @@ test("an occurrence that crosses midnight has a part on each date, with that dat
   assert.deepEqual(block(words("9:15 PM", "12:00 AM")), [[21 * 60 + 15, 24 * 60]]);
   assert.deepEqual(block(words("12:30 AM", "12:45 PM")), [[30, 12 * 60 + 45]]);
   const both = continuesText({ start: 0, end: 24 * 60 }, true, true);
-  assert.deepEqual(block(words("Aug 9, 11:00 PM", "Aug 11, 10:59 PM"), `<p class="continues">${both}</p>`), [[0, 24 * 60]]);
+  assert.deepEqual(block(words("Aug 9, 11:00 PM", "Aug 11, 10:59 PM"), `<div class="continues" role="paragraph">${both}</div>`), [[0, 24 * 60]]);
 });
 
 test("a count beside the hours has the minutes that it stands for, and one in the all-day region has none", () => {
