@@ -103,8 +103,12 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   /** From the calendar's top on the page to the same place in the painting. */
   const down = titleRow - below;
   const axis = places && calendar.hours && data.hours ? { ...calendar.hours, labels: data.hours.labels, top: calendar.hours.y + down - (inSight ? calendar.hours.scrolled : 0) } : undefined;
-  // Where what scrolls begins, under what stays: at the first hour, or over it at the room of the planned meals.
+  // Where what scrolls begins, under what stays: at the first hour, or over it at the room of the planned meals or at the all-day region.
   const scrollsFrom = calendar.hours ? calendar.hours.y + down - calendar.hours.above : 0;
+  /** Where that region ends, which has no weekend's shading and no lines between its dates: under what stays, or out of sight there. */
+  const datesFrom = axis ? Math.max(scrollsFrom, axis.top - axis.above + (axis.allDay ?? 0)) : scrollsFrom;
+  /** How far the all-day region has gone up with the hours. */
+  const allDayUp = inSight && axis?.allDay ? axis.scrolled : 0;
   const hoursEnd = axis ? axis.top + axis.labels.length * axis.height : 0;
 
   const pieces: Piece[] = [];
@@ -163,7 +167,7 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     const loose = { width: Math.min(across, largestLoose.width), height: Math.min(largestLoose.height, Math.max(leastLoose, height)) };
     const radius = Math.min(looseRadius, loose.height / 2);
     const [onPage, onItsOwn] = [wordsOf(entry, inList, box, false, beyond), wordsOf(entry, inList, loose, true)];
-    add(entry.from === null, {
+    add(entry.from === null && !axis?.allDay, {
       id: entry.id, kind: "entry", dayIndex, x: box.x, y: box.y, width: across, height, loose, radius, profile: entry.profiles[0],
       draw(brush: Brush, look: EntryLook, isLoose: boolean) {
         const size = isLoose ? loose : box;
@@ -219,7 +223,7 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     date.counts.forEach(({ more, stays, box }, at) => {
       const loose = { width: Math.min(box.width, largestLoose.width / 2), height: Math.min(leastLoose, Math.max(leastLoose / 2, box.height)) };
       const radius = loose.height / 2;
-      add(stays, {
+      add(stays && !axis?.allDay, {
         id: `${date.day.date} +${at}`, kind: "more", dayIndex: date.dayIndex, x: box.x, y: box.y, width: box.width, height: box.height, loose, radius,
         draw(brush, _look, isLoose) {
           const size = isLoose ? loose : box;
@@ -252,7 +256,7 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
       for (const { day, row } of dates) {
         if (!day.weekend) continue;
         brush.fillRect(row.x, row.y + down, row.width, row.height);
-        if (axis) brush.fillRect(row.x, scrollsFrom, row.width, foot - scrollsFrom);
+        if (axis) brush.fillRect(row.x, datesFrom, row.width, foot - datesFrom);
       }
     }
     brush.fillStyle = colours.border;
@@ -263,6 +267,8 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
       brush.beginPath();
       brush.rect(0, scrollsFrom, width, height - 1 - emptyTakes - scrollsFrom);
       brush.clip();
+      // The page has no line between the all-day region of a week and its meals where both scroll.
+      if (!ofWeek && axis.allDay) line(axis.top - axis.above + axis.allDay);
       if (axis.above > 0) line(axis.top);
       axis.labels.forEach((label, at) => {
         const y = axis.top + at * axis.height;
@@ -271,15 +277,20 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
         writeLine(brush, label, side + 1 + gap, y + 1 + middleOf(1.45 * type.secondary, type.secondary), { size: type.secondary, weight: 600, colour: colours.secondary });
       });
       brush.fillStyle = colours.border;
-      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), scrollsFrom, 1, hoursEnd - scrollsFrom);
+      if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), datesFrom, 1, hoursEnd - datesFrom);
       brush.restore();
     }
     if (data.view === "agenda") for (const { row } of dates.slice(1)) brush.fillRect(0, Math.round(row.y + down), width, 1);
     if (data.view === "day" && places) {
+      brush.save();
+      brush.beginPath();
+      brush.rect(0, allDayUp > 0 ? scrollsFrom : 0, width, height);
+      brush.clip();
       for (const { row } of dates) {
-        onLines("All day", type.label, 600, hourAxis).forEach((words, at) => writeLine(brush, words, side + 1, row.y + row.height + down + gap + 12 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label),
+        onLines("All day", type.label, 600, hourAxis).forEach((words, at) => writeLine(brush, words, side + 1, row.y + row.height + down - allDayUp + gap + 12 + 1.45 * type.label * at + middleOf(1.45 * type.label, type.label),
           { size: type.label, weight: 600, colour: colours.secondary }));
       }
+      brush.restore();
     }
     brush.fillStyle = colours.accent;
     for (const { day, row } of dates) if (day.today) brush.fillRect(row.x, row.y + down, ofWeek ? row.width : 4, ofWeek ? 4 : row.height);

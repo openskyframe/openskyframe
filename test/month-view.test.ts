@@ -72,7 +72,8 @@ test("with the meal overlay shown, each date shows its filled meal slots after i
 
   const cell = (date: string) => calendarHtml.match(new RegExp(`datetime="${date}">\\d+</time>((?:(?!</td>)[\\s\\S])*)</td>`))?.[1] ?? "";
   assert.match(cell("2027-06-10"), /^\s*<ul class="events">.*Dentist.*<\/ul><ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Breakfast<\/span> <span class="meal-entry">Pancakes<\/span><\/li><li><span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span><\/li><\/ul>$/s);
-  assert.match(cell("2027-06-11"), /^\s*<ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Snack<\/span> <span class="meal-entry">Apples<\/span><\/li><\/ul>$/);
+  // A date with meals alone has a "+N more" for them, not drawn while it counts none.
+  assert.match(cell("2027-06-11"), /^\s*<ul class="events"><li data-more-on-date hidden="">(?:(?!<\/li>).)*\+0 more(?:(?!<\/li>).)*<\/li><\/ul><ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Snack<\/span> <span class="meal-entry">Apples<\/span><\/li><\/ul>$/);
   assert.match(cell("2027-06-12"), /^\s*$/);
 });
 

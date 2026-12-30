@@ -1043,8 +1043,8 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const wall = walk.wall;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
-    const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 30$/ });
-    const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+    const more = wall.getByRole("link", { name: /^\+\d more: \d events?, Wednesday, June 30$/ });
+    const hidden = Number((await more.getAttribute("aria-label"))?.match(/\d/)?.[0]);
     assert.ok(hidden >= 1 && hidden <= 7, `Expected "+N more" to count what June 30 hides, got ${hidden}`);
     assert.equal(await more.innerText(), `+${hidden} more`);
     const moreBox = await target(more);

@@ -1,1 +1,2 @@
+test/browser/all-day-low-window.test.ts
 test/browser/idle-night.test.ts

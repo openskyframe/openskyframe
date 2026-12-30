@@ -71,6 +71,51 @@ test("where the page has laid the month out, each date, its number and its lines
   assert.ok(narrow.placeOf("+4 more") === undefined && rest > count + 10 && count > top && rest < top + 96, `${[count, rest]} from ${top}`);
 });
 
+/** June as a page in weeks this low has it: each number and "+N more" on one row of so much height, from so far down. */
+function onOneRow(week: number, space: number, row: number, data: CalendarData = june): CalendarData {
+  const weeks = Array.from({ length: 5 }, (_, index) => ({ y: 50 + index * week, height: week }));
+  const oneRow = data.days.map(({ more }) => ({ number: { x: 4, y: space, width: 48, height: row }, ...more > 0 && { more: { x: 58, y: space, width: 108, height: row } } }));
+  return { ...data, place: { ...data.place, calendar: { ...data.place.calendar, width: 1200, bottom: 113 + 50 + 5 * week, weeks, number: space, entries: space * 1.5 + row, more: data.days.map(({ more }) => more > 0 ? row : 0), oneRow } } };
+}
+
+test("on a page too low for \"+N more\" to have a row of its own, a date's number and its count stand on one row where the page has them, over the one line or alone", () => {
+  for (const [week, space, row, held] of [[107, 4, 48, 1], [57, 4, 48, 0], [47.1, 0, 46, 0]] as const) {
+    const days = june.days.map((day) => day.day === 10 ? { ...day, events: day.events.slice(0, held), more: 14 } : { ...day, events: [] });
+    const screen = start({ ...wordsAlone, data: onOneRow(week, space, row, { ...june, days }) });
+    screen.draw(1.2);
+    const [number, more] = ["10", "+14 more"].map((text) => screen.placeOf(text));
+    // A date this narrow cuts the title short.
+    const entry = screen.words().find(({ text }) => text.startsWith("Bin"));
+    assert.ok(number && more, `weeks of ${week} px`);
+    // The tenth is the fifth date of the second week, in columns of 171 px. The number is in the middle of its 48 px.
+    const [left, top] = [24 + 1 + 4 * 1198 / 7, 113 + 50 + week + space];
+    assert.ok(number.x > left + 4 && number.x < left + 28 && Math.abs(number.y - (top + row / 2 + 0.36 * 1.75 * 18)) < 1, JSON.stringify([week, number, left, top]));
+    assert.ok(more.x > left + 58 && more.x < left + 58 + 108 && Math.abs(more.y - (top + row / 2)) < 8, JSON.stringify([week, more, left, top]));
+    if (held) assert.ok(entry && Math.abs(entry.y - (top + row + 2 + 24)) < 8, JSON.stringify([week, entry, top]));
+    else assert.equal(entry, undefined);
+  }
+});
+
+test("a date that the page draws with smaller text has its entries' titles in that size, and any other in the usual one", () => {
+  const place = onOneRow(107, 4, 48).place;
+  const smaller = june.days.map(({ day }) => day === 8);
+  const screen = start({ ...wordsAlone, data: { ...june, place: { ...place, calendar: { ...place.calendar, width: 1576, smaller } } } });
+  screen.draw(1.2);
+  // The middle of a line is the same at either size, so its baseline is as much higher as the letters are smaller.
+  const [eighth, ninth] = ["Swimming", "Wim visits"].map((title) => screen.placeOf(title)?.y ?? NaN);
+  assert.ok(Math.abs(ninth - eighth - 0.355 * (19.125 - 16.875)) < 0.3, `${[eighth, ninth]}`);
+});
+
+test("a month with nothing in it says so where the page does, as large as there, over no number", () => {
+  const days = june.days.map((day) => ({ ...day, events: [], more: 0 }));
+  const { place, ...data } = onOneRow(57, 4, 48, { ...june, days, empty: "No events this month." });
+  const nothing = { x: 857, y: 50 + 4 * 57, width: 342, height: 57, size: 18 };
+  const screen = start({ ...wordsAlone, data: { ...data, place: { ...place, calendar: { ...place.calendar, nothing } } } });
+  screen.draw(1.2);
+  const words = screen.placeOf("No events this month.");
+  assert.ok(words && words.x > 24 + 857 && words.x < 24 + 857 + 342 && Math.abs(words.y - (113 + nothing.y + 57 / 2)) < 8, JSON.stringify(words));
+});
+
 test("the large time and the date under it are in the primary text colour, which can be read on the ground they stand on", () => {
   for (const theme of ["light", "dark"] as const) {
     const screen = start({ ...wordsAlone, theme });

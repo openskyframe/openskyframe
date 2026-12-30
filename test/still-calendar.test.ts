@@ -64,6 +64,15 @@ test("the still calendar has the glass look also where the page is drawn without
   assert.ok(same(one.canvas, other.canvas));
 });
 
+test("the dates of the still calendar are laid out for its own room, however close the page has a date's number, its count and its lines", () => {
+  const [one, other] = [screen(wallScreen, { wordsAlone: true }), screen(wallScreen, { wordsAlone: true })];
+  one.draw();
+  const row = { x: 4, y: 0, width: 48, height: 46 };
+  const close = { number: 0, entries: 46, oneRow: june.days.map(() => ({ number: row, more: { ...row, x: 58, width: 108 } })), smaller: june.days.map(() => true), nothing: { ...row, size: 18 } };
+  other.draw({ data: { ...june, place: { ...june.place, calendar: { ...june.place.calendar, ...close } } } });
+  assert.deepEqual(other.words(), one.words());
+});
+
 test("the weeks of the still calendar share its own room, wherever the page has its weeks", () => {
   const [one, other] = [screen(wallScreen, { wordsAlone: true }), screen(wallScreen, { wordsAlone: true })];
   one.draw();

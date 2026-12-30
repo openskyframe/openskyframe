@@ -45,8 +45,11 @@ export function stillCalendarOn(canvas: PaintedCanvas) {
    * an entry, it is laid out on a page that is only as much larger as that takes, and made smaller.
    */
   function paintMonth(data: CalendarData, theme: ScreensaverTheme, pixelRatio: number, room: { width: number; height: number }) {
-    // Its weeks have a room of their own. What grows with the text is as the page measured it.
-    const roomFor = (scale: number) => ({ ...data.place.calendar, x: 0, y: 0, width: room.width / scale, bottom: room.height / scale, weeks: undefined });
+    // Its weeks have a room of their own. What grows with the text is as the page measured it, but for what a page short of
+    // room has closer together than usual.
+    const { oneRow, smaller: _, nothing: __, number, entries, ...onPage } = data.place.calendar;
+    const grown = oneRow ? onPage : { ...onPage, number, entries };
+    const roomFor = (scale: number) => ({ ...grown, x: 0, y: 0, width: room.width / scale, bottom: room.height / scale, weeks: undefined });
     const laidOut = (scale: number) => paintedMonth({ ...data, place: { ...data.place, calendar: roomFor(scale) } }, theme, new Set());
     const tall = ({ height, titleRow }: ReturnType<typeof paintedMonth>) => height - titleRow;
     const dates = data.days.map(({ events, more }) => ({ entries: events.length, more }));

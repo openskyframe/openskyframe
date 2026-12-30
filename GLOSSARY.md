@@ -139,7 +139,7 @@ The **Calendar view** that lists **Occurrences** in order under date headings, e
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
 **All-day region**
-The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. Its events stay in place above the timed region while they leave it half of the height the two share, and otherwise scroll away with it too. It is part of a **Calendar view**, not a **Region** of the **Layout**.
 _Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
 
 **Timed region**
@@ -236,7 +236,7 @@ The one line of text a **Meal slot** holds; a slot without one is empty.
 _Avoid_: Meal on its own for the stored text, recipe, dish
 
 **Meal overlay**
-The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**. In the month view, meals that do not fit on their date are counted in its "+N more", before any **Event** is.
 _Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**
