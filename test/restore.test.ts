@@ -3,9 +3,9 @@
 // administrator and a wall display.
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { backupPublicKey, generateRecoveryKey, openBackupArchive, writeBackupArchive } from "../src/backup-archive.ts";
 import { keyFingerprint } from "../src/backups.ts";
@@ -749,4 +749,61 @@ test("a household that was never restored shows no restored notice, and diagnost
   const household = opened(t, directory);
   assert.doesNotMatch(await (await household.send("/admin", await household.signIn())).text(), /Restored household/);
   assert.match(await diagnosticsReportOf(household), /== Last restore ==\n {2}Outcome: none recorded\n/);
+});
+
+/** A terminal at which the recovery key is typed once the restore has asked for it, after what happens meanwhile. */
+function keyTyped(meanwhile: () => Promise<string>) {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+  const prompt = new PassThrough();
+  prompt.once("data", () => void meanwhile().then((typed) => input.write(typed)));
+  return { input, prompt };
+}
+
+test("while a restore waits for the recovery key it holds the data directory, so that a second restore is refused and only one household is set aside", async (t) => {
+  const { directory, archive, recoveryKey } = await backedUpHousehold(t);
+  let second: Awaited<ReturnType<typeof restore>> | undefined;
+  const first = await restore(directory, archive, recoveryKey, { flags: ["--replace-household"], ...keyTyped(async () => {
+    second = await restore(directory, archive, recoveryKey, { flags: ["--replace-household"] });
+    return recoveryKey + "\r";
+  }) });
+  assert.deepEqual([second?.status, second?.output],
+    [1, "A server is using the data directory. Stop it before restoring. Nothing was changed."]);
+  assert.equal(first.status, 0, first.output);
+  assert.equal(readdirSync(directory).filter((name) => /^household-set-aside-.*\.sqlite3$/.test(name)).length, 1);
+});
+
+test("a household that appears during the prompt in a data directory that had none, with an update prepared, is not replaced", async (t) => {
+  const { directory: made, archive, recoveryKey } = await backedUpHousehold(t);
+  const directory = privateDataDirectory(t);
+  let before: ReturnType<typeof filesIn> | undefined;
+  const result = await restore(directory, archive, recoveryKey, { flags: ["--replace-household"], ...keyTyped(async () => {
+    cpSync(made, directory, { recursive: true });
+    const prepared = await runCommand(["prepare-update"], { environment: { OPENSKYFRAME_DATA_DIR: directory } });
+    assert.equal(prepared.status, 0, prepared.output);
+    before = filesIn(directory);
+    return recoveryKey + "\r";
+  }) });
+  assert.equal(result.status, 1);
+  assert.match(result.output, /^An update is unfinished\./);
+  assert.deepEqual(filesIn(directory), before);
+});
+
+test("a restore, and opening an archive, left alone at the prompt for 15 minutes give up, say so and change nothing", async (t) => {
+  const { directory, archive } = await backedUpHousehold(t);
+  const before = filesIn(directory);
+  for (const args of [["restore", archive, "--replace-household"], ["open-archive", archive, join(directory, "opened.sqlite3")]]) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const prompt = new PassThrough();
+    const asked = new Promise((resolve) => prompt.once("data", resolve));
+    const running = runCommand(args, {
+      input: Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} }), prompt, environment: { OPENSKYFRAME_DATA_DIR: directory },
+    });
+    await asked;
+    t.mock.timers.tick(15 * 60_000);
+    const result = await running;
+    t.mock.timers.reset();
+    assert.equal(result.status, 1);
+    assert.match(result.output, /^No recovery key was given within 15 minutes\. Run the command again\. Nothing was (changed|written)\.$/);
+    assert.deepEqual(filesIn(directory), before);
+  }
 });

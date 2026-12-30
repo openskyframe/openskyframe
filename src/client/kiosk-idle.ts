@@ -20,6 +20,9 @@ import { displayPowerProgram, linkState, machineUptime, rememberedSettings, runD
 const pauseSeconds = 1;
 /** How often the backstop looks: often enough for the minutes it counts, and little work. */
 const looksEvery = 5_000;
+/** How long after a power-off that failed it is tried again, and a power-up at the end of the night that failed at this many looks. */
+const betweenTries = 60_000;
+const quickTries = 5;
 /** How long nothing watches the input before a screen that may be off is powered up: longer than swayidle takes to start again. */
 const longestUnwatched = 30_000;
 
@@ -34,8 +37,8 @@ export interface KioskBackstopAdapters {
   link(): LinkState;
   /** Calls the listener with what happens to the input. Returns what ends it. */
   watchInput(listener: (happened: Watched) => void): () => void;
-  /** Tells the page server whether a touch would be seen now. */
-  noteWatched(watched: boolean): void;
+  /** Tells the page server whether a touch would be seen now, and when the display was last woken, by a touch or by the backstop, in the times of `clock.now`. */
+  noteWatched(watched: boolean, wokenAt?: number): void;
   displayPower: IdleLinkAdapters["displayPower"];
   /** `now` is a clock nobody sets. `time` is the machine's clock. */
   clock: { now(): number; time(): number };
@@ -48,6 +51,15 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   let inputGoesOn = false;
   /** The backstop powered the screen off, and it has had no power since. */
   let off = false;
+  /** When that last failed, if it did. */
+  let offFailedAt: number | undefined;
+  /** How many power-ups at the end of the night have failed in a row, and when the last did. */
+  let upFailed = { tries: 0, at: 0 };
+  /**
+   * When the last touch began that swayidle told of, or the backstop last lit the screen, which its start script does too
+   * before it starts it again. The client that still tries to power the screen off goes by it: no page tells it of either.
+   */
+  let wokenAt = clock.now();
   /** Night hours were seen since the screen was powered off, by whomever. */
   let nightSince = false;
   /** A touch would be seen now: the compositor has called the input idle, and says so when that ends. */
@@ -66,6 +78,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
     off = false;
     setWatched(false);
     endWatching = watchInput((happened) => {
+      if (happened === "input") wokenAt = clock.now();
       setWatched(happened === "idle");
       if (happened === "gone") {
         goneSince ??= clock.now();
@@ -82,7 +95,7 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   function setWatched(now: boolean) {
     watched = now;
     // With no word given the page server powers nothing off, which is the safe side.
-    try { noteWatched(now); } catch (error) { report(`it could not be noted whether the input is watched: ${errorName(error)}`); }
+    try { noteWatched(now, wokenAt); } catch (error) { report(`it could not be noted whether the input is watched: ${errorName(error)}`); }
   }
 
   // What an earlier client of this session said is over.
@@ -132,14 +145,21 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
         if (!watched) return;
         report(`no input for ${Math.round((now - lastInput) / 1_000)} seconds, and the wall page, which ${heard}, has not gone dark: the display is powered off.`);
         off = true;
-        await displayPower("off");
-        // Input that came while the screen was being powered off has powered it up already, or was too early to.
-        if (!off) await powerUp();
+        offFailedAt = undefined;
+        await powerOff();
       } else if (decided === "power up") {
-        report(`the night hours are over, and the wall page, which ${heard}, has not had the display powered up: it is powered up with no input.`);
-        await powerUp();
+        if (upFailed.tries >= quickTries && now - upFailed.at < betweenTries) return;
+        if (!upFailed.tries) report(`the night hours are over, and the wall page, which ${heard}, has not had the display powered up: it is powered up with no input.`);
+        try {
+          await powerUp();
+        } catch (error) {
+          if (!upFailed.tries) report(`the display could not be powered up, which is tried again until it works: ${errorName(error)}`);
+          upFailed = { tries: upFailed.tries + 1, at: clock.now() };
+          return;
+        }
+        upFailed = { tries: 0, at: 0 };
         startAgain();
-      }
+      } else if (off && offFailedAt !== undefined && now - offFailedAt >= betweenTries) await powerOff();
     },
     end() {
       endWatching();
@@ -147,8 +167,30 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
     },
   };
 
+  /** Powers the screen off. One that stays lit is as good as off to all else: its window is hidden, and has to be shown as the night ends. */
+  async function powerOff() {
+    try {
+      await displayPower("off");
+      offFailedAt = undefined;
+    } catch (error) {
+      if (offFailedAt === undefined) report(`the display could not be powered off, which is tried again each minute: ${errorName(error)}`);
+      offFailedAt = clock.now();
+    }
+    // Input that came while the screen was being powered off has powered it up already, or was too early to.
+    if (!off) await powerUp();
+  }
+
+  /** Lights the screen and shows its window. The window also when that failed: the screen may be lit, and only not be read. */
   async function powerUp() {
-    await displayPower("on");
+    // Noted before it is done, so that a try to power the screen off that is under way is put right after it.
+    wokenAt = clock.now();
+    setWatched(watched);
+    try {
+      await displayPower("on");
+    } catch (error) {
+      await displayPower("show").catch(() => undefined);
+      throw error;
+    }
     await displayPower("show");
   }
 }

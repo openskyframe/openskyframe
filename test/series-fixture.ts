@@ -89,7 +89,7 @@ export function cardsByDate(page: string) {
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     starts: card.match(/<time datetime="[^"]+">([^<]+)<\/time>/)?.[1].replace(/\s/g, " "),
-  }))]));
+  }))] as const).filter(([, dated]) => dated.length));
 }
 
 /** The dates of a month view on which an event's title is on a card. */
@@ -251,6 +251,15 @@ export async function seriesHousehold(
     restart() {
       app.close();
       app = open();
+    },
+    /** The server stops, a command does its work on the data directory, and the server starts again. */
+    async whileStopped<Result>(work: () => Promise<Result>) {
+      app.close();
+      try {
+        return await work();
+      } finally {
+        app = open();
+      }
     },
     /** Lets time pass on the clock that the limit on wrong passwords runs on. */
     pass(duration: number) { time += duration; },

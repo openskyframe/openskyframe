@@ -1,8 +1,8 @@
 // The application tests in groups of files (#384): each group is a list of test files, test/groups/<group>.txt, one to a
 // line (#427), a script test:<group> of package.json that runs the files of the list (scripts/test-group.sh), and a script
-// check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a CI job of its own, so that
-// no one run comes near that limit as tests arrive. npm run check runs every group's check side by side
-// (scripts/check.sh, #428), each under that group's own limit (#423).
+// check:<group> that runs it under the 5-minute limit, one of them after the typecheck, and a place in CI, a job of its
+// own or one beside another group's, so that no one run comes near that limit as tests arrive. npm run check runs every
+// group's check side by side (scripts/check.sh, #428), each under that group's own limit (#423).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -52,21 +52,25 @@ test("npm run check runs every group's check side by side, each under its own 5-
   assert.equal(scripts.check, `sh scripts/check.sh ${groups.join(" ")}`);
 });
 
-test("CI runs each group as a job of its own, on every Node of the checks job and of the newer-node job", () => {
+test("CI runs each group once on every Node of the checks job and of the newer-node job: as a job of its own, and the kiosk group beside the packaging group in the job of that one", () => {
   for (const job of ["checks", "newer-node"]) {
     const text = workflow.match(new RegExp(`^  ${job}:\\n((?: {4}.*\\n|\\n)*)`, "m"))?.[1];
     assert.ok(text, `Expected a ${job} job in the CI workflow`);
     const listed = text.match(/^ {8}group: \[(.*)\]$/m);
     assert.ok(listed, `Expected a matrix of groups in the ${job} job`);
-    assert.deepEqual(JSON.parse(`[${listed[1]}]`), groups);
-    assert.match(text, /^ {10}GROUP: \$\{\{ matrix\.group \}\}\n {8}run: npm run "check:\$GROUP"$/m, `Expected the ${job} job to run the check of its group`);
+    const jobs: string[] = JSON.parse(`[${listed[1]}]`);
+    const beside = [...text.matchAll(/^ {8}if: matrix\.group == '([\w-]+)'\n {8}run: sh scripts\/check\.sh (.+)$/gm)].map(([, name, run]) => [name, run]);
+    assert.deepEqual(beside, [["packaging", "packaging kiosk"]], `Expected the ${job} job to run two groups side by side for one entry of its matrix`);
+    assert.deepEqual(jobs.flatMap((name) => name === "packaging" ? ["packaging", "kiosk"] : [name]), groups);
+    assert.match(text, /^ {8}if: matrix\.group != 'packaging'\n {8}env:\n {10}GROUP: \$\{\{ matrix\.group \}\}\n {8}run: npm run "check:\$GROUP"$/m, `Expected the ${job} job to run the check of every other group`);
     assert.doesNotMatch(text, /npm run check$/m, `Expected the ${job} job not to run the whole check`);
   }
 });
 
-test("what installs and updates the server, and the development tools, run in a group of their own, apart from the server that runs, so that each stays well under the limit (#457)", () => {
+test("what installs and updates the server, and the development tools, run in a group of their own, apart from the server that runs and from the kiosk session, so that each stays well under the limit (#457)", () => {
   for (const file of ["administration", "sign-in-password-limit", "schema-version", "backups", "restore", "https-listener"]) assert.ok(listedFiles("server").includes(`test/${file}.test.ts`), `Expected ${file} in the group server`);
-  for (const file of ["certificate-setup", "install-check", "update-command", "kiosk-autostart", "release-tree", "pre-commit-hook", "check"]) assert.ok(listedFiles("packaging").includes(`test/${file}.test.ts`), `Expected ${file} in the group packaging`);
+  for (const file of ["certificate-setup", "install-check", "update-command", "release-tree", "pre-commit-hook", "check"]) assert.ok(listedFiles("packaging").includes(`test/${file}.test.ts`), `Expected ${file} in the group packaging`);
+  for (const file of suiteFiles.filter((name) => /^test\/(kiosk-(?!link)|display-backstop)/.test(name))) assert.ok(listedFiles("kiosk").includes(file), `Expected ${file} in the group kiosk`);
 });
 
 // Without age the test of the documented stock-tool procedure is skipped, and nothing would say so.

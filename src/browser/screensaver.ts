@@ -100,18 +100,28 @@ export type CalendarPlace = {
     /** How tall each date's "+N more" is, whose words take two lines where the date is narrow for them; 0 for a date without. */
     more?: number[];
     /**
+     * In a month whose weeks are too low for "+N more" to have a row of its own, or for the usual spacing: where each date's
+     * number and its "+N more" stand beside each other, from the date's corner. A date without "+N more" has its number alone.
+     */
+    oneRow?: { number: PlaceBox; more?: PlaceBox }[];
+    /** Which dates of a month have their entries in smaller text, to make room for their meals. */
+    smaller?: boolean[];
+    /** Where the words of a month with nothing in it stand, from the calendar's corner, and the size of their letters. */
+    nothing?: PlaceBox & { size: number };
+    /**
      * In the week, day and agenda views, where the page has each of the `days`, from the calendar's corner: the heading's cell
      * of a week or of a day, or the row of an agenda; its date, with the short form that a narrow column shows of it; and each
-     * of its `events` and `counts`. What stands beside the hours is where it is with the hours scrolled to their start.
+     * of its `events` and `counts`. What scrolls with the hours is where it is with them scrolled to their start.
      * Left out where no page has laid them out.
      */
     dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; events: PlaceBox[]; counts: PlaceBox[] }[];
     /**
      * Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page
      * has them scrolled, under what stands above them. `above` is how much scrolls with them over the first hour: the room of the
-     * planned meals, of which a screensaver is told no more, or 0.
+     * planned meals, of which a screensaver is told no more, and over that the all-day region where the page scrolls it away
+     * with the hours. `allDay` is how much of it that region is, and is left out where that stays in place.
      */
-    hours?: { y: number; height: number; scrolled: number; above: number };
+    hours?: { y: number; height: number; scrolled: number; above: number; allDay?: number };
   };
   /** Where the words of the heading begin, and what they are where the page has room only for a shorter form of `title`. */
   title: { x: number; y: number; shown?: string };

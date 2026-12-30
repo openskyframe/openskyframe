@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 
 /**
  * The preferences the client's profile is created with: password saving off, no first-run or update pages, no
- * question on start, and cookies, site storage and the service worker kept between starts. A certificate error page
- * shows no button to continue past it.
+ * question on start, no check for Reader View, and cookies, site storage and the service worker kept between starts. A
+ * certificate error page shows no button to continue past it.
  */
 export const clientProfilePreferences: Readonly<Record<string, boolean | number | string>> = {
   "signon.rememberSignons": false,
@@ -32,6 +32,9 @@ export const clientProfilePreferences: Readonly<Record<string, boolean | number 
   "privacy.sanitize.sanitizeOnShutdown": false,
   "privacy.clearOnShutdown_v2.cookiesAndStorage": false,
   "dom.serviceWorkers.enabled": true,
+  // Once a page is painted, Firefox checks whether it suits its Reader View, which a kiosk has no button for, and reads the
+  // place of every paragraph to do so. On a page with thousands of them that holds the page for seconds.
+  "reader.parse-on-load.enabled": false,
   // The wall page tells the client's page server on 127.0.0.1 when it goes dark (#405, ADR-0017). Firefox ESR 153 asks the
   // person at the screen before a page of another address space reaches the loopback address, and a kiosk has nobody to
   // answer. It asks nothing of a page from a private address, by a preference of its own that a later version may change,

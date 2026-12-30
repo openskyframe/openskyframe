@@ -132,20 +132,21 @@ test("the hours shown run from 7:00 to 21:00 for a day with one occurrence at 9:
   assert.deepEqual(hourLabelsOf(widened), hours(5, 24));
 });
 
-// Found by the accessibility audit when spec #80 flowed down: the timed region scrolls on its own.
-test("the timed region is a named keyboard stop, so that it can be scrolled from the keyboard on a date without a timed event", async (t) => {
+// Found by the accessibility audit when spec #80 flowed down. The all-day region scrolls with the timed region (#473).
+test("the all-day and timed regions are together one named keyboard stop, so that they can be scrolled from the keyboard on a date without a timed event", async (t) => {
   const household = await seriesHousehold(t);
   const page = await dayPage(household, "2027-03-10");
-  assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10" tabindex="0">/);
+  assert.match(page, /<div class="meals-and-hours" role="group" aria-label="All-day and timed regions, Wednesday, March 10" tabindex="0">\s*<div class="all-day-region">/);
+  assert.equal(calendarOf(page).match(/tabindex="0"/g)?.length, 1);
 });
 
-// The owner's decision on the day view's doubled name: the timed region is the one named stop, so the list of timed
+// The owner's decision on the day view's doubled name: the timed region has a name, so the list of timed
 // events inside it carries no name of its own, and a screen reader announces the region once.
-test("the list of timed events in the day view's timed region carries no name of its own, and the region keeps its name and its keyboard stop", async (t) => {
+test("the list of timed events in the day view's timed region carries no name of its own, and the region keeps its name", async (t) => {
   const household = await seriesHousehold(t);
   await addEvent(household, { title: "Morning swim", kind: "timed", startsAt: "2027-03-10T09:00", endsAt: "2027-03-10T10:00" });
   const page = await dayPage(household, "2027-03-10");
-  assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10" tabindex="0">\s*<ol class="blocks">/);
+  assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10">\s*<ol class="blocks">/);
   assert.match(page, /Morning swim/);
   assert.doesNotMatch(page, /aria-label="Timed events, Wednesday, March 10"/);
 });

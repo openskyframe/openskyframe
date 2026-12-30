@@ -110,7 +110,7 @@ function daysShown(page: string) {
 function datesShown(kind: string, page: string) {
   const markup = {
     week: /<li data-day-of-week="\d"><h2[^>]*>.*?<time datetime="([^"]+)".*?<\/h2>(.*?)<ol class="blocks"/gs,
-    day: /<div class="day-view">\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="all-day-region">(.*?)<div class="timed-region"/gs,
+    day: /<div class="day-view" data-all-day-scrolls>\s*<h2><time datetime="([^"]+)".*?<\/h2>\s*<div class="meals-and-hours"[^>]*>\s*<div class="all-day-region">(.*?)<div class="timed-region"/gs,
     agenda: /<li><h2>(?:<a [^>]*>)?<time datetime="([^"]+)".*?<\/h2>(.*?)<\/li>(?=\s*(?:<li><h2>|<\/ol>))/gs,
   }[kind];
   assert.ok(markup, kind);
@@ -711,7 +711,7 @@ test("the overlay's control posted with the address of a week, day or agenda vie
   }
 });
 
-test("a crowded date's meals sit outside its capped entries: they count neither toward the three entries it draws nor in its \"+N more\", and every meal is shown (#135)", async (t) => {
+test("a crowded date's meals sit outside its capped entries: the server draws every one, and they do not count toward the three entries it draws (#135); a date with meals alone has a \"+N more\" too, hidden, for the page's script to count them in (#443)", async (t) => {
   const home = await overlayHousehold(t);
   for (let hour = 8; hour < 15; hour++) {
     await home.addEvent(`Errand ${hour - 7}`, `2027-06-23T${String(hour).padStart(2, "0")}:00`, `2027-06-23T${String(hour).padStart(2, "0")}:30`);
@@ -728,6 +728,11 @@ test("a crowded date's meals sit outside its capped entries: they count neither 
   assert.match(entries, /\+5 more/);
   assert.doesNotMatch(entries, /entry/);
   assert.deepEqual(daysShown(page)["2027-06-23"].meals.map(({ slot }) => slot), ["Breakfast", "Lunch", "Dinner", "Snack"]);
+
+  await home.plan("2027-06-24", "dinner", "Soup");
+  const snapshot = (await (await home.send("/wall/snapshot?month=2027-06", home.wall)).json()).calendarHtml;
+  assert.match(await home.page(), /datetime="2027-06-24">24<\/time><\/a>\s*<ul class="events"><li data-more-on-date hidden=""><a [^>]*aria-label="\+0 more: 0 events, Thursday, June 24"><span>\+0 more<\/span><\/a><\/li><\/ul><ul class="meals"/);
+  assert.match(snapshot, /datetime="2027-06-24">24<\/time>\s*<ul class="events"><li data-more-on-date hidden=""><span>\+0 more<\/span><\/li><\/ul><ul class="meals"/);
 });
 
 test("the overlay's control is a toggle button named Meals beside the view selector, which posts the switch with no script and is pressed while the overlay is shown (owner's decision on the spec #86 flow-down)", async (t) => {

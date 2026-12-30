@@ -5,10 +5,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { idleLink } from "../src/client/idle-link.ts";
+import { removeMachine } from "./stand-in-machine.ts";
 
 const command = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "openskyframe-client-kiosk-autostart");
 const kioskSession = "openskyframe-client-kiosk.service";
@@ -142,11 +146,9 @@ wait`);
   const loop = spawn("sh", [restartLoop], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
   });
-  t.after(() => {
-    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
-    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    await removeMachine(directory);
   });
   return { clients, compositor, loop };
 }
@@ -184,8 +186,9 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
   const [client] = await until("the first client starting", () => clients()[0]);
   compositor.kill("SIGKILL");
   await until("the compositor ending", () => compositor.exitCode !== null || compositor.signalCode !== null ? true : undefined);
-  // A client loses its display with the compositor, and exits.
-  process.kill(client, "SIGKILL");
+  // A client loses its display with the compositor, and exits. The loop's guard may have ended it by now, as it does any
+  // client that outlives its compositor: that the client is gone is all that the rest needs.
+  try { process.kill(client, "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
   await until("the restart loop ending", () => loop.exitCode !== null || loop.signalCode !== null ? true : undefined);
   await ended;
   assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
@@ -233,10 +236,9 @@ while [ "$(cat "$MACHINE/clock")" -lt "$until" ]; do ${realSleep} 0.01; done`);
   const keeper = spawn("sh", [windowKeeper], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
   });
-  t.after(() => {
-    try { process.kill(-keeper.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    await removeMachine(directory);
   });
   /** What the keeper has asked of the display so far. */
   const asked = () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [];
@@ -359,11 +361,9 @@ while kill -0 "$PPID" 2>/dev/null; do
 done`);
   const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
   const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home, XDG_RUNTIME_DIR: join(directory, "runtime"), LABWC_PID: String(compositor.pid) };
-  let backstop: ReturnType<typeof spawn> | undefined;
-  t.after(() => {
-    try { if (backstop) process.kill(-backstop.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    await removeMachine(directory);
   });
   const read = (name: string) => existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8").trim() : "";
   return {
@@ -384,7 +384,6 @@ done`);
     /** Starts the backstop as labwc does. */
     startBackstop() {
       const started = spawn(join(lib, "kiosk-idle"), { env: environment, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-      backstop = started;
       let printed = "";
       for (const output of [started.stdout, started.stderr]) output.on("data", (written) => { printed += String(written); });
       return { printed: () => printed, ended: () => started.exitCode !== null || started.signalCode !== null };
@@ -466,7 +465,7 @@ test("an input while the display is on asks nothing of it, and a window is not s
   // Not knowing is no reason to leave a display dark, or its window hidden.
   standIn(session.bin, "wlopm", `echo "wlopm $*" >>"$MACHINE/asked"; [ $# -gt 0 ]`);
   session.run("display-power", "on");
-  assert.equal(session.asked().at(-1), "wlopm --on *");
+  assert.ok(session.asked().includes("wlopm --on *"));
   session.run("display-power", "show");
   assert.deepEqual(windows(), { shown: 1, minimized: 0 });
 });
@@ -488,6 +487,122 @@ test("blanking hides the wall display's window before the display powers down; w
     "wlrctl toplevel find state:minimized",
   ]);
   assert.equal(session.run("display-power", "sideways").status, 2);
+});
+
+/**
+ * What wlopm does with a change that labwc does not make. While another program has the output's power, labwc refuses:
+ * wlopm 0.1.0 writes so, and its exit status is 0. Of a change that the graphics driver does not take, labwc tells nobody.
+ */
+const notMade = { "is refused": `echo "ERROR: Setting power mode for output 'HEADLESS-1' failed." >&2`, "changes nothing and says nothing": ":" };
+const listing = `[ $# -gt 0 ] || { echo "HEADLESS-1 $(cat "$MACHINE/power")"; exit; }`;
+
+test("a display that is not powered down, or not up, is a failure of display-power, also where wlopm calls it none", (t) => {
+  for (const refusal of Object.values(notMade)) {
+    for (const [command, power] of [["off", "on"], ["on", "off"]] as const) {
+      const session = kioskAccount(t);
+      const works = readFileSync(join(session.bin, "wlopm"), "utf8");
+      writeFileSync(join(session.machine, "power"), power);
+      standIn(session.bin, "wlopm", `${listing}\n${refusal}`);
+      const refused = session.run("display-power", command);
+      assert.notEqual(refused.status, 0, `${command}: ${refused.output}`);
+      assert.match(refused.output, new RegExp(`display-power: the display could not be powered ${command === "on" ? "up" : "down"}`));
+      writeFileSync(join(session.bin, "wlopm"), works);
+      assert.equal(session.run("display-power", command).status, 0);
+      assert.equal(session.read("power"), command);
+    }
+  }
+});
+
+test("a display that follows a change of its power a moment later has been changed", (t) => {
+  for (const command of ["off", "on"]) {
+    const session = kioskAccount(t);
+    writeFileSync(join(session.machine, "power"), command === "on" ? "off" : "on");
+    standIn(session.bin, "wlopm", `[ $# -eq 0 ] || { (${realSleep} 0.3; echo ${command} >"$MACHINE/power") >/dev/null 2>&1 & exit; }\n${listing}`);
+    const { status, output } = session.run("display-power", command);
+    assert.equal(status, 0, output);
+  }
+});
+
+test("a display whose power cannot be read is not taken to be off, and is taken to be on, so that its window is shown", (t) => {
+  // The last one is what a listing prints that labwc refused, whatever the power is.
+  for (const read of ["exit 1", 'echo "ERROR: The compositor uses an outdated wl_output version." >&2',
+    `[ -e "$MACHINE/read" ] || { echo >"$MACHINE/read"; echo "HEADLESS-1 off"; exit; }; echo "HEADLESS-1 on"`]) {
+    const session = kioskAccount(t);
+    standIn(session.bin, "wlopm", `[ $# -eq 0 ] || exit 0\n${read}`);
+    assert.notEqual(session.run("display-power", "off").status, 0, read);
+    assert.equal(session.run("display-power", "on").status, 0, read);
+  }
+});
+
+test("a power-up that labwc refuses is a failure also when the display's power cannot be read after it", (t) => {
+  const session = kioskAccount(t);
+  standIn(session.bin, "wlopm", `[ $# -gt 0 ] || exit 1\n${notMade["is refused"]}`);
+  assert.notEqual(session.run("display-power", "on").status, 0);
+});
+
+test("a listing that labwc refuses once, which calls a lit display off, does not keep its window hidden", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 1);
+  session.run("display-power", "off");
+  standIn(session.bin, "wlopm", `[ -e "$MACHINE/read" ] || { echo >"$MACHINE/read"; echo "HEADLESS-1 off"; exit; }; echo "HEADLESS-1 on"`);
+  assert.equal(session.run("display-power", "show").status, 0);
+  assert.deepEqual(windows(), { shown: 1, minimized: 0 });
+});
+
+test("a warning that wlopm writes beside its listing is not taken for an output: an input on a lit display asks nothing of it", (t) => {
+  const session = kioskAccount(t);
+  const works = readFileSync(join(session.bin, "wlopm"), "utf8").replace("#!/bin/sh\n", "");
+  standIn(session.bin, "wlopm", `echo "a library's warning" >&2\n${works}`);
+  assert.deepEqual([session.run("display-power", "on").output, session.asked()], ["", []]);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.equal(session.run("display-power", "on").status, 0);
+  assert.equal(session.read("power"), "on");
+});
+
+test("of several outputs, one that stays lit is a failure to power the display down, and one that is gone is not", (t) => {
+  const several = (outputs: string) => {
+    const session = kioskAccount(t);
+    standIn(session.bin, "wlopm", `[ $# -eq 0 ] || exit 0\nprintf '${outputs}'`);
+    return session.run("display-power", "off").status;
+  };
+  assert.notEqual(several("HDMI-A-1 off\\nDP-1 on\\n"), 0);
+  assert.equal(several("HDMI-A-1 off\\nDP-1 off\\n"), 0);
+  // A screen that leaves the connection as it is powered down: nothing is lit.
+  assert.equal(several(""), 0);
+});
+
+test("the client tries again a power-up and a power-off that labwc did not make, whether wlopm says so or not", async (t) => {
+  for (const [kind, command, before] of [["awake", "on", "off"], ["dark", "off", "on"]] as const) {
+    for (const [what, refusal] of Object.entries(notMade)) {
+      const session = kioskAccount(t);
+      const works = readFileSync(join(session.bin, "wlopm"), "utf8");
+      writeFileSync(join(session.machine, "power"), before);
+      standIn(session.bin, "wlopm", `${listing}\n${refusal}`);
+      let now = 10_000;
+      const waits: number[] = [];
+      const link = idleLink({
+        remembered: { read: () => undefined, save() {}, forget() {} },
+        backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false },
+        clock: {
+          now: () => now,
+          async wait(time) {
+            now += time;
+            // The sixth try is the first of those made each minute.
+            if (waits.push(time) === 5) writeFileSync(join(session.bin, "wlopm"), works);
+          },
+        },
+        async displayPower(asked) {
+          const { status, output } = session.run("display-power", asked);
+          if (status !== 0) throw new Error(output);
+        },
+      });
+      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
+      await link.answer(posted as unknown as IncomingMessage, { writeHead() {}, end() {} } as unknown as ServerResponse, "https://192.168.1.20:8443");
+      await until(`the display being powered ${command} by a wlopm that first ${what}`, () => session.read("power") === command || undefined);
+      assert.deepEqual(waits, [2_000, 2_000, 2_000, 2_000, 60_000]);
+      link.close();
+    }
+  }
 });
 
 test("a touch that comes while the display is being powered down powers it up again, also when a command of that hangs", async (t) => {
@@ -516,7 +631,7 @@ test("a display-power that never lets go does not keep a touch from waking the d
 });
 
 test("a swayidle that cannot start, or ends each time, leaves no word that the input is watched; one that runs does", async (t) => {
-  const note = (session: ReturnType<typeof kioskAccount>) => session.read("runtime/openskyframe-client/input-watched.json");
+  const note = (session: ReturnType<typeof kioskAccount>) => /"at":\d+/.exec(session.read("runtime/openskyframe-client/input-watched.json"))?.[0] ?? "";
   const watched = kioskAccount(t);
   watched.startBackstop();
   await until("the input being watched", () => note(watched) || undefined);

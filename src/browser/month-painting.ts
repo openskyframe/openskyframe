@@ -4,22 +4,22 @@
 // (month-layout.ts). The dates and the entries are its pieces, which a screensaver can move.
 // Browser source (ADR-0013). It draws on canvases of its own and knows no page.
 import { drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
-import type { EntryLook, Piece } from "./calendar-painting.ts";
+import type { EntryLook, Piece, Sight } from "./calendar-painting.ts";
 import { paintGlass } from "./glass-painting.ts";
 import { entriesFrom, heightOfDate, headingsHeight, layoutInPlace, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, ScreensaverTheme } from "./screensaver.ts";
 
 /**
  * Lays the month out at the size it has on the page and gives what paints it. The entries in `wordless`, by their `id`,
- * are cards of the same size and colour with nothing written on them.
+ * are cards of the same size and colour with nothing written on them. All of it is painted, or what is `inSight`.
  */
-export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>) {
+export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>, inSight?: Sight) {
   const { colours } = theme;
   const { rem, calendar } = data.place;
   // The page's spacing is in px (design-tokens.ts).
   const type = typeSizes(rem);
   const { touch, padding, gap } = monthSizes;
-  const titleRow = 5.1 * rem;
+  const titleRow = Math.round(5.1 * rem);
   const width = Math.max(7, calendar.width);
   const column = (width - 2) / 7;
   const entryWidth = Math.max(1, column - 17);
@@ -29,11 +29,12 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   const { widthOf, fitted, onLines } = letters;
 
   /** The time an entry starts, in at most half of its line, and its title in the rest. */
-  function layOutEntry(entry: CalendarEntry) {
+  function layOutEntry(entry: CalendarEntry, size: number) {
     const room = Math.min(entryWidth / 2 - 16, widthOf(entry.time, type.secondary, 600));
     return {
+      size,
       time: fitted(entry.time, type.secondary, 600, room),
-      title: { x: room + 24, words: fitted(entry.title, type.event, 600, entryWidth - room - 32) },
+      title: { x: room + 24, words: fitted(entry.title, size, 600, entryWidth - room - 32) },
     };
   }
 
@@ -41,14 +42,14 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     const filled = drawCard(brush, entry, { width: entryWidth, height: lineHeight, radius: lineHeight / 2 }, theme, colourOf, look, loose);
     if (wordless.has(entry.id)) return;
     writeLine(brush, laid.time, 16, middleOf(lineHeight, type.secondary), { size: type.secondary, weight: 600, colour: filled ? colours.surface : colours.secondary });
-    writeLine(brush, laid.title.words, laid.title.x, middleOf(lineHeight, type.event), { size: type.event, weight: 600, colour: filled ? colours.surface : colours.text });
+    writeLine(brush, laid.title.words, laid.title.x, middleOf(lineHeight, laid.size), { size: laid.size, weight: 600, colour: filled ? colours.surface : colours.text });
   }
 
-  function drawDate(brush: Brush, { heading, today, weekend }: CalendarDay, taken: number, loose: boolean) {
+  function drawDate(brush: Brush, { heading, today, weekend }: CalendarDay, { width, height }: { width: number; height: number }, loose: boolean) {
     // A loose date is a small capsule of its own.
-    if (loose) paintGlass(brush, { x: 0, y: 0, width: taken, height: touch }, touch / 2, theme, { moves: true, ...today && { fill: colours.accent } });
-    else if (today) fillRounded(brush, 0, 0, taken, touch, touch / 2, colours.accent);
-    writeLine(brush, heading, taken / 2, touch / 2 + 0.36 * type.numeral, {
+    if (loose) paintGlass(brush, { x: 0, y: 0, width, height }, height / 2, theme, { moves: true, ...today && { fill: colours.accent } });
+    else if (today) fillRounded(brush, 0, 0, width, height, height / 2, colours.accent);
+    writeLine(brush, heading, width / 2, height / 2 + 0.36 * type.numeral, {
       size: type.numeral, weight: today ? 700 : weekend ? 400 : 600, colour: today ? colours.surface : weekend ? colours.secondary : colours.text, align: "center",
     });
   }
@@ -59,7 +60,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   const onPage = calendar.weeks?.length === weeks ? calendar.weeks : undefined;
   const fit = onPage ? undefined : layoutInPlace(counts, data.place);
   const drawn = fit?.dates ?? counts;
-  const beside = moreStandsBesideNumber({ width, rem });
+  const wideEnough = moreStandsBesideNumber({ width, rem });
   const tallestMore = Math.max(0, ...calendar.more ?? []);
   const room = { width, rem, entries: calendar.entries, more: tallestMore };
   // In a room too low for its dates, a week is as tall as its fullest date needs.
@@ -79,16 +80,29 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       const { entries, more } = drawn[dayIndex];
       const place = { dayIndex, x: 1 + index * column + 8.5 };
       const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
-      const numberTop = top + (calendar.number ?? padding);
+      // A page short of room says where the number is, and "+N more" beside it.
+      const row = onPage && calendar.oneRow?.[dayIndex];
+      const beside = row !== undefined || wideEnough;
+      const left = 1 + index * column;
+      const number = row?.number ?? { x: 8.5, y: calendar.number ?? padding, width: taken, height: touch };
       pieces.push({
-        ...place, id: day.date, kind: "date", y: numberTop, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
+        ...place, id: day.date, kind: "date", x: left + number.x, y: top + number.y, width: number.width, height: number.height,
+        draw: (brush, _look, loose) => drawDate(brush, day, number, loose),
       });
       let y = top + entriesFrom(room);
       const addMore = () => {
+        const words = `+${more} more`;
+        if (row?.more) {
+          const { x, y, width, height } = row.more;
+          pieces.push({
+            ...place, id: `${day.date} +`, kind: "more", x: left + x, y: top + y, width, height,
+            draw: (brush, _look, loose) => drawCount(brush, [words], { width, height, radius: height / 2 }, theme, type.event, loose),
+          });
+          return;
+        }
         const most = beside ? entryWidth - touch - padding : entryWidth;
         const tall = Math.max(lineHeight, onPage ? calendar.more?.[dayIndex] ?? 0 : tallestMore);
         // Its words take more than one line where the page's do.
-        const words = `+${more} more`;
         const lines = tall > lineHeight + 1 ? onLines(words, type.event, 600, most - 32) : [fitted(words, type.event, 600, most - 32)];
         const wide = beside ? Math.max(...lines.map((words) => widthOf(words, type.event, 600))) + 32 : most;
         pieces.push({
@@ -100,7 +114,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       // It is read before the entries it stands over.
       if (more > 0) addMore();
       for (const entry of day.events.slice(0, entries)) {
-        const laid = layOutEntry(entry);
+        const laid = layOutEntry(entry, onPage && calendar.smaller?.[dayIndex] ? type.secondary : type.event);
         pieces.push({
           ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: lineHeight, profile: entry.profiles[0],
           draw: (brush, look, loose) => drawEntry(brush, entry, laid, look, loose),
@@ -134,7 +148,12 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     for (let index = 1; index < 7; index++) brush.fillRect(Math.floor(1 + index * column), titleRow, 1, tall);
     brush.fillStyle = colours.accent;
     for (const row of rows) row.days.forEach((day, index) => { if (day.today) brush.fillRect(1 + index * column, row.y, column - 1, 4); });
-    if (data.empty) {
+    if (data.empty && onPage && calendar.nothing) {
+      // Where the page has them: at the foot of the last week, or in the dates outside the month, where they are smaller.
+      const { x, y, width: wide, height: tall, size } = calendar.nothing;
+      const lines = onLines(data.empty, size, 400, wide - 16);
+      lines.forEach((words, line) => writeLine(brush, words, x + wide / 2, titleRow + y + tall / 2 + (line - (lines.length - 1) / 2) * 1.2 * size + 0.355 * size, { size, weight: 400, colour: colours.secondary, align: "center" }));
+    } else if (data.empty) {
       // At the foot of the last week, on the calendar's surface.
       const words = fitted(data.empty, type.body, 400, width - 82);
       const [wide, tallEnough] = [widthOf(words, type.body, 400) + 48, 1.45 * type.body + 16];
@@ -150,5 +169,5 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     brush.stroke();
   }
 
-  return { ...paintingOf({ width, height, titleRow, pieces, below: 0, drawGrid }, data, theme, letters), weeks: rows.map(({ y, height: tall }) => ({ y, height: tall })) };
+  return { ...paintingOf({ width, height, titleRow, pieces, below: 0, drawGrid }, data, theme, letters, inSight), weeks: rows.map(({ y, height: tall }) => ({ y, height: tall })) };
 }

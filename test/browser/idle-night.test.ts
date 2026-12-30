@@ -201,15 +201,25 @@ for (const [how, fails] of [
     await notShown.waitFor();
     assert.equal(await wall.evaluate(() => document.querySelector(".calendar")), null);
     await together();
-    await until(chicago("10T22:00") - 1000);
+    /** The page opens itself again as this time comes (#497), and the one that comes says the same. */
+    const untilOpenedAgain = async (time: number) => {
+      await wall.evaluate(() => { Object.assign(globalThis, { before: true }); });
+      await until(time);
+      await wall.waitForFunction(() => document.readyState === "complete" && !("before" in globalThis));
+      await notShown.waitFor();
+      // Whatever the page lays over itself as it starts.
+      await wall.waitForTimeout(500);
+    };
+    await untilOpenedAgain(chicago("10T22:00") - 1000);
     assert.deepEqual(await shows(wall), calendar);
     await until(chicago("10T22:00"));
     await wall.locator(dark).waitFor();
     assert.equal((await lit(wall, admin)).pixels, 0);
     await until(chicago("11T06:00") - 1000);
     assert.deepEqual(await shows(wall), black);
-    await until(chicago("11T06:00"));
-    await wall.locator(dark).waitFor({ state: "detached" });
+    // The black goes, which has the page try at once.
+    await untilOpenedAgain(chicago("11T06:00"));
+    assert.deepEqual(await shows(wall), calendar);
     assert.equal(await notShown.isVisible(), true);
   });
 }

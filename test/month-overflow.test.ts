@@ -4,7 +4,7 @@
 // script can draw as many as the date's week holds (#134, test/browser/month-fit.test.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wallHooks } from "../src/browser/wall-markup.ts";
+import { moreOnDateName, wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 import { lesson, recital, seriesHousehold, type SeriesHousehold } from "./series-fixture.ts";
 
@@ -75,7 +75,7 @@ test("a date with three occurrences shows three cards and no control; one with f
   // Every card is written, the ones not drawn hidden, and each date with a card begins with "+N more", hidden on one
   // that draws all it has.
   assert.deepEqual(writtenCards(june, "2027-06-18"), [8, 9, 10, 11, 12, 13, 14].map((hour) => `Friday ${hour}`));
-  assert.match(itemsOf(june, "2027-06-15").at(0) ?? "", new RegExp(`^<li ${wallHooks.moreOnDate} hidden=""><a [^>]*aria-label="0 more events, Tuesday, June 15"><span>\\+0 more</span></a></li>$`));
+  assert.match(itemsOf(june, "2027-06-15").at(0) ?? "", new RegExp(`^<li ${wallHooks.moreOnDate} hidden=""><a [^>]*aria-label="\\+0 more: 0 events, Tuesday, June 15"><span>\\+0 more</span></a></li>$`));
   // A date with one occurrence is as it was.
   assert.deepEqual(cellOf(june, "2027-06-21"), { cards: ["Piano lesson"], more: undefined });
 });
@@ -124,9 +124,9 @@ test("the control links to the day view of its date, which holds every occurrenc
   const friday = cellOf(june, "2027-06-18").more;
 
   assert.equal(wednesday?.href, "/wall/calendar?view=day&date=2027-06-16");
-  assert.equal(wednesday?.name, "2 more events, Wednesday, June 16");
+  assert.equal(wednesday?.name, "+2 more: 2 events, Wednesday, June 16");
   assert.equal(friday?.href, "/wall/calendar?view=day&date=2027-06-18");
-  assert.equal(friday?.name, "5 more events, Friday, June 18");
+  assert.equal(friday?.name, "+5 more: 5 events, Friday, June 18");
   // Each name differs from the date's own link, named "Wednesday, June 16, 2027", and from every other control's.
   const names = Array.from(june.matchAll(/<(?:a|summary)\b[^>]*aria-label="([^"]+)"/g), ([, name]) => name);
   assert.deepEqual(names.filter((name, at) => names.indexOf(name) !== at), []);
@@ -150,7 +150,7 @@ test("with calendar visibility busy-only a crowded date shows two Busy cards and
   assert.deepEqual(monday.cards, ["Busy", "Busy"]);
   assert.equal(monday.more?.text, "+2 more");
   assert.equal(monday.more?.href, "/wall/calendar?view=day&date=2027-06-14");
-  assert.equal(monday.more?.name, "2 more events, Monday, June 14");
+  assert.equal(monday.more?.name, "+2 more: 2 events, Monday, June 14");
   const shown = busy.slice(busy.indexOf("<main"), busy.indexOf("</main>"));
   for (const detail of ["Appointment", "Piano lesson", "Main Street", "Bring the", "Repeats", lesson, "/wall/events/"]) {
     assert.equal(shown.includes(detail), false, detail);
@@ -204,4 +204,13 @@ test("the control is a declared markup hook that the one stylesheet draws, with 
 
   assert.match(more?.markup ?? "", new RegExp(`^<li ${wallHooks.moreOnDate}><a [^>]*><span>\\+2 more</span></a></li>$`));
   assert.ok(stylesheet.includes(`[${wallHooks.moreOnDate}]`));
+});
+
+test("the name of \"+N more\" starts with the words it shows and says the events, the meals or both that it counts, each in the singular or plural", () => {
+  assert.equal(moreOnDateName(1, 2), "+3 more: 1 event and 2 meals");
+  assert.equal(moreOnDateName(2, 1), "+3 more: 2 events and 1 meal");
+  assert.equal(moreOnDateName(1, 0), "+1 more: 1 event");
+  assert.equal(moreOnDateName(4, 0), "+4 more: 4 events");
+  assert.equal(moreOnDateName(0, 1), "+1 more: 1 meal");
+  assert.equal(moreOnDateName(0, 4), "+4 more: 4 meals");
 });

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { approvalFields, displayIdlePath, idleFields } from "../src/admin-view.ts";
+import { approvalFields, displayIdlePath, idleFields, passwordChangeFields, passwordChangePath } from "../src/admin-view.ts";
 import { readClientConfiguration } from "../src/client/client-configuration.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { runDisplayPower } from "../src/client/idle-session.ts";
@@ -281,9 +281,9 @@ test("what the client's page server reports of a display that takes no power and
   const full = () => { throw Object.assign(new Error("ENOSPC: MARKER"), { code: "ENOSPC" }); };
   let tries = 0;
   const link = idleLink({
-    remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, watched: () => true },
+    remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, watched: () => true, wokenSince: () => false },
     // The screen has power at the seventh try, as it is tried until it has.
-    displayPower: async () => { if (++tries !== 7) throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
+    displayPower: async (command) => { if (command !== "on" || ++tries !== 7) throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
     clock: { now: () => 0, wait: async () => undefined }, report: (line) => lines.push(line),
   });
 
@@ -415,11 +415,17 @@ test("a server taken from its setup through a day of use, with wrong passwords a
   };
 
   const setupCode = kept("setup code", keptSetupCode(directory));
-  const password = marked("administrator-password");
-  await answers(400, ask("/setup", "", { setupCode: marked("wrong-setup-code"), password, timezone: "America/Chicago" }), "a wrong setup code");
-  await answers(303, ask("/setup", "", { setupCode, password, timezone: "America/Chicago" }), "setup");
+  const firstPassword = marked("administrator-password");
+  await answers(400, ask("/setup", "", { setupCode: marked("wrong-setup-code"), password: firstPassword, timezone: "America/Chicago" }), "a wrong setup code");
+  await answers(303, ask("/setup", "", { setupCode, password: firstPassword, timezone: "America/Chicago" }), "setup");
   await answers(401, ask("/sign-in", "", { password: marked("wrong-sign-in-password") }), "a wrong password at sign-in");
-  const admin = (await answers(303, ask("/sign-in", "", { password }), "sign-in")).cookie;
+  const first = (await answers(303, ask("/sign-in", "", { password: firstPassword }), "sign-in")).cookie;
+  kept("first session", credential(first));
+  // The rest of the day goes on with the password it is changed to (#520), and with the session of the change.
+  const password = marked("changed-administrator-password");
+  const { current, next, again } = passwordChangeFields;
+  await answers(401, ask(passwordChangePath, first, { [current]: marked("wrong-current-password"), [next]: password, [again]: password }), "a change with a wrong current password");
+  const admin = (await answers(303, ask(passwordChangePath, first, { [current]: firstPassword, [next]: password, [again]: password }), "changing the password")).cookie;
   kept("session", credential(admin));
 
   const wall = (await answers(303, ask("/wall/connect", "", { serverUrl: origin }), "connecting a wall display")).cookie;

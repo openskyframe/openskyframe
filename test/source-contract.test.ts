@@ -172,6 +172,7 @@ const readsSystemClock: Record<string, string> = {
   "part-written-file.ts": "compares the system clock with a file's modification time, which the system clock gave it",
   "command.ts": "the health command's deadline, kept by the real timer it waits on",
   "browser/wall-connection-browser.ts": "the wall display's browser adapter: the clock it hands the connection module",
+  "browser/calendar-fallback.ts": "stands in for a wall script that failed, so nothing hands it the display's clock",
   "browser/wall-page-behaviours.ts": "where the page behaviours meet the browser: the wall display's clock the clock widget corrects",
 };
 
@@ -308,7 +309,7 @@ test("the benchmark household generator writes nothing except through the househ
   const imports = Array.from(generator.matchAll(/^import [^;]*? from "([^"]+)";$/gms), ([, module]) => module).sort();
   // The household store is the one way in to stored data; the rest is what the events and the password are made with.
   assert.deepEqual(imports, [
-    "./administration.ts", "./design-tokens.ts", "./directory-lock.ts", "./event-timing.ts", "./household-store.ts", "./household.ts",
+    "./administrator-password.ts", "./design-tokens.ts", "./directory-lock.ts", "./event-timing.ts", "./household-store.ts", "./household.ts",
     "./native-calendar.ts", "node:crypto",
   ]);
   const storeCalls = new Set(Array.from(generator.matchAll(/\bstore\.((?:\w+\.)*\w+)\(/g), ([, call]) => call));
@@ -389,8 +390,8 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
   "browser-script.ts": { why: "a file of the source and what is wrong with it, told to whoever changes the source", values: ["new Error (${file})", "new Error (${file} ${problem})"] },
   "client/client-configuration.ts": { why: "the configuration file's path, with nothing the file holds", values: ["report (${file})", "console.error (line)"] },
   "client/idle-link.ts": {
-    why: "off, on or show; the kind of an error; how many tries a power-up took, a count of the client's own; and why idle settings were refused, in the client's own words without the settings",
-    values: ["report (${command} ${errorName(error)})", "report (${tries})", "report (${errorName(error)})", "report (${message.refused})"],
+    why: "off, on or show; the kind of an error; powered up or powered off and how many tries it took, a count of the client's own; and why idle settings were refused, in the client's own words without the settings",
+    values: ["report (${command} ${errorName(error)})", "report (${done} ${tries})", "report (${done})", "report (${errorName(error)})", "report (${message.refused})"],
   },
   "client/idle-session.ts": {
     why: "the lines of display-power, whose script is checked below, and those of idle-link.ts, listed above",
@@ -400,6 +401,7 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
     why: "the kind of an error, how many seconds ago there was input and the page was heard (`heard`), without the night hours themselves, and the lines of display-power, which swayidle runs",
     values: [
       "report (line: string)", "report (${errorName(error)})", "report (${errorName(error)})", "report (${Math.round((now - lastInput) / 1_000)} ${heard})", "report (${heard})",
+      "report (${errorName(error)})", "report (${errorName(error)})",
       "console.log (line)", "console.error (${why})", "console.log (saved === 0 ? : ${saved})", "console.error (${errorName(error)})", "console.log (${line})",
       "console.error (${errorName(error)})", "console.error (${ownWords(error) ?? errorName(error)})",
     ],
@@ -412,9 +414,9 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
     ],
   },
   "command.ts": {
-    why: "the prompt for the recovery key, which never shows what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal. Only the health command's goes to a log, the journal of the server package's unit (ExecStartPost) and the health log of the image: a working server's versions, or what is wrong in the source's own words, numbers and versions. In the operational log, words from fixed lists, numbers and versions",
+    why: "the prompts for the recovery key and the administrator password, which never show what is typed, and the answer to whoever ran the command, such as the setup code they asked for: it goes to their terminal. Only the health command's goes to a log, the journal of the server package's unit (ExecStartPost) and the health log of the image: a working server's versions, or what is wrong in the source's own words, numbers and versions. In the operational log, words from fixed lists, numbers and versions",
     values: [
-      "log ({ archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion })", "log ({ reason: restored.reason })",
+      "log ({ archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion })", "log ({ reason: restored.reason })", "log ({ reason: reset.reason })",
       "log ({ version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion })", "log ({ reason: prepared.reason, backupReason: prepared.backupFailureReason })",
       "log ({ reason: prepared.reason })", "log ({ ...completed.to })", "log ({ reason: completed.reason })", "log ({ reason, ...rolledBack.to })",
       "log ({ reason: rolledBack.reason })", "log ({ outcome: asked.told.result, part: asked.told.part })", "log ({ outcome: answer.status === 0 ? : })",
@@ -480,7 +482,7 @@ test("a field of the operational log that takes any text, not a word from a fixe
   // version: the application's own. name: a migration's, in the source. path: loggedPath. error: errorName. type: a widget's registered type.
   assert.equal(anyText, "error name path type version");
   assert.deepEqual(Object.keys(lists).sort(), [
-    "BackupFailureReason", "BackupKind", "DestinationNotConfirmedReason", "InstallStepPartName", "RecoveryKeyCheckOutcome", "RestoreFailureReason",
+    "BackupFailureReason", "BackupKind", "DestinationNotConfirmedReason", "InstallStepPartName", "PasswordResetFailureReason", "RecoveryKeyCheckOutcome", "RestoreFailureReason",
     "ScheduledBackupCheckFailureReason", "StartFailureReason", "UpdateNotStartedReason", "UpdateRefusalReason", "UpdateRolledBackReason",
   ]);
 });
@@ -523,8 +525,8 @@ test("the only command that a unit or the image runs by itself is health, whose 
 
 /** What the scripts of the two packages and the Compose path write: for each, the variables its output commands carry. */
 const scriptVariables: Record<string, string> = {
-  // Counts and seconds, and what wlopm says of the outputs, which is looked at and not shown.
-  "client/display-power": "outputs shown",
+  // Counts, up or down, what wlopm says of the outputs, which is looked at and not shown, and what it says of a change it did not make.
+  "client/display-power": "2 outputs said shown",
   "client/kiosk-client": "given missing waited",
   // An option refused as none of Firefox's, from the machine's own settings.
   "client/kiosk-session": "HOME option",

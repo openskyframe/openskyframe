@@ -1,6 +1,6 @@
 // The paths of the addresses the server serves. Each is a fixed text of the source: what an address is about, such as
 // an event or a date, is in its query, so no path holds anything of the household, a pairing code or a token.
-import { displayAppearancePath, displayIdlePath } from "./admin-view.ts";
+import { displayAppearancePath, displayIdlePath, passwordChangePath } from "./admin-view.ts";
 import { backupPaths } from "./backup-view.ts";
 import * as wallAddresses from "./browser/wall-addresses.ts";
 import { choresPaths } from "./chores.ts";
@@ -15,7 +15,7 @@ import { wallPinPaths } from "./wall-pin.ts";
 /** Every path the server serves, the wall's by being a text that begins with a slash in the module that declares them. */
 export const servedPaths: ReadonlySet<string> = new Set([
   "/", "/setup", "/sign-in", "/sign-out", "/admin", "/admin/calendar", "/admin/displays", "/admin/displays/revoke",
-  displayAppearancePath, displayIdlePath, healthPath, stylesheetPath,
+  displayAppearancePath, displayIdlePath, passwordChangePath, healthPath, stylesheetPath,
   ...[backupPaths, choresPaths, diagnosticsPaths, profilesPaths, restoredPaths, wallLayoutPaths, wallPinPaths].flatMap((paths) => Object.values(paths)),
   ...Object.values(wallAddresses).filter((value) => typeof value === "string").filter((value) => value.startsWith("/")),
 ]);
