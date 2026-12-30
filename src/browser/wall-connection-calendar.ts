@@ -8,7 +8,7 @@ import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { CalendarView, WallDisplayAdapters } from "./wall-connection.ts";
 
 export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: CalendarView) {
-  const { page } = adapters;
+  const { page, idleness } = adapters;
   const parameters = calendarViewParameters(view.shows);
   // The disconnected page it drops to: of its kind with no date when its address names none, so that the wall goes on
   // following today when the server answers again; otherwise of the view it shows.
@@ -16,6 +16,15 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
   // The snapshot it asks for names what its address names, its kind alone when it follows today, so that the reply's
   // widgets, whose links carry the view the address names, are the page's and the reply has the page's revision.
   const asks = view.followsToday ? carriedSnapshotParameters({ kind: view.shows.kind }) : parameters;
+
+  let saysNotShown = false;
+
+  function sayNotShown() {
+    saysNotShown = true;
+    page.sayCalendarNotShown();
+    // A picture that began meanwhile shows the same calendar.
+    idleness?.endPicture();
+  }
 
   async function keepAndReveal() {
     // The calendar does not wait for the lock to keep it, which the browser can take long to grant, unless the display was
@@ -43,12 +52,15 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       page.goTo(disconnectedCalendarViewUrl(dropsTo));
       return false;
     }
+    // The page opens its calendar again by itself, and asks for nothing.
+    if (saysNotShown) return false;
     if (!atOnce) page.reveal();
     return true;
   }
 
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ ...asks }),
+    lockIsLate: sayNotShown,
     /**
      * Keeps the page's own calendar. A page that cannot, as when the browser refuses the lock,
      * could neither clear what a disconnection left nor keep a later calendar, and does not ask for one: it says that
@@ -58,7 +70,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       try {
         return await keepAndReveal();
       } catch {
-        page.sayCalendarNotShown();
+        sayNotShown();
         return false;
       }
     },

@@ -267,6 +267,20 @@ test("a held page that the browser puts away keeps nothing of the calendar, its 
   assert.deepEqual([page.instructions.at(-1), page.readOnly()], ["hide everything", undefined]);
 });
 
+test("a picture that began over a calendar view still waiting for the lock ends once the calendar is said not to be shown", async () => {
+  const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+  storage.holdLock();
+  await settled();
+  const idleness = inMemoryIdleness({ covered: false });
+  const page = inMemoryPage(monthView);
+  connectWallDisplay({ storage, clock, network: inMemoryNetwork(clock), page, idleness });
+  idleness.start();
+  clock.advance(119_999);
+  assert.deepEqual([page.saysNotShown(), idleness.holdsPage()], [false, true]);
+  clock.advance(1);
+  assert.deepEqual([page.saysNotShown(), idleness.holdsPage()], [true, false]);
+});
+
 test("a calendar view is on screen before it has kept its snapshot, unless the display was disconnected", async () => {
   for (const disconnected of [false, true]) {
     const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];

@@ -26,6 +26,13 @@ export const longestWaitBetweenExpiryChecks = 60_000;
  */
 export const longestDeparture = 30_000;
 
+/**
+ * How often, and how many times, a page that has opened looks whether it has the lock on what the display keeps, before
+ * it stops standing there as current: two minutes. A service worker that was being replaced has held it for a minute
+ * (#538). The looks are counted and not the time, since a display that slept in between gave nobody the lock.
+ */
+export const lockWait = { between: 15_000, times: 8 } as const;
+
 /** How long after it says that the calendar is not shown, and after each try, a calendar view tries to open it again (calendar-fallback.ts). */
 export const calendarRetryInterval = 60_000;
 

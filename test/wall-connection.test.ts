@@ -72,9 +72,14 @@ function wallDisplay(now = noon) {
       markedDisconnected: snapshots.wasDisconnected(),
       requests: network.requests.length,
     }), appearance, { idleSettings });
-    connectWallDisplay({ storage, clock, network, page });
+    // What was kept as each request was sent.
+    const keptAtRequest: (KeptSnapshot | undefined)[] = [];
+    connectWallDisplay({ storage, clock, page, network: { ...network, request: (asked) => {
+      keptAtRequest.push(snapshots.lastKept());
+      return network.request(asked);
+    } } });
     const moment = (told: string) => moments.filter((each) => each.told === told);
-    return { network, page, moments, moment };
+    return { network, page, moments, moment, keptAtRequest };
   }
 
   // #34: the disconnected calendar page.
@@ -123,7 +128,7 @@ test("a month view that opens on a display that was not disconnected is shown at
   display.storage.holdLock();
   await settled();
 
-  const { moments, page, network } = display.openMonthView();
+  const { moments, page, network, keptAtRequest } = display.openMonthView();
   assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, true]);
   await settled();
   assert.deepEqual([display.snapshots.lastKept(), network.requests.length], [undefined, 0]);
@@ -132,7 +137,7 @@ test("a month view that opens on a display that was not disconnected is shown at
 
   assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
   assert.equal(network.requests.length, 1);
-  const kept = display.snapshots.lastKept();
+  const [kept] = keptAtRequest;
   assert.equal(kept?.month, "2027-06");
   assert.equal(kept?.title, "June 2027");
   assert.equal(kept?.calendarHtml, june);
@@ -291,6 +296,107 @@ test("a calendar view says that its calendar is not shown when the browser refus
     assert.deepEqual([network.requests.length, page.saysNotShown(), snapshots.wasDisconnected()], [0, true, disconnected], name);
   }
 });
+
+/** Two minutes awake, after which a page has waited long enough for the lock, and all of it but a moment. */
+const lockWait = 120_000;
+
+for (const disconnected of [false, true]) {
+  test(`a month view on a display that was ${disconnected ? "" : "not "}disconnected says that its calendar is not shown once another page has held the lock for two minutes, and no sooner, and neither shows it nor asks for anything when the lock comes after that`, async () => {
+    const display = wallDisplay();
+    if (disconnected) display.snapshots.markDisconnected();
+    display.clock.advance(1_000);
+    display.storage.holdLock();
+    await settled();
+    const { page, moments, network } = display.openMonthView();
+    display.clock.advance(lockWait - 1);
+    await settled();
+    assert.deepEqual([page.revealed(), page.saysNotShown(), network.requests.length], [!disconnected, false, 0]);
+    display.clock.advance(1);
+    await settled();
+    assert.deepEqual([page.revealed(), page.saysNotShown(), display.clock.waiting()], [false, true, 0]);
+    assert.equal(display.snapshots.lastKept(), undefined, "only the lock's holder writes the snapshot");
+
+    display.storage.letGoOfLock();
+    await settled();
+    display.clock.advance(60_000);
+    await settled();
+    assert.deepEqual([page.revealed(), page.saysNotShown(), network.requests.length], [false, true, 0]);
+    assert.deepEqual(moments.map((each) => each.told), disconnected ? ["say not shown"] : ["reveal", "say not shown"]);
+  });
+}
+
+test("a month view that is granted the lock within two minutes goes on as any does, with no timer left of that wait", async () => {
+  const display = wallDisplay();
+  display.storage.holdLock();
+  await settled();
+  const { page, network } = display.openMonthView();
+  display.clock.advance(lockWait - 1);
+  await settled();
+  display.storage.letGoOfLock();
+  await settled();
+  // The request's own timeout is the only one.
+  assert.deepEqual([network.requests.length, display.clock.waiting()], [1, 1]);
+  network.requests[0].reply(200, snapshotReply(june, display.clock.now()));
+  await settled();
+  display.clock.advance(14_999);
+  await settled();
+  assert.deepEqual([page.revealed(), page.saysNotShown(), network.requests.length], [true, false, 1]);
+});
+
+test("time that the display sleeps, or by which its clock is set, does not count as waiting for the lock", async () => {
+  const display = wallDisplay();
+  display.storage.holdLock();
+  await settled();
+  const { page } = display.openMonthView();
+  display.clock.advance(20_000);
+  display.clock.setBack(-2 * day);
+  display.clock.sleep(2 * day);
+  // As it wakes, the timer that came due meanwhile runs.
+  display.clock.advance(60_000);
+  await settled();
+  assert.deepEqual([page.revealed(), page.saysNotShown()], [true, false]);
+  display.clock.advance(lockWait);
+  await settled();
+  assert.deepEqual([page.revealed(), page.saysNotShown()], [false, true]);
+});
+
+test("a month view that is being left for the page the household pressed for does not say that its calendar is not shown while that page may still be arriving", async () => {
+  const display = wallDisplay();
+  display.storage.holdLock();
+  await settled();
+  const { page } = display.openMonthView();
+  display.clock.advance(lockWait - 5_000);
+  page.startLeaving();
+  display.clock.advance(20_000);
+  await settled();
+  assert.equal(page.saysNotShown(), false);
+  display.clock.advance(30_000);
+  await settled();
+  assert.equal(page.saysNotShown(), true);
+});
+
+for (const [what, view] of Object.entries({
+  "an event's details": { kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true },
+  "the meal plan": { kind: "meal plan", replyUrl: "/wall/meals/reply", revision: "1" },
+  "the chores page": { kind: "chores" },
+  "a list's page": { kind: "lists confirmation" },
+} as unknown as Record<string, Parameters<typeof inMemoryPage>[0]>)) {
+  test(`${what} goes to the disconnected calendar once another page has held the lock for two minutes, as when the browser refuses the lock`, async () => {
+    const { storage, clock } = wallDisplay();
+    storage.holdLock();
+    await settled();
+    const network = inMemoryNetwork(clock);
+    const page = inMemoryPage(view);
+    connectWallDisplay({ storage, clock, network, page });
+    clock.advance(lockWait - 1);
+    await settled();
+    assert.deepEqual([page.instructions, network.requests.length], [["reveal"], 0]);
+    clock.advance(1);
+    await settled();
+    assert.deepEqual([page.instructions.slice(0, 2), network.requests.length, clock.waiting()], [["reveal", "hide"], 0, 0]);
+    assert.match(page.instructions[2], /^go to \/wall\/calendar\?disconnected=1/);
+  });
+}
 
 test("a month view starts asking only when the browser can open the disconnected calendar page without the server", async () => {
   const display = wallDisplay();
@@ -1318,10 +1424,10 @@ async function displayWithAgenda(now = noon) {
 
 test("a live agenda view has kept its own calendar, without links, with its view and date as it asks the server for the first time, and a lost connection sends the display to the disconnected page of that agenda", async () => {
   const display = wallDisplay();
-  const { moments, moment, network } = display.openMonthView({ shows: agendaShown, title: agendaTitle, calendarHtml: agenda });
+  const { moments, moment, network, keptAtRequest } = display.openMonthView({ shows: agendaShown, title: agendaTitle, calendarHtml: agenda });
   await settled();
 
-  const kept = display.snapshots.lastKept();
+  const [kept] = keptAtRequest;
   assert.equal(kept?.view, "agenda");
   assert.equal(kept?.date, "2027-06-10");
   assert.equal(kept?.month, undefined);
@@ -2339,10 +2445,10 @@ test("a snapshot reply's appearance is kept with the snapshot, and the one a lat
 test("an opened month view has kept the appearance it states as it asks the server for the first time, so a display that loses the server before its first reply is still drawn in it", async () => {
   const display = wallDisplay();
 
-  display.openMonthView({}, {}, darkAndReduced);
+  const { keptAtRequest } = display.openMonthView({}, {}, darkAndReduced);
   await settled();
 
-  assert.deepEqual(display.snapshots.lastKept()?.appearance, darkAndReduced);
+  assert.deepEqual(keptAtRequest.map((kept) => kept?.appearance), [darkAndReduced]);
 });
 
 test("a snapshot reply that is not kept changes no appearance, and one without an appearance leaves the page as it is", async () => {
@@ -2456,9 +2562,9 @@ for (const { view } of livePages) {
 
 test("a snapshot reply's idle settings are kept with the snapshot, and an opened month view has kept those it states as it asks the server for the first time", async () => {
   const display = wallDisplay();
-  const { network } = display.openMonthView({}, {}, lightAndFull, darkAfterAnHour);
+  const { network, keptAtRequest } = display.openMonthView({}, {}, lightAndFull, darkAfterAnHour);
   await settled();
-  assert.deepEqual(display.snapshots.lastKept()?.idleSettings, darkAfterAnHour);
+  assert.deepEqual(keptAtRequest.map((kept) => kept?.idleSettings), [darkAfterAnHour]);
 
   network.requests[0].reply(200, { ...snapshotReply(june, noon), idleSettings: defaultIdleSettings });
   await settled();
@@ -2532,10 +2638,10 @@ for (const [shows, title] of [
 
   test(`an opened ${shows.kind} view has kept the appearance it states as it asks the server for the first time`, async () => {
     const display = wallDisplay();
-    display.openMonthView({ shows, title, calendarHtml }, {}, darkAndReduced);
+    const { keptAtRequest } = display.openMonthView({ shows, title, calendarHtml }, {}, darkAndReduced);
     await settled();
 
-    const kept = display.snapshots.lastKept();
+    const [kept] = keptAtRequest;
     assert.equal(kept?.view, shows.kind);
     assert.deepEqual(kept?.appearance, darkAndReduced);
   });
@@ -2736,10 +2842,10 @@ test("a snapshot reply with perimeterHtml is kept with it, and the disconnected 
 test("an opened month view has kept its own regions, without links, with its calendar as it asks the server for the first time", async () => {
   const display = wallDisplay();
 
-  display.openMonthView({ perimeterHtml: rightRegion });
+  const { keptAtRequest } = display.openMonthView({ perimeterHtml: rightRegion });
   await settled();
 
-  const kept = display.snapshots.lastKept();
+  const [kept] = keptAtRequest;
   assert.equal(kept?.perimeterHtml, rightRegion);
   assert.doesNotMatch(kept.perimeterHtml, /<a\b|href=/);
   assert.equal(kept.calendarHtml, june);

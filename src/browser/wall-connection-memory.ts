@@ -81,11 +81,13 @@ export function inMemoryClock(startingAt: number) {
         const next = timers.filter((timer) => timer.due <= end).sort((a, b) => a.due - b.due)[0];
         if (!next) break;
         timers = timers.filter((timer) => timer !== next);
-        time = next.due;
+        time = Math.max(time, next.due);
         next.action();
       }
       time = end;
     },
+    /** The display sleeps for this long: the clock goes on, and no timer runs before time next passes awake. */
+    sleep(duration: number) { time += duration; },
     /** How many timers are waiting. */
     waiting: () => timers.length,
     /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */

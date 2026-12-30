@@ -31,6 +31,16 @@ async function addressesOf(wall: Page, origin: string) {
   return { ...onCalendar, ...await hrefs({ "the edit form": "Edit", "the delete confirmation": "Delete" }) };
 }
 
+/** Has another page of the display hold the lock on what it keeps, which can mark the display disconnected first. */
+const holdLock = (other: Page, disconnected = false) => other.evaluate(({ key, disconnected }) => new Promise<void>((holds) => {
+  if (disconnected) localStorage.setItem(`${key}.disconnected`, String(Date.now()));
+  void navigator.locks.request(key, () => {
+    holds();
+    return new Promise<void>((release) => { Object.assign(globalThis, { release }); });
+  });
+}), { key: snapshotKey, disconnected });
+const letGoOfLock = (other: Page) => other.evaluate(() => (globalThis as unknown as { release(): void }).release());
+
 /** What is on screen of a page: its form or, on a calendar view, the event in its month. */
 const contentOf = (wall: Page, page: string) => page.includes("calendar") ? wall.locator("main td").getByText("Dentist") : wall.locator("form[data-event-mutation]");
 
@@ -73,22 +83,39 @@ test("an event form and a calendar view show their content while another window 
     for (const [page, address] of Object.entries({ ...forms, "the calendar": origin + month })) {
       const which = `${page}, ${disconnected ? "" : "not "}disconnected`;
       await wall.goto("about:blank");
-      await other.evaluate(({ key, disconnected }) => new Promise<void>((holds) => {
-        if (disconnected) localStorage.setItem(`${key}.disconnected`, String(Date.now()));
-        void navigator.locks.request(key, () => {
-          holds();
-          return new Promise<void>((release) => { Object.assign(globalThis, { release }); });
-        });
-      }), { key: snapshotKey, disconnected });
+      await holdLock(other, disconnected);
       await wall.goto(address);
       const content = contentOf(wall, page);
       if (disconnected) {
         await wall.waitForTimeout(300);
         assert.equal(await content.isVisible(), false, which);
       } else assert.equal(await content.isVisible(), true, which);
-      await other.evaluate(() => (globalThis as unknown as { release(): void }).release());
+      await letGoOfLock(other);
       await content.waitFor();
       assert.equal(await other.evaluate((key) => localStorage.getItem(`${key}.disconnected`), snapshotKey), null, which);
     }
   }
+});
+
+test("a month on screen whose lock another window never lets go of says after two minutes that the calendar is not shown, and shows it again by itself once the lock is free", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, display, dataDirectory } = await pairedEditingWall(t);
+  storeDentist(dataDirectory);
+  const wall = await replaceWithNewPage(paired);
+  const other = await display.newPage();
+  await other.goto(origin + stylesheetPath);
+  await holdLock(other);
+  await wall.clock.install();
+  await wall.goto(origin + month);
+  const dentist = contentOf(wall, "the calendar");
+  const notShown = wall.getByRole("heading", { name: "Calendar not shown", exact: true });
+  await wall.clock.runFor(100_000);
+  assert.deepEqual([await dentist.isVisible(), await notShown.isVisible()], [true, false]);
+  await wall.clock.runFor(30_000);
+  await notShown.waitFor();
+  assert.equal(await dentist.count(), 0);
+  await letGoOfLock(other);
+  // Just past the try a minute later: the server has 10 seconds by the same clock to answer it.
+  await wall.clock.runFor(51_000);
+  await dentist.waitFor();
+  assert.equal(await notShown.count(), 0);
 });

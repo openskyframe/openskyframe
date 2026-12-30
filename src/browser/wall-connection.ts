@@ -494,7 +494,8 @@ export function connectWallDisplay(display: WallDisplayAdapters) {
   if (view === undefined) return;
   // Firefox freezes a page that it keeps in its back-forward cache, right after telling it that it was put away and then
   // that its visibility changed. A lock that the page asks for in between is given to it and stays taken, and the next
-  // live page waits for that lock before it is shown. What was asked for before is no danger: Firefox does not keep a
+  // live page waits for that lock before it asks the server anything, and on a display that was disconnected before it is
+  // shown. What was asked for before is no danger: Firefox does not keep a
   // page that waits for a lock.
   let putAway = false;
   const page: WallPage = {
