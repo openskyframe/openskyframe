@@ -1,7 +1,7 @@
 // Where a day view or a week view on screen is scrolled to while its all-day events come, go and change size (#473): one
 // that nobody has scrolled opens anew, so that its hours are never left out of sight. The room itself is in
-// all-day-room.test.ts, what is kept from page to page in all-day-place-kept.test.ts, and a narrow window that is low for
-// its text size in all-day-low-window.test.ts.
+// all-day-room.test.ts, what is kept from page to page in all-day-place-kept.test.ts, and a window with too little
+// height for the hours in all-day-low-window.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addAllDay, date, day, household, measured, narrow, opensAtHalf, removeAllDay, scrollTo, settled, shown, shows, wide } from "./all-day-view.ts";

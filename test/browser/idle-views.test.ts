@@ -206,7 +206,7 @@ for (const [view, theme, meals, options] of [
   });
 }
 
-test("the picture of a day view that a narrow window, low for its text size, scrolls whole begins as the page, with the toolbar and some all-day events gone under the date", { timeout: 90_000 }, async (t) => {
+test("the picture of a day view that a window with too little height for the hours scrolls whole begins as the page, with the toolbar and some all-day events gone under the date", { timeout: 90_000 }, async (t) => {
   const { wall, admin } = await idleView(t, "day", "light", { allDayEvents: 10, textSize: 200 });
   await wall.setViewportSize({ width: 600, height: 1000 });
   await run(wall, 1000);

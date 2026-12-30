@@ -253,7 +253,7 @@ export const displayTimeAtRefreshAttribute = "data-display-time-at-refresh";
  */
 export const labelPlaceProperties = { across: "--label-across", down: "--label-down" } as const;
 /**
- * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * The height the week view's tallest date heading needs, which the script keeps on what holds the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
  */
 export const weekHeadingProperty = "--week-date-heading-needed";

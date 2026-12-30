@@ -78,7 +78,7 @@ export function wallDay(
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>`;
   const calendarHtml = `${filterStatus(calendar)}
-      <div class="day-view" ${wallHooks.allDayScrolls}>
+      <div class="hours-room"><div class="day-view" ${wallHooks.allDayScrolls}>
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
         <div class="meals-and-hours" role="group" aria-label="All-day and timed regions, ${shownDate}" tabindex="0">
         <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
@@ -86,7 +86,7 @@ export function wallDay(
         ${timedRegionHtml}
         </div>
         ${emptyMessage(filtered, "on this day")}
-      </div>`;
+      </div></div>`;
   const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...filterRevision(calendar, filtered),

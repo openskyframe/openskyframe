@@ -135,7 +135,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 
   /**
    * How much of a week or a day has gone out of sight under its dates where the page's centre scrolls all of the view, as in
-   * a narrow window that is low for its text size: the dates stay in place at the top, and the picture has the calendar begin there.
+   * a window that leaves the hours too little height: the dates stay in place at the top, and the picture has the calendar begin there.
    */
   function goneUnderDates(calendar: IdleElement) {
     const [view, date] = [calendar.querySelector(".day-view, .week-view"), calendar.querySelector(".day-view h2, .week-view h2")];
@@ -202,12 +202,14 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   function placeOf(calendar: IdleElement, heading: IdleElement, shows: CalendarViewAddress): CalendarPlace {
     const { x, y: top, width, bottom } = calendar.getBoundingClientRect();
     const y = top + goneUnderDates(calendar);
+    // A week or a day that the page's centre scrolls whole reaches out of the calendar's box, with the calendar's edge, 1 px, about it.
+    const foot = Math.max(bottom, ...Array.from(calendar.querySelectorAll(".hours-room > *"), (part) => part.getBoundingClientRect().bottom + 1));
     const title = heading.getBoundingClientRect();
     const shown = shorterTitle(heading, shows);
     const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
     return {
       rem: parseFloat(browser.getComputedStyle(root).fontSize),
-      calendar: { x, y, width, bottom: Math.min(bottom, find("main")?.getBoundingClientRect().bottom ?? bottom),
+      calendar: { x, y, width, bottom: Math.min(foot, find("main")?.getBoundingClientRect().bottom ?? foot),
         ...shows.kind === "month" ? datesOfMonth(calendar, y) : datesOfOther(shows.kind, calendar, { x, y }) },
       title: { x: title.x, y: title.y, ...shown !== undefined && { shown } },
       ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },

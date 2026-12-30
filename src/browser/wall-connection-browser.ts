@@ -11,11 +11,11 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  allDayHeightProperty, calendarNotShownParts, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
+  allDayHeightProperty, calendarNotShownParts, dayDateHeightProperty, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
   monthWeekProperty, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
-import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
+import { drawMonthAsWritten, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
@@ -435,30 +435,36 @@ export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
 }
 
 /** What stops the watch on the week headings each holder last drew: one watch for each holder, its latest drawing's. */
-const weekHeadingWatches = new WeakMap<PageElement, () => void>();
+const dateHeadingWatches = new WeakMap<PageElement, () => void>();
 
 type Sized = PageElement & {
   getBoundingClientRect(): { height: number };
   style: { setProperty(name: string, value: string): void };
 };
 
+/** What holds a week view, and is given the height of its row of dates: the stylesheet reckons the room for the hours there. */
+const weekRoom = ".hours-room:has(> .week-view)";
+
 /**
  * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
  * view: the live page, the calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is
- * drawn.
+ * drawn. Of a day view it gives the page's centre the height of the date. The stylesheet reckons the room for the hours by both.
  */
-export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+export function fitDateHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
   // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
-  weekHeadingWatches.get(within)?.();
-  weekHeadingWatches.delete(within);
-  const week = within.querySelector(".week-view") as Sized | null;
+  dateHeadingWatches.get(within)?.();
+  dateHeadingWatches.delete(within);
+  const watched = (action: () => void, ...headings: Sized[]) => { dateHeadingWatches.set(within, resizeWatcher(browser)(headings)(action)); };
+  const date = within.querySelector(".day-view > h2") as Sized | null;
+  const page = date && within.closest("main") as Sized | null;
+  if (page) keepBarClear({ bar: date, page, property: dayDateHeightProperty, whenResized: (action) => watched(action, date) });
+  const week = within.querySelector(weekRoom) as Sized | null;
   if (!week) return;
   // A heading's content: its link on a live page, its date once the links are taken out of a kept snapshot.
   const headings = Array.from(week.querySelectorAll(".week h2 > :first-child")) as Sized[];
-  const watch = resizeWatcher(browser)(headings);
   keepWeekHeadingsWhole({
     headings, week, property: weekHeadingProperty, outline: focusOutlineRoom,
-    whenResized: (action) => { weekHeadingWatches.set(within, watch(action)); },
+    whenResized: (action) => watched(action, ...headings),
   });
 }
 
@@ -471,14 +477,14 @@ type Laid = Placed & Scrolling & Pick<Sized, "style"> & {
 };
 
 /**
- * A day view or a week view as it is laid out, and what scrolls it. In a narrow window that is low for its text size that
+ * A day view or a week view as it is laid out, and what scrolls it. In a window that leaves the hours less than their least height that
  * is the page's centre, with the toolbar and all of the view (`whole`), as the stylesheet has it.
  */
 function hoursView(within: PageElement) {
   const view = within.querySelector(".day-view, .week-view") as Laid | null;
   const hours = (view?.querySelector(".meals-and-hours") ?? view) as Laid | null;
   if (!view || !hours) return undefined;
-  const centre = hours.ownerDocument?.defaultView?.getComputedStyle(hours).overflowY === "visible" ? view.closest("main") as Laid | null : null;
+  const centre = hours.ownerDocument?.defaultView?.getComputedStyle(hours).overflowY !== "auto" ? view.closest("main") as Laid | null : null;
   return { view, scroller: centre ?? hours, whole: centre !== null };
 }
 
@@ -719,7 +725,7 @@ function holdScrolled(browser: Scrolled, centre: PageElement | null, release: ((
 
 /** Keeps the headings of a week whole for once, on a calendar that is gone before any of them can change its size. */
 function fitWeekHeadingsNow(within: PageElement) {
-  const week = within.querySelector(".week-view") as Sized | null;
+  const week = within.querySelector(weekRoom) as Sized | null;
   if (week) keepWeekHeadingsWhole({ headings: Array.from(within.querySelectorAll(".week h2 > :first-child")) as Sized[], week, property: weekHeadingProperty, outline: focusOutlineRoom, whenResized: () => {} });
 }
 
@@ -881,7 +887,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     refresh.hidden = snapshotCalendar.hidden = false;
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
-    fitWeekHeadings(browser, snapshotCalendar);
+    fitDateHeadings(browser, snapshotCalendar);
     fitMonth(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
@@ -1135,7 +1141,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
   const fitCalendar = (centre: PageElement) => {
     fitRegions?.();
-    fitWeekHeadings(browser, centre);
+    fitDateHeadings(browser, centre);
     fitAllDay(browser, centre);
     fitMonth(browser, centre);
   };

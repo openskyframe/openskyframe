@@ -59,7 +59,7 @@ const measured = (page: Page) => page.evaluate(() => {
   const box = (element: Element) => element.getBoundingClientRect();
   const view = document.querySelector(".day-view, .week-view")!;
   const hours = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours")!;
-  const scroller = getComputedStyle(hours).overflowY === "visible" ? view.closest("main")! : hours;
+  const scroller = getComputedStyle(hours).overflowY !== "auto" ? view.closest("main")! : hours;
   const datesFoot = box(view.querySelector("h2")!).bottom;
   const allDay = [...view.querySelectorAll(".all-day-region, .lanes > li")].map(box);
   const bar = document.querySelector("nav.navigation-bar");
@@ -76,7 +76,7 @@ const measured = (page: Page) => page.evaluate(() => {
 const scrollTo = async (page: Page, top: number | "end") => {
   await page.locator(".day-view, .week-view").evaluate((view, top) => {
     const hours = view.matches(".week-view") ? view : view.querySelector(".meals-and-hours")!;
-    const scroller = getComputedStyle(hours).overflowY === "visible" ? view.closest("main")! : hours;
+    const scroller = getComputedStyle(hours).overflowY !== "auto" ? view.closest("main")! : hours;
     scroller.scrollTop = top === "end" ? scroller.scrollHeight : top;
   }, top);
   await settled(page);

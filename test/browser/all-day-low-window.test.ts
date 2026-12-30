@@ -1,50 +1,80 @@
-// A day view or a week view in a narrow window that is low for its text size (#473): which windows scroll it whole, with its
-// toolbar, since its hours would have too little height to scroll in alone, and where it is scrolled to there.
+// A day view or a week view in a small window (#473): its hours have a least height in every window, about two of them,
+// and where the window leaves them less the view scrolls whole, with its toolbar, and they have all of the window but for
+// the dates and the navigation bar; and where it is scrolled to there.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { withDatabase } from "../recorded-household.ts";
 import { addAllDay, date, household, measured, opensAtHalf, settled, shown } from "./all-day-view.ts";
 import { pairedEditingWall } from "./support.ts";
 
-// By text size: windows that scroll the view whole, and windows that leave its hours a scroller of their own. The first of each
-// are screens there are. The others lie on both sides of a limit, 1 px from it.
-const windows = {
-  100: { whole: [[600, 635], [560, 815], [383, 899]], alone: [[600, 1000], [600, 636], [560, 816], [383, 900]] },
-  125: { whole: [[1024, 699]], alone: [[1024, 768], [1024, 700]] },
-  150: { whole: [[1024, 763]], alone: [[1024, 768], [1024, 764]] },
-  200: { whole: [[1024, 768], [600, 1000], [1024, 891], [768, 991]], alone: [[768, 1024], [1024, 892], [768, 992], [1120, 1056]] },
-} as const;
+// Of any size: small, large, wide and low, and narrow and high. None is chosen for where the rule changes.
+const windows = [[320, 640], [600, 636], [600, 1000], [768, 1024], [1024, 768], [1119, 600], [1120, 1056], [1920, 1080]];
+// Without a profile, each of these has room for the hours at its text size, and keeps a scroller for them alone.
+const alone = { 100: ["600 by 1000", "768 by 1024", "1024 by 768"], 150: ["1024 by 768"], 200: ["768 by 1024", "1920 by 1080"] } as const;
 
-for (const textSize of [100, 125, 150, 200] as const) {
-  test(`with text at ${textSize}%, a day and a week scroll whole in the windows that leave their hours too little height, and nowhere else: an hour or more is in sight at once in each, in Liberation Sans and DejaVu Sans`, { timeout: 90_000 }, async (t) => {
-    const { wall, origin } = await pairedEditingWall(t, { viewport: { width: 1024, height: 768 }, textSize });
+function addProfiles(dataDirectory: string, from: number, to: number) {
+  withDatabase(dataDirectory, (database) => {
+    const add = database.prepare("INSERT INTO household_profiles (id, name, colour, position) VALUES (?, ?, 'teal', ?)");
+    for (let index = from; index <= to; index++) add.run(`3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b0${index}`, `Profile ${index}`, index);
+  });
+}
+
+for (const textSize of [100, 150, 200] as const) {
+  test(`with text at ${textSize}%, the hours of a day and a week scroll alone only with a height of two hours or more, in any window with no profile, two and eight, and else with all of the view, in Liberation Sans and DejaVu Sans`, { timeout: 120_000 }, async (t) => {
+    const { wall, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1024, height: 768 }, textSize });
     const findings: string[] = [];
-    // A date whose week has a long name and whose own is the longest there is.
-    for (const view of ["week", "day"]) {
-      await wall.goto(`${origin}/wall/calendar?view=${view}&date=2027-09-29`);
-      await shown(wall);
-      for (const font of ["Liberation Sans", "DejaVu Sans"]) {
-        await wall.evaluate((font) => { document.documentElement.style.fontFamily = `"${font}"`; }, font);
-        for (const [expected, sizes] of Object.entries(windows[textSize])) for (const [width, height] of sizes) {
-          await wall.setViewportSize({ width, height });
-          await settled(wall);
-          const { whole, room, hour } = await wall.evaluate(async () => {
-            const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-            const hours = document.querySelector(".week-view, .meals-and-hours")!;
-            const whole = getComputedStyle(hours).overflowY === "visible";
-            const main = document.querySelector("main")!;
-            if (whole) main.scrollTop = main.scrollHeight;
-            await new Promise(requestAnimationFrame);
-            const foot = Math.min(hours.getBoundingClientRect().bottom, box("nav.navigation-bar").top);
-            const measured = { whole, room: foot - box(".calendar h2").bottom, hour: box(".hours > li").height };
-            main.scrollTop = 0;
-            return measured;
-          });
-          const says = `${view}, ${font}, ${width} by ${height}: ${Math.round(room)} px for hours of ${hour}, ${whole ? "whole" : "alone"}`;
-          t.diagnostic(says);
-          if (whole !== (expected === "whole") || room < hour) findings.push(says);
+    let least = { room: Infinity, says: "" };
+    for (const profiles of [0, 2, 8]) {
+      if (profiles) addProfiles(dataDirectory, profiles === 2 ? 1 : 3, profiles);
+      // Until then the view says that it has no events.
+      if (profiles === 2) addAllDay(dataDirectory, 1, 1, "2027-09-29");
+      if (profiles === 8) {
+        // The calendar says over its dates what it hides.
+        await wall.getByRole("button", { name: "Hide events for Profile 8" }).click();
+        await wall.locator(".profile-filter-status").waitFor();
+      }
+      // A date whose week has a long name and whose own is the longest there is.
+      for (const view of ["week", "day"]) {
+        await wall.goto(`${origin}/wall/calendar?view=${view}&date=2027-09-29`);
+        await shown(wall);
+        assert.equal(await wall.locator("form.profile-filter button").count(), profiles && profiles + (profiles === 8 ? 2 : 1));
+        for (const font of ["Liberation Sans", "DejaVu Sans"]) {
+          await wall.evaluate((font) => { document.documentElement.style.fontFamily = `"${font}"`; }, font);
+          for (const [width, height] of windows) {
+            await wall.setViewportSize({ width, height });
+            await settled(wall);
+            const { scrolls, room, hour, most } = await wall.evaluate(async () => {
+              const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+              const hours = document.querySelector(".week-view, .meals-and-hours")!;
+              const main = document.querySelector("main")!;
+              // What a finger would scroll: the hours alone, all of the centre, or the window.
+              const can = (element: Element) => /auto|scroll/.test(getComputedStyle(element).overflowY) && element.scrollHeight > element.clientHeight + 1;
+              const scrolls = [...can(hours) ? ["hours"] : [], ...can(main) ? ["centre"] : [], ...document.documentElement.scrollHeight > innerHeight + 1 ? ["window"] : []];
+              const scroller = can(hours) ? hours : can(main) ? main : document.documentElement;
+              const first = scroller.scrollTop;
+              // As far as it goes, but for the first hour to stay behind the dates.
+              scroller.scrollTop = scroller.scrollHeight;
+              await new Promise(requestAnimationFrame);
+              const bar = box("nav.navigation-bar");
+              const floats = getComputedStyle(document.querySelector("nav.navigation-bar")!).position !== "static" && !scrolls.includes("window");
+              const foot = Math.min(hours.getBoundingClientRect().bottom, floats ? bar.top : Infinity);
+              const room = foot - Math.max(box(".calendar h2").bottom, 0);
+              scroller.scrollTop = first;
+              // All there can be where the centre scrolls the view: the window, but for the dates, the bar and the margins.
+              const most = innerHeight - box(".calendar h2").height - bar.height - 48;
+              return { scrolls, room, hour: box(".hours > li").height, most };
+            });
+            const at = `${width} by ${height}`;
+            const says = `${view}, ${profiles} profiles, ${font}, ${at}: ${Math.round(room)} px for hours of ${hour}, scrolled by ${scrolls.join(" and ")}`;
+            if (scrolls[0] === "hours" && room / hour < least.room) least = { room: room / hour, says };
+            const isAlone = !profiles && (alone[textSize] as readonly string[]).includes(at);
+            const enough = room >= 2 * hour - 2 || scrolls[0] === "centre" && room >= most - 2;
+            if (scrolls.length !== 1 || !enough || isAlone && scrolls[0] !== "hours") findings.push(says);
+          }
         }
       }
     }
+    t.diagnostic(`the least: ${least.says}`);
     assert.deepEqual(findings, []);
   });
 }
@@ -75,15 +105,15 @@ test("a day whose date takes three lines keeps what the keyboard brings into sig
   }
 });
 
-test("in a narrow window that is low for its text size a day and a week are scrolled whole: they open with the toolbar in sight, one scroll brings the hours under the dates, they keep that place when loaded again, and open anew in a window that is tall enough", { timeout: 120_000 }, async (t) => {
-  const { wall, dataDirectory, open } = await household(t, { width: 600, height: 630 });
+test("in a window that leaves the hours too little height a day and a week are scrolled whole: they open with the toolbar in sight, one scroll brings the hours under the dates, they keep that place when loaded again, and open anew in a window that is tall enough", { timeout: 120_000 }, async (t) => {
+  const { wall, dataDirectory, open } = await household(t, { width: 600, height: 560 });
   addAllDay(dataDirectory, 1, 10);
   const now = () => wall.evaluate(() => {
     const [toolbar, dates, hour, bar] = ["main header", ".calendar h2", ".hours > li", "nav.navigation-bar"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
     return { place: document.querySelector("main")!.scrollTop, toolbar: toolbar.top, dates: dates.top, room: bar.top - dates.bottom, hour: hour.top - dates.bottom, scrolls: document.querySelector("[data-all-day-scrolls]") !== null };
   });
   for (const view of ["day", "week"]) {
-    await wall.setViewportSize({ width: 600, height: 630 });
+    await wall.setViewportSize({ width: 600, height: 560 });
     await open(`/wall/calendar?view=${view}&date=${date}`);
     const opened = await now();
     assert.ok(opened.place === 0 && opened.toolbar > 0 && opened.scrolls, `${view}: ${JSON.stringify(opened)}`);
@@ -93,7 +123,7 @@ test("in a narrow window that is low for its text size a day and a week are scro
     const tall = await measured(wall);
     if (view === "day") opensAtHalf(tall, "made taller");
     else assert.equal(tall.scrollTop, 0, "the week's three rows stay in place in the taller window");
-    await wall.setViewportSize({ width: 600, height: 630 });
+    await wall.setViewportSize({ width: 600, height: 560 });
     await settled(wall);
     assert.equal((await now()).place, 0, `${view}, made low again`);
 
@@ -101,7 +131,7 @@ test("in a narrow window that is low for its text size a day and a week are scro
     await wall.evaluate((to) => { document.querySelector("main")!.scrollTop = to; }, to);
     await settled(wall);
     const scrolled = await now();
-    assert.ok(Math.abs(scrolled.dates) <= 1 && scrolled.toolbar < 0 && Math.abs(scrolled.hour) <= 26 && scrolled.room > 200, `${view}: ${JSON.stringify(scrolled)}`);
+    assert.ok(Math.abs(scrolled.dates) <= 1 && scrolled.toolbar < 0 && Math.abs(scrolled.hour) <= 26 && scrolled.room > 180, `${view}: ${JSON.stringify(scrolled)}`);
     await wall.reload();
     await shown(wall);
     assert.equal((await now()).place, scrolled.place, `${view}, loaded again`);

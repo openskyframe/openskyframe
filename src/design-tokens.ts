@@ -464,16 +464,6 @@ export const sizes = {
     // scrolls between floating bars, 528 px at the default text size and 1056 px at 200%. Below it the bars, the week's
     // dates and its all-day lanes would leave less than an hour of the week view in sight.
     leastHeight: 33,
-    // The windows in which a week or a day scrolls whole, toolbar and all, as its hours would have less than about two
-    // hours of height to scroll in alone: narrower than one length and lower than the other, each so many px and so many
-    // rem, as controls keep their size where text grows. A narrower window has more rows in its bars, and so a step of its
-    // own; all are narrower than the calendar's least width. Taken from the bars' heights in Liberation Sans and DejaVu
-    // Sans at 100% to 200%, by the week view, whose dates are the taller, so that both views change together (#473).
-    scrollsWhole: [
-      { narrowerThan: { px: 160, rem: 14 }, lowerThan: { px: 340, rem: 35 } },
-      { narrowerThan: { px: 160, rem: 26 }, lowerThan: { px: 640, rem: 11 } },
-      { narrowerThan: { px: 1120, rem: 0 }, lowerThan: { px: 380, rem: 16 } },
-    ],
     calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },
@@ -605,6 +595,9 @@ export function tokenDeclarations() {
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
+    // What a day's or a week's dates take of the height over its hours, and what lies at their foot: the navigation bar, and
+    // the line that says the view has no events. The stylesheet sets each where there is one.
+    "--over-hours: 0px;", "--bar-under-hours: 0px;", "--line-under-hours: 0px;",
     // The height of a day's all-day events while they stay in place: nothing until the wall page's script measures it.
     `${allDayHeightProperty}: 0px;`,
     `${labelPlaceProperties.across}: 0px;`,

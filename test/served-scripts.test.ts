@@ -172,7 +172,7 @@ function openDisconnectedPage(
     return found;
   };
   // What the pages run here do not hold: the month view's snapshot holds no week view, for one, nor any weeks.
-  const absent = ["[data-paired", "[data-calendar-behind", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".day-view", ".week-view", ".calendar > table"];
+  const absent = ["[data-paired", "[data-calendar-behind", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".day-view", ".week-view", ".hours-room", ".calendar > table"];
   const root = { dataset: {}, ...element("html") };
   const listeners: { type: string; listener: (event: object) => void }[] = [];
   const visibilityListeners: (() => void)[] = [];

@@ -6,7 +6,7 @@ import {
   endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
   toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, dayDateHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
+import { paletteKeys, reducedEffectsDeclarations, rootRem, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -49,11 +49,6 @@ const frame = sizes.frame;
 // keeps its place in the page. A narrower one, which the calendar may overflow sideways, still scrolls it in the centre.
 const tallEnough = `(min-height: ${frame.leastHeight}rem)`;
 const low = `(min-width: ${frame.calendar.width}px) and (max-height: calc(${frame.leastHeight}rem - 0.02px))`;
-// The narrow windows, low for their text size, that leave the hours of a week or a day no scroller of their own (#473). None
-// is as wide as the calendar's least width, from which a low window scrolls as a page.
-const just = ({ px, rem }: { px: number; rem: number }) => `calc(${px - 0.02}px + ${rem}rem)`;
-const scrollsWhole = frame.scrollsWhole.map(({ narrowerThan, lowerThan }) =>
-  `(max-width: ${frame.calendar.width - 0.02}px) and (max-width: ${just(narrowerThan)}) and (max-height: ${just(lowerThan)})`).join(", ");
 const holdsFrame = `${tallEnough}, (max-width: ${frame.calendar.width - 0.02}px)`;
 
 // The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
@@ -82,6 +77,15 @@ const timedRegionPlaces = [
 // F12 of the accessibility record, as a wall page always runs its script and keeps its centre hidden until
 // the script has run; with the default fonts every date takes at most two lines and fits (calendar-view-sizes.test.ts).
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
+
+// The line height of a page's text.
+const lineHeight = 1.45;
+// Where the hours have less than their least height, two of them, by the room they are given (below).
+const hoursTooLow = `hours (height < ${rootRem(2 * sizes.timedRegion.hour)})`;
+// The one line that says a view has nothing to show, its space and its edge among it.
+const emptyLine = `calc(${lineHeight}em + 2 * var(--space-16) + 1px)`;
+// The corners of what lies within the calendar's border.
+const insideCalendar = "calc(var(--radius-calendar) - 1px)";
 const weekDates = weekLimits.daysInAWeek;
 /** A day view or a week view whose all-day events scroll away with the hours. */
 const allDayScrolls = `[${wallHooks.allDayScrolls}]`;
@@ -144,7 +148,7 @@ export const stylesheet = `${tokenDeclarations()}
 /* Every page. */
 *, *::before, *::after { box-sizing: border-box; }
 html { color: var(--color-text-primary); background: var(--color-background);
-  font: 400 var(--type-body)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  font: 400 var(--type-body)/${lineHeight} system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif;
   -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding: 140px 0 var(--space-24); }
 body { margin: 0; min-height: 100dvh; padding: var(--frame-margin); }
 h1, h2, p { margin: 0; }
@@ -704,7 +708,8 @@ td > .events { margin-top: var(--space-4); }
 /* The day view: its date, and under it what scrolls when it is taller than its space: its all-day region, its meals and
    its timed region. The all-day region stays in place on a solid sheet while the rest scrolls under it, and scrolls away
    with it where it would take more than half of the height they share (all-day-room.ts). Today's date is filled and heavier, with a bar down its side, as in the agenda. */
-.calendar:has(> .day-view) { min-height: 0; }
+.calendar:has(.day-view, .week-view) { min-height: 0; }
+.hours-room { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
@@ -720,18 +725,39 @@ td > .events { margin-top: var(--space-4); }
 .all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
 .timed-region { display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
-/* In a narrow window, low for its text size, the centre scrolls the whole of a week or a day, as it does an agenda: the
-   toolbar goes out of sight with what is under it, and the dates stay in place at the top of the window. */
-@media ${scrollsWhole} {
+/* The least height of the hours: two of them. In a frame that holds the viewport the room of a day or a week takes the
+   height that the toolbar, the profile filter and the words over it leave, and its margins are what the dates and the navigation
+   bar take of that, so it is as high as the hours have to scroll in, and whether that is enough is asked of it, whatever
+   the window, the text, the font or the rows of a bar are. What is in it lies over its margins as if it had none. They are no
+   padding, since Firefox does not ask again when a padding alone changes how high the content is.
+   Where it is too low the centre scrolls all of the view, as it does an agenda: the toolbar goes out of sight with what is under it,
+   and the dates stay in place at the top. The room keeps its height then, so the answer does not depend on itself, and
+   what is in it reaches out of it and of the calendar's box, with the calendar's surface and edge about it. */
+@media ${holdsFrame} {
+  ${heldFrame} > main > .calendar:has(> .hours-room) { overflow: visible; }
+  ${heldFrame} > main .hours-room { container: hours / size; --over-hours: var(${dayDateHeightProperty}); margin: var(--over-hours) 0 max(var(--bar-under-hours), var(--line-under-hours)); }
+  ${heldFrame} > main .hours-room:has(> .week-view) { --over-hours: ${weekDateRow}; }
+  ${heldFrame} > main:has(~ .navigation-bar) .hours-room { --bar-under-hours: var(${navigationBarHeightProperty}); }
+  ${heldFrame} > main .hours-room:has(> .empty, > .day-view > .empty) { --line-under-hours: ${emptyLine}; }
+  ${heldFrame} > main .hours-room > :first-child { margin-top: calc(-1 * var(--over-hours)); }
+  ${heldFrame} > main .hours-room > :last-child { margin-bottom: calc(-1 * max(var(--bar-under-hours), var(--line-under-hours))); }
+  ${heldFrame} > main .hours-room > .day-view { overflow: clip; }
+  ${heldFrame} > main .calendar > .hours-room:first-child > :first-child { border-top-left-radius: ${insideCalendar}; border-top-right-radius: ${insideCalendar}; }
+  ${heldFrame} > main .hours-room > :last-child { border-bottom-left-radius: ${insideCalendar}; border-bottom-right-radius: ${insideCalendar}; }
+  /* These matter only where the centre scrolls: elsewhere it has nothing to scroll. */
   ${heldFrame} > main:has(.week-view, .day-view) > header { position: relative; }
   ${heldFrame} > main:has(.week-view) { scroll-padding-top: calc(${weekDateRow} + 2px); }
   ${heldFrame} > main:has(.day-view) { scroll-padding-top: calc(var(${dayDateHeightProperty}) + 2px); }
-  ${heldFrame} > main > .calendar:has(> :is(.week-view, .day-view)) { min-height: auto; }
-  ${heldFrame} > main :is(.week-view, .day-view, .meals-and-hours) { flex: none; overflow: visible; }
-  ${heldFrame} > main .day-view > h2 { position: sticky; z-index: 3; background: var(--color-surface-calendar); }
-  /* What stays in place keeps clear of the centre's own padding, in which the rest would show above it. */
-  ${heldFrame} > main :is(.day-view > h2, .week h2), ${heldFrame} > main .week-view::before { top: calc(-1 * var(--frame-margin)); }
-  ${heldFrame} > :is(.navigation-bar, ${region("top")}, .skip-link:focus) ~ main :is(.day-view > h2, .week h2), ${heldFrame} > :is(.navigation-bar, ${region("top")}, .skip-link:focus) ~ main .week-view::before { top: calc(-1 * var(--frame-gap)); }
+  @container ${hoursTooLow} {
+    ${heldFrame} > main .hours-room > :is(.day-view, .week-view, .empty) { flex: none; overflow: clip; background: var(--color-surface-calendar); box-shadow: 0 0 0 1px var(--color-border); }
+    ${heldFrame} > main .hours-room > :last-child { margin-bottom: 0; }
+    ${heldFrame} > main .hours-room::after { content: ""; flex: none; height: var(--frame-margin); }
+    ${heldFrame} > main .meals-and-hours { flex: none; overflow: visible; }
+    ${heldFrame} > main .day-view > h2 { position: sticky; z-index: 3; background: var(--color-surface-calendar); }
+    /* What stays in place keeps clear of the centre's own padding, in which the rest would show above it. */
+    ${heldFrame} > main :is(.day-view > h2, .week h2), ${heldFrame} > main .week-view::before { top: calc(-1 * var(--frame-margin)); }
+    ${heldFrame} > :is(.navigation-bar, ${region("top")}, .skip-link:focus) ~ main :is(.day-view > h2, .week h2), ${heldFrame} > :is(.navigation-bar, ${region("top")}, .skip-link:focus) ~ main .week-view::before { top: calc(-1 * var(--frame-gap)); }
+  }
 }
 /* What scrolls is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
 .meals-and-hours:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
@@ -771,7 +797,6 @@ ${timedRegionPlaces}
    timed region is the day view's grid of steps, and the hours are labelled once across the week. A weekend is told
    by its tint and its lighter heading, and today by a filled date, heavier type and a bar across the top of its
    heading, as in the month. */
-.calendar:has(> .week-view) { min-height: 0; }
 .week-view { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: var(--space-16); display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${weekDates}, minmax(min(var(--week-date-column), calc((100% - var(--hour-axis)) / ${weekDates})), 1fr)); }
 .week-view::before { content: ""; position: sticky; top: 0; z-index: 2; grid-column: 1 / -1; grid-row: 1 / -1; align-self: start;

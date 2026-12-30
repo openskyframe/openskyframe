@@ -22,11 +22,11 @@ import { wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
 import {
-  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitAllDay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitAllDay, fitMonth, fitDateHeadings, installDisconnectedCalendarPage, keepFocusClear,
   resizeWatcher,
 } from "./wall-connection-browser.ts";
 import {
-  dayDateHeightProperty, endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
+  endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { PanelWindow } from "./event-panel-browser.ts";
@@ -83,11 +83,10 @@ export function startWallPage(browser: WallPageWindow) {
   });
 
   // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at
-  // whatever height the text size gives them. So does a day's date, where the page's centre scrolls all of the view.
+  // whatever height the text size gives them.
   const page = browser.document.documentElement as unknown as SizedElement;
   for (const [selector, property] of [
     [".wall-calendar main > header", toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
-    [".day-view > h2", dayDateHeightProperty],
   ] as const) {
     const bar = find(selector) as SizedElement | null;
     if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });
@@ -124,7 +123,7 @@ export function startWallPage(browser: WallPageWindow) {
   // and what takes focus is brought clear of the headings and of the bars.
   const centre = find(".wall-calendar main") ?? find("main");
   if (centre) {
-    fitWeekHeadings(browser, centre);
+    fitDateHeadings(browser, centre);
     fitAllDay(browser, centre);
     fitMonth(browser, centre);
     keepFocusClear(centre);
