@@ -522,7 +522,9 @@ test("run as a program with the password on standard input it stores one that th
 
   assert.equal(ran.status, 0, ran.stderr);
   assert.match(ran.stdout, /^\S+ step=reset-administrator-password outcome=reset\nThe administrator password was reset\. [^\n]*\n$/);
-  assert.equal(ran.stderr, "");
+  // Node 22 warns there that its SQLite module is experimental; that notice is Node's, not ours.
+  const errors = ran.stderr.split("\n").filter((line) => line !== "" && !/^\(node:\d+\) ExperimentalWarning: |^\(Use `node --trace-warnings /.test(line));
+  assert.deepEqual(errors, []);
   assert.deepEqual(Object.keys(filesIn(directory)), before);
   const server = opened(t, directory, { passwordCost: undefined });
   assert.equal((await server.post("/sign-in", { password: ` ${newPassword} ` })).status, 303);
