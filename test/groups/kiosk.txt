@@ -1,0 +1,6 @@
+test/display-backstop.test.ts
+test/kiosk-autostart.test.ts
+test/kiosk-client.test.ts
+test/kiosk-idle.test.ts
+test/kiosk-setup.test.ts
+test/kiosk-state.test.ts
