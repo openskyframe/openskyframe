@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
+import { drawnIn, isDrawnIn } from "./all-day-view.ts";
 import { householdNow } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
@@ -109,22 +110,6 @@ const notWhole = (page: Page, selector: string) => page.evaluate((selector) => {
     return [{ says: entry.innerText.replace(/\s+/g, " ").trim(), tallerThanRoom: height > room && start && end, height: Math.round(height), top: Math.round(top), room: Math.round(room) }];
   });
 }, selector);
-
-/** Has every page from now on drawn in this font, which is named first so that the machine's own does not matter. */
-async function drawnIn(page: Page, font: string) {
-  await page.context().addInitScript((font) => {
-    const name = () => { document.documentElement.style.fontFamily = `"${font}"`; };
-    if (document.documentElement) name();
-    else new MutationObserver((_, observer) => { if (document.documentElement) { name(); observer.disconnect(); } }).observe(document, { childList: true });
-  }, font);
-}
-
-/** Whether the machine has the font, and the dates are drawn in it: as wide whichever font stands behind it. */
-const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
-  const brush = document.createElement("canvas").getContext("2d")!;
-  const width = (family: string) => { brush.font = `600 18px ${family}`; return brush.measureText("Wednesday, September 30").width; };
-  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
-}, font);
 
 // Each font is a test of its own, so that what one of them shows does not hide what the other does.
 for (const textSize of [100, 200]) for (const font of ["Liberation Sans", "DejaVu Sans"]) {

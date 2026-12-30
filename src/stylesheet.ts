@@ -1135,6 +1135,7 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 /* Each paired wall display: its name, its appearance and its idle settings, each with the control that saves it, and the control that revokes it. */
 .displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
 .displays .display-name { font-weight: 600; }
+.password-change > .error { margin-block: 0; }
 .displays form { display: block; }
 /* A wall display waiting to pair: its code, drawn as the wall draws it, to be compared with the wall. */
 .displays.waiting { margin: 0 0 var(--space-24); }

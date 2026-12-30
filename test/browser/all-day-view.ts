@@ -62,3 +62,19 @@ export const scrollTo = async (page: Page, top: number) => {
 /** The hours have half of the height, as in a view that opens with more all-day events than fit in the other half. */
 export const opensAtHalf = ({ shared, room }: Awaited<ReturnType<typeof measured>>, says: string) =>
   assert.ok(Math.abs(room - shared / 2) <= 4, `${says}: ${Math.round(room)} of ${Math.round(shared)} px for the hours`);
+
+/** Has every page from now on drawn in this font, which is named first so that the machine's own does not matter. */
+export async function drawnIn(page: Page, font: string) {
+  await page.context().addInitScript((font) => {
+    const name = () => { document.documentElement.style.fontFamily = `"${font}"`; };
+    if (document.documentElement) name();
+    else new MutationObserver((_, observer) => { if (document.documentElement) { name(); observer.disconnect(); } }).observe(document, { childList: true });
+  }, font);
+}
+
+/** Whether the machine has the font, and the dates are drawn in it: as wide whichever font stands behind it. */
+export const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
+  const brush = document.createElement("canvas").getContext("2d")!;
+  const width = (family: string) => { brush.font = `600 18px ${family}`; return brush.measureText("Wednesday, September 30").width; };
+  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
+}, font);

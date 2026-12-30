@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  # The application tests, one job for each group of their files and each Node. Each group's check stops itself after
-  # 5 minutes, so a group runs alone where the whole suite would come near that limit (#384).
+  # The application tests, one job for each group of their files and each Node, with the kiosk group in the packaging
+  # group's job. Each group's check stops itself after 5 minutes, which the whole suite in one run would come near (#384).
   checks:
     runs-on: ${{ matrix.runner }}
     # Each group's check stops itself after 5 minutes, so this limit is reached only when something else hangs.
@@ -23,7 +23,8 @@ jobs:
         # suite runs on the pinned Node on AMD64 and on a native ARM64 runner (spec #90), as the Firefox suite does below.
         node: ["22", "pinned"]
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        # The groups of package.json, each run by its script check:<group>, the household group after the typecheck;
+        # The groups of package.json, each run by its script check:<group>, the household group after the typecheck, and
+        # the kiosk group beside the packaging group;
         # test/check-groups.test.ts holds this list to them.
         group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
         exclude:
@@ -44,9 +45,14 @@ jobs:
         timeout-minutes: 5
         run: sudo apt-get install -y --no-install-recommends age
       - name: Application tests of the group, and the typecheck in one group
+        if: matrix.group != 'packaging'
         env:
           GROUP: ${{ matrix.group }}
         run: npm run "check:$GROUP"
+      # Most of what these two groups take is waiting, so they share a job, side by side, each under its own limit.
+      - name: Application tests of the packaging group and of the kiosk group
+        if: matrix.group == 'packaging'
+        run: sh scripts/check.sh packaging kiosk
 
   # The Firefox suite, one job for each group of its files and each Node of the checks job. Each group's command stops
   # itself after 10 minutes, so a group runs alone where the whole suite would come near that limit (#303).
@@ -179,7 +185,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ["24", "current"]
-        # The groups of the checks job.
+        # The groups of the checks job, the kiosk group beside the packaging group.
         group: ["server", "packaging", "household", "wall", "falling-pieces", "falling-views"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -197,9 +203,14 @@ jobs:
         timeout-minutes: 5
         run: sudo apt-get install -y --no-install-recommends age
       - name: Application tests of the group, and the typecheck in one group
+        if: matrix.group != 'packaging'
         env:
           GROUP: ${{ matrix.group }}
         run: npm run "check:$GROUP"
+      # Most of what these two groups take is waiting, so they share a job, side by side, each under its own limit.
+      - name: Application tests of the packaging group and of the kiosk group
+        if: matrix.group == 'packaging'
+        run: sh scripts/check.sh packaging kiosk
 
   # The runtime image, built and checked once per architecture, each on a native runner of its own architecture.
   container:
