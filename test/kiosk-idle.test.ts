@@ -319,6 +319,19 @@ test("a lit display that waited for approval longer than its own dark time is no
   assert.deepEqual(kiosk.done, ["off"]);
 });
 
+test("a display that was revoked, waits lit and is approved again counts that approval as a touch too (#513)", async () => {
+  const settings = { darkAfterMinutes: 360, nightHours: null };
+  const kiosk = session({ savedIdleMinutes: 0, settings });
+  await kiosk.pass(10 * minutes, { heard: true });
+  kiosk.settings = undefined;
+  await kiosk.pass(24 * 60 * minutes);
+  assert.deepEqual(kiosk.done, []);
+  kiosk.settings = settings;
+  kiosk.wallPage.heard();
+  await kiosk.pass(10_000);
+  assert.deepEqual(kiosk.done, []);
+});
+
 test("what the page sends is followed from the next look on, and once forgotten the setup screen's saved time holds again", async () => {
   const kiosk = session({ savedIdleMinutes: 0 });
   await kiosk.pass(24 * 60 * minutes);

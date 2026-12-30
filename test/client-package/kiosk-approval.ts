@@ -26,25 +26,42 @@ const staysOnFor = 80_000;
 /** Leaves the kiosk's wall display paired, with its screen on and the calendar shown. */
 export async function approvedInTheDark({ admin, wall, startPairing, displayAwake, poweredDown, displayPower, windowMinimized, until, report }: KioskApproval) {
   const administration = new URL("/admin", admin.url()).href;
-  async function shownCode() {
-    await displayAwake();
-    await startPairing();
-    await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
-    return (await wall.locator("code").innerText()).trim();
+  const shownCode = async () => (await wall.locator("code").innerText({ timeout: 10_000 })).trim();
+  /**
+   * Approves the display by the code that it shows now. A display keeps its code while that is good, for 5 minutes, and
+   * then asks for another by itself: the one it showed before its screen was powered off can be old, and one that is read
+   * here can still expire before it is approved. The next code is then approved, once.
+   */
+  async function approveShown(how: string, approve: (code: string) => Promise<void>) {
+    const code = await shownCode();
+    const approveCode = async (shown: string) => {
+      await admin.goto(administration);
+      await approve(shown);
+      await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor({ timeout: 10_000 });
+    };
+    try {
+      await approveCode(code);
+    } catch (error) {
+      const next = await until(`the display showing another code than ${code}, which was not approved ${how} (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`, 150,
+        async () => { const shown = await shownCode(); return shown && shown !== code ? shown : undefined; });
+      if ((await displayPower()) !== "off") throw new Error("the display that shows a new code in place of an expired one was powered up", { cause: error });
+      report("The code expired before it was approved, and the display shows a new one, its screen still without power.");
+      await approveCode(next);
+    }
   }
   for (const [how, approve] of [
-    ["from the list of waiting displays", (code: string) => admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true }).click()],
+    ["from the list of waiting displays", (code: string) => admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true }).click({ timeout: 10_000 })],
     ["by its typed code", async (code: string) => {
       await admin.getByLabel("Pairing code").fill(code);
       await admin.getByRole("button", { name: "Approve display" }).click();
     }],
   ] as const) {
-    const code = await shownCode();
+    await displayAwake();
+    await startPairing();
+    await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
     await poweredDown();
     if (!await windowMinimized()) throw new Error("the window of the display that waits for approval is still shown on the blank display");
-    await admin.goto(administration);
-    await approve(code);
-    await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
+    await approveShown(how, approve);
     const approved = Date.now();
     // The hidden page asks every 3 seconds whether it is approved, and Firefox may slow it down to once a minute.
     await until(`the display approved ${how} being powered up with its window shown, with no touch`, 150, async () =>
