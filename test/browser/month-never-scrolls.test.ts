@@ -9,6 +9,7 @@ import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { layoutProblems, defaultRegions, prepareWallLayout, type RegionLayout, type RegionName } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { drawnIn } from "./all-day-view.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 import { widgetFonts } from "./widget-layout.ts";
 
@@ -432,6 +433,31 @@ test("the month still does not scroll as the profile filter, or with no region t
     }
   }
   assert.deepEqual(problems, []);
+});
+
+// A window that gets another size is told of before the page has noted how tall the navigation bar now is (keepBarClear).
+for (const font of widgetFonts) test(`a month whose window gets another size, in which the navigation bar wraps, is fitted as in a page opened in that window, in ${font}`, { timeout: 90_000 }, async (t) => {
+  const { origin, dataDirectory, wall: paired } = await pairedEditingWall(t);
+  crowd(dataDirectory);
+  await drawnIn(paired, font);
+  const wall = await newMonth(paired);
+  const fitted = async () => {
+    const by = await scrollsBy(wall);
+    return wall.evaluate((by) => {
+      const height = (selector: string) => Math.round(document.querySelector(selector)!.getBoundingClientRect().height * 100) / 100;
+      return { week: height("tbody > tr"), bar: height(".navigation-bar"), by };
+    }, by);
+  };
+  await openMonth(wall, origin, "2027-06");
+  const bars = new Set([(await fitted()).bar]);
+  for (const [width, height] of [[1080, 1920], [800, 1600], [1080, 1920], [1920, 1080]]) {
+    await wall.setViewportSize({ width, height });
+    const turned = await fitted();
+    await openMonth(wall, origin, "2027-06");
+    assert.deepEqual(turned, await fitted(), `${width} by ${height}`);
+    bars.add(turned.bar);
+  }
+  assert.ok(bars.size > 1, "the navigation bar never wraps");
 });
 
 test("while the centre changes size, the month is fitted once a frame, and not at all once it stays", { timeout: 60_000 }, async (t) => {

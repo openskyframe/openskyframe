@@ -13,7 +13,7 @@ import { calendarRetryTimes } from "./wall-connection-timing.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   allDayHeightProperty, calendarNotShownParts, dayDateHeightProperty, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields,
-  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
+  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, navigationBarHeightProperty, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
@@ -680,8 +680,11 @@ export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver" | "innerH
   monthWatches.delete(within);
   fitMonthNow(browser, within, (sized, fitAgain) => {
     if (!browser.ResizeObserver) return;
+    // The room for the navigation bar is as tall as the page has noted it (keepBarClear). The window tells of its new size
+    // before that is noted, and the bar's own size tells of it after.
+    const root = browser.document.documentElement as { style?: { getPropertyValue(name: string): string } };
     // Without a region the centre is as tall as what it holds, so only the window tells that it got lower.
-    const sizes = () => [browser.innerHeight, ...sized.map((element) => {
+    const sizes = () => [browser.innerHeight, root.style?.getPropertyValue(navigationBarHeightProperty), ...sized.map((element) => {
       const { width, height } = element.getBoundingClientRect();
       return `${width} ${height}`;
     })].join();

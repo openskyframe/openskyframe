@@ -32,7 +32,10 @@ test("an open list page with no draft offers Edit layout within one check after 
   assert.equal(await wall.getByLabel("List name").inputValue(), "Packing");
   assert.equal(await editLayout().count(), 1);
 
+  // The page that replaces the index is read once it is there whole: while it still arrives it has no Edit layout yet, whether it offers one or not.
+  const replaced = wall.waitForEvent("load", { timeout: 40_000 });
   await wall.getByLabel("List name").fill("");
-  await editLayout().waitFor({ state: "detached", timeout: 40_000 });
+  await replaced;
   assert.equal(await wall.getByRole("heading", { name: "Lists", level: 1 }).isVisible(), true);
+  assert.equal(await editLayout().count(), 0);
 });
