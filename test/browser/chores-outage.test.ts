@@ -24,9 +24,13 @@ test("a chore completed and undone by touch, then pressed while the server is st
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
 
-  // Opened afresh, the page has 15 seconds before it asks the server again: the press comes first.
-  wall = await replaceWithNewPage(wall, origin + "/wall/chores");
+  // The page asks the server as it opens, and leaves at once if the server stops during that check. Once it is answered,
+  // the page has 15 seconds before it asks again: the press comes first.
+  wall = await replaceWithNewPage(wall);
+  const firstCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+  await wall.goto(origin + "/wall/chores");
   await complete().waitFor();
+  await (await firstCheck).finished();
   const completionsReceived: string[] = [];
   wall.context().on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/wall/chores/completion" && !request.serviceWorker()) {
