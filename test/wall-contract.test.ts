@@ -194,6 +194,8 @@ const allowedNames: Record<string, string[]> = {
   // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
   // browser that began to leave the page and may not leave it after all (#468, #498).
   "browser/page-read.ts": ["setTimeout"],
+  // Such a script also asks once a minute whether the server answers, and marks that it opens its page again by itself (#497).
+  "browser/calendar-fallback.ts": ["setTimeout", "fetch", "sessionStorage"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
