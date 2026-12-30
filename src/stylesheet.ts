@@ -136,7 +136,7 @@ html { color: var(--color-text-primary); background: var(--color-background);
 body { margin: 0; min-height: 100dvh; padding: var(--frame-margin); }
 h1, h2, p { margin: 0; }
 a { color: var(--color-accent); text-underline-offset: 0.2em; }
-a, button, summary, input, select, textarea {
+a[href], button, summary, input, select, textarea {
   transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
 /* A control that Tab scrolls to stops clear of the window's edge, so its outline shows whole. */
