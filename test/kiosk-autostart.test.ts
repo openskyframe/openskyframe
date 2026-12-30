@@ -186,8 +186,9 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
   const [client] = await until("the first client starting", () => clients()[0]);
   compositor.kill("SIGKILL");
   await until("the compositor ending", () => compositor.exitCode !== null || compositor.signalCode !== null ? true : undefined);
-  // A client loses its display with the compositor, and exits.
-  process.kill(client, "SIGKILL");
+  // A client loses its display with the compositor, and exits. The loop's guard may have ended it by now, as it does any
+  // client that outlives its compositor: that the client is gone is all that the rest needs.
+  try { process.kill(client, "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
   await until("the restart loop ending", () => loop.exitCode !== null || loop.signalCode !== null ? true : undefined);
   await ended;
   assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
