@@ -89,9 +89,19 @@ kiosk_shows_in_a_window() {
 # How many clients the kiosk session has ended since the machine's boot because they showed no window.
 clients_without_a_window() { inside sh -c "journalctl _UID=\$(id -u $account) --boot --output cat --no-pager | grep -c '^kiosk-client: labwc listed no window'" || true; }
 
-# Who has the first console, for a kiosk session that ended by itself: the container is given the machine's own
-# consoles, so a login prompt of the runner's on tty1 and the kiosk session would be on one terminal, which each hangs
-# up as it starts. systemd takes an end by SIGHUP for a success and logs no more than that the unit was deactivated.
+# The container is given the machine's own consoles, so a login prompt of the runner's on tty1 and the kiosk session would
+# be on one terminal, which each hangs up as it starts: the kiosk session's start ended the login prompt, and the runner's
+# systemd, which starts that again at once, then ended the kiosk session by SIGHUP, now and then. A wall display's machine
+# has one systemd, which keeps the two apart. So the runner's own is stopped, and kept from starting, before the container is.
+free_first_console() {
+  sudo --non-interactive systemctl mask --runtime getty@tty1.service
+  # A runner that has none has none to stop.
+  sudo --non-interactive systemctl stop getty@tty1.service || true
+  if systemctl --quiet is-active getty@tty1.service; then fail "the runner's login prompt still has the first console"; fi
+}
+
+# Who has the first console, for a kiosk session that ended by itself. systemd takes an end by SIGHUP for a success and
+# logs no more than that the unit was deactivated.
 first_console() {
   echo "--- the first console: the kiosk session and the login prompt in the container, then the runner's own"
   inside systemctl show "$session" getty@tty1.service --property=Id,ActiveState,SubState,Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp || true
@@ -179,6 +189,7 @@ RUN printf '[Unit]\nDescription=Stand-in display manager\n[Service]\nExecStart=/
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 DOCKERFILE
+free_first_console
 # On the runner's network, so that the client reaches the server at the address the household would give, and this
 # check reaches the kiosk's Firefox.
 docker run --detach --name "$name" --privileged --cgroupns=host --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
