@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
 import { defaultIdleSettings } from "../../src/browser/idle-settings.ts";
+import { calendarRetryInterval } from "../../src/browser/wall-connection-timing.ts";
 import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { householdNow } from "./household-clock.ts";
 import { pairedEditingWall, replaceWithNewPage, tabTo, type HouseholdOptions } from "./support.ts";
@@ -40,7 +41,7 @@ const isMarked = (wall: Page, key: string) => wall.evaluate((key) => localStorag
  * the lock under which the calendar is kept, as it says so: with a rejected promise.
  */
 async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
-  const { wall: paired, origin, display, dataDirectory } = await pairedEditingWall(t, options);
+  const { wall: paired, origin, display, dataDirectory, stopServer, restartServer } = await pairedEditingWall(t, options);
   withDatabase(dataDirectory, (database) => {
     database.exec("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
     database.exec("INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-09', 'dinner', 'Soup', '9a8b7c6d-0001-4e5f-8a9b-0c1d2e3f4a5b')");
@@ -72,7 +73,7 @@ async function wallWithDentist(t: TestContext, options: HouseholdOptions = {}) {
   // A page of the display on which no wall script runs, to set and read what the display keeps.
   const other = await display.newPage();
   await other.goto(origin + "/styles.css");
-  return { wall, other, origin };
+  return { wall, other, origin, stopServer, restartServer };
 }
 
 const everSaidNotShown = (wall: Page) => wall.evaluate(() => (globalThis as unknown as { noted: { notShown: boolean } }).noted.notShown);
@@ -283,6 +284,164 @@ test("a calendar view whose browser refuses the lock to keep the calendar says t
   await dentist(wall).waitFor();
 });
 
+/** Marks the page that is open, and tells later whether it is still the same one. */
+const markPage = (wall: Page) => wall.evaluate(() => { Object.assign(globalThis, { marked: true }); });
+const isMarkedPage = (wall: Page) => wall.evaluate(() => "marked" in globalThis);
+const anotherPage = (wall: Page) => wall.waitForFunction(() => document.readyState === "complete" && !("marked" in globalThis));
+
+test("a calendar view that says that the calendar is not shown opens it again by itself about once a minute, until it shows, and stays as it is while the server is lost", { timeout: 150_000 }, async (t) => {
+  const { wall, other, origin, stopServer, restartServer } = await wallWithDentist(t, { now: householdNow });
+  const said = () => wall.getByText("This page did not load completely.");
+
+  await setMark(other, throwsKey, true);
+  await wall.goto(origin + views.week);
+  await assertCalendarNotShown(wall, "at first");
+  await markPage(wall);
+  await wall.clock.fastForward(calendarRetryInterval - 5_000);
+  await wall.waitForTimeout(500);
+  assert.equal(await isMarkedPage(wall), true, "not before a minute has passed");
+  await wall.clock.fastForward(5_000);
+  await anotherPage(wall);
+  await notShown(wall).waitFor();
+  assert.deepEqual([await said().isVisible(), await wall.getByRole("main").getByRole("status").count()], [true, 0], "said again, but not to a screen reader");
+  await setMark(other, throwsKey, false);
+  await markPage(wall);
+  await wall.clock.fastForward(calendarRetryInterval);
+  await anotherPage(wall);
+  await dentist(wall).waitFor();
+  assert.equal(wall.url(), origin + views.week);
+  await markPage(wall);
+  await wall.clock.fastForward(3 * calendarRetryInterval);
+  await wall.waitForTimeout(500);
+  assert.equal(await isMarkedPage(wall), true, "a calendar that shows is left alone");
+
+  // The wall script says it here, and the calendar comes back once the browser gives the lock.
+  await setMark(other, refusesLockKey, true);
+  await wall.goto(origin + views.month);
+  await assertCalendarNotShown(wall, "lock refused");
+  await setMark(other, refusesLockKey, false);
+  await wall.clock.fastForward(calendarRetryInterval);
+  await dentist(wall).waitFor();
+
+  // Without the service worker the browser would show a page of its own for an address that it cannot open.
+  await setMark(other, throwsKey, true);
+  await wall.goto("about:blank");
+  await removeServiceWorker(other);
+  await wall.goto(origin + views.day);
+  await assertCalendarNotShown(wall, "before the server is lost");
+  await markPage(wall);
+  await stopServer();
+  for (const _ of [1, 2]) {
+    const failed = wall.waitForEvent("requestfailed");
+    await wall.clock.fastForward(calendarRetryInterval);
+    await failed;
+    await wall.waitForTimeout(500);
+    assert.deepEqual([await isMarkedPage(wall), await said().isVisible(), wall.url()], [true, true, origin + views.day], "while the server is lost");
+  }
+  await setMark(other, throwsKey, false);
+  await restartServer();
+  await wall.clock.fastForward(calendarRetryInterval);
+  await anotherPage(wall);
+  await dentist(wall).waitFor();
+  assert.equal(wall.url(), origin + views.day);
+});
+
+test("a link that is pressed while a calendar view tries to open its calendar again opens its own page", { timeout: 90_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t, { now: householdNow });
+  await setMark(other, throwsKey, true);
+  await wall.goto("about:blank");
+  await removeServiceWorker(other);
+  await wall.goto(origin + views.month);
+  await assertCalendarNotShown(wall, "before the try");
+  let answer = (): void => undefined;
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  const opened: string[] = [];
+  await wall.route("**/wall/calendar*", async (route) => {
+    if (route.request().isNavigationRequest()) opened.push(route.request().url());
+    else await answered;
+    await route.continue().catch(() => undefined);
+  });
+  const asked = wall.waitForRequest((request) => !request.isNavigationRequest() && new URL(request.url()).pathname === "/wall/calendar");
+  await wall.clock.fastForward(calendarRetryInterval);
+  await asked;
+  // The try is answered while the link is held down. Once the browser leaves, Firefox ends the try by itself.
+  await wall.locator(".navigation-bar").getByRole("link", { name: "Lists" }).hover();
+  await wall.mouse.down();
+  answer();
+  await wall.waitForTimeout(1_000);
+  await wall.mouse.up();
+  await wall.getByRole("heading", { name: "Lists", exact: true }).waitFor();
+  assert.deepEqual(opened, []);
+});
+
+test("a display that says that the calendar is not shown goes dark six hours after the last touch although it opens its calendar again each minute, stays dark while the calendar could show again, and shows it after a touch", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t, { now: householdNow });
+  const minute = 60_000;
+  const dark = wall.locator(".idle-dark");
+  // The idle display runs on such a page: it is the lock that the browser refuses.
+  await setMark(other, refusesLockKey, true);
+  await wall.goto(origin + views.month);
+  await assertCalendarNotShown(wall, "at first");
+  // Two pages that the display opened by itself, the second a minute before it is dark.
+  for (const wait of [minute, 358 * minute]) {
+    await markPage(wall);
+    await wall.clock.fastForward(wait);
+    await anotherPage(wall);
+    await notShown(wall).waitFor();
+    assert.equal(await dark.count(), 0);
+  }
+  await markPage(wall);
+  await wall.clock.fastForward(minute - 1_000);
+  await wall.clock.fastForward(1_000);
+  // The minute is that of the next try too: a page that it opened goes dark as it starts.
+  await dark.waitFor();
+  await wall.waitForTimeout(1_000);
+  await dark.waitFor();
+
+  await markPage(wall);
+  await setMark(other, refusesLockKey, false);
+  for (const _ of [1, 2, 3]) {
+    await wall.clock.fastForward(minute);
+    await wall.waitForTimeout(500);
+    assert.deepEqual([await isMarkedPage(wall), await dark.count()], [true, 1], "nothing is loaded while it is dark");
+  }
+  await wall.mouse.click(960, 540);
+  // The clock is not moved: the touch that wakes the display has it try at once.
+  await dentist(wall).waitFor({ timeout: 10_000 });
+  assert.equal(await isMarkedPage(wall), false);
+});
+
+test("a link that is pressed right after the touch that wakes a dark display opens its own page, while the try that the touch began is still answered and while it loads", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin } = await wallWithDentist(t, { now: householdNow });
+  let release = (): void => undefined;
+  let hold: "answer" | "load" | undefined;
+  await wall.route("**/wall/calendar*", async (route) => {
+    if (hold === (route.request().isNavigationRequest() ? "load" : "answer")) await new Promise<void>((resolve) => { release = resolve; });
+    await route.continue().catch(() => undefined);
+  });
+  for (const held of ["answer", "load"] as const) {
+    hold = undefined;
+    await setMark(other, refusesLockKey, true);
+    await wall.goto("about:blank");
+    // Without it the test sees the page being loaded.
+    await removeServiceWorker(other);
+    await wall.goto(origin + views.month);
+    await assertCalendarNotShown(wall, held);
+    // No try is answered before the display is dark.
+    await wall.clock.fastForward(360 * 60_000);
+    await wall.locator(".idle-dark").waitFor();
+    hold = held;
+    const begun = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/calendar" && request.isNavigationRequest() === (held === "load"));
+    await wall.mouse.click(960, 540);
+    await begun;
+    await wall.locator(".navigation-bar").getByRole("link", { name: "Lists" }).click({ noWaitAfter: true });
+    release();
+    await wall.getByRole("heading", { name: "Lists", exact: true }).waitFor();
+    await wall.waitForTimeout(1_000);
+    assert.equal(new URL(wall.url()).pathname, "/wall/lists", held);
+  }
+});
+
 test("no screensaver begins on a month, week, day or agenda view that says that its calendar is not shown, and one does once the calendar shows", { timeout: 120_000 }, async (t) => {
   const { wall, other, origin } = await wallWithDentist(t, { now: householdNow });
   const errors: string[] = [];
@@ -293,10 +452,13 @@ test("no screensaver begins on a month, week, day or agenda view that says that 
     await wall.goto(origin + address);
     // The wall script runs on, and with it the idle display.
     await assertCalendarNotShown(wall, view);
+    await markPage(wall);
     await wall.clock.fastForward(pastTheScreensaver);
+    // The page opens itself again meanwhile, and the one that comes is as long untouched.
+    await anotherPage(wall);
+    await notShown(wall).waitFor();
     await wall.waitForTimeout(500);
-    assert.equal(await wall.locator(".idle-layer").count(), 0, view);
-    await assertCalendarNotShown(wall, view);
+    assert.deepEqual([await wall.locator(".idle-layer").count(), await notShown(wall).isVisible()], [0, true], view);
   }
   assert.deepEqual(errors, []);
   await setMark(other, refusesLockKey, false);
