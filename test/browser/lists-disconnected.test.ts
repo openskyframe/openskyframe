@@ -230,40 +230,46 @@ test("with the server stopped, a list's check-off, the meal overlay switch, the 
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
 
-  // Four pages of the one wall display. Opened afresh, each has 15 seconds before it asks the server again: the press comes first.
-  wall = await replaceWithNewPage(wall, listAddress);
-  const presses = [
-    { page: wall, name: "Check off Milk", postedTo: "/wall/lists/items/check" },
-    { page: await wall.context().newPage(), name: "Meals on the calendar", postedTo: "/wall/meals/overlay" },
-    { page: await wall.context().newPage(), name: "Hide widgets", postedTo: "/wall/calendar-only" },
-    { page: await wall.context().newPage(), name: "Hide events for Teen", postedTo: "/wall/profile-filter" },
-  ];
-  for (const { page } of presses.slice(1)) await page.goto(origin + "/wall/calendar");
-  for (const { page, name } of presses) await page.getByRole("button", { name, exact: true }).waitFor();
-  const mealsShown = await presses[1].page.getByRole("button", { name: "Meals on the calendar", exact: true }).getAttribute("aria-pressed");
+  await wall.goto(origin + "/wall/calendar");
+  const meals = () => wall.getByRole("button", { name: "Meals on the calendar", exact: true });
+  const mealsShown = await meals().getAttribute("aria-pressed");
 
-  await household.stopServer();
-  for (const { page, name, postedTo } of presses) {
-    await page.getByRole("button", { name, exact: true }).click();
-    await page.waitForURL((url) => url.pathname === postedTo);
-    await page.getByText("Disconnected \u00b7 Calendar read-only. Nothing was saved.", { exact: true }).waitFor();
-    assert.equal(await page.getByText("Milk").count(), 0);
-  }
-
-  // The server returns: each page goes to the calendar, and nothing pressed is sent.
   const posts: string[] = [];
   wall.context().on("request", (request) => { if (request.method() === "POST") posts.push(request.url()); });
-  await household.restartServer();
-  for (const { page } of presses) {
-    await page.waitForURL((url) => url.pathname === "/wall/calendar" && !url.searchParams.has("disconnected"), { timeout: 25_000 });
+  // A page asks the server as it opens, and leaves at once if the server stops during that check. Once it is answered, the
+  // page has 15 seconds before it asks again: the press comes first. So the server stops anew for each press. The last
+  // answer of a list's check is the lists reply, which it asks for after the snapshot.
+  for (const { address, lastAnswer, name, postedTo } of [
+    { address: listAddress, lastAnswer: "/wall/lists/reply", name: "Check off Milk", postedTo: "/wall/lists/items/check" },
+    { address: origin + "/wall/calendar", lastAnswer: "/wall/snapshot", name: "Meals on the calendar", postedTo: "/wall/meals/overlay" },
+    { address: origin + "/wall/calendar", lastAnswer: "/wall/snapshot", name: "Hide widgets", postedTo: "/wall/calendar-only" },
+    { address: origin + "/wall/calendar", lastAnswer: "/wall/snapshot", name: "Hide events for Teen", postedTo: "/wall/profile-filter" },
+  ]) {
+    wall = await replaceWithNewPage(wall);
+    const firstCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === lastAnswer);
+    await wall.goto(address);
+    const button = wall.getByRole("button", { name, exact: true });
+    await button.waitFor();
+    await (await firstCheck).finished();
+    assert.deepEqual(posts, [], `before ${name} is pressed`);
+
+    await household.stopServer();
+    await button.click();
+    await wall.waitForURL((url) => url.pathname === postedTo);
+    await wall.getByText("Disconnected \u00b7 Calendar read-only. Nothing was saved.", { exact: true }).waitFor();
+    assert.equal(await wall.getByText("Milk").count(), 0);
+
+    // The server returns: the page goes to the calendar, and nothing pressed is sent.
+    posts.length = 0;
+    await household.restartServer();
+    await wall.waitForURL((url) => url.pathname === "/wall/calendar" && !url.searchParams.has("disconnected"), { timeout: 25_000 });
   }
-  await presses[2].page.getByRole("button", { name: "Hide widgets", exact: true }).waitFor();
-  const hideTeen = presses[3].page.getByRole("button", { name: "Hide events for Teen", exact: true });
+  await wall.getByRole("button", { name: "Hide widgets", exact: true }).waitFor();
+  const hideTeen = wall.getByRole("button", { name: "Hide events for Teen", exact: true });
   await hideTeen.waitFor();
   assert.equal(await hideTeen.getAttribute("aria-pressed"), "true");
-  const meals = presses[1].page.getByRole("button", { name: "Meals on the calendar", exact: true });
-  await meals.waitFor();
-  assert.equal(await meals.getAttribute("aria-pressed"), mealsShown);
+  await meals().waitFor();
+  assert.equal(await meals().getAttribute("aria-pressed"), mealsShown);
   await wall.goto(listAddress);
   await wall.getByRole("button", { name: "Check off Milk" }).waitFor();
   assert.equal(await wall.getByRole("button", { name: "Uncheck Milk" }).count(), 0);
