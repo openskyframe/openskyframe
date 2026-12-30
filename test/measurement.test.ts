@@ -195,6 +195,8 @@ test("the command of a kiosk's machine changes nothing without root, without a r
     [kioskMachine(t, { sessionRuns: false }), kioskArguments, 1, /kiosk session is not running/],
     [kioskMachine(t), [], 2, /^Usage: /],
     [kioskMachine(t, { address: "" }), kioskArguments, 1, /no server address/],
+    [kioskMachine(t, { address: "https://192.168.50.21:8443" }), kioskArguments, 1, /another server/],
+    [kioskMachine(t, { address: "https://192.168.50.20" }), kioskArguments, 1, /another server/],
     [kioskMachine(t, { setupRequested: true }), kioskArguments, 1, /setup screen/],
   ] as const) {
     const run = machine.run(...args);
@@ -309,4 +311,11 @@ test("a wall display that kept its pairing and has night hours is refused before
   const stop = new AbortController();
   await assert.rejects(measure({ ...await pairedClient(t, { stated, monthOpens: () => stop.abort() }), stop: stop.signal }),
     (error: unknown) => error instanceof MeasurementFailure && /night hours from 22:00 to 06:00.*Household administration/.test(error.message));
+});
+
+test("the kiosk's client is measured whichever way the address of its server is written", (t) => {
+  for (const [address, asked] of [["https://192.168.50.20:8443", "https://192.168.50.20:8443/wall"], ["https://calendar.example", "https://Calendar.example:443/"]]) {
+    const run = kioskMachine(t, { address }).run(asked, ...kioskArguments.slice(1));
+    assert.equal(run.status, 0, `${asked}: ${run.output}`);
+  }
 });

@@ -11,7 +11,7 @@ import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { benchmarkHousehold, benchmarkPassword, copiedDataDirectory } from "../benchmark-fixture.ts";
-import type { WallDisplayBrowser } from "../install-check.ts";
+import { firefoxWallDisplayWith, type WallDisplayBrowser } from "../install-check.ts";
 import { measure, measuredFirefox, type MeasurementOptions } from "../measurement.ts";
 import { measurementMarks, missingFromRecord, tapInteractions, viewPairs, type MeasurementRecord } from "../measurement-record.ts";
 import { MeasurementFailure, switchStep } from "../measurement-run.ts";
@@ -184,4 +184,15 @@ test("the command that is stopped with Ctrl-C ends with the record of what it me
   assert.ok(left.launch && left.launch.samples >= 1);
   assert.match(readFileSync(report, "utf8"), /The run was stopped\. It has 0 of the 100 samples/);
   assert.deepEqual(readdirSync(scratch).filter((name) => name.startsWith("openskyframe-measurement-")), []);
+});
+
+test("a control that is below the fold of a small screen with large text is scrolled to before it is pressed", { timeout: 180_000 }, async (t) => {
+  const { asked } = await measuredInstallation(t);
+  const stop = new AbortController();
+  const record = await measure({
+    ...asked, tapSamples: 1, completesWithin: 15_000, wallDisplay: firefoxWallDisplayWith({ viewport: { width: 1024, height: 600 }, textSize: 150 }),
+    // The switches are not what is tested here.
+    stop: stop.signal, keep: ({ tapFeedback }) => { if (tapFeedback.length === tapInteractions.length) stop.abort(); },
+  });
+  assert.deepEqual(record.tapFeedback.map(({ interaction }) => interaction), tapInteractions);
 });

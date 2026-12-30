@@ -183,8 +183,33 @@ async function askedUntil<T>(question: () => Promise<T | false | undefined>, wit
   return undefined;
 }
 
+/**
+ * Scrolls a control to where a tap on its middle reaches it, in the page: the middle of what scrolls, or as near to that
+ * as the toolbar and the bars that float over the page leave it clear. A control that is reached already is left where it is.
+ */
+function scrollToReach(control: Element) {
+  const reached = () => {
+    const { left, top, width, height } = control.getBoundingClientRect();
+    return control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  if (reached()) return;
+  control.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+  let scrolls = control.parentElement;
+  while (scrolls && !(scrolls.scrollHeight > scrolls.clientHeight && /auto|scroll/.test(getComputedStyle(scrolls).overflowY))) scrolls = scrolls.parentElement;
+  scrolls ??= document.documentElement;
+  const middle = scrolls.scrollTop;
+  for (let away = 0; away <= innerHeight / 2 && !reached(); away += 8) {
+    for (const by of [-away, away]) {
+      scrolls.scrollTo({ top: middle + by, behavior: "instant" });
+      if (reached()) return;
+    }
+  }
+}
+
+/** Where the middle of a control is, once it has been scrolled to. No time is taken yet. */
 const centreOf = async (control: Locator, completesWithin: number) => {
   await control.waitFor({ timeout: completesWithin });
+  await control.evaluate(scrollToReach, undefined, { timeout: completesWithin });
   const box = await control.boundingBox({ timeout: completesWithin });
   if (!box) throw new Error("the control is not shown");
   return [box.x + box.width / 2, box.y + box.height / 2] as const;

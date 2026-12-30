@@ -38,6 +38,13 @@ if ! grep -q '"serverAddress"' "$settings/client.json" 2>/dev/null; then
   echo "The kiosk's client has no server address yet: set it up on its setup screen, for the installation measured, and run this again." >&2
   exit 1
 fi
+# An address as the client saves it: the origin, in small letters and without the port that https has anyway.
+origin() { sed -n 's#^\([a-z]*://[^/?]*\).*#\1#p' | sed 's#^\(https://.*\):443$#\1#'; }
+saved=$(sed -n 's/.*"serverAddress": *"\([^"]*\)".*/\1/p' "$settings/client.json" | origin)
+if [ "$saved" != "$(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | origin)" ]; then
+  echo "The kiosk's client is set up for another server than the one to be measured." >&2
+  exit 1
+fi
 if [ -e "$settings/setup-requested" ]; then
   echo "The kiosk's client is to open its setup screen at its next start: finish there first, and run this again." >&2
   exit 1
