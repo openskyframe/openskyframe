@@ -5,9 +5,9 @@ import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
-import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
+import { wallCalendarPath, wallSnapshotWorkerPath } from "../../src/browser/wall-addresses.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { answered, idleWall, jump } from "./idle-wall.ts";
 import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
@@ -325,4 +325,71 @@ test("a disconnected calendar page that is left for the live one asks for no loc
   const seen: string[] = JSON.parse(await wall.evaluate(() => sessionStorage.getItem("seen-while-leaving")) ?? "[]");
   assert.ok(seen.includes("asks for a lock"), "it asked while it was shown");
   assert.deepEqual(seen.slice(seen.indexOf("put away")), ["put away", "visibility changed"]);
+});
+
+/** The service worker as the server hands it out: not at all, unchanged, or with a mark on the page it delivers. */
+type ServedWorker = "none" | "unchanged" | "changed";
+
+/** Has the server hand out its service worker as `served` says at the time. */
+function serveWorker(t: TestContext, served: () => ServedWorker) {
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event === "request" && (given[0] as IncomingMessage).url === wallSnapshotWorkerPath && served() !== "unchanged") {
+      const response = given[1] as ServerResponse;
+      if (served() === "none") {
+        response.writeHead(503).end();
+        return true;
+      }
+      const { write } = response;
+      response.write = ((body: Uint8Array, ...rest: unknown[]) => {
+        const text = Buffer.from(body).toString();
+        assert.ok(text.includes("<title>"));
+        return Reflect.apply(write, response, [text.replace("<title>", "<meta name=changed-worker><title>"), ...rest]);
+      }) as typeof write;
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+}
+
+/** Has the page open the lists, by an address and not by its link: once the page has noticed the outage, it has no link left. */
+const openLists = (wall: Page) => wall.evaluate(() => { setTimeout(() => location.assign("/wall/lists"), 0); });
+
+// The worker claims no open page (#538), so the page that brings the first one is in no worker's charge.
+test("a display that has just been paired, on the page that brings its first service worker, opens the disconnected calendar when the server stops answering and its next page is opened", { timeout: 60_000 }, async (t) => {
+  let served: ServedWorker = "none";
+  serveWorker(t, () => served);
+  // The pairing page asks for the worker too, and gets none.
+  const { wall, stopServer } = await pairedEditingWall(t);
+  served = "unchanged";
+  await wall.reload();
+  await storedSnapshot(wall, "calendar");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  assert.equal(await wall.evaluate(() => navigator.serviceWorker.controller), null);
+
+  await stopServer();
+  await openLists(wall);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+});
+
+test("a service worker that changed on the server while a wall page is open answers the next page that is opened", { timeout: 60_000 }, async (t) => {
+  let served: ServedWorker = "unchanged";
+  serveWorker(t, () => served);
+  const { wall: paired, origin, stopServer } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired, origin + wallCalendarPath);
+  await storedSnapshot(wall, "calendar");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+  served = "changed";
+  // The page stays open while the browser looks for a changed worker and puts it in place of the one before.
+  await wall.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const before = registration.active;
+    await registration.update();
+    while (registration.active === before || registration.active?.state !== "activated") await new Promise((resolve) => { setTimeout(resolve, 50); });
+  });
+
+  await stopServer();
+  await openLists(wall);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  assert.equal(await wall.locator("meta[name=changed-worker]").count(), 1);
 });
