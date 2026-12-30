@@ -1,6 +1,6 @@
 # Backups, restore, updates and recovery
 
-This is what the **Administrator** of an OpenSkyframe server does to keep the **Household**'s data safe and the server up to date: set up backups and keep the **Recovery key**, choose where **Backup archives** go, copy an archive off the server, restore it onto a fresh server, open it without OpenSkyframe, update, end an update that did not finish, and read the health reply and the **Diagnostics report**.
+This is what the **Administrator** of an OpenSkyframe server does to keep the **Household**'s data safe and the server up to date: set up backups and keep the **Recovery key**, choose where **Backup archives** go, copy an archive off the server, restore it onto a fresh server, reset a forgotten administrator password, open an archive without OpenSkyframe, update, end an update that did not finish, and read the health reply and the **Diagnostics report**.
 
 It covers the two installation paths that run the server: the **Compose path**, a private-LAN installation from the Compose definition in [`packaging/compose`](../../packaging/compose/compose.yaml), and the **native server path**, the `openskyframe` package for Debian 13. The update sequence, the restore and the health and diagnostics commands are the same on both. What differs is how you run the server's command and the update script you run as root:
 
@@ -133,9 +133,37 @@ openskyframe-setup "$address"
 
 ### After the restore
 
-Sign in with the administrator password the household had when the archive was made. Administration says that the household was restored, from which archive and when, until you dismiss the notice. Then pair the wall displays and authorize the integrations again, and check the recovery key.
+Sign in with the administrator password the household had when the archive was made, or [reset it](#reset-a-forgotten-administrator-password) if it is forgotten. Administration says that the household was restored, from which archive and when, until you dismiss the notice. Then pair the wall displays and authorize the integrations again, and check the recovery key.
 
 If the fresh server was already started, stop it first, with `docker compose stop openskyframe` or `systemctl stop openskyframe`. If it already has a household, the restore refuses to replace it unless `--replace-household` follows the archive's name; the household that was there is then set aside, owner-only, under a dated name in the data directory.
+
+## Reset a forgotten administrator password
+
+When nobody knows the administrator password any more, whoever can run commands on the server as its administrator sets a new one. The server is stopped for it, and the wall displays show the disconnected calendar until it has started again. If an update is unfinished, finish it first.
+
+The command asks for the new password twice and shows neither. The rule is the one of administration: 15 to 256 characters, and a space at the start or the end counts. Never write the password into the command itself, where other accounts and the shell's history could see it. Run the lines one at a time, so that none of them is taken for the password. On the Compose path, in the installation directory:
+
+<!-- run by: compose reset-administrator-password -->
+```sh
+docker compose stop openskyframe
+docker compose run --rm --no-deps openskyframe node src/command.ts reset-administrator-password
+docker compose up --detach --wait openskyframe
+```
+
+On the native server path:
+
+<!-- run by: native reset-administrator-password -->
+```sh
+systemctl stop openskyframe
+openskyframe reset-administrator-password
+systemctl start openskyframe
+```
+
+When the command refuses, it says why and the old password stays in force: run it again, or start the server as it was. A script can give the password as one line on the command's standard input, where it is asked for once.
+
+Then sign in with the new password. Everyone who was signed in to administration has to sign in again, and a wait after too many wrong passwords is over. Everything else is as it was: the calendar, the wall PIN, the paired wall displays, the backup setup and the recovery key, which opens the same archives as before.
+
+An archive made before the reset still brings the forgotten password back when it is restored. Choose **Back up now** once you are signed in, so that the newest archive holds the new one. After a restore of an older archive, reset the password in the same way.
 
 ## Open a backup archive without OpenSkyframe
 

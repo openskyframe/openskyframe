@@ -16,9 +16,10 @@
 #                                                          it gives Docker; <expected> is completed or rolled-back
 #   test/compose-path.sh reports <version>                the server reports that version and holds the event
 #   test/compose-path.sh restore-check                    restore the newest backup archive onto a fresh installation,
-#                                                          then copy an archive off it, give it a backup destination and
-#                                                          end an unfinished update by hand, each with the commands of
-#                                                          the backup, restore and update documentation, as it shows them
+#                                                          then copy an archive off it, give it a backup destination,
+#                                                          end an unfinished update by hand and reset the administrator
+#                                                          password, each with the commands of the backup, restore and
+#                                                          update documentation, as it shows them
 #
 # Settings: IMAGE, the image name; INSTALL, the installation directory; COMPOSE_PROJECT_NAME. On a machine where the
 # check may not restart Docker or run sudo, RESTART=service restarts the service instead of the engine, and AS_ROOT=
@@ -279,7 +280,7 @@ administration() { (cd "$checkout" && NODE_EXTRA_CA_CERTS="$1" node test/compose
 # copied off it, restored with its recovery key onto a fresh installation of the same version, which issues a
 # certificate of its own; then, on the restored installation, the health and diagnostics commands, an archive copied
 # off from the default backup destination, a backup destination of its own, and an unfinished update, left as a power
-# cut leaves one and ended by hand, completed and then rolled back.
+# cut leaves one and ended by hand, completed and then rolled back, and the administrator password reset.
 restore_check() {
   local version archive events newest updates
   version=$(setting OPENSKYFRAME_VERSION)
@@ -336,6 +337,15 @@ restore_check() {
   grep -F "was rolled back" <<<"$updates" | grep -F "The update was interrupted, and the administrator rolled it back."
   fresh_compose exec -T openskyframe node src/command.ts health --expect-version "$version"
   test "$(household_data events fresh_compose)" = "$events" || { echo "The household's events changed in the update ended by hand"; exit 1; }
+
+  # The administrator password, forgotten and reset, with spaces at its ends and characters outside ASCII. It comes last,
+  # since what comes before signs in with the install check's password.
+  local new_password="  Größe orchard ladder 日本 "
+  printf '%s\n' "$new_password" | documented compose reset-administrator-password "$fresh" | tee "$fresh/password-reset.txt"
+  grep -F "step=reset-administrator-password outcome=reset" "$fresh/password-reset.txt"
+  if grep -F "orchard" "$fresh/password-reset.txt"; then echo "The command shows the new password"; exit 1; fi
+  printf '%s\n' "$new_password" | administration "$fresh_tls/ca.pem" password-reset
+  test "$(household_data events fresh_compose)" = "$events" || { echo "The household's events changed in the reset"; exit 1; }
   echo "The backup archive was restored onto a fresh installation, and the documentation's commands did what it says."
 }
 
