@@ -516,6 +516,14 @@ const entries: Entry[] = [
     await admin.getByRole("alert").waitFor();
     return admin;
   } },
+  { screen: "sign-in after a change without a session", async arrive({ admin }) {
+    // What the late one of a double press on "Change password" ends at. The page posts there as that form would.
+    await admin.locator("form").evaluate((form, path) => form.setAttribute("action", path), "/admin/password");
+    await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await admin.getByRole("button", { name: "Sign in" }).click();
+    await admin.getByRole("alert").filter({ hasText: "If you have just changed it, sign in with the new password." }).waitFor();
+    return admin;
+  } },
   { screen: "household administration", async arrive({ admin }) {
     await signInTestAdministrator(admin);
     return admin;
@@ -1751,7 +1759,8 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
-  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "sign-in after a change without a session",
+  "household administration",
   "household administration with a status message", "household administration with an error",
   "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
