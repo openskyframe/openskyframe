@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   endRegionsAttribute, headingFormClasses, headingYearClass, labelPlaceProperties, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues,
-  toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
+  toolbarHeadingHookValues, toolbarHeightProperty, allDayHeightProperty, dayDateHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -49,8 +49,11 @@ const frame = sizes.frame;
 // keeps its place in the page. A narrower one, which the calendar may overflow sideways, still scrolls it in the centre.
 const tallEnough = `(min-height: ${frame.leastHeight}rem)`;
 const low = `(min-width: ${frame.calendar.width}px) and (max-height: calc(${frame.leastHeight}rem - 0.02px))`;
-// A narrow window too low for its text size to give the hours of a week or a day a scroller of their own (#473).
-const scrollsWhole = `(max-width: ${frame.calendar.width - 0.02}px) and (max-height: calc(${frame.hoursScrollHeight}rem - 0.02px))`;
+// The narrow windows, low for their text size, that leave the hours of a week or a day no scroller of their own (#473). None
+// is as wide as the calendar's least width, from which a low window scrolls as a page.
+const just = ({ px, rem }: { px: number; rem: number }) => `calc(${px - 0.02}px + ${rem}rem)`;
+const scrollsWhole = frame.scrollsWhole.map(({ narrowerThan, lowerThan }) =>
+  `(max-width: ${frame.calendar.width - 0.02}px) and (max-width: ${just(narrowerThan)}) and (max-height: ${just(lowerThan)})`).join(", ");
 const holdsFrame = `${tallEnough}, (max-width: ${frame.calendar.width - 0.02}px)`;
 
 // The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
@@ -718,12 +721,11 @@ td > .events { margin-top: var(--space-4); }
 .timed-region { display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
 /* In a narrow window, low for its text size, the centre scrolls the whole of a week or a day, as it does an agenda: the
-   toolbar goes out of sight with what is under it, and the dates stay in place at the top of the window. A date of the
-   day view takes up to two lines there. */
+   toolbar goes out of sight with what is under it, and the dates stay in place at the top of the window. */
 @media ${scrollsWhole} {
   ${heldFrame} > main:has(.week-view, .day-view) > header { position: relative; }
   ${heldFrame} > main:has(.week-view) { scroll-padding-top: calc(${weekDateRow} + 2px); }
-  ${heldFrame} > main:has(.day-view) { scroll-padding-top: calc(2.4 * var(--type-heading) + var(--space-32) + 2px); }
+  ${heldFrame} > main:has(.day-view) { scroll-padding-top: calc(var(${dayDateHeightProperty}) + 2px); }
   ${heldFrame} > main > .calendar:has(> :is(.week-view, .day-view)) { min-height: auto; }
   ${heldFrame} > main :is(.week-view, .day-view, .meals-and-hours) { flex: none; overflow: visible; }
   ${heldFrame} > main .day-view > h2 { position: sticky; z-index: 3; background: var(--color-surface-calendar); }

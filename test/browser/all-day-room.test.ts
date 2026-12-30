@@ -126,8 +126,9 @@ const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
   return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
 }, font);
 
-for (const textSize of [100, 200]) {
-  test(`with text at ${textSize}%, in the day view with ten all-day events and in the week view with three and with ten on one date, the timed event and each meal that is no taller than its room show whole once scrolled to, and each all-day event is brought whole into sight by the keyboard and opened by a tap, in Liberation Sans and in the wider DejaVu Sans`, { timeout: 240_000 }, async (t) => {
+// Each font is a test of its own, so that what one of them shows does not hide what the other does.
+for (const textSize of [100, 200]) for (const font of ["Liberation Sans", "DejaVu Sans"]) {
+  test(`in ${font} with text at ${textSize}%, in the day view with ten all-day events and in the week view with three and with ten on one date, the timed event and each meal that is no taller than its room show whole once scrolled to, and each all-day event is brought whole into sight by the keyboard and opened by a tap`, { timeout: 240_000 }, async (t) => {
     const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide, textSize, hasTouch: true });
     addTimed(dataDirectory, "Swimming", "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z");
     addMeals(dataDirectory);
@@ -135,14 +136,13 @@ for (const textSize of [100, 200]) {
     const findings: string[] = [];
     const tallMeals: string[] = [];
     let stored = 0;
-    for (const [font, view, count] of [
-      ["Liberation Sans", "week", 3], ["Liberation Sans", "week", 10], ["Liberation Sans", "day", 10], ["DejaVu Sans", "week", 10], ["DejaVu Sans", "day", 10],
-    ] as const) {
-      await drawnIn(wall, font);
+    await drawnIn(wall, font);
+    // A week draws as many rows for ten as for three, with "N more" in the last: the wider font has it with ten alone.
+    for (const [view, count] of [...font === "Liberation Sans" ? [["week", 3]] as const : [], ["week", 10], ["day", 10]] as const) {
       if (count > stored) addAllDay(dataDirectory, stored + 1, count);
       stored = count;
       for (const viewport of [wide, narrow]) {
-        const name = `${font}, ${view} with ${count}, ${viewport.width} by ${viewport.height}`;
+        const name = `${view} with ${count}, ${viewport.width} by ${viewport.height}`;
         wall = await openView(wall, `${origin}/wall/calendar?view=${view}&date=${date}`, viewport);
         assert.ok(await isDrawnIn(wall, font), `${font} is not the font drawn`);
         const { scrollTop } = await measured(wall);

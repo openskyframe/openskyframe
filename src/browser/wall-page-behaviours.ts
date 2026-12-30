@@ -26,7 +26,7 @@ import {
   resizeWatcher,
 } from "./wall-connection-browser.ts";
 import {
-  endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
+  dayDateHeightProperty, endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { PanelWindow } from "./event-panel-browser.ts";
@@ -83,10 +83,11 @@ export function startWallPage(browser: WallPageWindow) {
   });
 
   // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at
-  // whatever height the text size gives them.
+  // whatever height the text size gives them. So does a day's date, where the page's centre scrolls all of the view.
   const page = browser.document.documentElement as unknown as SizedElement;
   for (const [selector, property] of [
     [".wall-calendar main > header", toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
+    [".day-view > h2", dayDateHeightProperty],
   ] as const) {
     const bar = find(selector) as SizedElement | null;
     if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });

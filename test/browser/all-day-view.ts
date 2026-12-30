@@ -11,10 +11,11 @@ export const wide = { width: 1920, height: 1080 };
 export const narrow = { width: 600, height: 1000 };
 export const day = `/wall/calendar?view=day&date=${date}`;
 
-export function addAllDay(dataDirectory: string, from: number, to: number) {
+export function addAllDay(dataDirectory: string, from: number, to: number, on = date) {
+  const after = new Date(Date.parse(on) + 86_400_000).toISOString().slice(0, 10);
   withDatabase(dataDirectory, (database) => {
-    const add = database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'all-day', ?, '2027-06-24', ?, '', '', NULL)");
-    for (let index = from; index <= to; index++) add.run(`8b9c0d1e-00${String(index).padStart(2, "0")}-4f60-8a9b-1c2d3e4f5a6b`, date, `Whole day ${index}`);
+    const add = database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'all-day', ?, ?, ?, '', '', NULL)");
+    for (let index = from; index <= to; index++) add.run(`8b9c0d1e-00${String(index).padStart(2, "0")}-4f60-8a9b-1c2d3e4f5a6b`, on, after, `Whole day ${index}`);
   });
 }
 

@@ -306,7 +306,13 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
-    leastHeight: 33, hoursScrollHeight: 40, calendar: { width: 1120, height: 620 },
+    leastHeight: 33,
+    scrollsWhole: [
+      { narrowerThan: { px: 160, rem: 14 }, lowerThan: { px: 340, rem: 35 } },
+      { narrowerThan: { px: 160, rem: 26 }, lowerThan: { px: 640, rem: 11 } },
+      { narrowerThan: { px: 1120, rem: 0 }, lowerThan: { px: 380, rem: 16 } },
+    ],
+    calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },
     unit: 96, rowUnits: 12,

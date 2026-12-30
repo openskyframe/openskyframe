@@ -225,6 +225,8 @@ export const wallHooks = {
 export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";
+/** The custom property in which the script gives the page the height of a day view's date, in px, which can stay in place over what the page's centre scrolls. */
+export const dayDateHeightProperty = "--day-date-height";
 /**
  * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
  * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
