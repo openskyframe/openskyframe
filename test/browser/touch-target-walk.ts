@@ -14,6 +14,7 @@ import { withDatabase } from "../recorded-household.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
+import { explainLoadTimeouts } from "./load-record.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
   allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
@@ -1825,6 +1826,8 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
   assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
     "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
+  // A page that does not load in time says which requests reached the server.
+  for (const browser of [walk.admin.context(), walk.display]) explainLoadTimeouts(browser);
   const starts = [0, ...partsStartAt.map((screen) => entries.findIndex((entry) => entry.screen === screen)), entries.length];
   assert.ok(starts.every((at, index) => index === 0 || at > starts[index - 1]),
     `Expected the walk to hold ${partsStartAt.map((screen) => `"${screen}"`).join(" and ")}, in that order and after its first entry`);
