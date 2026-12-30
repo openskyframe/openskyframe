@@ -15,8 +15,10 @@ import { stylesheetPath } from "../../src/stylesheet.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow, stopHouseholdClock } from "./household-clock.ts";
+import { drawnIn } from "./all-day-view.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
+import { widgetFonts } from "./widget-layout.ts";
 
 /**
  * Nobody touches the wall display for six hours, and it goes dark. The mouse, where a test has clicked with it, is taken
@@ -107,8 +109,8 @@ async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, a
   return { words, heading, headingRow: row, differs: await difference(shown, await wall.screenshot(), reader) };
 }
 
-/** The height that the script asks for the week view's row of date headings, on that view. */
-const headingRow = (wall: Page) => wall.evaluate((property) => (document.querySelector(".week-view") as HTMLElement | null)?.style.getPropertyValue(property), weekHeadingProperty);
+/** The height that the script asks for the week view's row of date headings, on what holds that view. */
+const headingRow = (wall: Page) => wall.evaluate((property) => (document.querySelector(".hours-room") as HTMLElement | null)?.style.getPropertyValue(property), weekHeadingProperty);
 
 /** The form of the calendar's heading that is on screen, and its name. */
 const headingShown = (wall: Page) => wall.locator("main h1").evaluate((heading) => ({ form: (heading as HTMLElement).innerText, name: heading.getAttribute("aria-label") }));
@@ -168,8 +170,9 @@ const drawnOn = (wall: Page) => wall.evaluate(() => [...document.querySelectorAl
   return `${cell.querySelector("time")?.dateTime ?? ""}: ${drawn.length - (more ? 1 : 0)} ${more?.textContent?.trim() ?? ""}`;
 }));
 
-test("a busy month shown on wake draws as many entries of each date as the page that replaces it, wide and tall, after a later change and after the window changed its size", { timeout: 150_000 }, async (t) => {
+for (const font of widgetFonts) test(`a busy month shown on wake draws as many entries of each date as the page that replaces it, wide and tall, after a later change and after the window changed its size, in ${font}`, { timeout: 150_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  await drawnIn(wall, font);
   fillHousehold(dataDirectory, householdNow());
   // On the first six days of the month, so that they are there whatever the day: one entry on the first, six on the sixth.
   const add = (count: number, title: string) => withDatabase(dataDirectory, (database) => {
@@ -326,7 +329,7 @@ test("a week whose date headings need more room is at its place from the moment 
   await wall.locator(".week-view a").first().waitFor();
   await answered(wall);
   const [fitted, least] = await wall.evaluate((property) => {
-    const [heading, view] = [document.querySelector(".week h2"), document.querySelector<HTMLElement>(".week-view")];
+    const [heading, view] = [document.querySelector(".week h2"), document.querySelector<HTMLElement>(".hours-room")];
     if (!heading || !view) return [0, 0];
     const height = heading.getBoundingClientRect().height;
     const needed = view.style.getPropertyValue(property);

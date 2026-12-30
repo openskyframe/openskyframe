@@ -89,7 +89,7 @@ export function cardsByDate(page: string) {
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     starts: card.match(/<time datetime="[^"]+">([^<]+)<\/time>/)?.[1].replace(/\s/g, " "),
-  }))]));
+  }))] as const).filter(([, dated]) => dated.length));
 }
 
 /** The dates of a month view on which an event's title is on a card. */

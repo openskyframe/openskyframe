@@ -142,7 +142,7 @@ test("three all-day events sharing a date are in three lanes; with five on one d
 
   const page = await weekPage(household, "2027-03-10");
 
-  assert.match(page, /<div class="week-view" data-lanes="3" role="group" aria-label="Week, March 7 – 13, 2027" tabindex="0">/);
+  assert.match(page, /<div class="week-view" data-lanes="3" role="group" aria-label="Week, March 7 – 13, 2027" tabindex="0" data-all-day-scrolls>/);
   assert.deepEqual(allDayOf(page, "2027-03-08").map(({ text, hooks }) => [text.split(" All")[0], hooks[wallHooks.lane]]), [["Long holiday", "0"]]);
   assert.deepEqual(allDayOf(page, "2027-03-09").map(({ text, hooks }) => [text.split(" All")[0], hooks[wallHooks.lane]]),
     [["Bin day", "1"], ["Library books due", "2"]]);
@@ -226,7 +226,7 @@ test("a week with no occurrence says so, the week view carries no style attribut
   assert.match(calendarOf(page), /<p class="empty">No events this week\.<\/p>/);
   // The week's grid scrolls, and with the regions beside it on the disconnected calendar page it holds nothing else the
   // keyboard can reach, so it is a keyboard stop of its own: a group named once, by the week it shows.
-  assert.match(calendarOf(page), /<div class="week-view" data-lanes="0" role="group" aria-label="Week, February 7 – 13, 2027" tabindex="0">\s*<ol class="week">/);
+  assert.match(calendarOf(page), /<div class="week-view" data-lanes="0" role="group" aria-label="Week, February 7 – 13, 2027" tabindex="0" data-all-day-scrolls>\s*<ol class="week">/);
   const withoutScript = page.replace(/<script>[\s\S]*?<\/script>|<noscript>[\s\S]*?<\/noscript>/g, "");
   assert.doesNotMatch(withoutScript, /\sstyle=|<style/);
   const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);

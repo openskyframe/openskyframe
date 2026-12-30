@@ -109,7 +109,7 @@ function assertFits(fit: Fit, label: string, weeks: number) {
       continue;
     }
     assert.equal(date.more, `+${hidden} more`, `${label}: ${date.date}`);
-    assert.match(date.moreName ?? "", new RegExp(`^${hidden} more events?, `), `${label}: ${date.date}`);
+    assert.match(date.moreName ?? "", new RegExp(`^\\+${hidden} more: ${hidden} events?, `), `${label}: ${date.date}`);
     assert.ok(date.moreHeight >= 48, `${label}: ${date.date}'s "+N more" is ${date.moreHeight} px tall`);
   }
 }

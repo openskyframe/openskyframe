@@ -8,7 +8,7 @@ import { changeLasts, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
 import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
 import type { Words } from "./stand-in-canvas.ts";
-import { fullViews, inWindow, otherViews, viewOf, views, withMeals, type OtherView } from "./view-calendars.ts";
+import { fullAllDay, fullViews, inWindow, otherViews, viewOf, views, withAllDayScrolling, withMeals, type OtherView } from "./view-calendars.ts";
 
 const { x: left, y: top, bottom } = views.week.place.calendar;
 type Expected = { date: string; title: string; x: number; y: number; width: number; height: number; beside: boolean; from: number; to: number };
@@ -20,8 +20,10 @@ function entriesOf({ view, days, place: { calendar } }: CalendarData): Expected[
   return days.flatMap(({ date, events }, at) => events.map(({ title, from: starts }, index) => {
     const [box, hours] = [calendar.dates![at].events[index], calendar.hours];
     const beside = view !== "agenda" && starts !== null;
-    const y = calendar.y + box.y - (beside ? hours!.scrolled : 0);
-    const begins = beside ? calendar.y + hours!.y - hours!.above : Math.max(calendar.y, headingEnds);
+    // All-day events stay in place, or scroll away with the hours.
+    const scrolls = beside || hours?.allDay !== undefined;
+    const y = calendar.y + box.y - (scrolls ? hours!.scrolled : 0);
+    const begins = scrolls ? calendar.y + hours!.y - hours!.above : Math.max(calendar.y, headingEnds);
     return { date: date ?? "", title, x: left + box.x, y, width: box.width, height: box.height, beside, from: Math.max(y, begins), to: Math.min(y + box.height, calendar.bottom) };
   }));
 }
@@ -343,6 +345,70 @@ for (const [name, view, round, begins, ends, width, height] of [
     const screen = start({ size: { width, height, pixelRatio: 1 }, every: Math.round(inDetail.every * width / 1920), theme: "dark", data: inWindow(view, { width, height }) });
     const from = screen.secondAt(inRound(round, begins));
     await assertFlashesLittle(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
+  });
+}
+
+for (const view of ["week", "day"] as const) for (const meals of [0, 180]) {
+  test(`all-day events of a ${view} that scroll away with its hours are up with them under its dates as far as the page has them scrolled${meals ? ", with planned meals between" : ""}, stay so, and fall as far as they are in sight`, () => {
+    // The first of them is out of sight, one is cut off by the dates and others are whole, and nothing under the dates stays in place.
+    const many = viewOf(view, views[view].title, views[view].days.map(({ date }, day) => ({ date: date!, entries: [
+      ...Array.from({ length: view === "week" ? 3 : 12 }, (_, at) => ({ title: `Trip ${day} ${at}`, lane: at })),
+      { title: `Choir ${day}`, from: 60, to: 120 }, { title: `Dentist ${day}`, from: 660, to: 720 },
+    ] })), { first: 0, last: 24 });
+    const data = withAllDayScrolling(meals ? withMeals(many, meals) : many, view === "week" ? 80 : 150);
+    const trips = entriesOf(data).filter(({ beside }) => !beside);
+    assert.ok(trips.some((trip) => !isInSight(trip)) && trips.some((trip) => isInSight(trip) && trip.to - trip.from < trip.height - 5) && trips.some((trip) => trip.to - trip.from === trip.height));
+    const screen = start({ ...wordsAlone, data });
+    for (const [when, moment] of Object.entries(whole)) {
+      screen.draw(moment);
+      assertAsOnPage(screen, data, when);
+    }
+    screen.draw(inRound(0, heapUp));
+    for (const entry of entriesOf(data)) assert.equal(screen.placeOf(entry.title) !== undefined, isInSight(entry), `${entry.title} in the heap`);
+  });
+
+  test(`a ${view} whose all-day events scroll has a line under its dates and one over its hours${meals ? " and its meals" : ""}, and nothing of its weekends or between its dates over those events`, () => {
+    // Nothing is on the week's Sunday, and its other dates are clear of the hours' labels.
+    const plain = viewOf(view, views[view].title, views[view].days.map(({ date }, day) => ({ date: date!, entries: view === "day" || day === 3 ? [{ title: "Trip", lane: 0 }] : [] })), { first: 0, last: 24 });
+    const kept = meals ? withMeals(plain, meals) : plain;
+    const { y: first } = kept.place.calendar.hours!;
+    const [under, regionEnds] = [view === "week" ? 91 : 65, first - meals];
+    /** The colours down the calendar so far from its left side, each with where it begins under the calendar's top. */
+    const down = (data: CalendarData, x: number) => {
+      const screen = start({ size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 1, data });
+      const pixels = screen.draw(0.9);
+      const colours = Array.from({ length: first + 60 }, (_, y) => pixels.slice(((top + y) * 1920 + left + x) * 4, ((top + y) * 1920 + left + x) * 4 + 3).join(" "));
+      return colours.flatMap((colour, y) => colour === colours[y - 1] ? [] : [{ y, colour, tall: colours.findIndex((other, at) => at > y && other !== colour) - y }]);
+    };
+    // Under the dates' words and beside the labels of the hours, whose own lines are 1 px high.
+    const lines = (data: CalendarData) => down(data, 106).filter(({ y, tall }) => y > 60 && (tall === 2 || tall === 3)).map(({ y }) => y + 2);
+    assert.deepEqual(lines(kept), meals ? [regionEnds, first] : [first]);
+    assert.deepEqual(lines(withAllDayScrolling(kept, 0)), view === "day" && meals ? [under, regionEnds, first] : [under, first]);
+    if (view === "day") return;
+    const sunday = down(withAllDayScrolling(kept, 0), 200);
+    const [surface] = down(kept, 106).slice(-1);
+    assert.equal(sunday.find(({ y }) => y === under)?.colour, surface.colour, "the all-day events have a weekend's shading");
+    assert.equal(sunday.find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour, down(kept, 200).find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour);
+    assert.notEqual(sunday.find(({ y }) => y === (meals ? regionEnds : first + 1))?.colour, surface.colour);
+  });
+}
+
+// The fullest there are, scrolled as pages open: a week and a short day to their first hour, a long day to where the last of them show.
+for (const [view, rows, scrolled] of [["week", 3, 168], ["week", 3, 60], ["day", 4, 438], ["day", 16, 1280], ["day", 16, 900]] as const) for (const [part, round, begins, ends] of [["falls", 0, 18, 24], ["is dealt", 0, 66, 71]] as const) {
+  test(`no part of the screen flashes more than twice in any second as the fullest ${view} ${part}, with ${rows} rows of all-day events that scroll away with its hours, scrolled by ${scrolled} px`, async (t) => {
+    const screen = start({ ...inDetail, theme: scrolled === 60 || scrolled === 900 ? "dark" : "light", data: fullAllDay(view, rows, scrolled) });
+    const from = screen.secondAt(inRound(round, begins));
+    await assertFlashesLittle(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
+  });
+}
+// As many blocks as the full day has, and 48 all-day events, scrolled about to where such a day opens. Where the page shows
+// nearly all of those at once, or six blocks for each hour of 24 as well, the heap covers part of the time on an upright screen (ADR-0025).
+for (const window of windows) {
+  test(`the large time stands in sight over the heap of a full day whose all-day events scroll away with its hours, in a window of ${window.width} by ${window.height} px`, (t) => {
+    const blocks = fullViews.day.days[0].events.flatMap(({ title, from, to }, at) => from === null || to === null ? [] : [{ title, from, to, column: at % 5, columns: 6 }]);
+    const trips = Array.from({ length: 48 }, (_, at) => ({ title: `Trip of the neighbourhood ${at}` }));
+    const data = withAllDayScrolling(viewOf("day", views.day.title, [{ date: "2027-06-10", entries: [...trips, ...blocks] }], { first: 0, last: 24 }), 900);
+    assertTimeInSight(t, inWindow(data, window), window);
   });
 }
 
