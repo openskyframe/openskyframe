@@ -16,6 +16,7 @@ export function inMemoryStorage() {
   let lastHolder: Promise<unknown> = Promise.resolve();
   let available = true;
   let locksRefused = false;
+  let letGo = (): void => undefined;
   const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
   const whileAvailable = <T>(action: () => T) => {
     if (!available) throw new Error("This browser refuses storage");
@@ -40,6 +41,9 @@ export function inMemoryStorage() {
     refuse() { available = false; },
     /** The browser refuses every lock asked for from now on: the promise of the request is rejected. */
     refuseLocks() { locksRefused = true; },
+    /** Another of this display's pages holds the lock from now until `letGoOfLock`, so that nobody else is granted it. */
+    holdLock() { void storage.lock("held", () => new Promise<void>((resolve) => { letGo = resolve; })); },
+    letGoOfLock() { letGo(); },
     /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
     changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
     /** Another of this display's pages clears everything kept at once: the browser reports that with no key. */
@@ -272,13 +276,12 @@ export type RenderedView =
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
  * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
  * `idleSettings` are the display's as the server stated them on the page, or undefined where it stated none.
- * With `followsReadOnly` it comes in place of a page that showed its calendar for reading only.
  */
 export function inMemoryPage(
   rendered: RenderedView | undefined,
   told: (instruction: PageInstruction) => void = () => undefined,
   stated?: Appearance,
-  { followsReadOnly = false, idleSettings: statedIdleSettings }: { followsReadOnly?: boolean; idleSettings?: IdleSettings } = {},
+  { idleSettings: statedIdleSettings }: { idleSettings?: IdleSettings } = {},
 ) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
@@ -444,7 +447,6 @@ export function inMemoryPage(
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
-    followsReadOnly: () => followsReadOnly,
     showReadOnly(calendar) { revealed = false; readOnly = calendar; tell("show read-only " + calendar.title); },
     goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },

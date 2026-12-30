@@ -223,14 +223,16 @@ test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet and one that says the calendar is not shown without the wall script, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet and one that says the calendar is not shown without the wall script, an event page over one, which waits for the stylesheet too, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
-  // The script that shows the form should the wall script not get as far (#417).
-  const withFormFallback = ["<script data-form-fallback>", "<script>"];
+  // The first does nothing: with it the page has no body until its stylesheet has arrived (#466). The second shows the
+  // form should the wall script not get as far (#417).
+  const withFormFallback = ["<script>", "<script data-form-fallback>", "<script>"];
+  const eventDetailsScripts = ["<script>", "<script>"];
   const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
-  // The first does nothing: with it the page has no body until its stylesheet has arrived. The second says that the
+  // The first is the one of an event page. The second says that the
   // calendar is not shown should the wall script not get as far as showing it (#468).
   const calendarViewScripts = ["<script>", "<script data-calendar-fallback>", "<script>"];
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
@@ -243,7 +245,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "agenda-view-busy-only": calendarViewScripts,
     "agenda-view-with-meals": calendarViewScripts,
     "agenda-view-with-profiles": calendarViewScripts,
-    "changed-occurrence-details": ["<script>"],
+    "changed-occurrence-details": eventDetailsScripts,
     "connect": wallScriptAtItsAddress,
     "day-view": calendarViewScripts,
     "day-view-busy-only": calendarViewScripts,
@@ -256,8 +258,8 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "edit-form": withFormFallback,
     "edit-form-after-stale-save": withFormFallback,
     "edit-form-from-agenda": withFormFallback,
-    "event-details": ["<script>"],
-    "event-details-with-profiles": ["<script>"],
+    "event-details": eventDetailsScripts,
+    "event-details-with-profiles": eventDetailsScripts,
     "layout-editor": layoutEditorScriptAtItsAddress,
     "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": withFormFallback,
@@ -299,8 +301,8 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "month-view-with-series": calendarViewScripts,
     "occurrence-cancellation": withFormFallback,
     "occurrence-cancellation-after-stale-cancellation": withFormFallback,
-    "occurrence-details": ["<script>"],
-    "occurrence-details-from-agenda": ["<script>"],
+    "occurrence-details": eventDetailsScripts,
+    "occurrence-details-from-agenda": eventDetailsScripts,
     "occurrence-form": withFormFallback,
     "occurrence-form-after-stale-save": withFormFallback,
     "occurrence-form-with-profiles": withFormFallback,

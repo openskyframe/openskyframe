@@ -38,9 +38,9 @@ export type LivePage = {
    */
   mealPlanReplyUrl?(): string;
   /**
-   * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
-   * Left out, or in a browser that can never open the disconnected calendar page, the page clears what a
-   * disconnection left behind and is revealed.
+   * Readies storage and lets the household see the page, before that unless the display was disconnected. Resolves to
+   * false when the page left instead. Left out, or in a browser that can never open the disconnected calendar page, the
+   * page is revealed, on a display that was disconnected once it has cleared what that left behind.
    */
   open?(): Promise<boolean>;
   /**
@@ -436,12 +436,17 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     askAgainSoon = false;
   }
 
-  /** Clears what a disconnection left behind before anyone sees the page. */
-  async function openAfterDisconnection() {
-    const cleared = snapshots.clearDisconnected();
+  /**
+   * Shows the page: at once, unless the display was disconnected. What that left behind is cleared before anyone sees the
+   * page. Should another page of this display lose the server as this one waits for the lock, what that page keeps stays.
+   */
+  async function openAndReveal() {
+    const wasDisconnected = snapshots.wasDisconnected();
+    const ready = wasDisconnected ? snapshots.clearDisconnected() : snapshots.withLock(() => undefined).catch(() => undefined);
     page.undertakeReveal();
-    await cleared;
-    page.reveal();
+    if (!wasDisconnected) page.reveal();
+    await ready;
+    if (wasDisconnected) page.reveal();
     return true;
   }
 
@@ -457,7 +462,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
-  const opened = live.open && canWorkDisconnected ? live.open() : openAfterDisconnection();
+  const opened = live.open && canWorkDisconnected ? live.open() : openAndReveal();
   // Without the disconnected calendar page the live page is the server's own: it is shown and never asks.
   if (disconnectedPageReady !== undefined) {
     Promise.all([disconnectedPageReady, opened]).then(([, revealed]) => {

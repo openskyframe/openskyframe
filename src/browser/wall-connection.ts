@@ -430,8 +430,6 @@ export type WallPage = {
    * where the page was. Nothing of the page's own calendar and regions is left on it, and none of its controls can be used.
    */
   showReadOnly(calendar: ReadOnlyCalendar): void;
-  /** Whether this page comes in place of one that showed its calendar for reading only until now. */
-  followsReadOnly(): boolean;
   /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
   goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;

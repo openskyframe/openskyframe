@@ -117,8 +117,63 @@ test("a form opened after a disconnection is revealed only once the old snapshot
   assert.equal(moments.filter((each) => each.told === "reveal").length, 1);
 });
 
+test("an add form and an edit form that open on a display that was not disconnected are shown at once, while another page still holds the lock, and once only", async () => {
+  for (const which of ["add", "edit"] as const) {
+    const display = wallDisplay();
+    display.storage.holdLock();
+    await settled();
+    const { moments, page, network } = openForm(display, which);
+    assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, true], which);
+    await settled();
+    // The server is asked once the lock was granted, as before.
+    assert.deepEqual([told(moments), network.requests.length], [["reveal"], 0], which);
+    display.storage.letGoOfLock();
+    await settled();
+    assert.deepEqual([told(moments), network.requests.length], [["reveal"], 1], which);
+  }
+});
+
+test("a form that opens on a display that was disconnected stays hidden while another page holds the lock under which what was left behind is cleared", async () => {
+  for (const which of ["add", "edit"] as const) {
+    const display = wallDisplay(noon - 60_000);
+    await display.snapshots.keep({ ...snapshotReply(), calendarHtml: privateJune }, noon - 60_000);
+    display.snapshots.markDisconnected();
+    display.clock.advance(60_000);
+    display.storage.holdLock();
+    await settled();
+    const { moments, page } = openForm(display, which);
+    await settled();
+    assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false], which);
+    display.storage.letGoOfLock();
+    await settled();
+    assert.deepEqual([told(moments), moments[0].kept, moments[0].markedDisconnected], [["reveal"], undefined, false], which);
+  }
+});
+
+test("a form that opens just as another page of the display loses the server stays, and leaves the calendar that page kept for the disconnected calendar", async () => {
+  const display = wallDisplay(noon - 60_000);
+  await display.snapshots.keep(snapshotReply({}, noon - 60_000), noon - 60_000);
+  display.clock.advance(60_000);
+  display.storage.holdLock();
+  await settled();
+  const { moments, page, network } = openForm(display);
+  display.snapshots.markDisconnected();
+  display.storage.letGoOfLock();
+  await settled();
+  assert.deepEqual([told(moments), page.revealed()], [["reveal"], true]);
+  assert.deepEqual([display.snapshots.lastKept()?.calendarHtml, display.snapshots.wasDisconnected()], [june, true]);
+  // It finds out for itself, as any page that is open does.
+  network.requests[0].fail();
+  await settled();
+  assert.match(page.form.shown?.message ?? "", /Calendar connection lost/);
+  assert.equal(display.snapshots.read()?.calendarHtml, june);
+});
+
 test("a form's page is told that it will be revealed as soon as the module has asked to clear the snapshot, and never when the module throws before that", async () => {
-  const { page } = openForm();
+  const disconnected = wallDisplay(noon - 60_000);
+  disconnected.snapshots.markDisconnected();
+  disconnected.clock.advance(60_000);
+  const { page } = openForm(disconnected);
   assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false]);
   await settled();
   assert.equal(page.revealed(), true);
