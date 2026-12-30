@@ -331,6 +331,9 @@ for (const window of windows) {
   }
 }
 
+// The date comes second to the time: where one heap leaves both in sight, that one is taken.
+test("the date under the large time stands in sight over the heap of a full day", (t) => assertTimeInSight(t, fullViews.day, { width: 1920, height: 1080 }, "date"));
+
 // The stretches that flash most of ten rounds of each view in five windows, and the two in which a day's long blocks flashed most when they swung before they had folded.
 for (const [name, view, round, begins, ends, width, height] of [
   ["day", views.day, 19, 18, 24, 1920, 1080], ["day", views.day, 3, 25, 29, 2560, 1440], ["agenda", views.agenda, 7, 29, 41, 1280, 800],
