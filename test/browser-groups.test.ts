@@ -70,7 +70,7 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   const meals = groupOf("test/browser/meals-disconnected.test.ts");
   assert.ok(meals);
   // What the wall page tells the packaged client (#405) is here because CI had the most room in this group (run 52433303613).
-  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts", "test/browser/signs-of-life.test.ts"]);
 });
 
 test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event is a group apart from the panel, so each stays well under the limit", () => {

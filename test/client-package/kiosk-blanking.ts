@@ -468,6 +468,16 @@ async function postFromPage(wall: Page, message: unknown, { preflight = false } 
   })`);
 }
 
+/**
+ * Has the client no longer watch this page for a hang (#512), so that it does not end the Firefox that a check of the
+ * backstop stops for minutes: the client takes a request for its start page for the end of the page before it. The page is
+ * told nothing of the answer, which allows no other origin. That a hung Firefox is ended is checked in kiosk-hang.ts.
+ */
+async function leaveUnwatched(wall: Page) {
+  await inPage(wall, "asking for the client's start page", `fetch("http://127.0.0.1:${clientPort}${clientPages.start}", { signal: AbortSignal.timeout(10000) })
+    .then(() => "answered", (error) => { if (error.name === "TimeoutError") throw error; return "refused"; })`);
+}
+
 /** Sets the last touch that the wall page keeps back by so many milliseconds, and replaces the page as it replaces itself, which is no touch. */
 async function replacedUntouchedFor(wall: Page, time: number) {
   await inPage(wall, "setting the last touch back", `(localStorage.setItem("openskyframe.lastTouch", String(Date.now() - ${time})),
@@ -778,6 +788,7 @@ try {
   if (nightPost !== "answered 204") throw new Error(`the idle settings with night hours: ${nightPost}`);
   await until("the settings with night hours being remembered", 10, async () => (await rememberedSettings()) === JSON.stringify(night) ? true : undefined);
   const stopped = await kioskFirefox();
+  await leaveUnwatched(wall);
   await inContainer(["pkill", "--signal", "STOP", "--uid", account, "--exact", "firefox-esr"]);
   const silentAfter = await poweredDownAfter(morningAt, 225, 300);
   const said = await byTheBackstop(morningSince);
@@ -798,13 +809,14 @@ try {
     (await displayPower()) === "off" && await windowMinimized() ? true : undefined);
   await until("the hung night's hours being remembered by the client", 75, async () =>
     (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: { from: hung.from, to: hung.to, timezone } }) ? true : undefined);
+  await leaveUnwatched(wall);
   await everyFirefox("STOP");
   const hungSince = Math.floor(Date.now() / 1_000) - 1;
   if (await displayPower() !== "off") throw new Error("the display was powered up as Firefox was stopped in the night hours");
   const endedLate = await poweredUpAsNightEnds(hung.ends);
   if (!(await sessionJournal(hungSince)).includes("the night hours are over")) throw new Error("with Firefox stopped, the display was powered up as the night hours ended, and the backstop did not say that it did it");
   report(`Passed: with Firefox stopped after the page went dark, the backstop powered the display up ${endedLate.toFixed(0)} seconds after the night hours ended, with no input.`);
-  // A finding, not a check: what a household then sees of a Firefox that hangs, which nothing starts again.
+  // A finding, not a check: what a household then sees of a Firefox that hangs, until the client ends it (#512).
   await pause(5_000);
   const seen = await inSession(["sh", "-c", "grim -t ppm - | tail -c +18 | od -An -v -tx1 -w3 | sort | uniq -c | sort -rn | head -3"])
     .then((lines) => lines.trim().split("\n").map((line) => line.trim()).join("; "), (error: unknown) => `not known (${error instanceof Error ? error.message : error})`);
