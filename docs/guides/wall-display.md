@@ -46,9 +46,9 @@ Choose a calendar view above the calendar:
 
 ### When a day is full
 
-In the month view, "+2 more" on a date means that two events did not fit. Tap it to open that day. It counts events only, not meals. When a month's events and meals do not fit on the screen, scroll the month.
+In the month view, "+2 more" on a date means that two things did not fit: events, or meals if the calendar shows them. Meals make room first, so that events stay in sight as long as they can. Tap it to open that day and see everything. A full HD wall display always shows the whole month, so there is nothing to scroll. On a smaller screen, or with larger text, you may have to scroll it.
 
-In the week view, up to three rows of all-day events fit above the hours. "2 more" there, or among the hours, opens the day. In the day view, "2 more" among the hours opens the agenda. In both views the all-day events stay in place while you scroll the hours.
+In the week view, up to three rows of all-day events fit above the hours. "2 more" there, or among the hours, opens the day. In the day view, "2 more" among the hours opens the agenda. In both views the all-day events stay in place while you scroll the hours. Only when they would take more than half of the room do they scroll away together with the hours: scroll up to see them all.
 
 ### See one person's events
 
@@ -162,7 +162,7 @@ If you were in the middle of something:
 
 Unless the administrator set it differently:
 
-- **After 10 minutes,** a moving picture of your calendar covers the screen: its dates and events fall into a heap under a large clock and are put back in order. A wall display set to reduced effects shows a still picture of the calendar with the time instead. Pages without a calendar, such as **Chores**, **Lists** and **Meals**, get no picture and stay as they are until the screen goes black.
+- **After 10 minutes,** a moving picture of your calendar covers the screen: its dates and events fall into a heap, with a large clock in sight, and are put back in order. A wall display set to reduced effects shows a still picture of the calendar with the time instead. Pages without a calendar, such as **Chores**, **Lists** and **Meals**, get no picture and stay as they are until the screen goes black.
 - **After 6 hours,** the screen goes black. On some wall displays its power goes off too.
 
 Touch the screen to wake it. That first touch does nothing else, so tap again for what you want. Two quick taps count as one touch, so leave a moment between them.
@@ -197,7 +197,7 @@ The administrator does most of these in household administration. Those are the 
 | A black screen | Touch it. If it stays black, tell the administrator. |
 | **Disconnected · Calendar read-only**, or **Connection lost** where the calendar was | See [When the connection is lost](#when-the-connection-is-lost). |
 | **Connection lost** over a moving or still picture of the calendar | The server cannot be reached now. Touch the screen to see the calendar. |
-| **Calendar not shown** where the calendar was, without the widgets | The page did not load properly. Tap **Open the calendar again**. If the same words come back, tell the administrator. |
+| **Calendar not shown** where the calendar was, without the widgets | The page did not load properly. The wall display opens it again by itself about once a minute. To try at once, tap **Open the calendar again**. If the words stay, tell the administrator. |
 | Someone's events are missing | Look above the calendar for a line that starts with **Hidden:**, and tap **Show everyone**. |
 | **The household is being updated. Nothing was changed. Try again in a few minutes.** | Wait a few minutes and try again. |
 | **Pair this wall display** and a code | This wall display is not connected to your household. The administrator has to approve the code before it expires. |

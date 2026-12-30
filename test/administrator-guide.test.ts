@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { passwordChangeFields, passwordChangePath } from "../src/admin-view.ts";
 import { backupPaths } from "../src/backup-view.ts";
 import { idleMinutes, defaultIdleSettings, type IdleSettings } from "../src/browser/idle-settings.ts";
 import { idleShows } from "../src/browser/idle-timing.ts";
@@ -27,7 +28,7 @@ import { wallPinLength } from "../src/wall-pin.ts";
 import { administratorGuide } from "./documented-commands.ts";
 import { avoidedTermPattern, avoidedTerms } from "./glossary-terms.ts";
 import { pressed } from "./layout-editor-form.ts";
-import { privateDataDirectory } from "./recorded-household.ts";
+import { privateDataDirectory, recordedPasswordCost } from "./recorded-household.ts";
 import { minute, origin, password, seriesHousehold, wrongPassword } from "./series-fixture.ts";
 import { destination, opened, serverCertificates, setUpBackups } from "./update-household.ts";
 import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
@@ -299,7 +300,54 @@ test("the steps that claim a household, pair a wall display and set up backups a
   assert.match(await administration(), /Backups are set up\./);
 });
 
-test("a restore undoes what the guide says it undoes, and keeps the administrator password", async (t) => {
+/** Changes the administrator password as the guide's steps do, and gives the cookie the browser goes on with. */
+async function changePassword(household: ReturnType<typeof opened>, cookie: string, next: string, current = password) {
+  const changed = await household.post(passwordChangePath, { [passwordChangeFields.current]: current, [passwordChangeFields.next]: next, [passwordChangeFields.again]: next }, cookie);
+  assert.equal(changed.status, 303, await changed.text());
+  return cookieOf(changed);
+}
+
+test("a changed administrator password counts at once, signs every other browser out and leaves the rest as the guide says, and a reset on the server stores another", async (t) => {
+  const directory = privateDataDirectory(t);
+  const household = opened(t, directory);
+  await household.post("/setup", { setupCode: household.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const [mine, other] = [await household.signIn(), await household.signIn()];
+  const display = cookieOf(await household.post("/wall/connect", { serverUrl: origin }));
+  const code = (await (await household.send("/wall", display)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
+  assert.equal((await household.post("/admin/displays", { code }, mine)).status, 303);
+  const changedTo = "another garden night lamp";
+  const goesOn = await changePassword(household, mine, changedTo);
+  const status = async (cookie: string) => (await household.send("/admin", cookie)).status;
+  assert.equal(await status(goesOn), 200);
+  assert.notEqual(await status(other), 200);
+  says("Sign in", "Every other browser is signed out, and yours stays signed in.");
+  assert.equal((await household.send("/wall/calendar", display)).status, 200);
+  says("Sign in", "the wall displays stay paired");
+  assert.equal((await household.post("/sign-in", { password })).status, 401);
+  assert.equal((await household.post("/sign-in", { password: changedTo })).status, 303);
+  says("Sign in", "The new password counts at once, at sign-in and at every wall display.");
+  says("Sign in", `Type the New password, of ${administratorPasswordLength.min} to ${administratorPasswordLength.max} characters,`);
+  assert.deepEqual(stepsOf("Sign in").map(wordsOnScreen), [["Administrator password"], ["Current password"], ["New password", "New password again"], ["Change password"]]);
+
+  const reset = (log: LogEntry[]) => runCommand(["reset-administrator-password"], {
+    input: Readable.from(["a third garden night lamp\n"]), environment: { OPENSKYFRAME_DATA_DIR: directory }, passwordCost: recordedPasswordCost, log: (entry) => log.push(entry),
+  });
+  assert.equal((await reset([])).status, 1, "Expected no reset while the server runs");
+  household.close();
+  const printed: LogEntry[] = [];
+  const done = await reset(printed);
+  assert.equal(done.status, 0, done.output);
+  // The command's line is its own, for the terminal, as the guide says of the log.
+  assert.deepEqual(printed.map(({ step }) => step), ["reset-administrator-password"]);
+  const after = opened(t, directory);
+  assert.equal((await after.post("/sign-in", { password: changedTo })).status, 401);
+  assert.equal((await after.post("/sign-in", { password: "a third garden night lamp" })).status, 303);
+  assert.equal((await after.send("/wall/calendar", display)).status, 200);
+  says("Sign in", "sets a new one there, with the server stopped");
+  says("Sign in", "Everything else in the household stays as it was.");
+});
+
+test("a restore undoes what the guide says it undoes, and brings back the administrator password of the archive", async (t) => {
   const from = privateDataDirectory(t);
   const asked: LogEntry[] = [];
   const before = opened(t, from, { log: (entry) => asked.push(entry) });
@@ -334,6 +382,8 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   await before.post(backupPaths.checkRecoveryKey, { recoveryKey }, admin);
   await before.post(backupPaths.useDestination, {}, admin);
   assert.deepEqual(["backup", "recovery-key-check", "destination-confirmation"].filter((step) => !asked.some((entry) => entry.step === step)), []);
+  // A change made after the archive: the restore brings the password from before it back, with which the test signs in below.
+  await changePassword(before, admin, "another garden night lamp");
   says("Diagnostics, logs and the version", "It holds the outcome of each recovery key check and of each time you confirm the backup destination too");
   before.close();
 
@@ -348,12 +398,13 @@ test("a restore undoes what the guide says it undoes, and keeps the administrato
   // The command's own lines hold the restore, and the log of the server started after it does not.
   assert.ok(printed.some(({ step }) => step === "restore"));
   assert.deepEqual([...new Set(logged.map(({ step }) => step))], ["start"]);
-  says("Diagnostics, logs and the version", "Two things are not in it: - The restore and update commands, with the backup taken before an update, write their lines to the terminal you run them in.");
+  says("Diagnostics, logs and the version", "Two things are not in it: - The restore, password reset and update commands, with the backup taken before an update, write their lines to the terminal you run them in.");
   const heading = "Backups, restore and updates";
 
   assert.notEqual((await after.send("/admin", admin)).status, 200, "Expected the old sign-in to open nothing");
   const again = await after.signIn();
-  says(heading, "- Every browser signs in again, with the same administrator password as before.");
+  says(heading, "- Every browser signs in again, with the administrator password the household had when the archive was made. If that is an old one, change it again.");
+  says("Sign in", "A backup archive keeps the password the household had when the archive was made, and restoring it brings that password back.");
   assert.notEqual((await after.send("/wall/calendar", display)).status, 200, "Expected the old display pairing to open nothing");
   const newlyPaired = await pair(after, again);
   assert.deepEqual(await settings(after, again), asPaired);

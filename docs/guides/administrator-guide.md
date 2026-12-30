@@ -63,7 +63,7 @@ Then claim the household:
 
 The code stops working once the household is claimed.
 
-Choose the password and the timezone with care: OpenSkyframe 0.1.0 has no page or command that changes either of them, and none that resets a forgotten password. A restore brings the same password back.
+Choose the timezone with care: OpenSkyframe 0.1.0 has no page or command that changes it. You can [change the password](#change-the-administrator-password) later, and [reset it on the server](#when-the-password-is-forgotten) if nobody knows it any more.
 
 ## Sign in
 
@@ -71,9 +71,24 @@ Open the server's address and enter the administrator password under **Administr
 
 A sign-in ends 24 hours after your last request, and 7 days after you signed in however much you use it. **Sign out** ends it at once. Restarting the server signs every browser out.
 
+### Change the administrator password
+
+1. In Household administration, find **Administrator password**.
+2. Type the **Current password**.
+3. Type the **New password**, of 15 to 256 characters, and the same again under **New password again**.
+4. Choose **Change password**.
+
+The new password counts at once, at sign-in and at every wall display. Every other browser is signed out, and yours stays signed in. Nothing else changes: the wall displays stay paired, and the wall PIN and the recovery key stay as they are.
+
+A backup archive keeps the password the household had when the archive was made, and restoring it brings that password back. So if [backups](#backups-restore-and-updates) are set up, make a new one after a change.
+
+### When the password is forgotten
+
+No page can show or reset it. The person who looks after the server sets a new one there, with the server stopped: [reset a forgotten administrator password](../installation/backup-restore-and-update.md#reset-a-forgotten-administrator-password) has the commands. Everything else in the household stays as it was.
+
 ### When sign-in is refused
 
-After five wrong passwords in a row, a refusal period begins: sign-in is refused for one minute, even with the correct password. Each further wrong password after a period has ended starts a longer one, of 2, 4, 8 and then 15 minutes. A correct password outside a refusal period clears the count.
+After five wrong passwords in a row, a refusal period begins: sign-in is refused for one minute, even with the correct password. Each further wrong password after a period has ended starts a longer one, of 2, 4, 8 and then 15 minutes. A correct password outside a refusal period clears the count. A wrong **Current password**, typed to change the password, counts in the same way.
 
 A browser you have signed in from within the last year keeps a count of its own. All other browsers share one. So when the page says **Sign-in is refused for 1 minute in browsers the administrator has not signed in from before.**, sign in from a browser you have used before, or wait.
 
@@ -263,6 +278,7 @@ All of it is described in one place, [Backups, restore, updates and recovery](..
 - [set up backups and keep the recovery key](../installation/backup-restore-and-update.md#set-up-backups-and-keep-the-recovery-key);
 - [choose where backup archives go](../installation/backup-restore-and-update.md#where-backup-archives-go);
 - [restore onto a fresh server](../installation/backup-restore-and-update.md#restore-onto-a-fresh-server);
+- [reset a forgotten administrator password](../installation/backup-restore-and-update.md#reset-a-forgotten-administrator-password);
 - [update](../installation/backup-restore-and-update.md#update), and [finish or roll back an unfinished update](../installation/backup-restore-and-update.md#finish-or-roll-back-an-unfinished-update).
 
 An update that has completed cannot be undone in place. A new version can change the household database, as the one that brought night hours did, and an earlier version does not open a database that a later one has changed. To go back:
@@ -274,7 +290,7 @@ An update that has completed cannot be undone in place. A new version can change
 After a restore onto a fresh server, access has to be given again:
 
 - The fresh server has a certificate authority of its own. [Trust its certificate](#trust-the-servers-certificate) in your browser and on every wall display, the packaged clients included.
-- Every browser signs in again, with the same administrator password as before.
+- Every browser signs in again, with the administrator password the household had when the archive was made. If that is an old one, change it again.
 - Each wall display is paired again. Its theme, effects and idle settings are set again, and its profile filter, which is chosen at the display, hides nobody until it is chosen again.
 - Each integration needs fresh authorization. A backup archive carries no live credentials, and not the key of the integration secret store.
 
@@ -302,7 +318,7 @@ The server's log holds the time, in UTC, and the outcome of each start, stop and
 
 Two things are not in it:
 
-- The restore and update commands, with the backup taken before an update, write their lines to the terminal you run them in. Copy those lines if you need them. **Diagnostics** keeps how the last update ended and when the household was last restored.
+- The restore, password reset and update commands, with the backup taken before an update, write their lines to the terminal you run them in. Copy those lines if you need them. **Diagnostics** keeps how the last update ended and when the household was last restored.
 - On the Compose path, the log belongs to the server's container. A restart keeps it. An update, a rollback or a changed setting in `.env` makes a new container, and the earlier lines are gone.
 
 Neither the log nor those lines ever hold event content, the names of household profiles, passwords, the wall PIN, pairing or setup codes, recovery keys or tokens.
