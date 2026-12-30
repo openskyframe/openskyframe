@@ -46,7 +46,7 @@ Choose a calendar view above the calendar:
 
 ### When a day is full
 
-In the month view, "+2 more" on a date means that two things did not fit: events, or meals if the calendar shows them. Meals make room first, so that events stay in sight as long as they can. Tap it to open that day and see everything. A full HD wall display always shows the whole month, so there is nothing to scroll. On a smaller screen, or with larger text, you may have to scroll it.
+In the month view, "+2 more" on a date means that two things did not fit: events, or meals if the calendar shows them. Meals make room first, so that events stay in sight as long as they can. Tap it to open that day and see everything. When OpenSkyframe fills a full HD screen, the whole month is always in sight, so there is nothing to scroll. On a smaller screen, in a browser window that shows its toolbars, or with larger text, you may have to scroll it.
 
 In the week view, up to three rows of all-day events fit above the hours. "2 more" there, or among the hours, opens the day. In the day view, "2 more" among the hours opens the agenda. In both views the all-day events stay in place while you scroll the hours. Only when they would take more than half of the room do they scroll away together with the hours: scroll up to see them all.
 

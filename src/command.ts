@@ -631,6 +631,7 @@ const benchmarkHouseholdCommand: Command = async (args, options) => {
   try {
     administratorPassword = await readSecretLine("Administrator password: ", options);
   } catch (error) {
+    if (error instanceof PromptTimedOut) return { status: 1, output: `${promptTimedOut("administrator password")} Nothing was written.` };
     if (error instanceof Interrupted) return { status: 1, output: "No administrator password was given. Nothing was written." };
     throw error;
   }

@@ -241,7 +241,7 @@ test("the wall display guide says truly what a full day counts, when the month h
   assert.match(month, /two things did not fit: events, or meals if the calendar shows them\. Meals make room first,/);
   // Full HD at the browser's own text size of 16 px.
   assert.equal(monthNeverScrollsIn, `(width >= ${1920 / 16}rem) and (height >= ${1080 / 16}rem)`);
-  assert.match(month, /A full HD wall display always shows the whole month, so there is nothing to scroll\. On a smaller screen, or with larger text, you may have to scroll it\.$/);
+  assert.match(month, /When OpenSkyframe fills a full HD screen, the whole month is always in sight, so there is nothing to scroll\. On a smaller screen, in a browser window that shows its toolbars, or with larger text, you may have to scroll it\.$/);
 
   assert.deepEqual([50, 51].map((allDay) => allDayScrollsAway({ allDay, shared: 100 })), [false, true]);
   assert.match(passage("In the week view, up to"), /the all-day events stay in place while you scroll the hours\. Only when they would take more than half of the room do they scroll away together with the hours: scroll up to see them all\.$/);
