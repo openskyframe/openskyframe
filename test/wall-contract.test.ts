@@ -176,12 +176,12 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts"];
 // Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
-// display's password check waits its turn, the health command's pause before it asks the server again, the
+// display's password check waits its turn, the health command's pause before it asks the server again, how long a command waits for a line at its prompt, the
 // backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen,
 // how long the address of a wall display that waits to pair is held, and the name of the Sec-Fetch-Site header, by which
 // administration tells a request sent by a page of another origin.
 const notTheBrowsers: Record<string, string[]> = {
-  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout"],
+  "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout", "clearTimeout"],
   "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout"],
   "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
   // The names of the timers that a screensaver plugin is left.
@@ -194,6 +194,8 @@ const allowedNames: Record<string, string[]> = {
   // The browser's: the scripts that stand in for a wall script that failed, and so can be handed nothing by it, wait for a
   // browser that began to leave the page and may not leave it after all (#468, #498).
   "browser/page-read.ts": ["setTimeout"],
+  // Such a script also asks once a minute whether the server answers, and marks that it opens its page again by itself (#497).
+  "browser/calendar-fallback.ts": ["setTimeout", "fetch", "sessionStorage"],
 };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {

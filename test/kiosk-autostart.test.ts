@@ -12,6 +12,7 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { idleLink } from "../src/client/idle-link.ts";
+import { removeMachine } from "./stand-in-machine.ts";
 
 const command = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "openskyframe-client-kiosk-autostart");
 const kioskSession = "openskyframe-client-kiosk.service";
@@ -145,11 +146,9 @@ wait`);
   const loop = spawn("sh", [restartLoop], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
   });
-  t.after(() => {
-    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
-    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    await removeMachine(directory);
   });
   return { clients, compositor, loop };
 }
@@ -187,8 +186,9 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
   const [client] = await until("the first client starting", () => clients()[0]);
   compositor.kill("SIGKILL");
   await until("the compositor ending", () => compositor.exitCode !== null || compositor.signalCode !== null ? true : undefined);
-  // A client loses its display with the compositor, and exits.
-  process.kill(client, "SIGKILL");
+  // A client loses its display with the compositor, and exits. The loop's guard may have ended it by now, as it does any
+  // client that outlives its compositor: that the client is gone is all that the rest needs.
+  try { process.kill(client, "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
   await until("the restart loop ending", () => loop.exitCode !== null || loop.signalCode !== null ? true : undefined);
   await ended;
   assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
@@ -236,10 +236,9 @@ while [ "$(cat "$MACHINE/clock")" -lt "$until" ]; do ${realSleep} 0.01; done`);
   const keeper = spawn("sh", [windowKeeper], {
     env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
   });
-  t.after(() => {
-    try { process.kill(-keeper.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
+    await removeMachine(directory);
   });
   /** What the keeper has asked of the display so far. */
   const asked = () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [];
@@ -362,11 +361,9 @@ while kill -0 "$PPID" 2>/dev/null; do
 done`);
   const compositor = spawn(realSleep, ["1000"], { stdio: "ignore" });
   const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home, XDG_RUNTIME_DIR: join(directory, "runtime"), LABWC_PID: String(compositor.pid) };
-  let backstop: ReturnType<typeof spawn> | undefined;
-  t.after(() => {
-    try { if (backstop) process.kill(-backstop.pid!, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    await removeMachine(directory);
   });
   const read = (name: string) => existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8").trim() : "";
   return {
@@ -387,7 +384,6 @@ done`);
     /** Starts the backstop as labwc does. */
     startBackstop() {
       const started = spawn(join(lib, "kiosk-idle"), { env: environment, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-      backstop = started;
       let printed = "";
       for (const output of [started.stdout, started.stderr]) output.on("data", (written) => { printed += String(written); });
       return { printed: () => printed, ended: () => started.exitCode !== null || started.signalCode !== null };

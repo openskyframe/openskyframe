@@ -250,18 +250,35 @@ function isTerminal(input: Readable): input is Terminal {
 
 class Interrupted extends Error {}
 
+/** How long a command waits for each line it asks for, in minutes: time to get a key or a password from another room. */
+const promptLimit = 15;
+
+/** A line was not given within the limit, as when the terminal was closed and left the command running in a container. */
+class PromptTimedOut extends Interrupted {}
+
+/** What a command says when a line it asked for, named as in "recovery key", was not given in time. */
+const promptTimedOut = (secret: string) => `No ${secret} was given within ${promptLimit} minutes. Run the command again.`;
+
+/** The signals that ask a program to end, from a service manager, a container runtime, a closed terminal or a person. */
+const endingSignals = ["SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT"] as const;
+
 /**
  * The next line of the input, as bytes, without its line break. The input is paused after it, and what a terminal
  * already sent beyond it is kept for the next line. At a terminal in raw mode the keys that a terminal acts on by
- * itself arrive as bytes: the backspace key takes the last character back, and Ctrl+C and Ctrl+D interrupt.
+ * itself arrive as bytes: the backspace key takes the last character back, and Ctrl+C and Ctrl+D interrupt. So does
+ * `ending`, and the time limit.
  */
-function readLine(input: Readable, atTerminal: boolean) {
+function readLine(input: Readable, atTerminal: boolean, ending: AbortSignal) {
   return new Promise<Buffer>((resolve, reject) => {
     const line: number[] = [];
+    const limit = setTimeout(() => fail(new PromptTimedOut()), promptLimit * 60_000);
     function stop() {
+      clearTimeout(limit);
+      ending.removeEventListener("abort", interrupt);
       input.off("data", read).off("end", end).off("error", fail);
       input.pause();
     }
+    function interrupt() { fail(new Interrupted()); }
     function end() {
       stop();
       resolve(Buffer.from(line));
@@ -287,6 +304,8 @@ function readLine(input: Readable, atTerminal: boolean) {
         }
       }
     }
+    if (ending.aborted) return interrupt();
+    ending.addEventListener("abort", interrupt);
     // Input that has ended says so only once.
     if (input.readableEnded || input.destroyed) return end();
     input.on("data", read).on("end", end).on("error", fail);
@@ -298,26 +317,33 @@ function readLine(input: Readable, atTerminal: boolean) {
 /**
  * Reads secrets from the input, each one line. At a terminal each is asked for at a prompt and none is shown as it is
  * typed, so that a secret is left neither on the screen nor in the shell's history. The terminal shows nothing typed
- * from before the first prompt until after the last line, and then again, however the reading ends. When a signal to
- * stop ends the program meanwhile, Node puts the terminal back.
+ * from before the first prompt until after the last line, and then again, however the reading ends.
+ *
+ * A signal to end interrupts the reading, and the command then ends by itself. Left to Node, it would put the terminal
+ * back and pass the signal on, which does not end the first process of a container: the prompt would stay, and show
+ * what is typed. A signal that no program can catch, SIGKILL, leaves the terminal as it is.
  */
 async function readSecrets<Result>(
   { input = Readable.from([]), prompt }: CommandOptions, read: (ask: (label: string) => Promise<Buffer>, atTerminal: boolean) => Promise<Result>,
 ) {
   const terminal = isTerminal(input) ? input : undefined;
-  terminal?.setRawMode(true);
+  const ending = new AbortController();
+  const end = () => ending.abort();
+  for (const signal of endingSignals) process.on(signal, end);
   try {
+    terminal?.setRawMode(true);
     return await read(async (label) => {
-      if (!terminal) return readLine(input, false);
+      if (!terminal) return readLine(input, false, ending.signal);
       prompt?.write(label);
       try {
-        return await readLine(terminal, true);
+        return await readLine(terminal, true, ending.signal);
       } finally {
         prompt?.write("\n");
       }
     }, terminal !== undefined);
   } finally {
     terminal?.setRawMode(false);
+    for (const signal of endingSignals) process.off(signal, end);
   }
 }
 
@@ -330,12 +356,14 @@ async function readSecretLine(label: string, options: CommandOptions) {
  * The new administrator password: asked for twice at a terminal, since it is not shown, and read once from any other
  * input. It is kept to the last space as it was typed, as the setup page keeps it. What is not text, or holds a control
  * character other than a tab, such as an arrow key pressed at the prompt, is refused: it could not be typed on the
- * sign-in page, and would lock the administrator out.
+ * sign-in page, and would lock the administrator out. What is wrong with the first entry is said after the second, so
+ * that a second one pasted along with it is neither shown nor left to the shell.
  */
 function askNewPassword(options: CommandOptions): ReturnType<AdministratorPasswordResetOptions["askPassword"]> {
   const { min, max } = administratorPasswordLength;
   return readSecrets<Awaited<ReturnType<typeof askNewPassword>>>(options, async (ask, atTerminal) => {
     const typed = await ask(`New administrator password, ${min} to ${max} characters, not shown as you type: `);
+    if (atTerminal && !typed.equals(await ask("New administrator password again: "))) return { notGiven: "passwords-differ" };
     if (typed.length === 0) return { notGiven: "no-password" };
     let password;
     try {
@@ -345,10 +373,9 @@ function askNewPassword(options: CommandOptions): ReturnType<AdministratorPasswo
     }
     if (/[\x00-\x08\x0a-\x1f\x7f-\x9f]/.test(password)) return { notGiven: "password-not-characters" };
     if (!validAdministratorPasswordLength(password)) return { notGiven: "password-length" };
-    if (atTerminal && !typed.equals(await ask("New administrator password again: "))) return { notGiven: "passwords-differ" };
     return { password };
   // Interrupted at the prompt, or an input that cannot be read, such as a terminal that was closed.
-  }).catch(() => ({ notGiven: "no-password" }));
+  }).catch((error: unknown) => ({ notGiven: error instanceof PromptTimedOut ? "prompt-timed-out" : "no-password" }));
 }
 
 function errorCode(error: unknown) {
@@ -380,6 +407,7 @@ const openArchive: Command = async (args, options) => {
   try {
     recoveryKey = (await readSecretLine("Recovery key: ", options)).trim();
   } catch (error) {
+    if (error instanceof PromptTimedOut) return { status: 1, output: `${promptTimedOut("recovery key")} Nothing was written.` };
     if (error instanceof Interrupted) return { status: 1, output: "No recovery key was given. Nothing was written." };
     throw error;
   }
@@ -416,6 +444,7 @@ const restoreCommand: Command = async (args, options) => {
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ restoreHousehold }, { credentialRegistry }] = await Promise.all([import("./restore.ts"), import("./household-store.ts")]);
   let restored;
+  let timedOut = false;
   try {
     restored = await restoreHousehold({
       directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log, temporaryDirectory,
@@ -423,8 +452,9 @@ const restoreCommand: Command = async (args, options) => {
         try {
           return (await readSecretLine("Recovery key: ", options)).trim() || undefined;
         } catch (error) {
-          if (error instanceof Interrupted) return undefined;
-          throw error;
+          if (!(error instanceof Interrupted)) throw error;
+          timedOut = error instanceof PromptTimedOut;
+          return undefined;
         }
       },
     });
@@ -456,7 +486,7 @@ const restoreCommand: Command = async (args, options) => {
         "directory-not-private": "Use a private data directory with permissions 0700.",
         "server-running": "A server is using the data directory. Stop it before restoring.",
         "household-exists": `There is a household database in the data directory. To set it aside and restore in its place, run the restore again with ${replaceHouseholdFlag}.`,
-        "no-recovery-key": "No recovery key was given. Supply it at the prompt or on standard input.",
+        "no-recovery-key": timedOut ? promptTimedOut("recovery key") : "No recovery key was given. Supply it at the prompt or on standard input.",
         "not-a-recovery-key": "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1.",
         "wrong-recovery-key": "The recovery key does not open this backup archive.",
         "archive-damaged": "The backup archive is damaged or incomplete.",
@@ -506,6 +536,7 @@ const resetAdministratorPasswordCommand: Command = async (args, options) => {
     "server-running": "A server is using the data directory. Stop it before resetting the administrator password.",
     "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before resetting the administrator password.`,
     "no-password": "No new password was given. Supply it at the prompt or on standard input.",
+    "prompt-timed-out": promptTimedOut("new password"),
     "password-length": `The new password must have ${min} to ${max} characters.`,
     "password-not-characters": "The new password holds something that is not a character, such as an arrow key, or is not UTF-8 text.",
     "passwords-differ": "The two passwords differ.",

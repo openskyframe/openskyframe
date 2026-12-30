@@ -270,9 +270,11 @@ function matchesServerAddress(value: string, origin: string) {
  * of its own, so that neither can take the other's, and a waiting post holds no more than its small form.
  */
 const waitingChecksAllowed = { wallDisplay: 4, passwordChange: 2 } as const;
-// How long a check waits at most. At most seven hashes come before the last to wait: three for the other wall displays,
-// and four for three changes, one running and two waiting. Only one of those can be made, at two hashes, since it ends
-// the sessions of the others. On a slow server, at about a second for each, they take less than this.
+// How long a check waits at most. At most nine hashes come before the last to wait: three for the other wall displays,
+// and six for three changes, one running and two waiting, each of which takes two when its current password is correct
+// but its session signs out during the check, so that it stores nothing. A change that is made ends the sessions of the
+// others, which then take none. Above about 1.1 seconds for each hash the last to wait can run out of time: it is told
+// to try again, with nothing checked and nothing counted.
 const passwordWaitLimit = 10_000;
 // The wait that whoever is told to try again is told, in seconds: about what the checks ahead of it take on a slow server.
 const busyRetrySeconds = 5;
@@ -896,12 +898,20 @@ export function openAdministration({
    * old password comes between. It then ends every session, this browser's included, with nothing awaited after the
    * storing: a copied cookie opens nothing from then on, and this browser goes on with a new session. A server that
    * ends between the two has ended every session too, as they are held in memory. Recognized browsers stay recognized.
+   *
+   * A second press of the same form is a change like any other. Nothing compares it with the first: whatever told a
+   * repeat apart before its turn would tell a guess at the new password apart, uncounted, to whoever knows the old one.
+   * Once the change is made it finds its session ended, and is told what everyone without a session is told: to sign in,
+   * with the new password if they have just changed it. No cookie is cleared, as the browser may have been given the
+   * first answer's meanwhile. A press sent with that cookie comes in the new session, where the old password is a wrong
+   * current one, and is counted.
    */
   async function changeAdministratorPassword(request: Request) {
     const form = new URLSearchParams(await request.text());
     const household = store.household();
     const session = sessionOf(request);
-    const signedOut = () => html(adminPage("Administrator access required", ""), 403);
+    const signedOut = () =>
+      html(signInPage({ message: "Sign in to change the administrator password. If you have just changed it, sign in with the new password." }), 403);
     if (!household || !session) return signedOut();
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
@@ -933,7 +943,7 @@ export function openAdministration({
     if (!validAdministratorPasswordLength(current)) return wrongPassword();
     // Nothing was checked, so nothing is counted.
     if (!await passwordTurn.takeOrWait("passwordChange", session)) {
-      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429, retryAfter(busyRetrySeconds));
+      return refused(passwordChangeFields.current, "Another password is being checked. This attempt changed nothing. If you pressed the button more than once, first try to sign in with the new password. Otherwise try again.", 429, retryAfter(busyRetrySeconds));
     }
     try {
       const refusedAtItsTurn = refusedSince() ?? refusedInPeriod();

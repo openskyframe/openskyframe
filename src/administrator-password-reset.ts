@@ -15,8 +15,8 @@ import type { OperationalLog } from "./operational-log.ts";
 import { updateHeld } from "./updates.ts";
 import { updateInProgress } from "./update-sequence.ts";
 
-/** Why no new password was given: none at all, one that is not allowed, or two entries that differ. */
-export type PasswordNotGivenReason = "no-password" | "password-length" | "password-not-characters" | "passwords-differ";
+/** Why no new password was given: none at all, none in time, one that is not allowed, or two entries that differ. */
+export type PasswordNotGivenReason = "no-password" | "prompt-timed-out" | "password-length" | "password-not-characters" | "passwords-differ";
 
 /** Why a reset was refused before the password was asked for, or what kept the new one from being stored. */
 export type PasswordResetRefusalReason =
@@ -68,40 +68,53 @@ function householdClaimed(path: string, migrations?: readonly Migration[]) {
 }
 
 /**
- * Stores a new administrator password in place of a forgotten one, in a data directory that no server holds, whose
- * lock it holds from before it asks until the password is stored. It refuses, before it asks and changing nothing, when
- * there is no claimed household, while a server holds the directory, and while an update is unfinished or under way,
- * which is said first, since ending an update can need the server running. It throws, before it asks, when the
- * household database cannot be opened.
+ * Stores a new administrator password in place of a forgotten one, in a data directory that no server holds. It
+ * refuses, changing nothing, when there is no claimed household, while a server holds the directory, and while an update
+ * is unfinished or under way, which is said first, since ending an update can need the server running.
+ *
+ * All of that is looked at before the password is asked for, so that nobody types one for nothing, and again once it
+ * was given, with the directory's lock then held until the password is stored. The lock is not held while the password
+ * is typed: a prompt left behind by a closed terminal would keep the server from starting. It throws, before it asks,
+ * when the household database cannot be opened.
  */
 export async function resetAdministratorPassword(
   { directory, askPassword, migrations, credentials = [], log, passwordCost }: AdministratorPasswordResetOptions,
 ): Promise<AdministratorPasswordReset> {
   const path = join(directory, householdDatabaseFile);
-  if (!holdsHouseholdDatabase(path)) return { outcome: "refused", reason: "no-household" };
-  const release = lockDataDirectoryUnlessInUse(directory);
-  try {
-    // Looked at with the lock held, which preparing an update needs, so that none is prepared until this has ended.
-    if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
-    const progress = updateInProgress(directory);
-    if (progress !== undefined) return { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
-    if (!release) return { outcome: "refused", reason: "server-running" };
-    if (!householdClaimed(path, migrations)) return { outcome: "refused", reason: "household-not-claimed" };
 
-    const given = await askPassword();
-    if ("notGiven" in given) return { outcome: "refused", reason: given.notGiven };
+  /** Does the work with the directory's lock held, unless the reset has to be refused. */
+  function withDirectory(work?: () => AdministratorPasswordReset): AdministratorPasswordReset | undefined {
+    if (!holdsHouseholdDatabase(path)) return { outcome: "refused", reason: "no-household" };
+    const release = lockDataDirectoryUnlessInUse(directory);
     try {
-      const stored = await newAdministratorPassword(given.password, passwordCost);
+      // Looked at with the lock held, which preparing an update needs, so that none is prepared before this has ended.
+      if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
+      const progress = updateInProgress(directory);
+      if (progress !== undefined) return { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+      if (!release) return { outcome: "refused", reason: "server-running" };
+      if (!householdClaimed(path, migrations)) return { outcome: "refused", reason: "household-not-claimed" };
+      return work?.();
+    } finally {
+      release?.();
+    }
+  }
+
+  const refused = withDirectory();
+  if (refused) return refused;
+  const given = await askPassword();
+  if ("notGiven" in given) return { outcome: "refused", reason: given.notGiven };
+  const notStored: AdministratorPasswordReset = { outcome: "refused", reason: "not-stored" };
+  try {
+    const stored = await newAdministratorPassword(given.password, passwordCost);
+    return withDirectory(() => {
       const store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
       try {
-        return store.changeAdministratorPassword(stored) ? { outcome: "reset" } : { outcome: "refused", reason: "not-stored" };
+        return store.changeAdministratorPassword(stored) ? { outcome: "reset" } : notStored;
       } finally {
         store.close();
       }
-    } catch {
-      return { outcome: "refused", reason: "not-stored" };
-    }
-  } finally {
-    release?.();
+    }) ?? notStored;
+  } catch {
+    return notStored;
   }
 }

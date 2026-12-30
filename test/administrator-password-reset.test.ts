@@ -3,7 +3,8 @@
 // treats what is typed is told by the command run as a program at a terminal of its own, which util-linux's script makes.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
@@ -29,15 +30,21 @@ function standardInput(...pieces: (string | Buffer)[]) {
   return { input, get read() { return read; } };
 }
 
-/** A terminal at which each line is typed once the command has asked for it, a key at a time. */
-function terminal(...lines: string[]) {
+/**
+ * A terminal at which each line is typed once the command has asked for it, a key at a time. A function in place of a
+ * line is what happens while the command waits for that line, and gives the line typed after it, if any.
+ */
+function terminal(...lines: (string | (() => string | Promise<string>))[]) {
   const rawModes: boolean[] = [];
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode(raw: boolean) { rawModes.push(raw); } });
   const shown: string[] = [];
   const prompt = new PassThrough();
   prompt.on("data", (bytes: Buffer) => {
     shown.push(String(bytes));
-    if (String(bytes).endsWith(": ")) for (const key of lines.shift() ?? "") input.write(key);
+    if (!String(bytes).endsWith(": ")) return;
+    const line = lines.shift() ?? "";
+    if (typeof line === "string") for (const key of line) input.write(key);
+    else void Promise.resolve(line()).then((typed) => { if (typed) input.write(typed); });
   });
   return { input, prompt, rawModes, shown };
 }
@@ -292,6 +299,106 @@ test("two entries that reach the terminal at once are read as the two entries", 
   assert.deepEqual(await signIns(t, directory, newPassword), [303]);
 });
 
+test("what makes the first entry no password is said after the second, so that a second entry pasted with the first is neither shown nor left to the shell", async (t) => {
+  const { directory } = await stoppedHousehold(t, { backups: false });
+  for (const [typed, reason] of [["a".repeat(14), "password-length"], ["", "no-password"], [newPassword + "\x1b[D", "password-not-characters"]]) {
+    const at = terminal(typed + "\r", typed + "\r");
+
+    assert.deepEqual((await reset(directory, at)).lines, refusedLine(reason));
+
+    assert.equal(at.shown.filter((text) => text.endsWith(": ")).length, 2, reason);
+  }
+});
+
+test("while the command waits for the password it does not hold the data directory, and looks at everything again before it stores one", async (t) => {
+  const others: [what: string, during: (directory: string) => Promise<() => void>, reason: string][] = [
+    ["a server started", async (directory) => opened(t, directory).close, "server-running"],
+    ["an update was prepared", async (directory) => {
+      assert.equal((await prepare(directory)).status, 0);
+      return () => {};
+    }, "update-unfinished"],
+  ];
+  for (const [what, during, reason] of others) {
+    for (const entry of [1, 2]) {
+      const { directory } = await stoppedHousehold(t);
+      let before, end = () => {};
+      const happens = async () => {
+        end = await during(directory);
+        before = stored(directory);
+        return newPassword + "\r";
+      };
+
+      const result = await reset(directory, entry === 1 ? terminal(happens, newPassword + "\r") : terminal(newPassword + "\r", happens));
+
+      assert.deepEqual([result.status, result.lines], [1, refusedLine(reason)], `${what} at entry ${entry}`);
+      assert.deepEqual(stored(directory), before);
+      end();
+    }
+  }
+
+  // Another reset, such as one after a terminal was closed at the prompt of this one, is not kept out either.
+  const { directory } = await stoppedHousehold(t, { backups: false });
+  const second = terminal(async () => {
+    assert.equal((await reset(directory, { input: standardInput("harbour kettle violin moss").input })).status, 0);
+    return newPassword + "\r";
+  }, newPassword + "\r");
+  assert.equal((await reset(directory, second)).status, 0);
+  assert.deepEqual(await signIns(t, directory, newPassword), [303]);
+});
+
+test("a prompt left alone for 15 minutes, at either entry, and standard input that never ends, give up with the terminal as it was and nothing changed", async (t) => {
+  const { directory } = await stoppedHousehold(t, { backups: false });
+  const before = filesIn(directory);
+  const never = new Readable({ read() {} });
+  for (const [name, options, prompts] of [
+    ["the first entry", terminal(), 1], ["the second entry", terminal(newPassword + "\r"), 2], ["standard input", { input: never }, 0],
+  ] as [string, Partial<CommandOptions> & Partial<ReturnType<typeof terminal>>, number][]) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let ended = false;
+    const running = reset(directory, options).finally(() => { ended = true; });
+    const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve)); };
+    for (let turn = 0; turn < 100 && (options.shown?.filter((text) => text.endsWith(": ")).length ?? 0) < prompts; turn++) await settle();
+    await settle();
+
+    t.mock.timers.tick(15 * 60_000 - 1);
+    await settle();
+    assert.equal(ended, false, name);
+    t.mock.timers.tick(1);
+    const result = await running;
+    t.mock.timers.reset();
+
+    assert.deepEqual([result.status, result.output], [1, "No new password was given within 15 minutes. Run the command again. Nothing was changed."], name);
+    assert.deepEqual(result.lines, refusedLine("prompt-timed-out"));
+    if (options.rawModes) assert.deepEqual(options.rawModes, [true, false], name);
+    assert.deepEqual(filesIn(directory), before);
+  }
+});
+
+test("standard input that has ended already, and a terminal closed between the two entries, give no password", { timeout: 20_000 }, async (t) => {
+  const { directory } = await stoppedHousehold(t, { backups: false });
+  // One that is closed once it has ended, as most are, and one that is only ended.
+  for (const autoDestroy of [true, false]) {
+    const ended = Readable.from([], { autoDestroy }).resume();
+    await once(ended, "end");
+    assert.deepEqual((await reset(directory, { input: ended })).lines, refusedLine("no-password"));
+  }
+
+  const at = terminal(newPassword + "\r");
+  at.prompt.on("data", (bytes: Buffer) => { if (String(bytes) === "\n") at.input.destroy(); });
+  assert.equal((await reset(directory, at)).status, 1);
+  assert.deepEqual(await signIns(t, directory, password), [303]);
+});
+
+test("an account that may not look into the data directory is told to use the server's, and never that there is no household", { skip: process.getuid?.() === 0 && "root may look everywhere" }, async (t) => {
+  const { directory } = await stoppedHousehold(t, { backups: false });
+  chmodSync(directory, 0o000);
+  const result = await reset(directory).finally(() => chmodSync(directory, 0o700));
+
+  assert.deepEqual([result.status, result.output],
+    [1, "The household database could not be opened (EACCES). Run the command as the account the server runs as. Nothing was changed."]);
+  assert.deepEqual(result.lines, refusedLine("household-database-not-opened"));
+});
+
 test("what cannot be typed on the sign-in page is refused: an arrow key pressed at the prompt, and bytes that are no text", async (t) => {
   const { directory } = await stoppedHousehold(t, { backups: false });
   const before = filesIn(directory);
@@ -465,12 +572,16 @@ test("at a real terminal nothing typed is shown, and the terminal shows what is 
   });
   assert.deepEqual([interrupted.status, interrupted.echoes], [1, true], interrupted.shown);
 
-  const ended = await atRealTerminal(t, directory, async (at) => {
-    // Nothing is typed: keys that reached the terminal only after the command had ended would rightly be shown.
-    await at.shows("as you type: ");
-    process.kill(at.process(), "SIGTERM");
-  });
-  assert.deepEqual([ended.status, ended.echoes], [128 + 15, true], ended.shown);
+  // A signal ends the command itself, which does not leave that to the signal: as the first process of a container it
+  // would not be ended by one. Nothing is typed: keys that came after its end would rightly be shown.
+  for (const signal of ["SIGTERM", "SIGHUP", "SIGQUIT", "SIGINT"] as const) {
+    const ended = await atRealTerminal(t, directory, async (at) => {
+      await at.shows("as you type: ");
+      process.kill(at.process(), signal);
+    });
+    assert.deepEqual([ended.status, ended.echoes], [1, true], ended.shown);
+    assert.match(ended.shown, /reason=no-password/, signal);
+  }
   assert.deepEqual(await signIns(t, directory, password), [303]);
 
   const done = await atRealTerminal(t, directory, async ({ type, shows }) => {
@@ -481,7 +592,7 @@ test("at a real terminal nothing typed is shown, and the terminal shows what is 
   });
   assert.deepEqual([done.status, done.echoes], [0, true], done.shown);
 
-  for (const { shown } of [interrupted, ended, done]) assert.ok(!shown.includes("orchard"), shown);
+  for (const { shown } of [interrupted, done]) assert.ok(!shown.includes("orchard"), shown);
   const server = opened(t, directory, { passwordCost: undefined });
   assert.equal((await server.post("/sign-in", { password: newPassword })).status, 303);
 });

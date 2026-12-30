@@ -258,6 +258,13 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
   }
 }
 
+/** The refusal of a restore while an update is unfinished or under way, if one is. */
+function refusedForUpdate(directory: string): Restore | undefined {
+  if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
+  const progress = updateInProgress(directory);
+  return progress && { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+}
+
 /**
  * Restores a backup archive onto the data directory, which no server may hold. It refuses, changing nothing, while
  * an update is unfinished, while a server holds the directory, when a household database is there and replacing it
@@ -272,9 +279,8 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now, temporaryDirectory: systemTemporary = tmpdir() } = options;
   removeAbandonedTemporaryDirectories(systemTemporary);
   if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", reason: "archive-part-written" };
-  if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
-  const progress = updateInProgress(directory);
-  if (progress !== undefined) return { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+  const updating = refusedForUpdate(directory);
+  if (updating) return updating;
   const existed = existsSync(directory);
   if (existed) {
     const stat = lstatSync(directory);
@@ -292,6 +298,8 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   try {
     if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };
     if (!isFile(archive)) return { outcome: "refused", reason: "archive-missing" };
+    // The lock stays held while the recovery key is typed: of two restores at once, one would otherwise delete the
+    // household the other set aside. The prompt's time limit bounds the wait.
     const recoveryKey = await askRecoveryKey();
     if (!recoveryKey) return { outcome: "refused", reason: "no-recovery-key" };
 
@@ -314,6 +322,9 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
 
     // Every check of the archive has passed: from here on the data directory changes, made if it is not there.
     release ??= lockDataDirectoryUnlessInUse(directory);
+    // An update may have been prepared since the first look, in a directory where no lock was taken then.
+    const updatingNow = refusedForUpdate(directory);
+    if (updatingNow) return updatingNow;
     if (!release) return { outcome: "refused", reason: "server-running" };
     // A server may have started, made a household database and stopped while the archive was being opened.
     if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };

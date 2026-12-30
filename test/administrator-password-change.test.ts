@@ -33,6 +33,9 @@ function cookiesAfter(reply: Response, had = "") {
 }
 const cookieNamed = (cookies: string, name: string) => cookies.split("; ").find((cookie) => cookie.startsWith(name + "=")) ?? "";
 
+/** The sign-in page as a change without a session is answered with it. */
+const askedToSignIn = /<h1>Administrator sign-in<\/h1>\s*<p class="error" role="alert" id="page-error">Sign in to change the administrator password\. If you have just changed it, sign in with the new password\.<\/p>\s*<form method="post" action="\/sign-in">/;
+
 type Typed = { current?: string; next?: string; again?: string };
 
 /** A wait limit that passes as soon as a check begins to wait, and the limits asked of it, in milliseconds. */
@@ -378,7 +381,8 @@ test("a change posted without an administrator session, from a wall display, or 
   for (const [from, cookies] of [["no cookie", ""], ["a recognized browser", cookieNamed(here, browserCookie)], ["a wall display", wall]]) {
     const refused = await change(cookies);
     assert.equal(refused.status, 403, from);
-    assert.match(await refused.text(), /Administrator access required/, from);
+    // Every one of them is told the same, whatever has happened to the password.
+    assert.match(await refused.text(), askedToSignIn, from);
   }
   const body = () => new URLSearchParams({ currentPassword: password, newPassword, repeatedPassword: newPassword });
   for (const from of ["https://192.168.50.20:9443", "https://example.test", "null", undefined]) {
@@ -477,7 +481,7 @@ test("a change whose turn does not come within ten seconds is told to try again:
     assert.equal(atWall.status, 303);
     assert.equal(title(), renamed);
     assert.equal(busy.headers.get("retry-after"), "5");
-    await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. The password was not changed\. Try again\./);
+    await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. This attempt changed nothing\./);
   }
   assert.deepEqual(limit.waits, [10_000, 10_000]);
   await assertInForce(password, newPassword);
@@ -565,6 +569,83 @@ test("of two changes posted at once from two browsers the first is made, and the
     await assertInForce(next, otherPassword);
     [current, next] = [next, current];
   }
+});
+
+test("a double press makes one change, and ends on the sign-in page, which says to use the new password, whether the second comes during the change or after it", async (t) => {
+  const { browser, change, changed, assertInForce } = await passwordHousehold(t);
+  const here = await browser();
+  const stranger = await (await change("")).text();
+
+  const [first, during] = await Promise.all([change(here), change(here)]);
+  const after = await change(here);
+
+  await changed(first, here);
+  for (const [when, second] of Object.entries({ during, after })) {
+    assert.equal(second.status, 403, when);
+    // No cookie is cleared either: the browser may have been given the first answer's meanwhile.
+    assert.deepEqual(second.headers.getSetCookie(), [], when);
+    const page = await second.text();
+    assert.match(page, askedToSignIn, when);
+    assert.equal(page, stranger, `${when}: what anybody without a session is told`);
+  }
+  await assertInForce(newPassword, password);
+});
+
+test("a second press while the first still waits is told only that this attempt changed nothing and to try the new password first, as whoever finds every place to wait taken is, and the first is made", async (t) => {
+  const { browser, change, changed, seriesEdit, assertErrorAt, assertInForce } = await passwordHousehold(t);
+  const [here, second, third] = [await browser(), await browser(), await browser()];
+  const edit = await seriesEdit();
+
+  const [, first, again, , busy] = await Promise.all([edit(password), change(here), change(here), change(second, { current: wrongPassword }), change(third)]);
+
+  await changed(first, here);
+  const message = /id="page-error">Another password is being checked\. This attempt changed nothing\. If you pressed the button more than once, first try to sign in with the new password\. Otherwise try again\.</;
+  const pages = [await assertErrorAt(again, "currentPassword", 429, message), await assertErrorAt(busy, "currentPassword", 429, message)];
+  for (const page of pages) assert.doesNotMatch(page, /The password was not changed/);
+  assert.equal(again.headers.get("retry-after"), busy.headers.get("retry-after"));
+  await assertInForce(newPassword, password);
+});
+
+/** What a reply tells whoever posted a guess: all but the date a session's cookie is sent again with. */
+const told = async (reply: Response) => ({ status: reply.status, location: reply.headers.get("location"), retry: reply.headers.get("retry-after"), page: await reply.text() });
+
+test("after a change, whoever knows the old password and copied the browser's cookies learns nothing of the new one from a guess that is not counted, and each one checked is counted", async (t) => {
+  const { browser, change, changed, seriesEdit, signIn, directory } = await passwordHousehold(t);
+  const here = await browser();
+  const copied = await changed(await change(here), here);
+  const stored = storedPassword(directory);
+  const edit = await seriesEdit();
+
+  // While another password is being checked one of them waits, and the rest are turned away unchecked.
+  const [, waited, ...guesses] = await Promise.all([edit(newPassword), change(copied, { next: wrongPassword }),
+    ...Array.from({ length: 20 }, (_, at) => change(copied, { next: `${wrongPassword} ${at}` })), change(copied)]);
+
+  assert.equal(waited.status, 401);
+  const answers = await Promise.all(guesses.map(told));
+  assert.equal(answers[0].status, 429);
+  for (const answer of answers) assert.deepEqual(answer, answers[0], "the correct guess, the last, is answered as the wrong ones are");
+  // One was counted. Four more, the correct guess at the new password each time, begin the refusal period.
+  for (let count = 2; count <= 5; count++) assert.equal((await change(copied)).status, 401);
+  assert.equal((await change(copied)).status, 429);
+  assert.equal((await signIn(newPassword, copied)).status, 429, "in the count of sign-in too");
+  assert.deepEqual(storedPassword(directory), stored);
+});
+
+test("during a change, whoever knows the old password and copied the browser's cookies learns nothing of the new one by a guess, and gets no session", async (t) => {
+  const { browser, change, changed, send } = await passwordHousehold(t);
+  const here = await browser();
+
+  const [made, waited, ...guesses] = await Promise.all([change(here), change(here, { next: wrongPassword }),
+    ...Array.from({ length: 20 }, (_, at) => change(here, { next: `${wrongPassword} ${at}` })), change(here)]);
+
+  await changed(made, here);
+  assert.equal(waited.status, 403);
+  for (const reply of [waited, ...guesses]) {
+    assert.equal((await send("/admin", cookiesAfter(reply, here))).headers.get("location"), "/sign-in", "no session");
+  }
+  const answers = await Promise.all(guesses.map(told));
+  assert.equal(answers[0].status, 429);
+  for (const answer of answers) assert.deepEqual(answer, answers[0], "the correct guess, the last, is answered as the wrong ones are");
 });
 
 test("of two changes posted at once the second is made when the first had a wrong current password", async (t) => {

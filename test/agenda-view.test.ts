@@ -326,3 +326,26 @@ test("a receipt is shown once on the agenda when the agenda is the page its addr
   assert.match(await (await household.send(agenda, household.wall)).text(), /<p class="receipt" role="status">Event saved\.<\/p>/);
   assert.doesNotMatch(await (await household.send(agenda, household.wall)).text(), /class="receipt"/);
 });
+
+test("no calendar view writes an element that Firefox measures for its Reader View into an entry, while what an entry says is still a paragraph to a screen reader", async (t) => {
+  const household = await seriesHousehold(t);
+  const { send, wall } = household;
+  // Its hours cross midnight, so that a block of it also says that it continues.
+  await addEvent(household, {
+    title: "Night train", kind: "timed", startsAt: "2027-06-14T22:00", endsAt: "2027-06-15T06:00", location: "Platform 4", notes: "Bring\nthe tickets",
+  });
+  const said = (text: string) => new RegExp(`<div (?:class="[a-z]+" )?role="paragraph">${text}</div>`);
+
+  // Once a page is painted, Firefox reads the place of every p, pre and article to tell whether the page suits its Reader
+  // View. In closed Details, each read lays the page out again: thousands of them held a full agenda for 9 seconds.
+  for (const view of ["agenda", "week", "day"]) {
+    const page = await (await send(`/wall/calendar?view=${view}&date=2027-06-14`, wall)).text();
+    const entries = Array.from(page.matchAll(/<li[^>]*><strong>[\s\S]*?<\/li>/g), ([entry]) => entry);
+    const train = entries.filter((entry) => entry.includes("Night train"));
+    assert.notEqual(train.length, 0, view);
+    assert.deepEqual(entries.filter((entry) => /<(?:p|pre|article)\b/.test(entry)), [], view);
+    if (view === "agenda") for (const entry of train) for (const text of ["Platform 4", "Bring\nthe tickets"]) assert.match(entry, said(text));
+    else assert.match(train[0] ?? "", said("Continues into the next day"), view);
+    if (view === "day") assert.match(train[0] ?? "", said("Platform 4"));
+  }
+});

@@ -3,7 +3,7 @@
 // follows from the moment alone. Lengths are in CSS px and times in seconds from the start of the round.
 // Browser source (ADR-0013). Calculation alone.
 
-/** The parts of a round: the month whole, coming loose, in a heap under the clock, and dealt back. */
+/** The parts of a round: the month whole, coming loose, in a heap that leaves the clock in sight, and dealt back. */
 export const roundParts = { whole: 4, loosening: 34, heap: 16, dealing: 34 } as const;
 export const roundLasts = roundParts.whole + roundParts.loosening + roundParts.heap + roundParts.dealing;
 export const heapFrom = roundParts.whole + roundParts.loosening;
@@ -14,6 +14,8 @@ const gravity = 340;
 const fastest = 130;
 /** How fast the ends of a piece may turn about each other as it falls, in px/s. */
 const quickestTurn = 600;
+/** How far a piece turns down at least as it hangs, as an angle, however little room is under it. */
+const leastDown = 0.35;
 /** How long a piece that has landed hops and rocks before it lies still. */
 const settlesIn = 2;
 /** How long a piece that is another size in its place takes to fold, before it swings, and to unfold, once it is home. A long bar that swung would sweep over half the screen. */
@@ -24,7 +26,7 @@ const manners = ["tumble", "leaves", "tumble", "people"] as const;
 
 export type Spot = { x: number; y: number };
 
-/** What the motion needs to know of a piece: its size, and its places in the calendar it leaves and in the one it is dealt back to. */
+/** What the motion needs to know of a piece: its size, and its place in the calendar. */
 export type FallingPiece = {
   /** The same for a piece that has not changed. */
   id: string;
@@ -35,9 +37,8 @@ export type FallingPiece = {
   height: number;
   /** Its size in its place, where that is another. It folds there, towards its upper left corner, by which it then hangs. */
   inPlace?: { width: number; height: number };
-  /** The middle of what it is once loose, where it leaves its place and where it comes back to it. */
-  from: Spot;
-  to: Spot;
+  /** The middle of what it is once loose, where it leaves its place and comes back to it. */
+  place: Spot;
   /** The place among the profiles of whom it is for first. Undefined when it is for nobody. */
   lane?: number;
 };
@@ -71,7 +72,7 @@ export function eased(share: number) {
 }
 
 /** From 0 to 1 at one speed but for a soft start and a soft end, so that it is never much faster than on the whole. */
-export function steady(share: number) {
+function steady(share: number) {
   const soft = 0.15;
   const at = limited(share);
   if (at < soft) return at ** 2 / (2 * soft * (1 - soft));
@@ -89,6 +90,9 @@ export function seeded(seed: number) {
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
   };
 }
+
+/** Paper gives a little where it lies: so many px of a piece lie over what is under it. */
+const gives = 7;
 
 /** The top of the heap as it grows, in columns across the screen. */
 function growingHeap(screen: { width: number; height: number }) {
@@ -124,13 +128,46 @@ function growingHeap(screen: { width: number; height: number }) {
         lowest = Math.min(lowest, topAt(x + along * cos) - along * sin - height / 2 / cos);
       }
       // Paper gives a little where it lies.
-      const y = Math.min(lowest + 7, floor + 5 - height / 2 * cos - width / 2 * Math.abs(sin));
+      const y = Math.min(lowest + gives, floor + 5 - height / 2 * cos - width / 2 * Math.abs(sin));
       for (let across = -width / 2 * cos; across <= width / 2 * cos; across += step / 2) {
         const column = columnAt(x + across);
         tops[column] = Math.min(tops[column], y + across * Math.tan(angle) - height / 2 / cos + 3);
       }
       return y;
     },
+    /**
+     * Where a piece would lie with its middle over `x` at an angle, on the first of the heap that any part of it meets, and
+     * how much of what is under it stays empty, as the height that has over its whole width.
+     */
+    fit(x: number, width: number, height: number, angle: number) {
+      const { reach, under } = outline(width, height, angle);
+      const [first, last] = [columnAt(x - reach + step / 2), columnAt(x + reach - step / 2)];
+      let y = Infinity;
+      for (let column = first; column <= last; column++) y = Math.min(y, tops[column] - under(column * step - x));
+      let empty = 0;
+      for (let column = first; column <= last; column++) empty += tops[column] - under(column * step - x) - y;
+      return { y: y + gives, empty: empty / (last - first + 1) };
+    },
+    /** Counts a piece in the heap where `fit` has it. */
+    settle(x: number, y: number, width: number, height: number, angle: number) {
+      const { reach, over } = outline(width, height, angle);
+      for (let column = columnAt(x - reach + step / 2); column <= columnAt(x + reach - step / 2); column++) {
+        tops[column] = Math.min(tops[column], y + over(column * step - x));
+      }
+    },
+  };
+}
+
+/** How far a piece at an angle goes to either side of its middle, and how far down and up its edge is from there at so many px aside. */
+function outline(width: number, height: number, angle: number) {
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const [long, high] = [width / 2, height / 2];
+  const end = (aside: number, side: number) => Math.abs(sin) < 1e-6 ? side * Infinity : (side * Math.sign(sin) * long - aside * cos) / sin;
+  return {
+    reach: long * cos + high * Math.abs(sin),
+    tall: long * Math.abs(sin) + high * cos,
+    under: (aside: number) => Math.min((high + aside * sin) / cos, end(aside, 1)),
+    over: (aside: number) => Math.max((aside * sin - high) / cos, end(aside, -1)),
   };
 }
 
@@ -287,7 +324,7 @@ function traffic(screen: { width: number; height: number }) {
   };
 }
 
-/** What a piece does in one round. */
+/** What a piece does in one round. It comes back to where it came from, unless the calendar has changed meanwhile. */
 export type Fall = {
   id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
   leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; foldsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
@@ -300,9 +337,9 @@ export type Fall = {
 type UnderWay = { falls: readonly Fall[]; time: number };
 
 /** The same path for a piece that has another place in the month: all that is over, and what has begun, stay as they are. */
-function goesOn(old: Fall, { id, from: place, to, inPlace }: FallingPiece, index: number, time: number): Fall {
+function goesOn(old: Fall, { id, place, inPlace }: FallingPiece, index: number, time: number): Fall {
   const foldsFor = inPlace ? foldsIn : 0;
-  const kept: Fall = { ...old, id, index, to, foldsFor };
+  const kept: Fall = { ...old, id, index, to: place, foldsFor };
   const isLoose = time >= old.releasedAt;
   // One that takes the path of a piece that folded, or did not, has its own time to.
   if (isLoose && foldsFor === old.foldsFor) return kept;
@@ -330,11 +367,77 @@ function goOn(pieces: readonly FallingPiece[], { falls, time }: UnderWay) {
   });
 }
 
+/** Where the large time stands over the heap in a round, with the date under it from `date` down. */
+export type TimePlace = { left: number; right: number; date: number; bottom: number };
+
+/** How much of the floor's room under the time the pieces may take, laid side by side, for a heap in which each lies as it falls to stay under it. */
+const roomy = 0.4;
+/** How far from where it is to come down a piece of a crowded heap may lie, in px, and how far apart the places are that it tries. */
+const looksAround = 1000;
+const triesEvery = 24;
+/** How often a crowded heap is laid anew, as other numbers have it, for one that leaves the time in sight. */
+const packings = 6;
+
+/**
+ * Lays the heap of a round that has little room to spare: each piece tries many places, and some ways to lie in each,
+ * and takes the one where the heap stays lowest and least is left empty. Beside the time the heap may rise, and over it
+ * hardly: the time is what the picture is for. Pieces that have a rest already keep it.
+ */
+function* packTightly(pieces: readonly { piece: FallingPiece; rest?: Fall["rest"] }[], { round, screen, time, aimOf, inside }: {
+  round: number; screen: RoundOptions["screen"]; time: TimePlace; aimOf(piece: FallingPiece, next: () => number): number; inside(x: number, width: number): number;
+}): Generator<void, ReadonlyMap<FallingPiece, Fall["rest"]>> {
+  let best = new Map<FallingPiece, Fall["rest"]>();
+  let least = Infinity;
+  for (let packing = 0; packing < packings && least > 0; packing++) {
+    const next = seeded(round * 101 + 17 + packing * 7919);
+    const heap = growingHeap(screen);
+    const rests = new Map<FallingPiece, Fall["rest"]>();
+    /** How much of the time is covered, and of the pieces past the top of the screen, in px². The date under it counts for less. */
+    let lost = 0;
+    for (const { piece, rest: known } of pieces) {
+      const { width, height } = piece;
+      let rest = known;
+      if (!rest) {
+        const aim = aimOf(piece, next);
+        let cheapest = Infinity;
+        for (let x = inside(aim - looksAround, width); x <= inside(aim + looksAround, width); x += triesEvery) {
+          // As the heap slopes there, and nearly level.
+          for (const angle of [limited(heap.slopeUnder(x, width), -0.4, 0.4), ...[-1.5, -0.5, 0.5, 1.5].map((tilt) => (tilt + next() - 0.5) * 0.11)]) {
+            const { y, empty } = heap.fit(x, width, height, angle);
+            const { reach, tall } = outline(width, height, angle);
+            const top = y - tall;
+            const over = shared(x - reach, x + reach, time.left, time.right) / (2 * reach);
+            const cost = empty - top + Math.abs(x - aim) * 0.05 + height * Math.abs(angle) * 0.2
+              + over * (Math.max(0, time.bottom - top) * 3 + Math.max(0, time.date - top) * 20) + Math.max(0, 20 - top) * 20;
+            if (cost < cheapest) [cheapest, rest] = [cost, { x, y, angle }];
+          }
+        }
+      }
+      if (!rest) continue;
+      const { x, y, angle } = rest;
+      const { reach, tall } = outline(width, height, angle);
+      const under = shared(x - reach, x + reach, time.left, time.right);
+      lost += under * (Math.max(0, time.date - y + tall) + 0.05 * Math.max(0, time.bottom - y + tall)) + 2 * reach * Math.max(0, tall - y);
+      heap.settle(x, y, width, height, angle);
+      rests.set(piece, rest);
+      yield;
+    }
+    if (lost < least) [least, best] = [lost, rests];
+  }
+  return best;
+}
+
+/** How much of one stretch is in another. */
+function shared(from: number, to: number, start: number, end: number) {
+  return Math.max(0, Math.min(to, end) - Math.max(from, start));
+}
+
 type RoundOptions = {
   round: number;
   /** How many profiles there are, each with a heap of its own when the round sorts them. */
   lanes: number;
   screen: { width: number; height: number };
+  time: TimePlace;
   underWay?: UnderWay;
 };
 
@@ -343,15 +446,15 @@ type RoundOptions = {
  * in the order in which they come loose, each with its `index` in what was given. In a round that is under way, a piece
  * that was in it goes on as planned, and one that is new is where it would be had it been in it from the start.
  */
-export function* planRound(pieces: readonly FallingPiece[], { round, lanes, screen, underWay }: RoundOptions): Generator<void, Fall[]> {
+export function* planRound(pieces: readonly FallingPiece[], { round, lanes, screen, time, underWay }: RoundOptions): Generator<void, Fall[]> {
   if (pieces.length === 0) return [];
   const next = seeded(round * 101 + 17);
   const manner = manners[round % manners.length];
   const heap = growingHeap(screen);
-  const top = Math.min(...pieces.map(({ from }) => from.y));
-  const extent = Math.max(1, Math.max(...pieces.map(({ from }) => from.y)) - top);
+  const top = Math.min(...pieces.map(({ place }) => place.y));
+  const extent = Math.max(1, Math.max(...pieces.map(({ place }) => place.y)) - top);
   // The last weeks come loose first, as they have the least below them; near neighbours in no set order.
-  const order = pieces.map((piece, index) => ({ piece, index, turn: -(piece.from.y - top) / extent * 2.1 + next() * 0.5 }));
+  const order = pieces.map((piece, index) => ({ piece, index, turn: -(piece.place.y - top) / extent * 2.1 + next() * 0.5 }));
   order.sort((one, other) => one.turn - other.turn);
 
   const releases = order.map(({ piece, index }, turn) =>
@@ -368,35 +471,43 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
   const heaps = shares.map((share, lane) => [shares.slice(0, lane).reduce((sum, other) => sum + other, 0), share] as const);
   /** Which way a piece flies in a bow, and how far: from the edge of the screen only away from it. */
   const inwards = (x: number, bow: number) => x < 160 ? Math.abs(bow) : x > screen.width - 160 ? -Math.abs(bow) : bow;
+  const inside = (x: number, width: number) => limited(x, Math.min(screen.width / 2, width / 2 + 14), Math.max(screen.width / 2, screen.width - width / 2 - 14));
+  /** Where over the floor a piece is to come down, if there is room. */
+  function aimOf({ kind, width, place, lane }: FallingPiece, next: () => number) {
+    const aim = inside(between(place.x, screen.width / 2, 0.12) + (next() + next() + next() - 1.5) * 420, width);
+    if (manner !== "people" || kind !== "entry") return aim;
+    // Near where it hangs, as far as the heap that it belongs to goes there.
+    const [heapStarts, heapIsWide] = heaps[lane ?? lanes];
+    return inside((heapStarts + heapIsWide * limited(place.x / screen.width + (next() - 0.5) * 0.3, 0.06, 0.94)) * screen.width, width);
+  }
+  const area = pieces.reduce((sum, { width, height }) => sum + width * height, 0);
+  const packed = area < roomy * screen.width * (screen.height - time.bottom) ? undefined : yield* packTightly(
+    releases.map(({ piece }) => ({ piece, rest: going.get(piece.id)?.rest })), { round, screen, time, aimOf, inside });
   const news: Fall[] = [];
   const falls = releases.map(({ piece, index, at }): Fall => {
     const goes = going.get(piece.id);
     if (goes) {
-      heap.lay(goes.rest.x, piece.width, piece.height, goes.rest.angle);
+      if (!packed) heap.lay(goes.rest.x, piece.width, piece.height, goes.rest.angle);
       return goes;
     }
-    const { width, height, from, to } = piece;
+    const { width, height, place } = piece;
     // It hangs by its top left corner or its top right one.
     const either = next() < 0.5 ? -1 : 1;
     const side = piece.inPlace ? -1 : either;
     const pinned = { x: side * (width / 2 - 8), y: 8 - height / 2 };
+    // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
+    const straightDown = Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x);
     const swing: Swing = {
-      pinned, from,
-      // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
-      down: Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x),
+      pinned, from: place, down: straightDown,
       // A date of a month is small and swings quicker.
       rate: (piece.kind === "date" && width < 200 ? 4.4 : 2.9) * (0.9 + next() * 0.2),
       damping: 0.85 + next() * 0.3,
     };
-    const hangsAt = from.y + pinned.y + Math.hypot(pinned.x, pinned.y);
+    const [pin, reaches] = [place.y + pinned.y, Math.hypot(pinned.x, pinned.y)];
+    const hangsAt = pin + reaches;
 
-    const within = (x: number) => limited(x, Math.min(screen.width / 2, width / 2 + 14), Math.max(screen.width / 2, screen.width - width / 2 - 14));
-    let aim = within(between(from.x, screen.width / 2, 0.12) + (next() + next() + next() - 1.5) * 420);
-    if (manner === "people" && piece.kind === "entry") {
-      // Near where it hangs, as far as the heap that it belongs to goes there.
-      const [heapStarts, heapIsWide] = heaps[piece.lane ?? lanes];
-      aim = within((heapStarts + heapIsWide * limited(from.x / screen.width + (next() - 0.5) * 0.3, 0.06, 0.94)) * screen.width);
-    }
+    const within = (x: number) => inside(x, width);
+    const aim = aimOf(piece, next);
     // Like a card that slides, it finds a low place near where it falls, and none above where it hangs.
     let x = aim;
     let least = Infinity;
@@ -407,7 +518,11 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
       if (cost < least) [least, x] = [cost, candidate];
     }
     const angle = limited(heap.slopeUnder(x, width) * 0.85 + (next() - 0.5) * 0.3, -0.5, 0.5);
-    const rest = { x, y: heap.lay(x, width, height, angle), angle };
+    const rest = packed?.get(piece) ?? { x, y: heap.lay(x, width, height, angle), angle };
+    // At the foot of the screen, or over a high heap, it hangs no lower than it will lie, with its free end on what is
+    // under it or past the screen's edge: from straight down it would have to rise as it lets go.
+    const slanted = Math.asin(limited((rest.y - pin) / reaches)) - Math.asin(limited(-pinned.y / reaches));
+    swing.down = Math.sign(straightDown) * limited(slanted, leastDown, Math.abs(straightDown));
 
     // Not much longer than another: pieces that let go together, and fall past one place, would flash.
     const hangsFor = 3.5 + next() * 0.3;
@@ -422,7 +537,7 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     const spin = turns ? -side * Math.PI * 2 : 0;
     const late = next();
     const fall: Fall = {
-      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, foldsFor, spin, late,
+      id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from: place, to: place, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, foldsFor, spin, late,
       turnAt: at, releasedAt: at, rocksFrom: next() * Math.PI * 2, bow: inwards(rest.x, next() * 2 - 1), dealtAt: 0,
       // The dates take nearly the same time, so that they come home in their order.
       fliesFor: piece.kind === "date" ? 7.3 + late * 0.2 : 6.4 + late * 1.6,

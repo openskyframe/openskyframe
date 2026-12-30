@@ -6,11 +6,12 @@
 // compositor, is in test/kiosk-autostart.test.ts. The real session is checked in CI by check-kiosk-in-systemd.sh.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { removeMachine } from "./stand-in-machine.ts";
 
 const clientLoop = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "kiosk-client");
 const realSleep = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
@@ -87,12 +88,9 @@ exec ${realSleep} 0.002`);
     }
     return { clients, between };
   };
-  t.after(() => {
-    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
-    if (existsSync(directory)) for (const client of starts().clients) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
+  t.after(async () => {
     compositor.kill("SIGKILL");
-    // A stand-in ended just now may still have written a file as the folder is emptied.
-    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    await removeMachine(directory);
   });
   return {
     notes, starts,

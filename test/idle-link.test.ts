@@ -351,6 +351,24 @@ test("a power-off that fails is tried again until the screen is off, since the p
   assert.match(lines.at(-1) ?? "", /powered off after 10 tries/);
 });
 
+test("a page that opens itself again each minute behind a power-off that fails, and says its settings each time, neither ends the tries nor begins them anew; the word of awake ends them in the morning", async (t) => {
+  for (const pages of [false, true]) {
+    const { session, says, pass, waiting } = await clientPages(t, { powerOffFails: Infinity });
+    await says({ kind: "dark" });
+    await pass(8_000);
+    assert.equal(session.powered.length, 5);
+    for (let minutes = 0; minutes < 10; minutes++) {
+      await pass(30_000);
+      if (pages) await says({ kind: "heartbeat", settings });
+      await pass(30_000);
+    }
+    assert.deepEqual([[...session.powered], waiting()], [Array(15).fill("off"), 1], pages ? "with a new page each minute" : "with the same page");
+    await says({ kind: "awake" });
+    await pass(10 * 60_000);
+    assert.deepEqual([session.powered.slice(15), waiting()], [["on", "show"], 0]);
+  }
+});
+
 test("a touch between two tries of a power-off ends them, though the page hidden by it says nothing of the touch, and a later dark is followed anew", async (t) => {
   for (const before of [1_000, 30_000]) {
     const { session, says, pass, watcher, touch, waiting } = await clientPages(t, { powerOffFails: 6 });

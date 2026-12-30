@@ -99,7 +99,7 @@ What does not come back, and what to do about each:
 
 The administrator password that comes back is the one the household had when the archive was made. An archive made before the password was changed brings the old password back, even one that was changed because someone else knew it: after restoring such an archive, sign in with the old password and change it again in Household administration. Choose **Back up now** after a change, so that the newest archive holds the new password. A change of the password leaves the recovery key as it is, and every archive opens with it as before.
 
-The recovery key is asked for at the prompt; type or paste it and press Enter. It is never given as an argument, where other accounts and the shell's history could see it.
+The recovery key is asked for at the prompt; type or paste it and press Enter. It is never given as an argument, where other accounts and the shell's history could see it. The restore gives up when the key is not given within 15 minutes, counted from the prompt and not from the last key, and for piped input too. On the Compose path, a terminal that is closed at the prompt leaves the restore's container running, and it holds the data directory for up to 15 minutes: until then the server does not start and another restore is refused, unless you [remove the container](#reset-a-forgotten-administrator-password).
 
 ### On the Compose path
 
@@ -160,6 +160,8 @@ systemctl start openskyframe
 ```
 
 When the command refuses, it says why and the old password stays in force: run it again, or start the server as it was. A script can give the password as one line on the command's standard input, where it is asked for once.
+
+The command gives up when a line is not given within 15 minutes. The time starts again at each prompt, not at each key, and applies to piped input too. On the Compose path, a terminal that is closed at the prompt, or a lost SSH connection, leaves its container running until then. It does not keep the server from starting, and you can run the command again at once. To remove the container sooner, find its name with `docker ps --filter label=com.docker.compose.oneoff=True`, where it ends in `-run-` and a code, and give it to `docker rm --force`. If a terminal no longer shows what you type after the command was killed, type `stty sane`, or `reset`, and press Enter.
 
 Then sign in with the new password. Everyone who was signed in to administration has to sign in again, and a wait after too many wrong passwords is over. Everything else is as it was: the calendar, the wall PIN, the paired wall displays, the backup setup and the recovery key, which opens the same archives as before.
 

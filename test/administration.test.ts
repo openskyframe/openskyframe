@@ -1650,7 +1650,7 @@ test("changing one occurrence's start, end, title, notes and location is stored,
   const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
   assert.match(june, /<time datetime="2027-06-18T23:30:00.000Z">6:30\sPM<\/time>/);
   const agenda = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
-  assert.match(agenda, /<p>Town hall<\/p><p>Bring the black folder<\/p>/);
+  assert.match(agenda, /<div role="paragraph">Town hall<\/div><div role="paragraph">Bring the black folder<\/div>/);
   const details = withoutCalendarBehind(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text());
   assert.match(details, /<h1>Recital<\/h1>/);
   assert.match(details, /<p>Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\)<\/p>/);

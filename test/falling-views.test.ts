@@ -1,29 +1,38 @@
-// "Falling pieces" over the week, the day and the agenda view, on a stand-in canvas: it begins as the page, its pieces
-// are that view's own, each comes back under its own date and at its own hour, and it flashes as little as over the month.
+// "Falling pieces" over the week, the day and the agenda view, on a stand-in canvas: it begins as the page and keeps its
+// size and its place, what is in sight on the page falls and nothing else, each piece comes back to where it was, and it
+// flashes as little as over the month.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData } from "../src/browser/screensaver.ts";
-import { assertFlashesLittle, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
+import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, noon, start, wordsAlone, type Screen } from "./falling-screen.ts";
 import type { Words } from "./stand-in-canvas.ts";
 import { fullViews, inWindow, otherViews, viewOf, views, withMeals, type OtherView } from "./view-calendars.ts";
 
 const { x: left, y: top, bottom } = views.week.place.calendar;
-type Expected = { date: string; title: string; x: number; y: number; from: number | null; beside: boolean };
+type Expected = { date: string; title: string; x: number; y: number; width: number; height: number; beside: boolean; from: number; to: number };
 
-/** Every entry of a view with the corner of its card on the page, as `place` has it, with the hours as they are scrolled. */
-function entriesOf({ days, place: { calendar } }: CalendarData): Expected[] {
-  return days.flatMap(({ date, events }, at) => events.map(({ title, from }, index) => {
-    const box = calendar.dates![at].events[index];
-    return { date: date ?? "", title, x: left + box.x, y: top + box.y, from, beside: from !== null };
+/** Where the page's heading ends, which a page that is scrolled has over its calendar. */
+const headingEnds = 33 + 3.6 * 18;
+/** Every entry of a view with the corner of its card on the page, with the hours as they are scrolled, and from where to where down the page it is in sight. */
+function entriesOf({ view, days, place: { calendar } }: CalendarData): Expected[] {
+  return days.flatMap(({ date, events }, at) => events.map(({ title, from: starts }, index) => {
+    const [box, hours] = [calendar.dates![at].events[index], calendar.hours];
+    const beside = view !== "agenda" && starts !== null;
+    const y = calendar.y + box.y - (beside ? hours!.scrolled : 0);
+    const begins = beside ? calendar.y + hours!.y - hours!.above : Math.max(calendar.y, headingEnds);
+    return { date: date ?? "", title, x: left + box.x, y, width: box.width, height: box.height, beside, from: Math.max(y, begins), to: Math.min(y + box.height, calendar.bottom) };
   }));
 }
+const isInSight = ({ from, to }: Expected) => to - from >= 1;
+/** Whether some words are a title, or as much of it as its card has room for on its first line. */
+const isOf = (title: string, text: string) => text === title || text.length > 1 && title.startsWith(text.replace("…", ""));
 /** The words of the calendar's grid and pieces: not those of the row above it, which has the date of the clock. */
 const underTitle = (screen: Screen, title: string) => (screen.words() as Words[]).filter(({ y }) => y > (screen.placeOf(title)?.y ?? 0) + 30);
 /** The words of one title nearest to a place. */
 const nearest = (screen: Screen, title: string, x: number, y: number) =>
-  (screen.words() as Words[]).filter(({ text }) => text === title).sort((one, other) => Math.hypot(one.x - x, one.y - y) - Math.hypot(other.x - x, other.y - y))[0] as Words | undefined;
+  (screen.words() as Words[]).filter(({ text }) => isOf(title, text)).sort((one, other) => Math.hypot(one.x - x, one.y - y) - Math.hypot(other.x - x, other.y - y))[0] as Words | undefined;
 /** How far below the top of its card the baseline of a title is: in a list under its time, on a bar in its middle, and on a block at its head. */
 const [event, secondary] = [1.0625 * 18, 0.9375 * 18];
 const titleDown = (view: OtherView, beside: boolean) => {
@@ -32,91 +41,77 @@ const titleDown = (view: OtherView, beside: boolean) => {
   return view === "week" ? (52 - 1.25 * (event + secondary)) / 2 + line(event) : 7 + 1.25 * secondary + 3.5 + line(event);
 };
 
+/** Fails unless each entry whose title the page shows is where the page has it, and no other is there. */
+function assertAsOnPage(screen: Screen, data: CalendarData, when: string) {
+  const view = data.view as OtherView;
+  let shown = 0;
+  for (const entry of entriesOf(data)) {
+    const [across, down] = [entry.x + 16, entry.y + titleDown(view, entry.beside)];
+    const shows = down > entry.from && down < entry.to;
+    const place = nearest(screen, entry.title, across, down);
+    const isThere = place !== undefined && Math.abs(place.x - across) < 2 && Math.abs(place.y - down) < 2;
+    assert.equal(isThere, shows, `${entry.title} is at ${JSON.stringify(place)}, and the page ${shows ? "has it at" : "does not show it at"} ${across}, ${down}, ${when}`);
+    shown += Number(shows);
+  }
+  return shown;
+}
+/** The calendar whole: as it starts, as the first piece is about to come loose, and at the end of each of the first four rounds, which fall in different ways. */
+const whole = {
+  "as it starts": 0.9, "in the opening": 6, "as the opening ends": openingLasts - 0.05, "before anything falls": inRound(0, 3.9), "as the second round begins": inRound(1, 1),
+  ...Object.fromEntries([0, 1, 2, 3].map((round) => [`at the end of round ${round}`, inRound(round, roundLasts - 0.05)])),
+};
+const windows = [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }, { width: 1080, height: 1920 }];
+
 for (const view of otherViews) {
   const data = views[view];
-  const scrolled = data.place.calendar.hours?.scrolled ?? 0;
   const entries = entriesOf(data);
-  /** What stands under the headings on the page: the rest is scrolled out of sight. */
-  const inSight = ({ y, beside }: Expected) => beside ? y - scrolled >= top + data.place.calendar.hours!.y && y - scrolled + titleDown(view, true) < bottom : y + titleDown(view, false) < bottom;
 
-  test(`the ${view} begins as the page: every entry in sight on it is within 2 px of where the page has it, and so is every date`, () => {
-    const screen = start({ ...wordsAlone, data });
-    screen.draw(0.9);
-    const seen = entries.filter(inSight);
-    assert.ok(seen.length >= 5, `${seen.length}`);
-    for (const { title, x, y, beside } of seen) {
-      const [across, down] = [x + 16, y - (beside ? scrolled : 0) + titleDown(view, beside)];
-      const place = nearest(screen, title, across, down);
-      assert.ok(place && Math.abs(place.x - across) < 2 && Math.abs(place.y - down) < 2, `${title} at ${JSON.stringify(place)}, not ${across}, ${down}`);
-    }
-    // Under the headings nothing of the hours that are scrolled away shows, and nothing below the calendar's end.
-    assert.deepEqual(screen.words().filter(({ y }) => y > bottom), []);
-    if (scrolled) assert.equal(screen.placeOf(data.hours!.labels[0]), undefined);
-    for (const [at, { heading }] of data.days.entries()) {
-      const box = data.place.calendar.dates![at].heading;
-      if (top + box.y + box.height > bottom) continue;
-      const first = heading.split(" ")[0];
-      assert.ok(screen.words().some(({ text, x, y }) => text.startsWith(first) && x > left + box.x - 2 && x < left + box.x + box.width && y > top + box.y && y < top + box.y + box.height), heading);
-    }
-  });
+  for (const window of windows) {
+    test(`the ${view} begins as the page and keeps its size and its place in a window of ${window.width} by ${window.height} px: each time that it is whole, every entry in sight, every date, every hour and its name are where the page has them, and nothing else is there`, () => {
+      const data = inWindow(views[view], window);
+      const { calendar, title } = data.place;
+      const screen = start({ ...wordsAlone, size: { ...window, pixelRatio: 1 }, data });
+      for (const [when, moment] of Object.entries(whole)) {
+        screen.draw(moment);
+        assert.ok(assertAsOnPage(screen, data, when) >= 3);
+        assert.deepEqual(screen.words().filter(({ y }) => y > calendar.bottom), [], when);
+        assert.ok((screen.words() as Words[]).some(({ text, x }) => isOf(data.title, text) && Math.abs(x - title.x) < 1), when);
+        for (const [at, { heading }] of data.days.entries()) {
+          const box = calendar.dates![at].heading;
+          if (top + box.y + box.height > calendar.bottom) continue;
+          const first = heading.split(" ")[0];
+          assert.ok(screen.words().some(({ text, x, y }) => isOf(first, text.split(" ")[0]) && x > left + box.x - 2 && x < left + box.x + box.width && y > top + box.y && y < top + box.y + box.height), `${heading} ${when}`);
+        }
+        for (const [at, label] of (data.hours?.labels ?? []).entries()) {
+          const line = top + calendar.hours!.y + at * calendar.hours!.height - calendar.hours!.scrolled;
+          const words = (screen.words() as Words[]).find(({ text, x }) => text === label && x < left + 100);
+          // The words of an hour are on the first line under its own.
+          if (line > top + calendar.hours!.y && line + 30 < calendar.bottom) assert.ok(words && words.y > line && words.y < line + 30, `${label} at ${JSON.stringify(words)}, not under ${line}, ${when}`);
+          else if (line + 30 < top + calendar.hours!.y || line > calendar.bottom) assert.equal(words, undefined, `${label} is there ${when}`);
+        }
+      }
+    });
+  }
 
-  test(`the pieces of the ${view} come loose, lie in a heap, and at the end of a round each is back under its own date${view === "agenda" ? "" : " and at its own hour"}`, () => {
+  test(`what is in sight of the ${view} on the page comes loose and lies in a heap, whole, also what the page cuts off, and nothing else does`, () => {
     const screen = start({ ...wordsAlone, data });
-    const { place: { calendar } } = data;
+    const [falls, stays] = [true, false].map((is) => [...new Set(entries.filter((entry) => isInSight(entry) === is).map(({ title }) => title))]);
+    assert.ok(falls.length >= 5 && stays.length > 0, JSON.stringify([falls, stays]));
     for (const round of [0, 1, 3]) {
       screen.draw(inRound(round, heapUp));
-      const pieces = entries.filter((entry) => view !== "agenda" || inSight(entry));
-      for (const { title } of pieces) {
+      for (const title of falls) {
         const lies = screen.placeOf(title);
         assert.ok(lies && lies.y > 480 && lies.y < 1080 && lies.x > -40 && lies.x < 1940, `${title} lies at ${JSON.stringify(lies)} in round ${round}`);
       }
-      screen.draw(inRound(round, roundLasts - 0.05));
-      // Where the painting stands and how large it is, from two of its own grid's words that are far apart: the title and the last heading or hour.
-      const title = screen.placeOf(data.title);
-      assert.ok(title);
-      const headings = data.days.map(({ heading }, at) => ({ at, words: underTitle(screen, data.title).find(({ text }) => text.length > 3 && heading.startsWith(text)) })).filter(({ words }) => words);
-      if (view === "agenda") {
-        // Each entry stands in the row of its date: under that heading and over the next.
-        for (const { date, title } of pieces) {
-          const at = data.days.findIndex((day) => day.date === date);
-          const own = headings.find((heading) => heading.at === at)?.words;
-          const next = headings.find((heading) => heading.at === at + 1)?.words;
-          const words = nearest(screen, title, 960, own?.y ?? 0);
-          assert.ok(own && words && words.x > own.x + 100 && words.y > own.y - 20 && (!next || words.y < next.y), `${title} of ${date} in round ${round}`);
-        }
-        continue;
-      }
-      const hours = data.hours!;
-      const label = (at: number) => (screen.words() as Words[]).find(({ text, x }) => text === hours.labels[at] && x < title.x + 200);
-      const [early, late] = [label(0), label(hours.labels.length - 1)];
-      assert.ok(early && late);
-      const scale = (late.y - early.y) / ((hours.labels.length - 1) * calendar.hours!.height);
-      for (const { date, title, from, x } of pieces) {
-        const at = data.days.findIndex((day) => day.date === date);
-        const own = headings.find((heading) => heading.at === at)?.words;
-        assert.ok(own, `${date} in round ${round}`);
-        const across = early.x + (x - left - 33) * scale + 16 * scale;
-        if (from === null) {
-          const words = nearest(screen, title, across, own.y);
-          assert.ok(words && Math.abs(words.x - across) < 2 && words.y > own.y && words.y < early.y, `${title} of ${date} in round ${round}`);
-          continue;
-        }
-        // Its title is on its first line, and an hour's name on the first of that hour.
-        const down = early.y + (from / 60 - hours.first) * calendar.hours!.height * scale;
-        const words = nearest(screen, title, across, down);
-        assert.ok(words && Math.abs(words.x - across) < 2 && Math.abs(words.y - down) < 8 * scale + 2, `${title} at ${from} of ${date} in round ${round}: ${JSON.stringify(words)}, not ${across}, ${down}`);
-        if (view === "week") {
-          const next = headings.find((heading) => heading.at === at + 1)?.words;
-          assert.ok(words.x > own.x - 10 && (!next || words.x < next.x), `${title} is not under ${date}`);
-        }
-      }
+      for (const title of stays) if (!falls.includes(title)) assert.equal(screen.placeOf(title), undefined, `${title} in round ${round}`);
     }
   });
 
   test(`a piece of the ${view} dangles down from its upper corner before it falls, however long it is on the page, and never jumps`, () => {
     const screen = start({ ...wordsAlone, data });
     screen.draw(inRound(0, 1));
-    const pieces = entries.filter((entry) => view !== "agenda" || inSight(entry)).map(({ title }) => title).filter((title, at, all) => all.indexOf(title) === at && title !== "Night shift");
+    // One whose title the page has cut off has it only once it is loose.
+    const pieces = entries.filter((entry) => entry.y + titleDown(view, entry.beside) > entry.from && entry.y + titleDown(view, entry.beside) < entry.to).map(({ title }) => title);
     const home = new Map(pieces.map((title) => [title, screen.placeOf(title)]));
     const dangled = new Set<string>();
     let before = home;
@@ -176,6 +171,8 @@ for (const view of otherViews) {
       assert.deepEqual(alphas(screen).filter((alpha) => alpha > 0), [], `it can be read again as the change begins, at ${moment}`);
       screen.at(begins + changeLasts + 1);
       assert.ok(screen.placeOf("New event"));
+      screen.draw(inRound(moment === heapUp ? 1 : 0, roundLasts - 0.05));
+      assertAsOnPage(screen, changed, "after the change");
     }
   });
 
@@ -183,8 +180,8 @@ for (const view of otherViews) {
     for (const [name, calendar] of [["", data], ["full ", fullViews[view]]] as const) {
       test(`no part of the screen flashes more than twice in any second as ${name ? "a full" : view === "agenda" ? "an" : "a"} ${view} opens, ${theme}`, async (t) => {
         const screen = start({ ...inFinerDetail, theme, data: calendar });
-        const from = screen.secondAt(name ? 7 : 1);
-        await assertFlashesLittle(t, screen, from, screen.secondAt(name ? 10 : openingLasts - 0.1) - from);
+        const from = screen.secondAt(1);
+        await assertFlashesLittle(t, screen, from, screen.secondAt(openingLasts - 0.1) - from);
       });
       // A week, a day and an agenda in each round: as it comes loose and falls, and as it is dealt.
       for (const [part, round, begins, ends] of name ? [["falls", 0, 18, 24], ["is dealt", 0, 66, 71]] as const : [["comes loose and falls", 0, 5, 38], ["is dealt", 3, 55, 80]] as const) {
@@ -211,56 +208,75 @@ test("the agenda says of a date with nothing on it what its page says, beside th
 });
 
 for (const view of ["week", "day"] as const) {
-  test(`the hours of a ${view} go up under what stands above them as far as the page has them scrolled, over the room of its planned meals too, and come down with that room`, () => {
+  test(`the hours of a ${view} are under what stands above them as far as the page has them scrolled, over the room of its planned meals too, and stay so`, () => {
     // The meals and an hour are scrolled away, and the entry of 11 stands right under the headings.
     const above = 180;
     const plain = views[view];
-    const { y: first } = plain.place.calendar.hours!;
-    const dentist = entriesOf(plain).find(({ title }) => title === "Dentist")!;
-    const data = withMeals(plain, above, dentist.y - top - first + above - 8);
+    const dentist = plain.days.flatMap(({ events }, at) => events.map(({ title }, index) => ({ title, box: plain.place.calendar.dates![at].events[index] }))).find(({ title }) => title === "Dentist")!;
+    const data = withMeals(plain, above, dentist.box.y - plain.place.calendar.hours!.y + above - 8);
     const { hours } = data.place.calendar;
     const screen = start({ ...wordsAlone, data });
-    screen.draw(0.9);
-    let near = 0;
-    for (const { title, x, y, beside } of entriesOf(data)) {
-      const down = y - (beside ? hours!.scrolled : 0) + titleDown(view, beside);
-      const isIn = beside ? down > top + first && down < bottom : true;
-      const place = nearest(screen, title, x + 16, down);
-      const isThere = place !== undefined && Math.abs(place.x - x - 16) < 2 && Math.abs(place.y - down) < 2;
-      assert.equal(isThere, isIn, `${title} at ${JSON.stringify(place)}, ${isIn ? "" : "not "}${x + 16}, ${down}`);
-      if (isIn && beside && down < top + first + above) near++;
+    for (const [when, moment] of Object.entries(whole)) {
+      screen.draw(moment);
+      assertAsOnPage(screen, data, when);
     }
-    assert.ok(near > 0, "no entry stands where the meals were");
-    // Once it has settled every hour is there, the first of them below the room of the meals.
-    screen.draw(inRound(0, 1));
-    const label = (at: number) => (screen.words() as Words[]).find(({ text }) => text === data.hours!.labels[at]) ?? assert.fail(data.hours!.labels[at]);
-    const hour = label(1).y - label(0).y;
-    const heading = underTitle(screen, data.title).find(({ text }) => text.length > 3 && data.days[0].heading.startsWith(text))!;
-    assert.ok(label(0).y - heading.y > above / hours!.height * hour, "the room of the meals is gone");
+    assert.ok(entriesOf(data).some((entry) => entry.beside && isInSight(entry) && entry.from < top + hours!.y), "no entry stands where the meals were");
+    // Unscrolled, the first hour is below the room of the meals.
+    const unscrolled = start({ ...wordsAlone, data: withMeals(plain, above, 0) });
+    for (const moment of [0.9, inRound(1, 1)]) {
+      unscrolled.draw(moment);
+      const first = (unscrolled.words() as Words[]).find(({ text }) => text === data.hours!.labels[0]);
+      assert.ok(first && first.y > top + hours!.y && first.y < top + hours!.y + 30, "the room of the meals is gone");
+    }
   });
 }
 
-test("an agenda that is scrolled on its page begins there, and has the dates that are in sight and no others", () => {
+/** The same calendar without one of its entries, and nothing moved up. */
+function withoutEntry(data: CalendarData, gone: string): CalendarData {
+  const { calendar } = data.place;
+  const stays = data.days.map(({ events }) => events.map(({ title }) => title !== gone));
+  return {
+    ...data, days: data.days.map((day, at) => ({ ...day, events: day.events.filter((_, index) => stays[at][index]) })),
+    place: { ...data.place, calendar: { ...calendar, dates: calendar.dates!.map((date, at) => ({ ...date, events: date.events.filter((_, index) => stays[at][index]) })) } },
+  };
+}
+
+for (const [name, view, scrolled, title] of [["the headings of a week cut", "week", 11 * 64 + 40, "Dentist"], ["the end of a week cuts", "week", 6 * 64 - 20, "Swim"], ["the headings of a day cut", "day", 4 * 64 + 40, "Dentist"], ["the end of an agenda's page cuts", "agenda", 0, "Inspection"]] as const) {
+  test(`a card that ${name} off is cut there in its place, in the opening and as a round begins, and shows nowhere else`, () => {
+    const { calendar } = views[view].place;
+    const data: CalendarData = { ...views[view], place: { ...views[view].place, calendar: { ...calendar, ...calendar.hours && { hours: { ...calendar.hours, scrolled } }, bottom: view === "agenda" ? top + calendar.dates![5].events[0].y + 50 : bottom } } };
+    const entry = entriesOf(data).find((each) => each.title === title)!;
+    assert.ok(isInSight(entry) && entry.to - entry.from < entry.height - 5, JSON.stringify(entry));
+    const size = { width: 1920, height: 1080, pixelRatio: 1 / 2 };
+    for (const moment of [1.2, openingLasts - 0.1, inRound(0, 1)]) {
+      const [one, other] = [data, withoutEntry(data, title)].map((each) => {
+        const screen = start({ size, every: 1, data: each });
+        screen.draw(moment);
+        return screen.canvas;
+      });
+      const differ = Array.from(one.whole.keys()).filter((at) => one.whole[at] !== other.whole[at]);
+      const [rows, columns] = [differ.map((at) => 2 * Math.floor(at / one.across)), differ.map((at) => 2 * (at % one.across))];
+      const box = [rows, columns].flatMap((all) => [all.reduce((least, each) => Math.min(least, each), Infinity), all.reduce((most, each) => Math.max(most, each), 0) + 2]);
+      [entry.from, entry.to, entry.x, entry.x + entry.width].forEach((edge, at) => assert.ok(Math.abs(box[at] - edge) <= 3, `${JSON.stringify(box)}, not ${JSON.stringify(entry)}, at ${moment}`));
+    }
+  });
+}
+
+test("an agenda that is scrolled on its page begins there and stays there, and has what is in sight and nothing else", () => {
   // Two dates are above the window, and the last is below the calendar's end.
   const [scrolled, bottom] = [300, 760];
   const data: CalendarData = { ...views.agenda, place: { ...views.agenda.place, calendar: { ...views.agenda.place.calendar, y: top - scrolled, bottom } } };
-  const rows = data.place.calendar.dates!.map(({ row }) => ({ from: top - scrolled + row.y, to: top - scrolled + row.y + row.height }));
+  const entries = entriesOf(data);
+  assert.ok(entries.some((entry) => entry.y < headingEnds) && entries.some((entry) => entry.y > bottom));
   const screen = start({ ...wordsAlone, data });
-  screen.draw(0.9);
-  const shown = data.days.map((day, at) => ({ ...day, places: data.place.calendar.dates![at].events, inSight: rows[at].to > 98 && rows[at].from < bottom }));
-  assert.deepEqual(shown.map(({ inSight }) => inSight), [false, false, true, true, true, true, true, false]);
-  for (const { events, places, inSight } of shown) for (const [at, { title }] of events.entries()) {
-    const [across, down] = [left + places[at].x + 16, top - scrolled + places[at].y + titleDown("agenda", false)];
-    if (!inSight || down < 150 || down > bottom) continue;
-    const place = nearest(screen, title, across, down);
-    assert.ok(place && Math.abs(place.x - across) < 2 && Math.abs(place.y - down) < 2, `${title} at ${JSON.stringify(place)}, not ${across}, ${down}`);
+  for (const [when, moment] of Object.entries(whole)) {
+    screen.draw(moment);
+    assertAsOnPage(screen, data, when);
+    assert.deepEqual(underTitle(screen, data.title).filter(({ y }) => y > bottom), [], when);
   }
-  screen.draw(inRound(0, 1));
-  for (const { heading, events, inSight } of shown) {
-    // The clock's own date, in the row above, is one of them.
-    assert.equal(underTitle(screen, data.title).some(({ text }) => text === heading), inSight, heading);
-    for (const { title } of events) if (inSight || !shown.some((other) => other.inSight && other.events.some((event) => event.title === title))) assert.equal(screen.placeOf(title) !== undefined, inSight, title);
-  }
+  screen.draw(inRound(0, heapUp));
+  const falls = new Set(entries.filter(isInSight).map(({ title }) => title));
+  for (const { title } of entries) assert.equal(screen.placeOf(title) !== undefined, falls.has(title), title);
 });
 
 test("a day with large text has all of its \"All day\", on two lines as on its page", () => {
@@ -309,6 +325,15 @@ test("the places that a page has for other dates, or for other entries, are not 
   }
 });
 
+for (const window of windows) {
+  for (const view of otherViews) {
+    test(`the large time stands in sight over the heap of a full ${view} in a window of ${window.width} by ${window.height} px`, (t) => assertTimeInSight(t, inWindow(fullViews[view], window), window));
+  }
+}
+
+// The date comes second to the time: where one heap leaves both in sight, that one is taken.
+test("the date under the large time stands in sight over the heap of a full day", (t) => assertTimeInSight(t, fullViews.day, { width: 1920, height: 1080 }, "date"));
+
 // The stretches that flash most of ten rounds of each view in five windows, and the two in which a day's long blocks flashed most when they swung before they had folded.
 for (const [name, view, round, begins, ends, width, height] of [
   ["day", views.day, 19, 18, 24, 1920, 1080], ["day", views.day, 3, 25, 29, 2560, 1440], ["agenda", views.agenda, 7, 29, 41, 1280, 800],
@@ -321,15 +346,14 @@ for (const [name, view, round, begins, ends, width, height] of [
   });
 }
 
-test("no part of the screen flashes more than twice in any second as a day opens whose page has scrolled past an empty morning to a full evening", async (t) => {
-  // The flashes are where the hours show, under the headings, and not where they would be unscrolled.
-  const evening = viewOf("day", views.day.title, [{ date: "2027-06-10", entries: Array.from({ length: 60 }, (_, at) => ({
-    title: `Neighbourhood committee ${at}`, isFor: [["Maren"], ["Otis"], ["Juno"], [], ["Juno", "Otis"]][at % 5], from: (14 + Math.floor(at / 6)) * 60, to: (14 + Math.floor(at / 6)) * 60 + 54, column: at % 6, columns: 6,
-  })) }], { first: 0, last: 24, scrolled: 800 });
-  const screen = start({ ...inFinerDetail, data: evening });
-  const from = screen.secondAt(1);
-  await assertFlashesLittle(t, screen, from, screen.secondAt(3.5) - from);
-});
+// The first came to 1.77 when its heap was laid less tightly, which 15 looks a second read as 1.41.
+for (const [name, view, round, begins, ends] of [["full agenda", fullViews.agenda, 0, 21, 27], ["full day", fullViews.day, 2, 57, 63]] as const) {
+  test(`no part of the screen flashes more than twice in any second in round ${round} of the ${name}, looked at 30 times a second, from ${begins} to ${ends}`, async (t) => {
+    const screen = start({ ...inDetail, every: 5, theme: "dark", data: view });
+    const from = screen.secondAt(inRound(round, begins));
+    await assertFlashesLittleClosely(t, screen, from, screen.secondAt(inRound(round, ends)) - from);
+  });
+}
 
 test("a view that no page has laid out shows each date with the count of its entries, and one with nothing on it says so", () => {
   for (const view of otherViews) {
@@ -339,9 +363,20 @@ test("a view that no page has laid out shows each date with the count of its ent
     const counts = views[view].days.map(({ events, more }) => events.length + more).filter((count) => count > 0).map((count) => `${count} more`);
     assert.deepEqual((screen.words() as Words[]).map(({ text }) => text).filter((text) => text.endsWith(" more")).sort(), counts.sort(), view);
     const empty = start({ ...wordsAlone, data: { ...viewOf(view, "Nothing", view === "agenda" ? [] : [{ date: "2027-06-07", entries: [] }]), empty: "No events." } });
-    empty.draw(inRound(1, heapUp - 14));
-    empty.draw(inRound(1, 0.5));
-    assert.ok(empty.placeOf("No events."), view);
+    // Where the page has the hours of a week or a day scroll, it has this under them, at the foot of the calendar.
+    for (const moment of [0.9, inRound(1, 0.5)]) {
+      empty.draw(moment);
+      const says = empty.placeOf("No events.");
+      assert.ok(says && (view === "agenda" || says.y > bottom - 40 && says.y < bottom), `${view}: ${JSON.stringify(says)}`);
+      assert.deepEqual((empty.words() as Words[]).filter(({ y }) => y > (says.y - 24) && y !== says.y), [], view);
+    }
+    if (view !== "week") continue;
+    // It stands on the calendar's own surface, also under a Sunday, whose hours are on another.
+    const drawn = start({ size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 1, data: { ...views.week, days: views.week.days.map((day) => ({ ...day, events: [], more: 0, counts: [] })), empty: "No events.", place: { ...views.week.place, calendar: { ...views.week.place.calendar, dates: views.week.place.calendar.dates!.map((date) => ({ ...date, events: [], counts: [] })) } } } });
+    drawn.draw(inRound(0, 1));
+    const [sunday, monday] = views.week.place.calendar.dates!.map(({ row }) => (y: number) => drawn.canvas.whole[y * drawn.canvas.across + Math.round(left + row.x + row.width - 20)]);
+    assert.notEqual(sunday(bottom - 100), monday(bottom - 100));
+    assert.equal(sunday(bottom - 12), monday(bottom - 12));
   }
 });
 
