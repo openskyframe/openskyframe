@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   adminPage, appearanceFields, appearanceSavedParameter, approvalFields, approvedParameter, displayAppearancePath, displayIdlePath, errorMessage,
-  escapeHtml, householdPage, idleFields, idleSavedParameter, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
+  escapeHtml, householdPage, idleFields, idleSavedParameter, passwordChangedNotice, passwordChangeFields, passwordChangePath, setupPage, signInPage, wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
   type RefusedIdleSettings,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
@@ -603,9 +603,10 @@ export function openAdministration({
     household: { timezone: string },
     { backupNotice, wallPinNotice, ...options }: {
       error?: PageError<FieldInError>; approved?: number; calendarSaved?: boolean; appearanceSaved?: number; idleSaved?: number;
-      refusedIdleSettings?: RefusedIdleSettings; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
+      refusedIdleSettings?: RefusedIdleSettings; passwordChanged?: boolean; backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice;
     } = {},
     status = 200,
+    extraHeaders: Record<string, string> = {},
   ) {
     const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
@@ -618,7 +619,7 @@ export function openAdministration({
       restored: restoredSection(store.restored.latest(), household.timezone),
       wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly)
         + wallPinSection(store.wallPin.read() !== undefined, { notice: wallPinNotice, error: options.error }),
-    }), status);
+    }), status, extraHeaders);
   }
 
   /**
@@ -774,29 +775,44 @@ export function openAdministration({
   }
 
   /**
-   * The administrator whose password a password could be: none when no check is needed to say that it is wrong,
-   * because it has a length no administrator password has.
+   * Whether a password is the administrator's. One password is checked at a time across every route, so the caller
+   * has the turn (`passwordCheckTurns`) and passes it on when it has dealt with the answer. The stored password is read
+   * here, once the caller has the turn, and never before a wait for it: a check that waited while the password was
+   * changed is made against the new one. A password of a length no administrator password has is wrong without a check,
+   * which the callers ask first, so that it costs no turn.
    */
-  function checkableAgainst(password: string) {
+  async function isAdministratorPassword(password: string) {
     const administrator = store.household()?.administrator;
-    return administrator && validAdministratorPasswordLength(password) ? administrator : undefined;
+    return administrator !== undefined && isStoredAdministratorPassword(password, administrator, passwordCost);
   }
 
   /**
-   * Whether a password is the administrator's. One password is checked at a time across every route, so the caller
-   * has the turn (`passwordCheckTurns`) and passes it on when it has dealt with the answer.
+   * The count that a browser's wrong administrator passwords add to outside a wall display, at sign-in and in a change
+   * of the password: for a recognized browser, one that presents the valid token an earlier sign-in gave it, a count of
+   * its own, and for all other browsers one count they share.
    */
-  function isAdministratorPassword(password: string, administrator: NonNullable<ReturnType<typeof checkableAgainst>>) {
-    return isStoredAdministratorPassword(password, administrator, passwordCost);
+  function browserCount(request: Request) {
+    const recognized = presentedRecognizedBrowser(request);
+    return { recognized, count: recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage) };
+  }
+
+  /** Opens an administrator session, whose lifetime starts now, and gives the cookie that carries it. */
+  function openSession() {
+    const openedAt = now();
+    for (const [id, session] of sessions) {
+      if (session.ends <= openedAt) sessions.delete(id);
+    }
+    const token = randomBytes(32).toString("base64url");
+    sessions.set(digest(token).toString("hex"), { ends: openedAt + sessionIdleLimit * 1000, cap: openedAt + sessionCap * 1000 });
+    return cookie(sessionCookie, token, sessionIdleLimit);
   }
 
   /**
    * Signs the administrator in. Its password is checked only when no other is being checked and none waits to be:
    * otherwise the sign-in is told at once to try again, and nothing was checked, so nothing is counted.
    *
-   * Wrong passwords at sign-in are counted apart from every wall display's: for a recognized browser, one that
-   * presents the valid token an earlier sign-in gave it, in a count of its own, and for all other browsers in one
-   * count they share. A token that is made up, withdrawn or expired is treated as none. The fifth consecutive one
+   * Wrong passwords at sign-in are counted apart from every wall display's, in the browser's count (`browserCount`). A
+   * token that is made up, withdrawn or expired is treated as none. The fifth consecutive one
    * starts a refusal period, and each one after it the next, longer period. During a period a sign-in is refused
    * before its password or the turn is looked at, and neither counts nor extends the period: it is told how long is
    * left. An empty password and one of a length no administrator password has count as wrong without a check. A
@@ -812,8 +828,7 @@ export function openAdministration({
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     // Asked after the form is read and with nothing awaited before the turn is taken, so that a period that began
     // while the form was read refuses this sign-in.
-    const recognized = presentedRecognizedBrowser(request);
-    const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage);
+    const { recognized, count } = browserCount(request);
     const remaining = wrongPasswords.refusalPeriodLeft(count);
     if (remaining > 0) {
       const { wait, headers: waitHeaders } = refusalWait(remaining);
@@ -830,12 +845,11 @@ export function openAdministration({
       wrongPasswords.countWrongPassword(count);
       return html(signInPage({ message: "The password is incorrect.", field: "password" }), 401);
     };
-    const administrator = checkableAgainst(password);
-    if (!administrator) return wrongPassword();
+    if (!validAdministratorPasswordLength(password)) return wrongPassword();
     if (!passwordTurn.takeIfFree()) return html(signInPage({ message: "Another request is in progress. Try again." }), 429);
     let correct;
     try {
-      correct = await isAdministratorPassword(password, administrator);
+      correct = await isAdministratorPassword(password);
     } finally {
       passwordTurn.pass();
     }
@@ -853,15 +867,72 @@ export function openAdministration({
         log({ step: "recognized-browser", outcome: "not-recognized" });
       }
     }
-    const signedInAt = now();
-    for (const [id, session] of sessions) {
-      if (session.ends <= signedInAt) sessions.delete(id);
-    }
     const previousSession = credentialHash(request, sessionCookie);
     if (previousSession) sessions.delete(previousSession);
-    const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), { ends: signedInAt + sessionIdleLimit * 1000, cap: signedInAt + sessionCap * 1000 });
-    return redirect("/admin", cookie(sessionCookie, token, sessionIdleLimit), ...cookies);
+    return redirect("/admin", openSession(), ...cookies);
+  }
+
+  /**
+   * Changes the administrator password, for a signed-in administrator who types the current one, so that a browser left
+   * signed in is not enough to take the household over, and the new one twice, since it is not shown.
+   *
+   * Wrong current passwords are counted with the browser's wrong passwords at sign-in (`browserCount`), under the same
+   * rule: during a refusal period a change is refused before anything typed is looked at. The current password is
+   * checked, and counted, only on a post that would store a new one, and only when no other password is being checked.
+   *
+   * The change holds the turn from the check until the new password is stored, so no other change and no check of the
+   * old password comes between. It then ends every session, this browser's included, with nothing awaited after the
+   * storing: a copied cookie opens nothing from then on, and this browser goes on with a new session. A server that
+   * ends between the two has ended every session too, as they are held in memory. Recognized browsers stay recognized.
+   */
+  async function changeAdministratorPassword(request: Request) {
+    const form = new URLSearchParams(await request.text());
+    const household = store.household();
+    const session = sessionOf(request);
+    const signedOut = () => html(adminPage("Administrator access required", ""), 403);
+    if (!household || !session) return signedOut();
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    const [current, next, again] = [passwordChangeFields.current, passwordChangeFields.next, passwordChangeFields.again].map((field) => form.get(field) ?? "");
+    const refused = (field: FieldInError, message: string, status: number, waitHeaders = {}) =>
+      administrationPage(household, { error: { message, field } }, status, waitHeaders);
+
+    const { recognized, count } = browserCount(request);
+    const remaining = wrongPasswords.refusalPeriodLeft(count);
+    if (remaining > 0) {
+      const { wait, headers: waitHeaders } = refusalWait(remaining);
+      const where = recognized === undefined ? "in browsers the administrator has not signed in from before, which this one counts with" : "in this browser";
+      return refused(passwordChangeFields.current, `Too many wrong passwords were entered ${where}. The password was not changed. Try again in ${wait}.`, 429, waitHeaders);
+    }
+    if (!validAdministratorPasswordLength(next)) {
+      const { min, max } = administratorPasswordLength;
+      return refused(passwordChangeFields.next, `Use a new password of ${min} to ${max} characters. The password was not changed.`, 400);
+    }
+    if (next !== again) return refused(passwordChangeFields.again, "The two new passwords are not the same. The password was not changed.", 400);
+    const wrongPassword = () => {
+      wrongPasswords.countWrongPassword(count);
+      return refused(passwordChangeFields.current, "The current password is incorrect. The password was not changed.", 401);
+    };
+    if (!validAdministratorPasswordLength(current)) return wrongPassword();
+    // Nothing was checked, so nothing is counted.
+    if (!passwordTurn.takeIfFree()) {
+      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429);
+    }
+    try {
+      if (!await isAdministratorPassword(current)) return wrongPassword();
+      wrongPasswords.clear(count);
+      const stored = await newAdministratorPassword(next, passwordCost);
+      // Asked again, since both hashes were waited for: this browser may have signed out, and an update may have begun.
+      if (!sessions.has(session)) return signedOut();
+      const pausedSince = refusedWhilePaused({ administration: household });
+      if (pausedSince) return pausedSince;
+      store.changeAdministratorPassword(stored);
+      sessions.clear();
+      shownRecoveryKeys.clear();
+      return redirect(`/admin?${passwordChangedNotice.parameter}=${passwordChangedNotice.value}#${passwordChangedNotice.section}`, openSession());
+    } finally {
+      passwordTurn.pass();
+    }
   }
 
   /**
@@ -895,8 +966,7 @@ export function openAdministration({
     };
     const refused = refusedInPeriod();
     if (refused) return refused;
-    const administrator = checkableAgainst(password);
-    if (!administrator) return countWrongPassword();
+    if (!validAdministratorPasswordLength(password)) return countWrongPassword();
     // Nothing was checked, so nothing is counted.
     if (!await passwordTurn.takeOrWait(display)) return { reason: "busy" } as const;
     try {
@@ -904,7 +974,7 @@ export function openAdministration({
       if (refusedSince) return refusedSince;
       // What the check found is counted before the turn passes on, so that the check that waited for this one
       // meets the refusal period this one may start.
-      if (!await isAdministratorPassword(password, administrator)) return countWrongPassword();
+      if (!await isAdministratorPassword(password)) return countWrongPassword();
       wrongPasswords.clear(display);
       return "authorized" as const;
     } finally {
@@ -2668,6 +2738,7 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url, address);
+      if (request.method === "POST" && url.pathname === passwordChangePath) return changeAdministratorPassword(request);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);
@@ -2729,6 +2800,7 @@ export function openAdministration({
             calendarSaved: url.searchParams.get("calendar") === "saved",
             appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             idleSaved: Number(url.searchParams.get(idleSavedParameter)) || undefined,
+            passwordChanged: url.searchParams.get(passwordChangedNotice.parameter) === passwordChangedNotice.value,
             backupNotice,
             wallPinNotice: wallPinNoticeOf(url.searchParams.get("wallPin")),
           })
