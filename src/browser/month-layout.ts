@@ -24,13 +24,23 @@ export function monthLine(rem: number) {
   return Math.max(monthSizes.touch, 1.25 * 1.0625 * rem);
 }
 
+/** The height of a date's number, and its least width: touch at the least, and its figures' line where that is taller. */
+export function numberHeight(rem: number) {
+  return Math.max(monthSizes.touch, 1.75 * rem);
+}
+
+/** The room on each side of a date's figures, for the round ends of today's fill. */
+export function besideFigures(rem: number) {
+  return Math.max(monthSizes.padding, 0.375 * rem);
+}
+
 export function moreStandsBesideNumber({ width, rem }: Pick<MonthRoom, "width" | "rem">) {
   return width >= moreBesideNumberFrom * rem;
 }
 
 /** How far below a date's top its first line is. */
-export function entriesFrom({ entries }: Pick<MonthRoom, "entries">) {
-  return entries ?? monthSizes.padding + monthSizes.touch + monthSizes.gap;
+export function entriesFrom({ entries, rem }: Pick<MonthRoom, "entries" | "rem">) {
+  return entries ?? monthSizes.padding + numberHeight(rem) + monthSizes.gap;
 }
 
 /** How tall a week must be for a date that draws so much. */
