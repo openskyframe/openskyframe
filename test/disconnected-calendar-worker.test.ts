@@ -48,14 +48,14 @@ async function installedWorker(t: TestContext) {
   };
   const timeouts: { after: number; expire(): void; stopped: boolean }[] = [];
   const skippedWaiting = Promise.resolve("skipped waiting");
-  const claimedPages = Promise.resolve("claimed open pages");
 
   runInNewContext(await (await workerRoute(t)).text(), {
     self: {
       addEventListener: (type: string, listener: (event: never) => void) => listeners.set(type, listener),
       location: { origin },
       skipWaiting: () => skippedWaiting,
-      clients: { claim: () => claimedPages },
+      // Firefox can leave this waiting for good (#538).
+      clients: { claim: () => new Promise(() => {}) },
     },
     fetch: (request: PageRequest, { signal }: { signal: AbortSignal }) => {
       network.requests.push({ request, signal });
@@ -95,7 +95,7 @@ async function installedWorker(t: TestContext) {
     return answer;
   }
 
-  return { dispatch, answerTo, network, timeouts, skippedWaiting, claimedPages };
+  return { dispatch, answerTo, network, timeouts, skippedWaiting };
 }
 
 const unreachable = () => Promise.reject(new TypeError("The server is unreachable"));
@@ -321,9 +321,12 @@ test("a one-press post the server answers with a redirect is passed through unch
   assert.equal(worker.network.requests.length, 1);
 });
 
-test("on install the service worker asks to activate immediately, and on activation it takes control of open pages", async (t) => {
+test("on install the service worker asks to activate immediately, and its activation ends though claiming the open pages never would (#538)", async (t) => {
   const worker = await installedWorker(t);
 
   assert.deepEqual(worker.dispatch("install"), [worker.skippedWaiting]);
-  assert.deepEqual(worker.dispatch("activate"), [worker.claimedPages]);
+  let activated = false;
+  void Promise.all(worker.dispatch("activate")).then(() => { activated = true; });
+  await settled();
+  assert.equal(activated, true);
 });

@@ -51,7 +51,7 @@ import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
 import {
   commandFailure, displayAwake, displayPower, kioskAccount as account, kioskFile, kioskSessionUnit as session, kioskWindowLoaded, kioskWindows,
-  listedWindows, oneKioskWindow, pause, pointAt, rememberedIdleSettings, until, windowMinimized, within, type KioskShell,
+  listedWindows, oneKioskWindow, pause, pointAt, rememberedIdleSettings, until, windowMinimized, within, wlopm, type KioskShell,
 } from "./kiosk-display.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
@@ -274,7 +274,7 @@ async function replacedUntouchedFor(wall: Page, time: number) {
  */
 async function goDark(wall: Page) {
   const soon = 15_000;
-  const poweredDown = inSession(["sh", "-c", `end=$(($(date +%s) + 50)); until wlopm | grep -q " off$"; do [ "$(date +%s)" -lt "$end" ] || exit 1; sleep 0.05; done; date +%s%3N`])
+  const poweredDown = inSession(["sh", "-c", `end=$(($(date +%s) + 50)); until ${wlopm} | grep -q " off$"; do [ "$(date +%s)" -lt "$end" ] || exit 1; sleep 0.05; done; date +%s%3N`])
     .then((at) => Number(at.trim()), (error: unknown) => commandFailure("waiting for the display to be reported powered down", error));
   await replacedUntouchedFor(wall, 360 * 60_000 - soon);
   const page = await inPage<{ at?: number; lastTouch: number; now: number; visibility: string }>(wall, "waiting for the page to go dark", `new Promise((resolve) => {
@@ -602,7 +602,7 @@ try {
   report(`::notice title=The morning after Firefox hung (#367)::${seen}`);
 
   // A Firefox that the session starts again is a touch: the display has power, and its idle time starts.
-  await inSession(["wlopm", "--off", "*"]);
+  await inSession(["sh", "-c", `${wlopm} --off "*"`]);
   if (await displayPower(shell) !== "off") throw new Error("the display was not powered down for the client that is to be started again");
   const before = JSON.parse(await notedOfPage() ?? "{}") as { awakeAt?: number };
   const killedSince = Math.floor(Date.now() / 1_000) - 1;

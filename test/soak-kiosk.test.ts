@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
-import { recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
+import { displayPower, recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
 import { blankAndWake, darkTimeKept, kioskDisplay, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
 
 /** A clock whose pauses pass at once, moving its time on. */
@@ -375,6 +375,26 @@ test("whether the wall display's window is minimized is answered by labwc, and a
   await assert.rejects(windowMinimized(windowsOf([{ minimized: false }], { unreachable: true })),
     /^Error: whether a window is minimized could not be read: wlrctl toplevel find failed: exit status 1, the kiosk session has no Wayland display$/);
   await assert.rejects(windowMinimized(windowsOf([])), /^Error: whether a window is minimized could not be read: /);
+});
+
+test("the display's power is read with the lock that display-power holds while it changes it, so that a reading never makes a change fail (#527)", async (t) => {
+  const runtime = mkdtempSync(join(tmpdir(), "openskyframe-display-lock-"));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  // In wlopm's place: it notes whether display-power could begin a change now.
+  writeFileSync(join(runtime, "wlopm"), `#!/bin/sh
+if flock --nonblock "$XDG_RUNTIME_DIR/openskyframe-display-power.lock" true; then echo free; else echo held; fi >"$XDG_RUNTIME_DIR/lock-seen"
+echo "HEADLESS-1 off"
+`, { mode: 0o755 });
+  const power = await displayPower({
+    async asRoot() { return ""; },
+    async inSession([program, ...args]) {
+      const ran = spawnSync(program, args, { encoding: "utf8", timeout: 10_000, env: { PATH: `${runtime}:${process.env.PATH}`, XDG_RUNTIME_DIR: runtime } });
+      assert.equal(ran.status, 0, ran.stderr);
+      return ran.stdout;
+    },
+  });
+  assert.deepEqual([power, readFileSync(join(runtime, "lock-seen"), "utf8").trim()], ["off", "held"]);
+  assert.match(readFileSync(new URL("../packaging/client/display-power", import.meta.url), "utf8"), /^lock=\$\{XDG_RUNTIME_DIR:-\}\/openskyframe-display-power\.lock$/m);
 });
 
 test("after the waking touch, a reading of the window that fails is not taken as the window shown again: the blank and wake reads it again, and fails within the same 20 s when it never can", async () => {

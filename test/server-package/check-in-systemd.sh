@@ -4,8 +4,8 @@
 # check with the service adapter, start at boot, restart after a failure, the service account and its confinement,
 # the certificate authority's key, a removal and reinstallation, a purge, the install step, and updates with the
 # update script, one completed and two rolled back; then a restore onto the purged machine, a fresh server, and on it
-# the health and diagnostics commands, an archive copied off, a backup destination and an unfinished update ended by
-# hand, each with the commands of the backup, restore and update documentation as it shows them (#104). It is run
+# the health and diagnostics commands, an archive copied off, a backup destination, an unfinished update ended by
+# hand and the administrator password reset, each with the commands of the backup, restore and update documentation as it shows them (#104). It is run
 # from the checkout, with Node, the Node dependencies and
 # Playwright's Firefox installed, against the packages packaging/packages.ts built.
 #
@@ -362,4 +362,16 @@ administration updates | tee "$out/updates-rolled-back-by-hand.txt"
 grep -F "was rolled back" "$out/updates-rolled-back-by-hand.txt" | grep -F "The update was interrupted, and the administrator rolled it back."
 test "$(answering_version 30)" = "$third"
 test "$(events)" = "$installed_events" || fail "the household's events changed in the update ended by hand"
+
+log "the administrator password, forgotten and reset as root as the documentation shows, with no file left that is not the server's"
+others_files() { inside find "$data" ! -user openskyframe | sort; }
+others_before=$(others_files)
+new_password="  Größe orchard ladder 日本 "
+printf '%s\n' "$new_password" | documented native reset-administrator-password | tee "$out/password-reset.txt"
+grep -F "step=reset-administrator-password outcome=reset" "$out/password-reset.txt"
+if grep -F "orchard" "$out/password-reset.txt"; then fail "the command shows the new password"; fi
+test "$(others_files)" = "$others_before" || fail "the reset left a file that is not the service account's"
+test "$(answering_version 30)" = "$third"
+printf '%s\n' "$new_password" | administration password-reset
+test "$(events)" = "$installed_events" || fail "the household's events changed in the reset"
 log "PASS"

@@ -114,6 +114,15 @@ export function withMeals(data: CalendarData, above: number, scrolled = data.pla
   return { ...data, place: { ...data.place, calendar: { ...calendar, dates, hours: { y: y + above, height, scrolled, above } } } };
 }
 
+/** The same week or day on a page whose all-day events scroll away with its meals and its hours, scrolled so far (all-day-room.ts). */
+export function withAllDayScrolling(data: CalendarData, scrolled: number): CalendarData {
+  const { calendar } = data.place;
+  if (!calendar.hours) throw new Error("It has no hours");
+  // They go up under the week's date headings and the line under them, or under the day's date, which has its line inside.
+  const above = calendar.hours.y - (data.view === "week" ? 1 + 88 + 2 : 1 + 64);
+  return { ...data, place: { ...data.place, calendar: { ...calendar, hours: { ...calendar.hours, scrolled, above, allDay: above - calendar.hours.above } } } };
+}
+
 const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];
 /** The same views of a busy household: as many blocks beside the hours, bars above them and cards in a list as a page draws. */
 export const fullViews: Record<OtherView, CalendarData> = {
@@ -134,3 +143,15 @@ export const fullViews: Record<OtherView, CalendarData> = {
     entries: Array.from({ length: 6 }, (_, at) => timed(`Quarterly planning meeting ${day} ${at}`, 8 + at, 9 + at, isFor[(day + at) % 5])),
   }))),
 };
+
+/** The fullest day and week whose all-day events scroll away with all 24 hours: so many rows of them, three in a week as it draws no more, and a block in each column of each hour. */
+export function fullAllDay(view: "week" | "day", rows: number, scrolled: number): CalendarData {
+  const [dates, columns] = view === "week" ? [7, 2] : [1, 6];
+  return withAllDayScrolling(viewOf(view, views[view].title, Array.from({ length: dates }, (_, day) => ({
+    date: view === "day" ? today : `2027-06-${String(6 + day).padStart(2, "0")}`,
+    entries: [
+      ...Array.from({ length: view === "week" ? rows : 3 * rows }, (_, at): Written => ({ title: `Quarterly planning meeting with the neighbourhood ${day} ${at}`, isFor: isFor[(day + at) % 5], lane: at })),
+      ...Array.from({ length: 24 }, (_, hour) => Array.from({ length: columns }, (_, column) => timed(`Neighbourhood committee ${day} ${hour} ${column}`, hour, hour + 0.9, isFor[(day + hour + column) % 5], { column, columns }))).flat(),
+    ],
+  })), { first: 0, last: 24 }), scrolled);
+}

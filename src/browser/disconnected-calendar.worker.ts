@@ -62,9 +62,11 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
     }
   }
 
-  // Take over at once, without waiting for open pages to close.
+  // A changed worker takes over at once, without waiting for open pages to close. On activation it claims none of
+  // them: it answers page loads alone, which come to it by its scope, claimed or not, and Firefox can leave
+  // `clients.claim()` waiting for good. An activation that waits for it holds back every page of the server for about
+  // a minute, and then fails it (#538).
   worker.addEventListener("install", (event) => event.waitUntil(worker.skipWaiting()));
-  worker.addEventListener("activate", (event) => event.waitUntil(worker.clients.claim()));
 
   worker.addEventListener("fetch", (event) => {
     const request = event.request;

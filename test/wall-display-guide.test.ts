@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { wallDisplayGuide } from "../src/about-view.ts";
+import { allDayScrollsAway } from "../src/browser/all-day-room.ts";
 import { snapshotLifetime } from "../src/browser/calendar-snapshot.ts";
 import { draftLifetime, eventDrafts } from "../src/browser/event-drafts.ts";
 import { openEventPanel, type PanelWindow } from "../src/browser/event-panel-browser.ts";
@@ -19,7 +20,8 @@ import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryScreen, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { idleShows } from "../src/browser/idle-timing.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
-import { wallHooks } from "../src/browser/wall-markup.ts";
+import { calendarRetryInterval } from "../src/browser/wall-connection-timing.ts";
+import { monthNeverScrollsIn, moreOnDateName, wallHooks } from "../src/browser/wall-markup.ts";
 import { writePauseMessage } from "../src/updates.ts";
 import { pairingDurationMinutes } from "../src/display-pairing.ts";
 import { wrongPasswordLimit } from "../src/wrong-password-limit.ts";
@@ -232,6 +234,19 @@ test("the wall display guide's numbers are the application's", async (t) => {
   assert.match(full, /or among the hours, opens the day\./);
 });
 
+test("the wall display guide says truly what a full day counts, when the month has to be scrolled, and when all-day events scroll away with the hours", () => {
+  // What is drawn on a date, and that meals give way before events, is told in test/text-size-fit.test.ts.
+  assert.equal(moreOnDateName(1, 1), "+2 more: 1 event and 1 meal");
+  const month = passage('In the month view, "+2 more"');
+  assert.match(month, /two things did not fit: events, or meals if the calendar shows them\. Meals make room first,/);
+  // Full HD at the browser's own text size of 16 px.
+  assert.equal(monthNeverScrollsIn, `(width >= ${1920 / 16}rem) and (height >= ${1080 / 16}rem)`);
+  assert.match(month, /When OpenSkyframe fills a full HD screen, the whole month is always in sight, so there is nothing to scroll\. On a smaller screen, in a browser window that shows its toolbars, or with larger text, you may have to scroll it\.$/);
+
+  assert.deepEqual([50, 51].map((allDay) => allDayScrollsAway({ allDay, shared: 100 })), [false, true]);
+  assert.match(passage("In the week view, up to"), /the all-day events stay in place while you scroll the hours\. Only when they would take more than half of the room do they scroll away together with the hours: scroll up to see them all\.$/);
+});
+
 test("the wall display guide says truly whom a change reaches: every wall display, or only the one it is made at", async (t) => {
   const home = await householdWith(t, "Robin");
   const other = await home.pairWall();
@@ -413,4 +428,6 @@ test("the wall display guide names the button of a calendar that is not shown", 
   const [heading, button] = inBold(passage("| **Calendar not shown**"));
   assert.ok(message.includes(`<h1>${heading}</h1>`));
   assert.deepEqual(linksOf(message).map(({ name }) => name), [button]);
+  assert.equal(calendarRetryInterval, minute);
+  assert.match(passage("| **Calendar not shown**"), /opens it again by itself about once a minute\./);
 });

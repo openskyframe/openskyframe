@@ -174,8 +174,12 @@ export const wallHooks = {
   dayOfWeek: "data-day-of-week",
   lane: "data-lane",
   days: "data-days",
-  // The month view's "+N more", the last entry of a day's cell that has more occurrences than the cell draws
-  // (monthCell below), which the one stylesheet draws and no script reads.
+  // On a day view and a week view while their all-day events scroll away with the hours. The server writes it on each, so
+  // that every hour can be reached without the script, which takes it off where those events leave the hours half of the
+  // height they share (all-day-room.ts), before the view is on screen.
+  allDayScrolls: "data-all-day-scrolls",
+  // The month view's "+N more", the first entry of a day's cell that has an event or a meal, hidden while the cell
+  // draws all of them (monthCell below).
   moreOnDate: "data-more-on-date",
   // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
   // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
@@ -224,6 +228,8 @@ export const wallHooks = {
 export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";
+/** The custom property in which the script gives the page the height of a day view's date, in px, which can stay in place over what the page's centre scrolls. */
+export const dayDateHeightProperty = "--day-date-height";
 /**
  * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
  * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
@@ -250,12 +256,15 @@ export const displayTimeAtRefreshAttribute = "data-display-time-at-refresh";
  */
 export const labelPlaceProperties = { across: "--label-across", down: "--label-down" } as const;
 /**
- * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * The height the week view's tallest date heading needs, which the script keeps on what holds the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
  */
 export const weekHeadingProperty = "--week-date-heading-needed";
 /** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
 export const focusOutlineRoom = 6;
+
+/** The height of a day view's all-day events while they stay in place, which the script keeps on the view: what is scrolled to stops clear of them. */
+export const allDayHeightProperty = "--all-day-height";
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
@@ -292,9 +301,10 @@ export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as co
 
 /**
  * A day's cell in the month view as the server writes it: every entry of its date, of which it draws at most three. A
- * date with more occurrences draws its first two and, as its third entry, "+N more" for the rest. Each date with an
- * entry ends with its "+N more", hidden while it counts none. On a wall page the script (text-size-fit.ts) then draws
- * as many as fit the date's week, which shares the calendar's height with the others, and "+N more" for the rest.
+ * date with more occurrences draws its first two and, as its third entry, "+N more" for the rest. It draws every meal.
+ * Each date with an entry or a meal has its "+N more", hidden while it counts none. On a wall page the script
+ * (text-size-fit.ts) then draws as many entries and meals as fit the date's week, which shares the calendar's height
+ * with the others, and "+N more" for the rest.
  */
 export const monthCell = { mostEntries: 3 } as const;
 
@@ -303,9 +313,15 @@ export function writtenEntries(count: number) {
   return count > monthCell.mostEntries ? monthCell.mostEntries - 1 : count;
 }
 
-/** The start of the name of a month date's "+N more", for `count` entries: "1 more event" or "3 more events". */
-export function moreEventsName(count: number) {
-  return `${count} more event${count === 1 ? "" : "s"}`;
+/**
+ * The start of the name of a month date's "+N more", for the events and the meals it counts: the words it shows, so
+ * that it can be opened by voice (WCAG 2.5.3), then what they count, "+3 more: 1 event and 2 meals".
+ */
+export function moreOnDateName(events: number, meals: number) {
+  const said = [[events, "event"], [meals, "meal"]] as const;
+  const counted = said.filter(([count]) => count > 0);
+  return `+${events + meals} more: ${(counted.length ? counted : said.slice(0, 1))
+    .map(([count, what]) => `${count} ${what}${count === 1 ? "" : "s"}`).join(" and ")}`;
 }
 
 /**
@@ -313,6 +329,37 @@ export function moreEventsName(count: number) {
  * between the calendar's weekday headings and its foot, shared by its weeks.
  */
 export const monthWeekProperty = "--month-week-height";
+
+/**
+ * On a month view's calendar, set by the script alone where it has fitted the weeks (text-size-fit.ts): how each date
+ * lays out what it draws. "roomy" is the stylesheet's own spacing. The others stand "+N more" beside the date's number
+ * at any width: "beside" at that spacing, "close" at as much less as leaves room for one line, and "numbers" where no
+ * line fits under a number. monthSpaceProperty then gives the spacing, and monthRowProperty the height of the number.
+ */
+export const monthRoomAttribute = "data-month-room";
+export type MonthSpacing = "roomy" | "beside" | "close" | "numbers";
+/** The room above and under what a date draws. Half as much lies between its lines. */
+export const monthSpaceProperty = "--month-space";
+export const monthRowProperty = "--month-row";
+/**
+ * On a date of the month with meals that is too full for text of the usual size, set by the script alone: "small", its
+ * events and its meals at the least size they may have, or "one-line", each meal's entry on one line as well.
+ */
+export const monthTextAttribute = "data-month-text";
+export type MonthText = "usual" | "small" | "one-line";
+/**
+ * On a month view's calendar, set by the script alone where the month would otherwise have too little room in a window in
+ * which it never scrolls: "one", the profile filter over it is one row, which scrolls sideways, and the words that say
+ * what is hidden are cut to one line.
+ */
+export const filterRowAttribute = "data-filter-row";
+/** On the profile filter's buttons while they scroll sideways, set by the script alone: the ends that they go on past. */
+export const goesOnAttribute = "data-goes-on";
+/**
+ * The windows in which the month never scrolls: 1920 x 1080 and larger at the default text size. In rem, the browser's
+ * text size in a media query, so that larger text asks for a larger window.
+ */
+export const monthNeverScrollsIn = "(width >= 120rem) and (height >= 67.5rem)";
 
 /** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
 export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
@@ -456,6 +503,10 @@ export const calendarNotShownParts = {
   message: hookSelector(wallHooks.calendarNotShown),
   regions: "body > " + hookSelector(wallHooks.region),
   centreId,
+  openedByItself: "calendar opened again by itself",
+  cover: ".idle-layer",
+  calendar: wallHooks.pairedCalendar,
+  withoutAccess: wallHooks.clearCalendarSnapshot,
 } as const;
 
 /** The key under which an element's `dataset` holds a hook's value. */

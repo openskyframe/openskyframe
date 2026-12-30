@@ -182,6 +182,28 @@ test("a calendar that is changed to busy only takes its titles from behind an op
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("openskyframe.wall.eventDrafts")), null);
 });
 
+test("as the calendar behind an open panel is drawn again, only controls have motion, and the panel keeps its title, its focus and what was typed", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin, pairAnotherWall } = await pairedEditingWall(t, { viewport: wallScreen });
+  const wall = await replaceWithNewPage(paired, origin + june);
+  await openAdd(wall);
+  const title = wall.getByLabel("Title");
+  await title.fill("Typed");
+  const behind = wall.locator("[data-calendar-behind]");
+  // What was a link of the calendar is a link without an address once it is drawn again, which is no control.
+  const standIns = behind.locator("a:not([href])");
+  assert.equal(await standIns.count(), 0);
+  const other = await replaceWithNewPage(await pairAnotherWall(), origin + june);
+  await addEvent(other, "Dentist", "2027-06-09");
+  await behind.getByText("Dentist").waitFor({ timeout: 25_000 });
+  assert.ok(await standIns.count() > 0);
+  const moving = await movingParts(wall);
+  assert.ok(moving.some(({ control }) => control), "controls still answer a press with a transition");
+  assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), []);
+  assert.ok(await dialog(wall, "Add event").isVisible());
+  assert.ok(await focused(title), "the title field still has focus");
+  assert.equal(await title.inputValue(), "Typed");
+});
+
 test("with reduced effects the panel is opaque and the plain background covers the calendar, whose text does not show through", { timeout: 60_000 }, async (t) => {
   const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: wallScreen });
   await setWallAppearance(admin, 1, { effects: "reduced" });

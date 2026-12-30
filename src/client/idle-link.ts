@@ -14,7 +14,7 @@ import { longestIdleMinutes } from "./client-configuration.ts";
 export interface IdleLinkAdapters {
   /** The idle settings the page sent last, kept in the client's configuration directory. */
   remembered: { read(): KioskIdleSettings | undefined; save(settings: KioskIdleSettings): void; forget(): void };
-  /** Runs the kiosk session's display-power. */
+  /** Runs the kiosk session's display-power. Rejects when the screen's power was not changed. */
   displayPower(command: "off" | "on" | "show"): Promise<void>;
   /** What the session's backstop (kiosk-idle.ts) is told. */
   backstop: {
@@ -26,6 +26,8 @@ export interface IdleLinkAdapters {
     restart(): void;
     /** Whether a touch is known to be seen now, and so to wake a screen that is off. */
     watched(): boolean;
+    /** Whether a touch is known to have begun, or the backstop to have lit the screen, at the time given or later. A page that is hidden does not say so. */
+    wokenSince(at: number): boolean;
   };
   /** A wait is over at once when `ended` is aborted, and leaves no timer that would keep the program from ending. */
   clock: { now(): number; wait(milliseconds: number, ended?: AbortSignal): Promise<void> };
@@ -44,7 +46,7 @@ const leastBetweenChanges = 1_000;
  */
 const watchedWithin = 15_000;
 
-/** How often a power-up that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
+/** How often a change of the screen's power that fails is tried quickly, the time between two of those tries, and the time between any after them. A touch powers the screen up meanwhile too. */
 const quickTries = 5;
 const betweenQuickTries = 2_000;
 const betweenTries = 60_000;
@@ -114,10 +116,12 @@ function readBody(request: IncomingMessage) {
 
 export function idleLink({ remembered, displayPower, backstop, clock, report = () => undefined }: IdleLinkAdapters) {
   let wanted: "dark" | "awake" | "client started" | undefined;
+  /** When the page said that last. */
+  let wantedAt = -Infinity;
   let changing = false;
   let changedAt = -Infinity;
   const closing = new AbortController();
-  /** Ends the wait between two tries of a power-up. */
+  /** Ends the wait between two tries of a change of the screen's power. */
   let endWait = () => {};
   /** Why idle settings were refused since any were taken. The page sends refused ones again each minute. */
   const refusals = new Set<string>();
@@ -134,24 +138,53 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   }
 
   /**
-   * Powers the screen up. The page says that it is awake until that is taken, and no longer, so a power-up that fails is
-   * tried again, a few times quickly and then each minute, until the page says something newer or the page server closes.
-   * Returns false when the tries ended by either.
+   * Powers the screen up or off. The page says that it is awake until that is taken, and no longer, and one that is dark
+   * is hidden before the power goes, and says it no more. So a change that fails is tried again, a few times quickly and
+   * then each minute, until `over`, the page says something newer or the page server closes. Returns false when the tries
+   * ended by one of these. While no touch would be seen, a power-off is not tried again.
    */
-  async function powerUp() {
-    for (let tries = 1; ; tries++) {
-      changedAt = clock.now();
-      if (await power("on", { silent: tries > quickTries })) {
-        if (tries > quickTries) report(`The display is powered up after ${tries} tries.`);
-        return true;
+  async function powered(command: "off" | "on", over = () => false) {
+    const done = command === "on" ? "powered up" : "powered off";
+    for (let tries = 0; ;) {
+      if (tries === 0 || command === "on" || backstop.watched()) {
+        tries++;
+        changedAt = clock.now();
+        if (await power(command, { silent: tries > quickTries })) {
+          if (tries > quickTries) report(`The display is ${done} after ${tries} tries.`);
+          return true;
+        }
+        if (tries === quickTries) report(`The display could not be ${done}, which is tried again each minute.`);
+        // A screen that is lit, and only cannot be read, is not to be left without its window. One that is off stays as it is.
+        if (tries === quickTries && command === "on") await power("show");
       }
-      if (tries === quickTries) report("The display could not be powered up, which is tried again each minute.");
-      if (wanted || closing.signal.aborted) return false;
+      if (wanted || closing.signal.aborted || over()) return false;
       const waiting = new AbortController();
       endWait = () => waiting.abort();
       await clock.wait(tries < quickTries ? betweenQuickTries : betweenTries, waiting.signal);
-      if (wanted || closing.signal.aborted) return false;
+      if (wanted || closing.signal.aborted || over()) return false;
     }
+  }
+
+  /**
+   * Powers the screen off for a page that said so at the time given, unless it is woken meanwhile: whoever has just
+   * touched it must not see it go black, and the backstop that lights it in the morning has the last word of a silent page.
+   */
+  async function powerOff(saidAt: number) {
+    // The page that is hidden does not know of a touch just before its word, which shows it a second after it ends at the soonest.
+    const woken = () => backstop.wokenSince(saidAt - 1_000);
+    if (woken()) return;
+    report("The wall page went dark, so the display is powered off.");
+    keep(() => backstop.dark());
+    await powered("off", woken);
+    if (wanted || closing.signal.aborted || !woken()) return;
+    // The screen may have been powered up before it was powered off, also by a try that is said to have failed.
+    if (!await powered("on")) return;
+    // The rest of a touch is to reach no page.
+    for (const until = clock.now() + watchedWithin; !backstop.watched() && clock.now() < until;) {
+      await clock.wait(1_000, closing.signal);
+      if (wanted || closing.signal.aborted) return;
+    }
+    await power("show");
   }
 
   /** Writes what is remembered or noted. A disk that takes nothing is no reason to leave the screen as it is. */
@@ -178,6 +211,7 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
   /** Follows the last thing wanted, one change after another: what was wanted meanwhile and is not any more is left out. */
   async function change(next: NonNullable<typeof wanted>) {
     wanted = next;
+    wantedAt = clock.now();
     endWait();
     if (changing) return;
     changing = true;
@@ -187,17 +221,16 @@ export function idleLink({ remembered, displayPower, backstop, clock, report = (
       // The page is gone with its page server, and the next client powers the screen up as it starts.
       if (closing.signal.aborted) return;
       const now: NonNullable<typeof wanted> = wanted;
+      const saidAt = wantedAt;
       wanted = undefined;
       changedAt = clock.now();
       if (now === "dark") {
         // A page that is black on a lit screen wakes at a touch. A screen that is off with nobody to see the touch does not.
         if (!await watchedSoon()) continue;
-        report("The wall page went dark, so the display is powered off.");
-        keep(() => backstop.dark());
-        await power("off");
+        await powerOff(saidAt);
       } else {
         if (now === "awake") report("The wall page is awake, so the display is powered up.");
-        if (!await powerUp()) continue;
+        if (!await powered("on")) continue;
         await power("show");
         keep(() => backstop.restart());
       }

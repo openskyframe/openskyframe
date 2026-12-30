@@ -84,7 +84,7 @@ test("a day's number in the month view is a touch target apart from the event li
     const { left, top, right, bottom } = control.getBoundingClientRect();
     return { name: control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "", left, top, right, bottom };
   }));
-  assert.deepEqual(others.map(({ name }) => name), ["1 more event, Wednesday, June 23", "Swimming, Wednesday, June 23, starting 9:00 AM"]);
+  assert.deepEqual(others.map(({ name }) => name), ["+1 more: 1 event, Wednesday, June 23", "Swimming, Wednesday, June 23, starting 9:00 AM"]);
   for (const other of others) {
     const overlap: boolean = numberBox.x < other.right && other.left < numberBox.x + numberBox.width
       && numberBox.y < other.bottom && other.top < numberBox.y + numberBox.height;
@@ -130,8 +130,8 @@ test("\"+N more\" on a crowded date of the month view is a touch target apart fr
     return found;
   };
   // The date draws as many of its entries as its week holds (#134), one at 1920 by 1080, and counts the rest.
-  const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 23$/ });
-  const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+  const more = wall.getByRole("link", { name: /^\+\d more: \d events?, Wednesday, June 23$/ });
+  const hidden = Number((await more.getAttribute("aria-label"))?.match(/\d/)?.[0]);
   assert.ok(hidden >= 1 && hidden <= 6, `Expected "+N more" to count what June 23 hides, got ${hidden}`);
   assert.equal(await more.innerText(), `+${hidden} more`);
   const moreBox = await box(more);

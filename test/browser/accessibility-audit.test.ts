@@ -93,8 +93,8 @@ test("a refusal page, in light, in dark and in reduced-effects mode, has no WCAG
   }
 });
 
-// A date's meals can need more than its week's share of the screen: the month then scrolls (text-size-fit.ts), and the
-// profile filter passes beneath the toolbar as it does. The touch-target walk has an event today, a meal today and one
+// In a window lower than a wall display's the weeks can be too low for the month, which then shows every meal and
+// scrolls (text-size-fit.ts), and the profile filter passes beneath the toolbar as it does. The touch-target walk has an event today, a meal today and one
 // on the week's first date, so that on a Sunday one date holds all three; in a month of five weeks the walk's Tab to the
 // last control then left the page scrolled to its end with 12 px of the filter's buttons in sight (#432). The dates here
 // stand in months of four, five and six weeks, at the ends of months and of the year.
@@ -125,14 +125,14 @@ test("the audit judges a month that scrolls as it opens, with the profile filter
         VALUES ('7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b', 'timed', ?, ?, 'Swimming', '', '', 'America/Chicago')`).run(`${date}T18:00:00.000Z`, `${date}T19:00:00.000Z`);
     });
     wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?month=${date.slice(0, 7)}`);
-    await wall.setViewportSize({ width: 1920, height: 1080 });
+    await wall.setViewportSize({ width: 1920, height: 800 });
     await wall.getByRole("link", { name: /^Dinner, Tacos, / }).waitFor();
     await wall.evaluate(() => document.fonts.ready);
     // Scrolled until 12 px of the filter's buttons are in sight under the toolbar's controls, or to the page's end.
     scrolledBy[date] = await wall.evaluate(() => {
       const bottom = (selector: string) => Math.max(...[...document.querySelectorAll(selector)].map((control) => control.getBoundingClientRect().bottom));
       const main = document.querySelector("main")!;
-      main.scrollTo({ top: bottom(".profile-filter > button") - bottom("main > header :is(a, button)") - 12, behavior: "instant" });
+      main.scrollTo({ top: bottom(".profile-filter button") - bottom("main > header :is(a, button)") - 12, behavior: "instant" });
       return main.scrollTop;
     });
     await assertNoWcagViolations(wall, `${date} scrolled by ${scrolledBy[date]} px`);

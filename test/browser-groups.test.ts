@@ -87,16 +87,16 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   const drafts = groupOf("test/browser/event-panel-drafts.test.ts");
   const panel = groupOf("test/browser/event-panel.test.ts");
   assert.ok(reconnect && drafts && panel);
-  assert.deepEqual(filesOf(reconnect), ["test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
+  assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
   // The saves whose answer was lost (#456) are here for the room this group has: they are of the same forms and drafts.
   assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts", "test/browser/lost-answer.test.ts"]);
-  assert.deepEqual(filesOf(panel), ["test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
+  assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
-test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own, so the layout group stays well under the limit", () => {
+test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own with the meal that just fits between them (#473), so the layout group stays well under the limit", () => {
   const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
   assert.ok(bars);
-  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
+  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts", "test/browser/meal-that-just-fits.test.ts"]);
 });
 
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
@@ -109,12 +109,15 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, the places of the picture's dates, and the calendar that a touch of it shows after a change, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+test("the month view, the install check and the certificate setup are a group of their own, as is the month fitting the screen (#134, #443), apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches, the places of the picture's dates, and the calendar that a touch of it shows after a change, are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/certificate-setup.test.ts", "test/browser/day-view-place.test.ts", "test/browser/install-check.test.ts", "test/browser/month-fit.test.ts", "test/browser/month-view.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/all-day-room.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/day-view-place.test.ts", "test/browser/install-check.test.ts", "test/browser/month-view.test.ts"]);
+  const monthFit = groupOf("test/browser/month-fit.test.ts");
+  assert.ok(monthFit);
+  assert.deepEqual(filesOf(monthFit), ["test/browser/month-fit.test.ts", "test/browser/month-never-scrolls.test.ts", "test/browser/profile-filter.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
@@ -126,7 +129,8 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);
   const night = groupOf("test/browser/idle-night.test.ts");
   assert.ok(night);
-  assert.deepEqual(filesOf(night), ["test/browser/idle-night.test.ts"]);
+  // The least height of the hours (#473) is here because CI had the most room in this group (run 52650854018).
+  assert.deepEqual(filesOf(night), ["test/browser/all-day-low-window.test.ts", "test/browser/idle-night.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
   assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);

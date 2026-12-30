@@ -15,7 +15,6 @@ import {
 } from "./certificates.ts";
 import { reportCrashes } from "./error-name.ts";
 import { healthPath, type HealthReply } from "./health.ts";
-import { administratorPasswordLength } from "./household.ts";
 import { keptSetupCode } from "./setup-code.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
@@ -23,6 +22,8 @@ import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
+import type { AdministratorPasswordResetOptions } from "./administrator-password-reset.ts";
+import { administratorPasswordLength, validAdministratorPasswordLength } from "./household.ts";
 import type { UpdateEndingStep } from "./update-ending.ts";
 import { installStepParts, versionPattern, type InstallStep, type InstallStepPartName, type InstallStepPartResult } from "./update-sequence.ts";
 import {
@@ -72,6 +73,8 @@ export interface CommandOptions {
    * own, with the migration that adds them, to stand in for a component that stores a credential.
    */
   credentials?: readonly TableDeclaration[];
+  /** The cost a new administrator password is hashed at, the server's own unless given. A test brings a small one. */
+  passwordCost?: number;
   /** The system's temporary directory, for a restore onto a data directory not there yet. A test brings its own. */
   temporaryDirectory?: string;
   /**
@@ -104,6 +107,7 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + `restore <backup archive> [${replaceHouseholdFlag}], with the server stopped and the recovery key asked for at the prompt or read from standard input; `
   + "benchmark-household [--seed <number>], which generates the benchmark household into a fresh data directory, with the "
   + "administrator password asked for at the prompt or read from standard input; "
+  + "reset-administrator-password, with the server stopped and the new password asked for at the prompt or read from standard input; "
   + "back-up-now, which writes an on-demand backup archive to the backup destination with the server stopped; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
@@ -249,46 +253,142 @@ function isTerminal(input: Readable): input is Terminal {
 
 class Interrupted extends Error {}
 
+/** How long a command waits for each line it asks for, in minutes: time to get a key or a password from another room. */
+const promptLimit = 15;
+
+/** A line was not given within the limit, as when the terminal was closed and left the command running in a container. */
+class PromptTimedOut extends Interrupted {}
+
+/** What a command says when a line it asked for, named as in "recovery key", was not given in time. */
+const promptTimedOut = (secret: string) => `No ${secret} was given within ${promptLimit} minutes. Run the command again.`;
+
+/** The signals that ask a program to end, from a service manager, a container runtime, a closed terminal or a person. */
+const endingSignals = ["SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT"] as const;
+
 /**
- * The first line of the input. At a terminal it is asked for at a prompt and is not shown as it is typed, so that a
- * recovery key is left neither on the screen nor in the shell's history.
+ * The next line of the input, as bytes, without its line break. The input is paused after it, and what a terminal
+ * already sent beyond it is kept for the next line. At a terminal in raw mode the keys that a terminal acts on by
+ * itself arrive as bytes: the backspace key takes the last character back, and Ctrl+C and Ctrl+D interrupt. So does
+ * `ending`, and the time limit.
  */
-async function readSecretLine(label: string, { input = Readable.from([]), prompt }: CommandOptions) {
-  const terminal = isTerminal(input) ? input : undefined;
-  if (terminal) {
-    prompt?.write(label);
-    terminal.setRawMode(true);
-  }
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      let line = "";
-      function finish(result: string | Error) {
-        input.off("data", read).off("end", end).off("error", finish);
-        input.pause();
-        if (typeof result === "string") resolve(result);
-        else reject(result);
-      }
-      function end() { finish(line); }
-      function read(bytes: Buffer | string) {
-        for (const character of bytes.toString()) {
-          if (character === "\n" || character === "\r") return finish(line);
-          if (terminal && (character === "\x03" || character === "\x04")) return finish(new Interrupted());
-          if (terminal && (character === "\x7f" || character === "\b")) line = line.slice(0, -1);
-          else line += character;
+function readLine(input: Readable, atTerminal: boolean, ending: AbortSignal) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const line: number[] = [];
+    const limit = setTimeout(() => fail(new PromptTimedOut()), promptLimit * 60_000);
+    function stop() {
+      clearTimeout(limit);
+      ending.removeEventListener("abort", interrupt);
+      input.off("data", read).off("end", end).off("error", fail);
+      input.pause();
+    }
+    function interrupt() { fail(new Interrupted()); }
+    function end() {
+      stop();
+      resolve(Buffer.from(line));
+    }
+    function fail(error: Error) {
+      stop();
+      reject(error);
+    }
+    function read(chunk: Buffer | string) {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      for (const [index, byte] of bytes.entries()) {
+        if (byte === 0x0a || byte === 0x0d) {
+          end();
+          if (atTerminal && index + 1 < bytes.length) input.unshift(bytes.subarray(index + 1));
+          return;
+        }
+        if (atTerminal && (byte === 0x03 || byte === 0x04)) return fail(new Interrupted());
+        if (atTerminal && (byte === 0x7f || byte === 0x08)) {
+          // A character outside ASCII is several bytes, of which every one but the first begins with the bits 10.
+          while (line.length > 0 && (line.pop()! & 0xc0) === 0x80);
+        } else {
+          line.push(byte);
         }
       }
-      input.on("data", read).on("end", end).on("error", finish);
-    });
-  } finally {
-    if (terminal) {
-      terminal.setRawMode(false);
-      prompt?.write("\n");
     }
+    if (ending.aborted) return interrupt();
+    ending.addEventListener("abort", interrupt);
+    // Input that has ended says so only once.
+    if (input.readableEnded || input.destroyed) return end();
+    input.on("data", read).on("end", end).on("error", fail);
+    // Reading does not go on by itself after a pause.
+    input.resume();
+  });
+}
+
+/**
+ * Reads secrets from the input, each one line. At a terminal each is asked for at a prompt and none is shown as it is
+ * typed, so that a secret is left neither on the screen nor in the shell's history. The terminal shows nothing typed
+ * from before the first prompt until after the last line, and then again, however the reading ends.
+ *
+ * A signal to end interrupts the reading, and the command then ends by itself. Left to Node, it would put the terminal
+ * back and pass the signal on, which does not end the first process of a container: the prompt would stay, and show
+ * what is typed. A signal that no program can catch, SIGKILL, leaves the terminal as it is.
+ */
+async function readSecrets<Result>(
+  { input = Readable.from([]), prompt }: CommandOptions, read: (ask: (label: string) => Promise<Buffer>, atTerminal: boolean) => Promise<Result>,
+) {
+  const terminal = isTerminal(input) ? input : undefined;
+  const ending = new AbortController();
+  const end = () => ending.abort();
+  for (const signal of endingSignals) process.on(signal, end);
+  try {
+    terminal?.setRawMode(true);
+    return await read(async (label) => {
+      if (!terminal) return readLine(input, false, ending.signal);
+      prompt?.write(label);
+      try {
+        return await readLine(terminal, true, ending.signal);
+      } finally {
+        prompt?.write("\n");
+      }
+    }, terminal !== undefined);
+  } finally {
+    terminal?.setRawMode(false);
+    for (const signal of endingSignals) process.off(signal, end);
   }
+}
+
+/** One secret on a line of its own, such as a recovery key. */
+async function readSecretLine(label: string, options: CommandOptions) {
+  return (await readSecrets(options, (ask) => ask(label))).toString();
+}
+
+/**
+ * The new administrator password: asked for twice at a terminal, since it is not shown, and read once from any other
+ * input. It is kept to the last space as it was typed, as the setup page keeps it. What is not text, or holds a control
+ * character other than a tab, such as an arrow key pressed at the prompt, is refused: it could not be typed on the
+ * sign-in page, and would lock the administrator out. What is wrong with the first entry is said after the second, so
+ * that a second one pasted along with it is neither shown nor left to the shell.
+ */
+function askNewPassword(options: CommandOptions): ReturnType<AdministratorPasswordResetOptions["askPassword"]> {
+  const { min, max } = administratorPasswordLength;
+  return readSecrets<Awaited<ReturnType<typeof askNewPassword>>>(options, async (ask, atTerminal) => {
+    const typed = await ask(`New administrator password, ${min} to ${max} characters, not shown as you type: `);
+    if (atTerminal && !typed.equals(await ask("New administrator password again: "))) return { notGiven: "passwords-differ" };
+    if (typed.length === 0) return { notGiven: "no-password" };
+    let password;
+    try {
+      password = new TextDecoder("utf-8", { fatal: true }).decode(typed);
+    } catch {
+      return { notGiven: "password-not-characters" };
+    }
+    if (/[\x00-\x08\x0a-\x1f\x7f-\x9f]/.test(password)) return { notGiven: "password-not-characters" };
+    if (!validAdministratorPasswordLength(password)) return { notGiven: "password-length" };
+    return { password };
+  // Interrupted at the prompt, or an input that cannot be read, such as a terminal that was closed.
+  }).catch((error: unknown) => ({ notGiven: error instanceof PromptTimedOut ? "prompt-timed-out" : "no-password" }));
 }
 
 function errorCode(error: unknown) {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+/** What a command that an update under way refuses says of it, given the version it is to, when that is known. */
+function updateUnderWay(to?: string) {
+  return `An update${to === undefined ? "" : ` to version ${to}`} is under way. Finish it first: run the update command `
+    + `again${to === undefined ? "" : ` with --to ${to}`}.`;
 }
 
 /** Whether an argument is a recovery key, which a command refuses to take there. */
@@ -310,6 +410,7 @@ const openArchive: Command = async (args, options) => {
   try {
     recoveryKey = (await readSecretLine("Recovery key: ", options)).trim();
   } catch (error) {
+    if (error instanceof PromptTimedOut) return { status: 1, output: `${promptTimedOut("recovery key")} Nothing was written.` };
     if (error instanceof Interrupted) return { status: 1, output: "No recovery key was given. Nothing was written." };
     throw error;
   }
@@ -346,6 +447,7 @@ const restoreCommand: Command = async (args, options) => {
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ restoreHousehold }, { credentialRegistry }] = await Promise.all([import("./restore.ts"), import("./household-store.ts")]);
   let restored;
+  let timedOut = false;
   try {
     restored = await restoreHousehold({
       directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log, temporaryDirectory,
@@ -353,8 +455,9 @@ const restoreCommand: Command = async (args, options) => {
         try {
           return (await readSecretLine("Recovery key: ", options)).trim() || undefined;
         } catch (error) {
-          if (error instanceof Interrupted) return undefined;
-          throw error;
+          if (!(error instanceof Interrupted)) throw error;
+          timedOut = error instanceof PromptTimedOut;
+          return undefined;
         }
       },
     });
@@ -378,8 +481,7 @@ const restoreCommand: Command = async (args, options) => {
     ? `The backup archive is at schema version ${restored.archiveSchemaVersion}, and this version of OpenSkyframe supports schema version `
       + `${restored.supported} at most. Restore it with that version of OpenSkyframe or a later one.`
     : restored.reason === "update-in-progress"
-      ? `An update${restored.to === undefined ? "" : ` to version ${restored.to}`} is under way. Finish it first: run the update command `
-        + `again${restored.to === undefined ? "" : ` with --to ${restored.to}`}.`
+      ? updateUnderWay(restored.to)
       : {
         "archive-part-written": `${archive} is a part-written file left by an interrupted backup, not a backup archive.`,
         "archive-missing": `There is no backup archive at ${archive}.`,
@@ -387,13 +489,61 @@ const restoreCommand: Command = async (args, options) => {
         "directory-not-private": "Use a private data directory with permissions 0700.",
         "server-running": "A server is using the data directory. Stop it before restoring.",
         "household-exists": `There is a household database in the data directory. To set it aside and restore in its place, run the restore again with ${replaceHouseholdFlag}.`,
-        "no-recovery-key": "No recovery key was given. Supply it at the prompt or on standard input.",
+        "no-recovery-key": timedOut ? promptTimedOut("recovery key") : "No recovery key was given. Supply it at the prompt or on standard input.",
         "not-a-recovery-key": "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1.",
         "wrong-recovery-key": "The recovery key does not open this backup archive.",
         "archive-damaged": "The backup archive is damaged or incomplete.",
         "not-a-household-archive": "The backup archive does not hold an OpenSkyframe household database.",
         "migration-failed": "The household database in the backup archive could not be brought to this version's schema version.",
       }[restored.reason];
+  return { status: 1, output: `${said} Nothing was changed.` };
+};
+
+/**
+ * Resets a forgotten administrator password with the server stopped: the new one is asked for at the prompt or read
+ * from standard input, and stored in place of the old one.
+ */
+const resetAdministratorPasswordCommand: Command = async (args, options) => {
+  const { environment = {}, migrations, credentials, log = noOperationalLog, passwordCost } = options;
+  if (args.length !== 0) {
+    log({ step: "reset-administrator-password", outcome: "refused", reason: "argument-given" });
+    return {
+      status: 2,
+      output: "This command takes no argument. The new password must not be given as one, where other accounts and the shell's history can see it. "
+        + "Supply it at the prompt or on standard input.",
+    };
+  }
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { resetAdministratorPassword } = await import("./administrator-password-reset.ts");
+  let reset;
+  try {
+    reset = await resetAdministratorPassword({ directory, askPassword: () => askNewPassword(options), migrations, credentials, log, passwordCost });
+  } catch (error) {
+    log({ step: "reset-administrator-password", outcome: "refused", reason: "household-database-not-opened" });
+    // Named by its code alone: a message from below could repeat what it was given.
+    const code = errorCode(error);
+    const advice = code === "EACCES" || code === "EPERM" ? " Run the command as the account the server runs as." : "";
+    return { status: 1, output: `The household database could not be opened (${code ?? "unexpected failure"}).${advice} Nothing was changed.` };
+  }
+  if (reset.outcome === "reset") {
+    log({ step: "reset-administrator-password", outcome: "reset" });
+    return { status: 0, output: "The administrator password was reset. Start the server, then sign in with the new password." };
+  }
+  log({ step: "reset-administrator-password", outcome: "refused", reason: reset.reason });
+  if (reset.reason === "not-stored") return { status: 1, output: "The new administrator password could not be stored. The old one stays in force." };
+  const { min, max } = administratorPasswordLength;
+  const said = reset.reason === "update-in-progress" ? updateUnderWay(reset.to) : {
+    "no-household": "There is no administrator password to reset: the data directory holds no household database.",
+    "household-not-claimed": "There is no administrator password to reset: the first administrator is not claimed yet.",
+    "server-running": "A server is using the data directory. Stop it before resetting the administrator password.",
+    "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before resetting the administrator password.`,
+    "no-password": "No new password was given. Supply it at the prompt or on standard input.",
+    "prompt-timed-out": promptTimedOut("new password"),
+    "password-length": `The new password must have ${min} to ${max} characters.`,
+    "password-not-characters": "The new password holds something that is not a character, such as an arrow key, or is not UTF-8 text.",
+    "passwords-differ": "The two passwords differ.",
+  }[reset.reason];
   return { status: 1, output: `${said} Nothing was changed.` };
 };
 
@@ -481,6 +631,7 @@ const benchmarkHouseholdCommand: Command = async (args, options) => {
   try {
     administratorPassword = await readSecretLine("Administrator password: ", options);
   } catch (error) {
+    if (error instanceof PromptTimedOut) return { status: 1, output: `${promptTimedOut("administrator password")} Nothing was written.` };
     if (error instanceof Interrupted) return { status: 1, output: "No administrator password was given. Nothing was written." };
     throw error;
   }
@@ -779,6 +930,7 @@ const commands: Record<string, Command> = {
   update: updateCommand,
   "open-archive": openArchive,
   restore: restoreCommand,
+  "reset-administrator-password": resetAdministratorPasswordCommand,
   "back-up-now": backUpNowCommand,
   "benchmark-household": benchmarkHouseholdCommand,
   "prepare-update": prepareUpdateCommand,
