@@ -288,6 +288,37 @@ test("with the server lost, the disconnected calendar page says nothing: its pic
   assert.deepEqual([kiosk.power(), kiosk.done], ["on", ["off"]]);
 });
 
+test("a display approved after its screen was powered off is lit and shown with no touch, and its own dark time counts from then, not from before (#513)", async () => {
+  const kiosk = session({ savedIdleMinutes: 1 });
+  await kiosk.pass(10 * 60 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done], ["off", false, ["off"]]);
+  // The calendar page says its settings as it opens, and that it is awake 2 seconds later.
+  kiosk.settings = { darkAfterMinutes: 5, nightHours: null };
+  kiosk.wallPage.heard();
+  await kiosk.pass(5_000);
+  await kiosk.pagePosts("awake");
+  await kiosk.pass(10_000);
+  assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done], ["on", true, ["off", "on", "show"]]);
+  await kiosk.pass(6.5 * minutes);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(60_000);
+  assert.equal(kiosk.power(), "off");
+});
+
+test("a lit display that waited for approval longer than its own dark time is not powered off as it is approved, before its page says that it is awake (#513)", async () => {
+  const kiosk = session({ savedIdleMinutes: 0 });
+  await kiosk.pass(24 * 60 * minutes);
+  kiosk.settings = { darkAfterMinutes: 360, nightHours: null };
+  kiosk.wallPage.heard();
+  await kiosk.pass(10_000);
+  assert.deepEqual(kiosk.done, []);
+  // Were that word lost, the display's own time would still count from the approval.
+  await kiosk.pass(362 * minutes - 20_000);
+  assert.deepEqual(kiosk.done, []);
+  await kiosk.pass(20_000);
+  assert.deepEqual(kiosk.done, ["off"]);
+});
+
 test("what the page sends is followed from the next look on, and once forgotten the setup screen's saved time holds again", async () => {
   const kiosk = session({ savedIdleMinutes: 0 });
   await kiosk.pass(24 * 60 * minutes);

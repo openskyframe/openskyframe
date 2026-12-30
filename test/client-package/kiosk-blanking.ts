@@ -16,6 +16,8 @@
 //     minute saved on the setup screen leaves the running session as it was, and the next session start takes it;
 //   - while the wall display is not paired, the display is reported powered down after that minute without input and not
 //     before, and a touch powers it up;
+//   - approved while its screen has no power, from the list of waiting displays or by its typed code, the wall display is
+//     powered up with its calendar shown, with no touch, and is not powered down by the time before (#513, kiosk-approval.ts);
 //   - once paired, the wall page's idle settings reach the client's page server, under the page's own policy and with
 //     nobody asked, as does a request with a preflight (#405);
 //   - when the page goes dark, 360 minutes after a last touch set back that far, the display is reported powered down
@@ -49,9 +51,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
+import { approvedInTheDark } from "./kiosk-approval.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
-import { approveShownPairingCode, launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
+import { launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -606,9 +609,11 @@ try {
   // opens the saved server's wall page with the address handed over, so the wall page shows the pairing code without the
   // address being entered on it (#305), and is told by it that the packaged client opened it.
   // The setup screen's minute holds until the paired page has sent its settings, so it is started again on the way.
-  await displayAwake();
-  await wall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`);
-  await approveShownPairingCode(admin, wall);
+  await approvedInTheDark({
+    admin, wall, displayAwake, displayPower, windowMinimized, until, report,
+    startPairing: async () => { await wall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`); },
+    poweredDown: () => poweredDownAfter(Date.now(), 0, 120),
+  });
   await displayAwake();
   await admin.goto(origin + "/admin");
   const displays = await admin.locator(".display-name").allTextContents();

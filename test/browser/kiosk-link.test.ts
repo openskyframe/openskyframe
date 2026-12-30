@@ -3,6 +3,7 @@
 // where the page is at a private address and Firefox is Debian's, is checked in CI (kiosk-blanking.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Page } from "playwright-core";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { reachedByTouch, recordPage } from "../client-package/page-record.ts";
 import { withDatabase } from "../recorded-household.ts";
@@ -10,7 +11,7 @@ import { householdNow } from "./household-clock.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, turn, untilDark } from "./idle-wall.ts";
 import { pluginWall } from "./plugin-wall.ts";
 import { standInClient } from "./stand-in-client.ts";
-import { replaceWithNewPage, setWallIdleSettings } from "./support.ts";
+import { claimHousehold, replaceWithNewPage, setWallIdleSettings, unclaimedHousehold } from "./support.ts";
 
 /** The month view of a paired wall display, opened as the packaged client opens it, its clock held, and what the kiosk check records in it. */
 async function handedOver(household: Awaited<ReturnType<typeof idleWall>>) {
@@ -205,3 +206,31 @@ test("idle settings that the administrator changes reach the client with the pag
   }
   assert.deepEqual(errors, []);
 });
+
+for (const [how, approve] of [
+  ["from the list of waiting displays", async (admin, code) => {
+    await admin.goto(new URL("/admin", admin.url()).href);
+    await admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true }).click();
+  }],
+  ["by its typed code", async (admin, code) => {
+    await admin.getByLabel("Pairing code").fill(code);
+    await admin.getByRole("button", { name: "Approve display" }).click();
+  }],
+] as [string, (admin: Page, code: string) => Promise<void>][]) {
+  test(`a wall display of the packaged client that is approved ${how} says once that it is awake, and not before (#513)`, { timeout: 90_000 }, async (t) => {
+    const client = await standInClient(t);
+    const { admin, wall, origin, setupCode } = await unclaimedHousehold(t, { firefoxSettings: client.firefoxSettings });
+    await claimHousehold(admin, origin, setupCode);
+    await wall.goto(wallHandoverUrl(origin));
+    await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    const kinds = () => client.sent.map(({ body }) => (JSON.parse(body) as { kind: string }).kind);
+    await wall.waitForTimeout(3_500);
+    assert.deepEqual([...new Set(kinds())], ["no settings"]);
+    await approve(admin, (await wall.locator("code").innerText()).trim());
+    await wall.locator("[data-paired-calendar]").waitFor();
+    for (let tries = 0; !kinds().includes("awake") && tries < 200; tries++) await wall.waitForTimeout(50);
+    // A second word would come 2 seconds after the first.
+    await wall.waitForTimeout(3_000);
+    assert.deepEqual(kinds().filter((kind) => kind !== "no settings"), ["heartbeat", "awake"]);
+  });
+}
