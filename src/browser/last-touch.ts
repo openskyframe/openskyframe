@@ -17,7 +17,7 @@ const replacedKey = "openskyframe.wall.replacedAt";
  * 4 seconds a server that sends nothing is waited for, and time to start in. A page that takes longer to arrive over a
  * slow network counts as opened.
  */
-const longestReplacement = 10_000;
+export const longestReplacement = 10_000;
 
 /**
  * A page that leaves the mark as it goes to another by itself. It leaves none while it is hidden: whatever comes then is
