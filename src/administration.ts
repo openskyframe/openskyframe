@@ -265,11 +265,16 @@ function matchesServerAddress(value: string, origin: string) {
   }
 }
 
-// How many checks of a wall display's administrator password may wait their turn, how long one waits at most, and
-// the wait that a wall display which is told to try again is told, in seconds: about what the checks ahead of it
-// take, one running and four waiting, on a slow server.
-const waitingChecksAllowed = 4;
+/**
+ * How many checks may wait their turn: those of wall displays, and changes of the administrator password. Each has places
+ * of its own, so that neither can take the other's, and a waiting post holds no more than its small form.
+ */
+const waitingChecksAllowed = { wallDisplay: 4, passwordChange: 2 } as const;
+// How long a check waits at most. At most seven hashes come before the last to wait: three for the other wall displays,
+// and four for three changes, one running and two waiting. Only one of those can be made, at two hashes, since it ends
+// the sessions of the others. On a slow server, at about a second for each, they take less than this.
 const passwordWaitLimit = 10_000;
+// The wait that whoever is told to try again is told, in seconds: about what the checks ahead of it take on a slow server.
 const busyRetrySeconds = 5;
 
 /** Runs a wait limit on the system clock. It does not keep a server that is stopping alive. */
@@ -282,13 +287,13 @@ function systemWaitTimer(elapsed: () => void, milliseconds: number) {
 /**
  * Whose turn it is to have a password checked. One password is checked at a time across every route, because a
  * check takes memory and time on purpose. A sign-in and a setup claim take the turn only when it is free. A wall
- * display's check may wait for it instead: the checks that wait take the turn in the order they came, each straight
+ * display's check and a change of the administrator password may wait for it instead: the checks that wait take the turn in the order they came, each straight
  * from the check that ends, so that nothing that arrives meanwhile is checked ahead of them.
  */
 function passwordCheckTurns(startWaitLimit: NonNullable<AdministrationOptions["passwordWaitTimer"]>) {
   // Held from when a check takes the turn until the last check that waited for it has ended.
   let taken = false;
-  const waiting: { display: string; begin(): void }[] = [];
+  const waiting: { places: keyof typeof waitingChecksAllowed; waiter: string; begin(): void }[] = [];
   return {
     /** Takes the turn if no password is being checked, which also means that none waits. */
     takeIfFree() {
@@ -297,19 +302,21 @@ function passwordCheckTurns(startWaitLimit: NonNullable<AdministrationOptions["p
       return true;
     },
     /**
-     * Takes the turn for a wall display's check, at once when it is free and otherwise once the checks ahead of it
-     * have ended. It is not taken, and the check does not wait or no longer waits, when that wall display already
-     * has a check waiting, when as many wait as may, and when the wait limit passes first.
+     * Takes the turn for a check that may wait, at once when it is free and otherwise once the checks ahead of it have
+     * ended. `waiter` is the wall display or the administrator session it is for. It is not taken, and the check does
+     * not wait or no longer waits, when that waiter already has a check waiting, when as many wait in those places as
+     * may, and when the wait limit passes first.
      */
-    takeOrWait(display: string) {
+    takeOrWait(places: keyof typeof waitingChecksAllowed, waiter: string) {
       if (!taken) {
         taken = true;
         return Promise.resolve(true);
       }
-      if (waiting.length >= waitingChecksAllowed || waiting.some((check) => check.display === display)) return Promise.resolve(false);
+      const alike = waiting.filter((check) => check.places === places);
+      if (alike.length >= waitingChecksAllowed[places] || alike.some((check) => check.waiter === waiter)) return Promise.resolve(false);
       return new Promise<boolean>((resolve) => {
         const check = {
-          display,
+          places, waiter,
           begin() {
             stopWaitLimit();
             resolve(true);
@@ -356,7 +363,7 @@ interface AdministrationOptions {
    */
   passwordCost?: number;
   /**
-   * Runs the wait limit of a wall display's password check that waits its turn: it calls `elapsed` once the limit
+   * Runs the wait limit of a password check that waits its turn, a wall display's or a change of the password: it calls `elapsed` once the limit
    * has passed, unless the function it returns was called first. A test brings its own, and does not wait.
    */
   passwordWaitTimer?: (elapsed: () => void, milliseconds: number) => () => void;
@@ -878,7 +885,12 @@ export function openAdministration({
    *
    * Wrong current passwords are counted with the browser's wrong passwords at sign-in (`browserCount`), under the same
    * rule: during a refusal period a change is refused before anything typed is looked at. The current password is
-   * checked, and counted, only on a post that would store a new one, and only when no other password is being checked.
+   * checked, and counted, only on a post that would store a new one.
+   *
+   * The change waits its turn when another password is being checked, as a wall display's check does, so that sign-ins
+   * posted without pause cannot keep it from being made: for at most ten seconds, one change for each session and two in
+   * all. One that cannot wait, or waits out the limit, is told to try again: nothing was checked, so nothing is counted.
+   * Whatever may refuse it is asked again when its turn comes, before the password is looked at.
    *
    * The change holds the turn from the check until the new password is stored, so no other change and no check of the
    * old password comes between. It then ends every session, this browser's included, with nothing awaited after the
@@ -898,12 +910,17 @@ export function openAdministration({
       administrationPage(household, { error: { message, field } }, status, waitHeaders);
 
     const { recognized, count } = browserCount(request);
-    const remaining = wrongPasswords.refusalPeriodLeft(count);
-    if (remaining > 0) {
+    const refusedInPeriod = () => {
+      const remaining = wrongPasswords.refusalPeriodLeft(count);
+      if (remaining <= 0) return undefined;
       const { wait, headers: waitHeaders } = refusalWait(remaining);
       const where = recognized === undefined ? "in browsers the administrator has not signed in from before, which this one counts with" : "in this browser";
       return refused(passwordChangeFields.current, `Too many wrong passwords were entered ${where}. The password was not changed. Try again in ${wait}.`, 429, waitHeaders);
-    }
+    };
+    // Asked after each wait: the session may have ended, by signing out or by another change, and an update may have begun.
+    const refusedSince = () => (sessions.get(session)?.ends ?? 0) <= now() ? signedOut() : refusedWhilePaused({ administration: household });
+    const refusedBefore = refusedInPeriod();
+    if (refusedBefore) return refusedBefore;
     if (!validAdministratorPasswordLength(next)) {
       const { min, max } = administratorPasswordLength;
       return refused(passwordChangeFields.next, `Use a new password of ${min} to ${max} characters. The password was not changed.`, 400);
@@ -915,20 +932,21 @@ export function openAdministration({
     };
     if (!validAdministratorPasswordLength(current)) return wrongPassword();
     // Nothing was checked, so nothing is counted.
-    if (!passwordTurn.takeIfFree()) {
-      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429);
+    if (!await passwordTurn.takeOrWait("passwordChange", session)) {
+      return refused(passwordChangeFields.current, "Another password is being checked. The password was not changed. Try again.", 429, retryAfter(busyRetrySeconds));
     }
     try {
+      const refusedAtItsTurn = refusedSince() ?? refusedInPeriod();
+      if (refusedAtItsTurn) return refusedAtItsTurn;
       if (!await isAdministratorPassword(current)) return wrongPassword();
       wrongPasswords.clear(count);
       const stored = await newAdministratorPassword(next, passwordCost);
-      // Asked again, since both hashes were waited for: this browser may have signed out, and an update may have begun.
-      if (!sessions.has(session)) return signedOut();
-      const pausedSince = refusedWhilePaused({ administration: household });
-      if (pausedSince) return pausedSince;
-      store.changeAdministratorPassword(stored);
+      const refusedMeanwhile = refusedSince();
+      if (refusedMeanwhile) return refusedMeanwhile;
+      if (!store.changeAdministratorPassword(stored)) {
+        return administrationPage(household, { error: { message: "The password could not be stored. It was not changed." } }, 500);
+      }
       sessions.clear();
-      shownRecoveryKeys.clear();
       return redirect(`/admin?${passwordChangedNotice.parameter}=${passwordChangedNotice.value}#${passwordChangedNotice.section}`, openSession());
     } finally {
       passwordTurn.pass();
@@ -968,7 +986,7 @@ export function openAdministration({
     if (refused) return refused;
     if (!validAdministratorPasswordLength(password)) return countWrongPassword();
     // Nothing was checked, so nothing is counted.
-    if (!await passwordTurn.takeOrWait(display)) return { reason: "busy" } as const;
+    if (!await passwordTurn.takeOrWait("wallDisplay", display)) return { reason: "busy" } as const;
     try {
       const refusedSince = refusedInPeriod();
       if (refusedSince) return refusedSince;
@@ -1031,7 +1049,7 @@ export function openAdministration({
     const refused = refusedInPeriod();
     if (refused) return refused;
     if (!isWallPinShape(pin)) return countWrongPin();
-    if (!await passwordTurn.takeOrWait(display)) {
+    if (!await passwordTurn.takeOrWait("wallDisplay", display)) {
       // Nothing was checked, so nothing is counted.
       return { refusal: wallPinRefusals.busy.message, status: wallPinRefusals.busy.status, headers: retryAfter(busyRetrySeconds) } as const;
     }

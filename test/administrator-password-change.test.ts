@@ -35,9 +35,22 @@ const cookieNamed = (cookies: string, name: string) => cookies.split("; ").find(
 
 type Typed = { current?: string; next?: string; again?: string };
 
-async function passwordHousehold(t: TestContext) {
+/** A wait limit that passes as soon as a check begins to wait, and the limits asked of it, in milliseconds. */
+function waitLimitThatPassesAtOnce() {
+  const waits: number[] = [];
+  return {
+    waits,
+    timer(elapsed: () => void, milliseconds: number) {
+      waits.push(milliseconds);
+      queueMicrotask(elapsed);
+      return () => {};
+    },
+  };
+}
+
+async function passwordHousehold(t: TestContext, passwordWaitTimer?: ReturnType<typeof waitLimitThatPassesAtOnce>["timer"]) {
   const lines: string[] = [];
-  const household = await seriesHousehold(t, { log: operationalLog((line) => lines.push(line)) });
+  const household = await seriesHousehold(t, { log: operationalLog((line) => lines.push(line)), passwordWaitTimer });
   const { post, send, directory, wall } = household;
   const signIn = (typed: string, cookies = "") => post("/sign-in", { password: typed }, cookies);
   /** A browser the administrator has just signed in from: every cookie it holds, its session's and its recognition's. */
@@ -87,9 +100,9 @@ async function passwordHousehold(t: TestContext) {
   }
   const title = () => storedEvents(directory).find(({ id }) => id === lesson)?.title;
   /** Opens the lesson's series form at the wall display, and gives what posts it renamed with a password. */
-  async function seriesEdit(renamed = "Cello lesson") {
-    const { path, fields } = await household.openSeriesForm();
-    return (typed: string) => post(path, withFields(fields, { title: renamed, password: typed }), wall);
+  async function seriesEdit(renamed = "Cello lesson", display = wall) {
+    const { path, fields } = await household.openSeriesForm("2027-06-14", display);
+    return (typed: string) => post(path, withFields(fields, { title: renamed, password: typed }), display);
   }
   return { ...household, lines, signIn, browser, change, changeBeingChecked, changed, assertInForce, assertErrorAt, title, seriesEdit };
 }
@@ -413,51 +426,180 @@ test("a write pause that begins while the current password is being checked refu
   assert.equal((await send("/admin", here)).status, 200);
 });
 
-test("while another password is being checked a change is told to try again: nothing is changed and nothing is counted", async (t) => {
-  const { browser, change, changed, seriesEdit, assertErrorAt, assertInForce, title } = await passwordHousehold(t);
+test("a change posted while another password is being checked waits its turn and is made, and a sign-in posted after it is not checked ahead of it", async (t) => {
+  const { browser, change, changed, signIn, seriesEdit, assertInForce, title } = await passwordHousehold(t);
   const here = await browser();
-  for (let count = 1; count <= 4; count++) assert.equal((await change(here, { current: wrongPassword })).status, 401);
   const edit = await seriesEdit();
 
-  const [atWall, busy, busyWrong] = await Promise.all([edit(password), change(here), change(here, { current: wrongPassword })]);
+  const [atWall, reply, late] = await Promise.all([edit(password), change(here), signIn(password)]);
 
   assert.equal(atWall.status, 303);
   assert.equal(title(), "Cello lesson");
-  await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. The password was not changed\. Try again\./);
-  assert.equal(busyWrong.status, 429);
+  await changed(reply, here);
+  assert.equal(late.status, 429);
+  await assertInForce(newPassword, password);
+});
+
+test("a change gets through while eight clients post correct sign-ins without pause", { timeout: 60_000 }, async (t) => {
+  const { browser, change, changed, signIn, assertInForce } = await passwordHousehold(t);
+  const here = await browser();
+  let stopped = false;
+  const statuses: number[] = [];
+  const clients = Array.from({ length: 8 }, async () => {
+    while (!stopped) {
+      const { status } = await signIn(password);
+      statuses.push(status);
+      // The client whose check has ended posts again at once, and so takes the turn before anything else arrives. The
+      // others give a turn of the event loop, on which a check can end.
+      if (status === 429) await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+  while (statuses.filter((status) => status === 303).length < 10) await new Promise((resolve) => setImmediate(resolve));
+
+  const reply = await change(here).finally(() => { stopped = true; });
+
+  await Promise.all(clients);
+  assert.ok(statuses.includes(429), "the turn was taken again and again");
+  await changed(reply, here);
+  await assertInForce(newPassword, password);
+});
+
+test("a change whose turn does not come within ten seconds is told to try again: nothing is changed and nothing is counted", async (t) => {
+  const limit = waitLimitThatPassesAtOnce();
+  const { browser, change, changed, seriesEdit, assertErrorAt, assertInForce, title } = await passwordHousehold(t, limit.timer);
+  const here = await browser();
+  for (let count = 1; count <= 4; count++) assert.equal((await change(here, { current: wrongPassword })).status, 401);
+  for (const [renamed, current] of [["Cello lesson", password], ["Violin lesson", wrongPassword]]) {
+    const edit = await seriesEdit(renamed);
+
+    const [atWall, busy] = await Promise.all([edit(password), change(here, { current })]);
+
+    assert.equal(atWall.status, 303);
+    assert.equal(title(), renamed);
+    assert.equal(busy.headers.get("retry-after"), "5");
+    await assertErrorAt(busy, "currentPassword", 429, /Another password is being checked\. The password was not changed\. Try again\./);
+  }
+  assert.deepEqual(limit.waits, [10_000, 10_000]);
   await assertInForce(password, newPassword);
-  // Four wrong ones were counted. Had the busy one been, it would have started a refusal period.
+  // Four wrong ones were counted. Had the one that waited been, it would have started a refusal period.
   await changed(await change(here), here);
 });
 
-test("of two changes posted at once from two browsers one is made and the other is told to try again, and posted again it finds its session ended", async (t) => {
-  const { browser, change, changed, assertInForce } = await passwordHousehold(t);
-  const [here, other] = [await browser(), await browser()];
-  const otherPassword = "velvet anchor maple stone";
+test("two changes wait at most, one from each browser, and a further one is told to try again at once, unchecked and uncounted", async (t) => {
+  const { browser, change, changed, seriesEdit } = await passwordHousehold(t);
+  const [first, second, third] = [await browser(), await browser(), await browser()];
+  const wrong = { current: wrongPassword };
+  const edit = await seriesEdit();
 
-  const [first, second] = await Promise.all([change(here), change(other, { next: otherPassword })]);
+  const replies = await Promise.all([edit(password), change(first, wrong), change(first, wrong), change(second, wrong), change(third, wrong)]);
 
-  await changed(first, here);
-  assert.equal(second.status, 429);
-  assert.deepEqual(second.headers.getSetCookie().filter((cookie) => cookie.startsWith(sessionCookie) && !cookie.startsWith(cookieNamed(other, sessionCookie))), []);
-  assert.equal((await change(other, { next: otherPassword })).status, 403);
-  assert.equal((await change(other, { current: newPassword, next: otherPassword })).status, 403);
-  await assertInForce(newPassword, otherPassword);
+  assert.deepEqual(replies.map(({ status }) => status), [303, 401, 429, 401, 429]);
+  // The third browser's was not counted: four more wrong ones are allowed, and then the correct one.
+  for (let count = 1; count <= 4; count++) assert.equal((await change(third, wrong)).status, 401);
+  await changed(await change(third), third);
 });
 
-test("a sign-in with the old password that was being checked when a change arrived opens a session that the change then ends", async (t) => {
+test("a change has a place to wait while four wall displays' checks wait, and takes none of theirs", async (t) => {
+  const { browser, change, changed, pairWall, seriesEdit, signIn, wall } = await passwordHousehold(t);
+  const here = await browser();
+  const walls = [wall, await pairWall(), await pairWall(), await pairWall()];
+  const edits = [];
+  for (const [at, display] of walls.entries()) edits.push(await seriesEdit(`Lesson ${at}`, display));
+  const again = [];
+  for (const [at, display] of walls.entries()) again.push(await seriesEdit(`Lesson ${at}`, display));
+
+  const [signedIn, reply, ...atWalls] = await Promise.all([signIn(password), change(here), ...edits.map((edit) => edit(newPassword))]);
+  assert.equal(signedIn.status, 303);
+  const now = await changed(reply, here);
+  // All four were checked, against the new password: the first is stored and the others find the series changed.
+  assert.deepEqual(atWalls.map(({ status }) => status), [303, 409, 409, 409]);
+
+  const [, ...after] = await Promise.all([signIn(newPassword), ...again.map((edit) => edit(password)), change(now, { current: newPassword, next: password })]);
+  assert.equal(after.at(-1)?.status, 303, "a change behind four wall displays");
+});
+
+test("a change that waits is refused unchecked, and changes nothing, when its session signs out, when its browser's refusal period begins and when writes are paused meanwhile", async (t) => {
+  const { browser, change, post, signIn, seriesEdit, assertErrorAt, assertInForce, directory } = await passwordHousehold(t);
+  const recognized = (cookies: string) => cookieNamed(cookies, browserCookie);
+  /** Posts a change that waits behind a wall display's check, and does something while it waits. */
+  async function whileWaiting(here: string, renamed: string, task: () => unknown) {
+    const edit = await seriesEdit(renamed);
+    const [running, reply] = [edit(password), change(here)];
+    // Told once the turn is taken; the change was posted before, so it waits by then.
+    assert.equal((await signIn(password)).status, 429);
+    await task();
+    assert.equal((await running).status, 303);
+    return reply;
+  }
+  const signedOut = await browser();
+  assert.equal((await whileWaiting(signedOut, "Lesson 1", () => post("/sign-out", {}, signedOut))).status, 403);
+
+  const guessing = await browser();
+  for (let count = 1; count <= 4; count++) assert.equal((await signIn("", recognized(guessing))).status, 401);
+  const refused = await whileWaiting(guessing, "Lesson 2", () => signIn("", recognized(guessing)));
+  assert.equal(refused.headers.get("retry-after"), "60");
+  await assertErrorAt(refused, "currentPassword", 429, /Too many wrong passwords were entered in this browser\./);
+
+  const paused = await whileWaiting(await browser(), "Lesson 3", () =>
+    writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 })).catch((error) => error);
+  rmSync(join(directory, updateHoldFile), { force: true });
+  assert.ok(paused instanceof Response && paused.status === 503, String(paused));
+
+  await assertInForce(password, newPassword);
+});
+
+test("of two changes posted at once from two browsers the first is made, and the second finds its session ended when its turn comes, also when it was typed with the new password", async (t) => {
+  const { browser, change, changed, assertInForce } = await passwordHousehold(t);
+  const otherPassword = "velvet anchor maple stone";
+  let [current, next] = [password, newPassword];
+  for (const typed of ["the password in force", "the one the first change sets"]) {
+    const [here, other] = [await browser(current), await browser(current)];
+
+    const [first, second] = await Promise.all([
+      change(here, { current, next }), change(other, { current: typed === "the password in force" ? current : next, next: otherPassword }),
+    ]);
+
+    await changed(first, here);
+    assert.equal(second.status, 403, typed);
+    assert.deepEqual(second.headers.getSetCookie(), [], typed);
+    await assertInForce(next, otherPassword);
+    [current, next] = [next, current];
+  }
+});
+
+test("of two changes posted at once the second is made when the first had a wrong current password", async (t) => {
+  const { browser, change, changed, assertInForce } = await passwordHousehold(t);
+  const [here, other] = [await browser(), await browser()];
+
+  const [first, second] = await Promise.all([change(here, { current: wrongPassword }), change(other)]);
+
+  assert.equal(first.status, 401);
+  await changed(second, other);
+  await assertInForce(newPassword, password);
+});
+
+test("the current password typed again as the new one is accepted, stored with a new salt, and signs out every other browser", async (t) => {
+  const { browser, change, changed, send, signIn, directory } = await passwordHousehold(t);
+  const [here, other] = [await browser(), await browser()];
+  const before = storedPassword(directory);
+
+  const now = await changed(await change(here, { next: password }), here);
+
+  assert.notEqual(storedPassword(directory).salt, before.salt);
+  for (const cookies of [here, other]) assert.equal((await send("/admin", cookies)).headers.get("location"), "/sign-in");
+  assert.equal((await send("/admin", now)).status, 200);
+  assert.equal((await signIn(password)).status, 303);
+});
+
+test("a sign-in with the old password that is being checked when a change arrives opens a session that the change then ends", async (t) => {
   const { browser, change, changed, signIn, send } = await passwordHousehold(t);
   const here = await browser();
 
-  const [signedIn, busy] = await Promise.all([signIn(password), change(here)]);
-  assert.equal(busy.status, 429);
-  const other = cookiesAfter(signedIn);
-  assert.equal((await send("/admin", other)).status, 200);
-  const [reply, late] = await Promise.all([change(here), signIn(password)]);
+  const [signedIn, reply] = await Promise.all([signIn(password), change(here)]);
 
+  assert.equal(signedIn.status, 303);
   await changed(reply, here);
-  assert.equal(late.status, 429, "a sign-in during the change");
-  assert.equal((await send("/admin", other)).headers.get("location"), "/sign-in");
+  assert.equal((await send("/admin", cookiesAfter(signedIn))).headers.get("location"), "/sign-in");
 });
 
 test("a change whose session signs out while its password is being checked is refused and changes nothing", async (t) => {
@@ -487,6 +629,24 @@ test("when the household database cannot store the new password, the old one sta
   database.exec("DROP TRIGGER refused");
   // The turn was passed on.
   await changed(await change(here), here);
+});
+
+test("when the store says that it stored no new password, the change is answered with an error, the old password stays in force and every session goes on", async (t) => {
+  const { browser, change, send, assertInForce, directory } = await passwordHousehold(t);
+  const [here, other] = [await browser(), await browser()];
+  const before = storedPassword(directory);
+  // The database stands in for a store that has nothing to change: it skips the update, and says that no row changed.
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  t.after(() => database.close());
+  database.exec("CREATE TRIGGER skipped BEFORE UPDATE ON household BEGIN SELECT RAISE(IGNORE); END");
+
+  const reply = await change(here);
+
+  assert.equal(reply.status, 500);
+  assert.match(await reply.text(), /<p class="error" role="alert" id="page-error">The password could not be stored\. It was not changed\.<\/p>/);
+  assert.deepEqual(storedPassword(directory), before);
+  for (const cookies of [here, other]) assert.equal((await send("/admin", cookies)).status, 200);
+  await assertInForce(password, newPassword);
 });
 
 test("after a change and a server restart the new password signs in, the old one does not, and no session from before opens administration", async (t) => {
@@ -538,7 +698,7 @@ test("a household restored from an archive made before the change signs in with 
 });
 
 test("no password and no hash appears in an answer, in an address, in the operational log or in the diagnostics report after a refused and after a successful change", async (t) => {
-  const { browser, change, changed, send, seriesEdit, lines, directory, pass } = await passwordHousehold(t);
+  const { browser, change, changed, send, seriesEdit, lines, directory, pass } = await passwordHousehold(t, waitLimitThatPassesAtOnce().timer);
   const here = await browser();
   const before = storedPassword(directory);
   const short = "fourteen chars";
