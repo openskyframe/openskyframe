@@ -604,7 +604,7 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 /* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
 .events > li:not(:has(time)) details summary { color: inherit; }
-.events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
+.events [role="paragraph"] { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
 /* An entry of the month is one line, at the text size of every entry: the time it starts, or "All day", in at most
@@ -715,10 +715,10 @@ td > .events { margin-top: var(--space-4); }
   font-size: var(--type-event); line-height: 1.25; }
 /* A block's or a bar's text that its width cannot hold is cut short with an ellipsis; its link's name and its event's
    details still give it whole. */
-.blocks .event-title, .blocks .event-timing, .blocks p, .lanes .event-title, .lanes .event-timing, .lanes p {
+.blocks .event-title, .blocks .event-timing, .blocks [role="paragraph"], .lanes .event-title, .lanes .event-timing, .lanes [role="paragraph"] {
   display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .blocks .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
-.blocks p { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.blocks [role="paragraph"] { color: var(--color-text-secondary); font-size: var(--type-secondary); }
 .blocks .continues { font-style: italic; }
 /* A block's link is its title, laid over the whole block so that the whole block is pressed to follow it. */
 .blocks > li > strong, .lanes > li > strong { display: block; height: 1.25em; }

@@ -201,6 +201,17 @@ test("the client's Firefox lets a page reach the client's own page server withou
   assert.deepEqual(local, ['user_pref("network.lna.skip-domains", "127.0.0.1");']);
 });
 
+test("the client's Firefox does not check whether a page suits its Reader View, in a profile from before the client turned that check off too", async () => {
+  const client = clientAccount();
+  const checks = () => readFileSync(join(client.directories.profile, "user.js"), "utf8").split("\n").filter((line) => line.includes("reader."));
+  await client.launch(["--headless"]);
+  assert.deepEqual(checks(), ['user_pref("reader.parse-on-load.enabled", false);']);
+  // An installation whose client was upgraded: the profile is there, with the preferences an earlier client wrote.
+  writeFileSync(join(client.directories.profile, "user.js"), 'user_pref("signon.rememberSignons", false);\n');
+  await client.launch(["--headless"]);
+  assert.deepEqual(checks(), ['user_pref("reader.parse-on-load.enabled", false);']);
+});
+
 test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
   const { origin } = await householdServer(t);
   const client = clientAccount();

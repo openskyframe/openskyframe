@@ -14,6 +14,15 @@ import { profileLabels } from "./profiles-view.ts";
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /**
+ * A paragraph of a card, given its text as HTML. It is a paragraph to a screen reader, but not a `<p>`: once a page is
+ * painted, Firefox reads the place of every `<p>` on it to tell whether the page suits its Reader View, and each of those in
+ * closed Details made it lay the page out again. The thousands of them in a full agenda held the page for 9 seconds.
+ */
+function paragraph(html: string, className?: string) {
+  return `<div ${className ? `class="${className}" ` : ""}role="paragraph">${html}</div>`;
+}
+
+/**
  * An occurrence drawn as a block of a timed region rather than as an entry in a list: the markup hooks that place
  * it, written into its list item as attributes, and the words that say it continues from the day before or into
  * the next, if it does. A block of the week view has room for its title, its timing and the repeat marker alone, and
@@ -35,7 +44,7 @@ export function continuesText({ start, end }: { start: number; end: number }, st
 }
 
 function continues({ continues }: Block) {
-  return continues ? `<p class="continues">${continues}</p>` : "";
+  return continues ? paragraph(continues, "continues") : "";
 }
 
 /**
@@ -91,11 +100,11 @@ export function eventCard(
     : `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, shown.returnView, occurrenceDate))}" aria-label="${name}">${title}</a>`;
   if (block) {
     // A block has no room for a disclosure: it writes its location, and leaves the notes to the event's details.
-    const where = location && !block.withoutLocation ? `<p class="location">${escapeHtml(location)}</p>` : "";
+    const where = location && !block.withoutLocation ? paragraph(escapeHtml(location), "location") : "";
     return `<li${block.hooks}><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>${continues(block)}${labels}${where}</li>`;
   }
-  const details = [location, notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  const details = [location, notes].filter(Boolean).map((value) => paragraph(escapeHtml(value))).join("");
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
   if (!details) return `<li><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>${labels}</li>`;
