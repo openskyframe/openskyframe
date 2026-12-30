@@ -281,3 +281,17 @@ test("a start after a Firefox that hung stays one until a client has shown its w
   session.restarts.save({ at: 2, inRow: 2 });
   assert.equal(session.restarts.afterHang(), true, "the window of the client that hung counted as the next one's");
 });
+
+test("a restart for silence that cannot be noted leaves what is known of the last window as it is: the next start is an ordinary one, though an older restart is noted (#512)", (t) => {
+  const runtime = mkdtempSync(join(tmpdir(), "openskyframe-restarts-"));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  const directory = join(runtime, "openskyframe-client");
+  const restarts = silentRestarts(runtime);
+  restarts.save({ at: 1, inRow: 1 });
+  writeFileSync(join(directory, "window-shown"), "");
+  // The note cannot be written here, though files can be removed, as on a disk that is full.
+  mkdirSync(join(directory, `silent-restarts.json.${"0".repeat(16)}.partial`));
+  assert.throws(() => restarts.save({ at: 2, inRow: 2 }));
+  assert.deepEqual(restarts.read(), { at: 1, inRow: 1 });
+  assert.equal(restarts.afterHang(), false);
+});

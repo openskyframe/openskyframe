@@ -60,7 +60,10 @@ export function firefoxWatch({ now, restarts, report }: FirefoxWatchAdapters) {
       silence = 0;
       saidWaits = false;
     },
-    /** The page given leaves, or, with none given, the client serves a page of its own in place of any: what comes may say nothing. */
+    /**
+     * The page given leaves, or, with none given, the client serves a page of its own in place of any: what comes may say nothing.
+     * A page that stays open while the client's page is fetched beside it is no longer watched, which errs on the safe side.
+     */
     left(page = current) {
       if (page !== undefined) gone.add(page);
       for (const oldest of gone) {

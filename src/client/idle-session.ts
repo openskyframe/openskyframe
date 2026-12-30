@@ -56,8 +56,9 @@ export function silentRestarts(runtime: string) {
   return {
     read,
     save(restart: SilentRestart) {
-      rmSync(join(directory, windowShownFile), { force: true });
+      // In this order: a restart that cannot be noted is not made, and the next start is then an ordinary one.
       writeJson(directory, restartsFile, restart);
+      rmSync(join(directory, windowShownFile), { force: true });
     },
     /**
      * Whether no client has shown a window since one ended its Firefox for that. A client that starts only reads this:

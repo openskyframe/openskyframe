@@ -113,6 +113,18 @@ test("the last word of a page that the client's own page took the place of does 
   assert.equal(kiosk.pass(24 * 60 * minute), undefined);
 });
 
+test("the pages that left are remembered for 99 pages after them, and not for as long as the client runs", () => {
+  for (const [pagesSince, ended] of [[99, false], [1_000, true]] as const) {
+    const kiosk = session();
+    const first = kiosk.opens();
+    kiosk.left();
+    for (let time = 0; time < pagesSince; time++) { kiosk.opens(); kiosk.left(); }
+    // Only a page that is not known to have left is taken to be there.
+    kiosk.lateAlive(first);
+    assert.equal(kiosk.pass(60 * minute) !== undefined, ended, `${pagesSince} pages later`);
+  }
+});
+
 test("a computer that slept, or a client that was held up for an hour, takes no page for silent", () => {
   const kiosk = session();
   kiosk.alive();
