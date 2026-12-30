@@ -7,7 +7,9 @@
 //   - with the server lost for longer than the silence that ends a Firefox, the same Firefox shows the disconnected
 //     calendar, and the live one once the server is back;
 //   - in the night hours, Firefox whose pages' own processes were killed is ended and started again, with the screen off
-//     until the night ends and the calendar shown then.
+//     until the night ends and the calendar shown then. The window of the new one is listed by labwc while the output
+//     has no power, so that kiosk-client does not end the client for showing none.
+// It prints when each step was over, and in the end what the client's watch and kiosk-client wrote, with the times.
 // Silence lasts 5 minutes before Firefox is ended, and 10 have to pass between the first time and the second
 // (src/client/firefox-watch.ts). The lost server fills most of those 10, and the screen goes dark within the last 5, so
 // this takes about 25 minutes, of which none is only waited for.
@@ -29,6 +31,8 @@ const account = "openskyframe-kiosk";
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds); });
 const minutesSince = (from: number) => ((Date.now() - from) / 60_000).toFixed(1);
+const begun = Date.now();
+const report = (line: string) => { console.log(`[${minutesSince(begun)} min] ${line}`); };
 
 async function program(name: string, args: string[]) {
   return (await run(name, args, { timeout: 90_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 })).stdout;
@@ -67,6 +71,25 @@ const journal = async () => inContainer(["sh", "-c", `journalctl _UID=$(id -u ${
 /** What the client said each time it ended a Firefox for its silence. */
 const ended = async () => (await journal()).split("\n").filter((line) => line.includes("Firefox is taken to hang"));
 
+/**
+ * What the client's watch over Firefox and kiosk-client wrote since the time given, by the machine's clock, which the
+ * container shares. Nothing else is taken from the journal, as other lines hold the server's address.
+ */
+async function ownLines(since: number) {
+  const entries = await inContainer(["sh", "-c", `journalctl _UID=$(id -u ${account}) --boot --output json --output-fields MESSAGE --no-pager`]);
+  return entries.split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { MESSAGE?: unknown; __REALTIME_TIMESTAMP: string })
+    .map(({ MESSAGE: line, __REALTIME_TIMESTAMP: at }) => ({ at: Number(at) / 1_000, line: String(line) }))
+    .filter(({ at, line }) => at >= since && /^(?:kiosk-client: |openskyframe-client: (?:The wall page has said nothing for|Firefox is started again behind) )/.test(line));
+}
+
+/** Waits until kiosk-client has noted that labwc lists the window of the client started last (silentRestarts of idle-session.ts). */
+async function windowListedInTheDark(started: number, nightEnds: number) {
+  const listed = async () => inContainer(["sh", "-c", `test -e /run/user/$(id -u ${account})/openskyframe-client/window-shown`]).then(() => true as const, () => undefined);
+  await until("labwc listing the window of the Firefox that was started again while the display has no power", 75, listed);
+  if (Date.now() >= nightEnds) throw new Error("labwc listed the window of the Firefox that was started again only once the night was over, so nothing is shown of one that opens while the display has no power");
+  report(`labwc listed the window, with the display still without power, within ${Math.round((Date.now() - started) / 1_000)} seconds of the start being seen.`);
+}
+
 /** Waits until the kiosk shows the live calendar, or the disconnected one. */
 async function showsCalendar(which: "live" | "disconnected", seconds: number) {
   return until(`the kiosk showing the ${which} calendar`, seconds, async () => {
@@ -81,6 +104,7 @@ async function serverLost() {
   await until("the kiosk being able to show the disconnected calendar", 120, async () => await kioskCanLoseItsServer(Number(port)) || undefined);
   await compose("stop");
   await showsCalendar("disconnected", 120);
+  report("The server is stopped, and the kiosk shows the disconnected calendar.");
 }
 
 /** Waits until the client has ended the Firefox given for its silence and another runs. Resolves with the time. */
@@ -92,7 +116,7 @@ async function startedAgain(hung: string, times: number, seconds: number) {
   });
   const said = await ended();
   if (said.length !== times) throw new Error(`the journal says ${said.length} times, not ${times}, that Firefox was ended for its silence:\n${said.join("\n")}`);
-  console.log(`Firefox ${hung} was ended and started again ${minutesSince(from)} minutes later: ${said.at(-1)}`);
+  report(`Firefox ${hung} was ended and started again ${minutesSince(from)} minutes later: ${said.at(-1)}`);
   return Date.now();
 }
 
@@ -144,6 +168,7 @@ try {
   await admin.getByRole("status").filter({ hasText: /Wall display \d+ approved\./ }).waitFor();
   await showsCalendar("live", 60);
   if ((await ended()).length !== 0) throw new Error("Firefox was ended for its silence before anything hung");
+  report("The wall display is approved, and the kiosk shows its calendar.");
 
   const stopped = await until("the kiosk's Firefox running", 10, firefox);
   await serverLost();
@@ -153,7 +178,7 @@ try {
   await compose("start");
   const first = await startedAgain(stopped, 1, 8 * 60);
   await showsCalendar("live", 120);
-  console.log("Passed: a Firefox stopped seconds after the disconnected calendar page opened is ended and started again, and the calendar shows, still paired, with no touch.");
+  report("Passed: a Firefox stopped seconds after the disconnected calendar page opened is ended and started again, and the calendar shows, still paired, with no touch.");
 
   const well = await until("the kiosk's Firefox running", 10, firefox);
   await serverLost();
@@ -166,7 +191,7 @@ try {
   await compose("start");
   await showsCalendar("live", 180);
   if (await firefox() !== well) throw new Error("another Firefox runs after the server came back");
-  console.log(`Passed: with the disconnected calendar shown for ${minutesSince(lostAt)} minutes, the same Firefox ran on, and then showed the live one.`);
+  report(`Passed: with the disconnected calendar shown for ${minutesSince(lostAt)} minutes, the same Firefox ran on, and then showed the live one.`);
 
   await admin.goto(`${origin}/admin`);
   if (await admin.getByLabel("Password").count()) await signInTestAdministrator(admin);
@@ -184,13 +209,19 @@ try {
   await until("the display being powered down in the night hours", 5 * 60, async () => (await displayPower()) === "off" ? true : undefined);
   if ((await ended()).length !== 1) throw new Error("the display was powered down only after Firefox was started again, so nothing is shown of a start behind a dark one");
   dark = watchedDark(nightEnds - 2_000);
+  report(`The page processes are killed, and the display has no power. The night ends in ${((nightEnds - Date.now()) / 60_000).toFixed(1)} minutes.`);
   const second = await startedAgain(well, 2, 8 * 60);
   if (second - first < 9.5 * 60_000) throw new Error(`Firefox was ended for its silence again ${((second - first) / 60_000).toFixed(1)} minutes after the first time, and not 10`);
   if (second > nightEnds - 60_000) throw new Error("Firefox was started again too close to the end of the night hours to show anything of them");
+  await windowListedInTheDark(second, nightEnds);
   await dark.stayedDark();
   await until("the display being powered up as the night hours end", 60, async () => (await displayPower()) === "on" ? true : undefined);
   await showsCalendar("live", 30);
-  console.log(`Passed: a Firefox whose pages' processes ended in the night is started again behind the dark screen, which has its calendar ${minutesSince(nightEnds)} minutes after the night ends, with no touch.`);
+  const without = (await ownLines(second)).filter(({ line }) => line.includes("labwc listed no window for"));
+  if (without.length > 0) throw new Error(`the Firefox started again in the night, behind the display without power, had no window that labwc lists, so kiosk-client ended it and started another: "${without[0]?.line}"`);
+  report(`Passed: a Firefox whose pages' processes ended in the night is started again behind the dark screen, which has its calendar ${minutesSince(nightEnds)} minutes after the night ends, with no touch.`);
+  console.log("What the client's watch over Firefox and kiosk-client wrote meanwhile:");
+  for (const { at, line } of await ownLines(begun)) console.log(`[${((at - begun) / 60_000).toFixed(1)} min] ${line}`);
 } catch (error) {
   console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
   console.error((await journal().catch(() => "the journal could not be read")).split("\n").slice(-60).join("\n"));
