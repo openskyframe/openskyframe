@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { writeWholeSync } from "../part-written-file.ts";
 import { clientDirectories } from "./client-configuration.ts";
+import type { SilentRestart } from "./firefox-watch.ts";
 import { readIdleSettings, type IdleLinkAdapters } from "./idle-link.ts";
 
 const settingsFile = "idle-settings.json";
@@ -38,8 +39,31 @@ export function rememberedSettings(configuration: string): IdleLinkAdapters["rem
   };
 }
 
-/** When the page was last heard, had the screen powered off, and was awake with no input or its client started. */
-export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number };
+/** When the page was last heard, had the screen powered off, and was awake with no input or its client started, and when a client started behind a screen that stays off. */
+export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number; darkStartAt?: number };
+
+const restartsFile = "silent-restarts.json";
+
+/** The last time a client of this session ended a Firefox that hung (firefox-watch.ts), in the runtime directory given. */
+export function silentRestarts(runtime: string) {
+  const directory = join(runtime, "openskyframe-client");
+  type Kept = SilentRestart & { taken?: boolean };
+  function read(): Kept | undefined {
+    const kept = readJson(join(directory, restartsFile)) as Partial<Kept> | null | undefined;
+    return typeof kept?.at === "number" && typeof kept.inRow === "number" ? kept as Kept : undefined;
+  }
+  return {
+    read,
+    save: (restart: SilentRestart) => writeJson(directory, restartsFile, restart),
+    /** Whether the client before this one ended for that, which the first that asks is told. */
+    taken() {
+      const last = read();
+      if (!last || last.taken) return false;
+      writeJson(directory, restartsFile, { ...last, taken: true });
+      return true;
+    },
+  };
+}
 
 const watchedFile = "input-watched.json";
 /** How long the backstop's word that the input is watched holds. It gives it anew at each look, every 5 seconds. */
@@ -84,10 +108,10 @@ export function linkState(runtime: string, now: () => number): Omit<IdleLinkAdap
   const directory = join(runtime, "openskyframe-client");
   function read(): LinkState {
     const kept = (readJson(join(directory, stateFile)) ?? {}) as Record<keyof LinkState, unknown>;
-    return Object.fromEntries((["heardAt", "darkAt", "awakeAt"] as const).filter((name) => typeof kept[name] === "number").map((name) => [name, kept[name]]));
+    return Object.fromEntries((["heardAt", "darkAt", "awakeAt", "darkStartAt"] as const).filter((name) => typeof kept[name] === "number").map((name) => [name, kept[name]]));
   }
   const note = (what: LinkState) => writeJson(directory, stateFile, { ...read(), ...what });
-  return { read, heard: () => note({ heardAt: now() }), dark: () => note({ darkAt: now() }), restart: () => note({ awakeAt: now() }) };
+  return { read, heard: () => note({ heardAt: now() }), dark: () => note({ darkAt: now() }), restart: () => note({ awakeAt: now() }), darkStart: () => note({ darkStartAt: now() }) };
 }
 
 /**
@@ -117,7 +141,7 @@ export function idleLinkOf(environment: Readonly<Record<string, string | undefin
   const clock = { now: machineUptime, wait: (milliseconds: number, ended?: AbortSignal) => setTimeout(milliseconds, undefined, { signal: ended }).catch(() => undefined) };
   const runtime = environment.XDG_RUNTIME_DIR;
   if (environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION !== "1" || !runtime) {
-    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false } };
+    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, darkStart() {}, watched: () => true, wokenSince: () => false } };
   }
   const { watched, wokenSince } = watchNote(runtime, machineUptime);
   return { remembered, clock, displayPower, backstop: { ...linkState(runtime, machineUptime), watched, wokenSince }, report: (line) => console.log(`openskyframe-client: ${line}`) };

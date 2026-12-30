@@ -12,7 +12,8 @@ import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
-import { kioskLink } from "./kiosk-link.ts";
+import { kioskLink, openedByClient } from "./kiosk-link.ts";
+import { giveBrowserSignsOfLife } from "./signs-of-life-browser.ts";
 import { postToClient } from "./kiosk-link-browser.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
@@ -221,6 +222,9 @@ export function startWallPage(browser: WallPageWindow) {
     });
   }
 
+  const paired = find(hookSelector(wallHooks.clearCalendarSnapshot)) === null;
+  if (paired && openedByClient({ fragment: browser.location.hash, storage: browserStorage(browser) })) giveBrowserSignsOfLife(browser);
+
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
   // month view starts it. The disconnected calendar page, which this does not run on, has its own (disconnected-page.ts).
   const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
@@ -233,7 +237,7 @@ export function startWallPage(browser: WallPageWindow) {
       storage: browserStorage(browser),
       session: browserSession(browser),
       clock: browserClock(browser),
-      paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+      paired,
       idleSettings: () => statedIdleSettings(page) ?? defaultIdleSettings,
       post: (message) => postToClient(browser as unknown as Parameters<typeof postToClient>[0], message),
     }),

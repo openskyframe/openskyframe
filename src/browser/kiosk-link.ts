@@ -32,7 +32,10 @@ export type KioskMessage =
   /** The page has left dark. It is said until it is taken. */
   | { kind: "awake" }
   /** The display has no idle settings any more: its pairing was revoked. */
-  | { kind: "no settings" };
+  | { kind: "no settings" }
+  /** The page runs, and the page leaves: what tells it from a Firefox that hangs (signs-of-life.ts). */
+  | { kind: "alive" }
+  | { kind: "leaving" };
 
 /** What of the display's own idle settings (#366) the kiosk session is told. The one place the session's are taken from. */
 export function kioskIdleSettings({ whenIdle, darkAfterMinutes, nightHours }: IdleSettings): KioskIdleSettings {
@@ -63,18 +66,22 @@ export type KioskLink = {
   post(message: KioskMessage): Promise<boolean>;
 };
 
-/**
- * Starts telling the kiosk session of a page that the packaged client opened, by the mark it hands over, which is kept
- * for the pages after it. What it returns has the session told when the page goes dark and wakes. In any other browser
- * it says nothing, now or later, and returns nothing.
- */
-export function kioskLink({ fragment, storage, session, clock, paired, idleSettings, post }: KioskLink): IdleScreen | undefined {
+/** Whether the packaged client opened this page or one before it, by the mark it hands over, which is kept for the pages after it. */
+export function openedByClient({ fragment, storage }: Pick<KioskLink, "fragment"> & { storage: Pick<WallStorage, "getItem" | "setItem"> }) {
   let opened = new URLSearchParams(fragment.slice(1)).get(clientHandoverMark.parameter) === clientHandoverMark.value;
   try {
     if (opened) storage.setItem(openedByClientKey, "1");
     else opened = storage.getItem(openedByClientKey) !== null;
   } catch { /* A browser that keeps nothing knows it of the page that was handed over alone. */ }
-  if (!opened) return undefined;
+  return opened;
+}
+
+/**
+ * Starts telling the kiosk session of a page that the packaged client opened. What it returns has the session told when the page goes dark and wakes. In any other browser
+ * it says nothing, now or later, and returns nothing.
+ */
+export function kioskLink({ fragment, storage, session, clock, paired, idleSettings, post }: KioskLink): IdleScreen | undefined {
+  if (!openedByClient({ fragment, storage })) return undefined;
 
   async function say(message: KioskMessage) {
     try { return await post(message); } catch { return false; }

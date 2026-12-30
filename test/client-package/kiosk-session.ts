@@ -146,6 +146,18 @@ export async function kioskShows(port: number, prefix: string, seconds: number, 
   }
 }
 
+/** The text of the first element of the selector on the page that the kiosk shows, or what its attribute given holds. */
+export async function kioskText(port: number, selector: string, attribute?: string) {
+  const session = await BiDiSession.open(port);
+  try {
+    const shown = (await session.pages()).find(({ url }) => url !== "about:blank");
+    if (!shown) throw new Error("the kiosk's Firefox shows no page");
+    return (await session.evaluate(shown.context, `document.querySelector(${JSON.stringify(selector)})?.${attribute ? `getAttribute(${JSON.stringify(attribute)})` : "textContent"} ?? ""`)).trim();
+  } finally {
+    await session.end();
+  }
+}
+
 /** Types, in the kiosk session, what the wtype arguments given type. */
 export type KioskKeyboard = (wtypeArgs: string[]) => Promise<void>;
 

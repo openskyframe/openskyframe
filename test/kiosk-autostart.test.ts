@@ -513,6 +513,21 @@ test("a display that is not powered down, or not up, is a failure of display-pow
   }
 });
 
+test("display-power says that the display is off only when every output is read to have no power, twice, and changes nothing (#512)", (t) => {
+  const session = kioskAccount(t);
+  const isOff = () => session.run("display-power", "is-off").status === 0;
+  for (const [listed, off] of [["HEADLESS-1 off", true], ["HEADLESS-1 on", false], ["HDMI-A-1 off\\nHDMI-A-2 on", false], ["HDMI-A-1 off\\nHDMI-A-2 off", true], ["", false]] as const) {
+    standIn(session.bin, "wlopm", `[ $# -eq 0 ] || { echo changed >"$MACHINE/changed"; exit; }\n[ -z "${listed}" ] || printf '${listed}\\n'`);
+    assert.equal(isOff(), off, listed);
+  }
+  standIn(session.bin, "wlopm", "exit 1");
+  assert.equal(isOff(), false, "not read");
+  // A listing that labwc refuses once calls a lit display off.
+  standIn(session.bin, "wlopm", `[ -e "$MACHINE/read" ] || { echo >"$MACHINE/read"; echo "HEADLESS-1 off"; exit; }; echo "HEADLESS-1 on"`);
+  assert.equal(isOff(), false, "refused once");
+  assert.equal(session.read("changed"), "");
+});
+
 test("a display that follows a change of its power a moment later has been changed", (t) => {
   for (const command of ["off", "on"]) {
     const session = kioskAccount(t);
@@ -582,7 +597,7 @@ test("the client tries again a power-up and a power-off that labwc did not make,
       const waits: number[] = [];
       const link = idleLink({
         remembered: { read: () => undefined, save() {}, forget() {} },
-        backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false },
+        backstop: { heard() {}, dark() {}, restart() {}, darkStart() {}, watched: () => true, wokenSince: () => false },
         clock: {
           now: () => now,
           async wait(time) {
