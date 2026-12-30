@@ -168,24 +168,28 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 /* The navigation bar, a capsule at the top of the frame or, by default, floating at its foot over the calendar, which can
    be scrolled clear of it. The current destination is filled and heavier, so it is told by more than its colour, and
    says so to assistive technology. Its destinations keep one row on the wall display and wrap to more in a narrow
-   window, which no row of them fits. Its destinations and its switch are padded less than other controls, so that at the
-   calendar's least size the bar keeps one row with About among them; each stays at least as wide as a finger needs. */
-.navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; align-self: center; max-width: 100%; min-height: var(--navigation-bar);
+   window, which no row of them fits. Its destinations and its switch are padded less than other controls and stand closer
+   together, so that at the calendar's least size the bar keeps one row with Edit layout and About among them; each
+   stays at least as wide as a finger needs. */
+.navigation-bar { flex: none; flex-wrap: wrap; gap: var(--space-8); justify-content: center; align-self: center; max-width: 100%; min-height: var(--navigation-bar);
   padding: var(--space-8); border-radius: var(--radius-capsule); }
-.navigation-bar a { padding: 0 var(--space-16); border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a { padding: 0 var(--space-12); border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 /* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
    bar's one row, as at 200% text or as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto
    a row of its own, and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does
-   it wrap between its words. */
-.navigation-bar .access { margin-right: var(--space-16); }
+   it wrap between its words. It stands further from the switch than the bar's controls do from each other, so that it
+   does not read as part of it, and further still from the reference screen's width up, where every layout has room. */
+.navigation-bar .access { margin: 0 var(--space-4); }
+@media (min-width: ${frame.width}px) { .navigation-bar .access { margin: 0 var(--space-8); } }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
-   calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
-   text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
+   calendar is shown with and leads nowhere, and its label is the size of theirs. Where a row of the bar cannot hold its
+   label, as at 320 px wide with 200% text, the label wraps between its words and the button grows taller, so that it
+   stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-16); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-12); font-size: var(--type-label); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* In a frame that scrolls the window, a navigation bar at the foot stays in sight over what scrolls and comes to rest

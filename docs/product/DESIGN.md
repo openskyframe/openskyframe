@@ -155,9 +155,9 @@ Type sizes are given in rem and stated here as drawn. The stylesheet sets the ro
 | Type token | rem | Drawn | Used for |
 | --- | --- | --- | --- |
 | type.secondary | 0.9375 rem | 16.875 px | An event's time, its Details disclosure, help text, the weekdays of a series |
-| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the navigation bar's calendar editing state, the "Connection lost" header's connection lines, receipts, an event's calendar and details text |
+| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the navigation bar's links, its calendar-only switch and its calendar editing state, the "Connection lost" header's connection lines, receipts, an event's calendar and details text |
 | type.event | 1.0625 rem | 19.125 px | An event's entry in the month |
-| type.body | 1.125 rem | 20.25 px | Fields, checkboxes, buttons and links drawn as controls, a recovery key |
+| type.body | 1.125 rem | 20.25 px | Fields, checkboxes, buttons and links drawn as controls (the navigation bar's are type.label), a recovery key |
 | type.heading | 1.5 rem | 27 px | A section heading on a sheet, an event's time on its details page |
 | type.numeral | 1.75 rem | 31.5 px | A day's number |
 | type.title | 2 rem | 36 px | A sheet's heading |
