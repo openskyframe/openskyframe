@@ -166,6 +166,7 @@ export function startWallPage(browser: WallPageWindow) {
       request: (path) => browser.fetch(path),
       open: (address) => browser.location.replace(address),
       later: (action, delay) => { browser.setTimeout(action, delay); },
+      session: () => browser.sessionStorage,
     });
   }
 
