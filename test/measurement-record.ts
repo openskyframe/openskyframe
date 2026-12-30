@@ -73,6 +73,7 @@ export const measurementMethod = {
   limits: [
     "Taps are simulated with the browser's pointer, not a finger: the time a touchscreen, its controller and the system take to report a touch, and the time Firefox holds a touch before it shows a control as pressed, are not in them.",
     "The time the screen takes to light up what the browser drew is not in them.",
+    "What Firefox's check for its Reader View takes, which the packaged client's profile and the harness's own turn off.",
     "Firefox rounds the times it gives a page, to a millisecond unless its settings say otherwise.",
   ],
 } as const;

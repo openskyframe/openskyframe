@@ -48,10 +48,10 @@ The picture a **Wall display** draws over its page once nobody has touched it fo
 _Avoid_: Ambient mode, idle animation
 
 **Falling pieces**
-The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap under a large clock, and are dealt back in date order, each to its own date and, in the week and the day view, its own hour.
+The **Screensaver** that comes with OpenSkyframe: the dates and events of the calendar view on screen come loose, fall into a heap that leaves a large clock in sight, and are dealt back in date order, each to where it was. The calendar keeps the size and the place that it has on the page, and only what is in sight there falls.
 
 **Screensaver plugin**
-A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place.
+A **Screensaver** someone else made, one file that a **Wall display** runs in place of **Falling pieces**. It is given the calendar's data and a canvas, and can reach neither the page nor the network nor storage. One that fails is ended, and the **Still calendar** takes its place until the display opens another page.
 _Avoid_: Add-on, extension (for a screensaver)
 
 **Still calendar**
@@ -59,12 +59,16 @@ The unmoving picture of the calendar view on screen, with the time, that an idle
 _Avoid_: Static screensaver, clock screen
 
 **Dark**
-The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+The state in which a **Wall display** nobody has touched for the time its **Idle settings** say, six hours unless the **Administrator** changed it, shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. In its **Night hours** a display goes dark much sooner, and their end brings the calendar back too. Opening a page of the display counts as a touch.
 _Avoid_: Sleep (for a dark display), standby (for a dark display)
 
 **Idle settings**
-What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, and how many minutes after the last touch each comes. The **Administrator** sets them for that display alone.
+What a **Wall display** does when nobody touches it, a **Screensaver**, **Dark** or both, how many minutes after the last touch each comes, and its **Night hours**. The **Administrator** sets them for that display alone.
 _Avoid_: Power settings, sleep settings
+
+**Night hours**
+The daily hours, from one clock time to another in the **Household timezone** by the server's clock, in which a **Wall display** nobody touches skips its **Screensaver** and is **Dark** after two minutes, whatever its other **Idle settings** are. A **Screensaver** that runs as they begin goes dark at once, and as they end the calendar is back without a touch. A display has none unless the **Administrator** sets them.
+_Avoid_: Quiet hours, sleep schedule, bedtime
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
@@ -97,11 +101,11 @@ The step in which the **Administrator** sees the **Recurrence exceptions** that 
 _Avoid_: Review on its own; confirmation, which belongs to deleting a **Series**
 
 **Refusal period**
-The wait after repeated wrong secrets, during which what the secret was asked for is refused without the secret being checked. It covers the **Administrator** password for an edit or deletion of an entire **Series** at a **Wall display**, the administrator password at the sign-in page, the administrator password for deleting an entire shared list at a wall display, and the wall PIN.
+The wait after repeated wrong secrets, during which what the secret was asked for is refused without the secret being checked. It covers the **Administrator** password for an edit or deletion of an entire **Series** at a **Wall display**, the administrator password at the sign-in page, the current administrator password for changing it in **Household** administration, the administrator password for deleting an entire shared list at a wall display, and the wall PIN.
 _Avoid_: Lockout, because nothing is locked and only that action is refused; rate limit
 
 **Recognized browser**
-A browser the **Administrator** has signed in from within the last year, whose wrong passwords at the sign-in page are counted on their own. Being recognized grants no access.
+A browser the **Administrator** has signed in from within the last year, whose wrong passwords at the sign-in page, and for a change of the administrator password, are counted on their own. Being recognized grants no access.
 _Avoid_: Trusted device, remembered sign-in, known device
 
 **Event timezone**
@@ -135,7 +139,7 @@ The **Calendar view** that lists **Occurrences** in order under date headings, e
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
 **All-day region**
-The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer, and after them, when the calendar shows the **Meal overlay**, each date's meals, which scroll away with the **Timed region**. Its events stay in place above the timed region while they leave it half of the height the two share, and otherwise scroll away with it too. It is part of a **Calendar view**, not a **Region** of the **Layout**.
 _Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
 
 **Timed region**
@@ -232,7 +236,7 @@ The one line of text a **Meal slot** holds; a slot without one is empty.
 _Avoid_: Meal on its own for the stored text, recipe, dish
 
 **Meal overlay**
-The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**. In the month view, meals that do not fit on their date are counted in its "+N more", before any **Event** is.
 _Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**
@@ -291,7 +295,7 @@ What marks an update as unfinished, from when it is prepared until it is complet
 _Avoid_: Update lock, maintenance flag
 
 **Operational log**
-The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore** and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
+The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore**, reset of the administrator password and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
 _Avoid_: Debug log, audit log
 
 **Backup run**

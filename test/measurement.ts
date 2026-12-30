@@ -30,12 +30,15 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { BrowserContext, Locator, Page } from "playwright-core";
+import { approvalFields, approvedParameter } from "../src/admin-view.ts";
 import { benchmarkSeed, loadBenchmarkHousehold } from "../src/benchmark-household.ts";
 import {
   calendarViewMark, calendarViewUrl, disconnectedCalendarMark, wallEventDetailsPath, wallRootPath, wallSnapshotPath,
 } from "../src/browser/wall-addresses.ts";
+import { statedIdleSettings } from "../src/browser/stated-idle-settings.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { clientDirectories, readClientConfiguration, setupRequestFile } from "../src/client/client-configuration.ts";
+import { clientProfilePreferences } from "../src/client/client-profile.ts";
 import { diagnosticsPaths } from "../src/diagnostics-fields.ts";
 import { writeWholeSync } from "../src/part-written-file.ts";
 import { replaceWithNewPage, testAdministratorPassword } from "./browser/support.ts";
@@ -113,14 +116,12 @@ async function signedInAdministrator(origin: string, certificateAuthority: strin
       if (!version) throw new Error("the diagnostics report names no Node version");
       return version;
     },
-    async displays() {
-      const { status, text } = await ask("GET", "/admin", session);
-      if (status !== 200) throw new Error(`Household administration was answered with ${status}`);
-      return [...text.matchAll(/aria-label="Revoke wall display (\d+)"/g)].map(([, id]) => id);
-    },
+    /** Approves the wall display that shows this code, and gives its id. */
     async approve(code: string) {
-      const { status, location } = await ask("POST", "/admin/displays", session, { code });
-      if (status !== 303 || !location?.includes("approved")) throw new Error(`the pairing code was answered with ${status}`);
+      const { status, location } = await ask("POST", "/admin/displays", session, { [approvalFields.typed]: code });
+      const id = location && new URL(location, origin).searchParams.get(approvedParameter);
+      if (status !== 303 || !id) throw new Error(`the pairing code was answered with ${status}`);
+      return id;
     },
     async revoke(displayId: string) {
       const { status } = await ask("POST", "/admin/displays/revoke", session, { displayId });
@@ -286,8 +287,12 @@ async function bounded<T>(action: Promise<T>, within: number): Promise<T> {
   }
 }
 
+const readerViewCheck = "reader.parse-on-load.enabled";
+/** What the packaged client's profile sets that changes how long a page takes: no check for Reader View, which can hold a page for seconds. */
+export const measuredFirefoxSettings = { [readerViewCheck]: clientProfilePreferences[readerViewCheck] };
+
 /** A Firefox of the harness's own, with a page of the reference touchscreen's size. */
-export const measuredFirefox = firefoxWallDisplayWith({ viewport });
+export const measuredFirefox = firefoxWallDisplayWith({ viewport, firefoxSettings: measuredFirefoxSettings });
 
 /** Where the packaged client keeps its configuration and its profile when it is not to use the account's own, in the harness's scratch directory. */
 export const ownClientFolders = (directory: string) => ({ XDG_CONFIG_HOME: join(directory, "client", "config"), XDG_DATA_HOME: join(directory, "client", "data") });
@@ -475,6 +480,13 @@ export async function measure({
         await pairingOfOwn.pair((await page.locator("code").innerText()).trim());
         paired = true;
         await shown(calendar);
+      }
+      // One just paired has none. In its night a display goes dark within minutes and the touch that wakes it reaches no control.
+      const stated = await askedUntil(() => page.evaluate(() => ({ ...document.documentElement.dataset })), shownWithin);
+      const night = stated && statedIdleSettings({ dataset: stated })?.nightHours;
+      if (night) {
+        throw new Error(`the wall display kept its pairing and has night hours from ${night.from} to ${night.to}, in which it goes dark. The harness leaves the household's settings as they are. `
+          + "In Household administration, under \"Wall displays\", leave \"Night starts\" and \"Night ends\" of this wall display empty, run the harness again, and set them back after it");
       }
     });
     await at(openStep("month"), async () => {

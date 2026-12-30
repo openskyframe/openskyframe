@@ -1,7 +1,7 @@
 diff --git i/src/household-migrations.ts w/src/household-migrations.ts
 --- i/src/household-migrations.ts
 +++ w/src/household-migrations.ts
-@@ -583,7 +583,7 @@ function idleSettings(database: DatabaseSync) {
+@@ -597,7 +597,7 @@ function nightHours(database: DatabaseSync) {
   * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
   * next free number when it merges.
   */
@@ -10,8 +10,8 @@ diff --git i/src/household-migrations.ts w/src/household-migrations.ts
    { number: 1, name: "baseline", change: baseline },
    { number: 2, name: "backups", change: backups },
    { number: 3, name: "updates", change: updates },
-@@ -612,6 +612,15 @@ export const householdMigrations: readonly Migration[] = [
-   { number: 26, name: "idle settings", change: idleSettings },
+@@ -627,6 +627,15 @@ export const householdMigrations: readonly Migration[] = [
+   { number: 27, name: "night hours", change: nightHours },
  ];
  
 +// A test build's injected fault (spec #90): one more migration, which fails, so that the build does not start.

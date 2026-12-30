@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { benchmarkToday } from "../src/benchmark-household.ts";
+import { runCommand } from "../src/command.ts";
 import { lockDataDirectory } from "../src/directory-lock.ts";
 import {
   benchmarkCommand, benchmarkHouseholdFromCommand, benchmarkPassword, commandSeed, copiedDataDirectory, freshDataDirectory,
@@ -62,4 +64,20 @@ test("the benchmark household command refuses a data directory that holds a hous
   for (const args of [["--seed"], ["--seed", "seven"], ["--seed", "-1"], ["--colour", "7"], ["--seed", "7", "--seed", "8"]]) {
     assert.equal((await benchmarkCommand(fresh, args)).status, 2, args.join(" "));
   }
+});
+
+test("the benchmark household command, left alone at the prompt for 15 minutes, gives up, says that the time ran out and writes nothing", async (t) => {
+  const directory = freshDataDirectory();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const prompt = new PassThrough();
+  const asked = new Promise((resolve) => prompt.once("data", resolve));
+  const running = runCommand(["benchmark-household"], {
+    input: Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} }), prompt, environment: { OPENSKYFRAME_DATA_DIR: directory },
+  });
+  await asked;
+  t.mock.timers.tick(15 * 60_000);
+  assert.deepEqual(await running, {
+    status: 1, output: "No administrator password was given within 15 minutes. Run the command again. Nothing was written.",
+  });
+  assert.equal(existsSync(directory), false);
 });

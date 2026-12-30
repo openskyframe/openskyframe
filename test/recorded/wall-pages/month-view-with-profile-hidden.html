@@ -5,7 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>July 2027 · OpenSkyframe</title>
   <link rel="stylesheet" href="/styles.css">
-  <script></script><noscript><style></style></noscript>
+  <script></script><noscript><style></style></noscript><template data-calendar-not-shown>
+    <header>
+      <div>
+        <h1>Calendar not shown</h1>
+        <p class="connection" role="status">This page did not load completely.</p>
+      </div>
+      <div>
+        <a class="retry" href="/wall/calendar?month=2027-07">Open the calendar again</a>
+      </div>
+    </header>
+  </template><script data-calendar-fallback></script>
 </head>
 <body class="wall-calendar">
   <a class="skip-link" href="#centre">Skip to main content</a><main id="centre" tabindex="-1" hidden>
@@ -32,10 +42,12 @@
     </header>
     <form class="profile-filter" method="post" action="/wall/profile-filter" aria-label="Profile filter">
       <input type="hidden" name="month" value="2027-07">
+      <div class="profile-filter-choices" tabindex="-1">
       <button type="submit" name="show" value="3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57" aria-pressed="false" aria-label="Parent hidden, show events for Parent"><span class="profile-label profile-teal">Parent</span> <span class="profile-filter-hidden">hidden</span></button>
       <button type="submit" name="hide" value="c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71" aria-pressed="true" aria-label="Hide events for Teen &amp; &quot;co&quot;"><span class="profile-label profile-rose">Teen &amp; &quot;co&quot;</span></button>
       <button type="submit" name="hide" value="9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e" aria-pressed="true" aria-label="Hide events for Grandparent"><span class="profile-label profile-slate">Grandparent</span></button>
       <button type="submit" name="hide" value="none" aria-pressed="true" aria-label="Hide events with no profile">No profile</button>
+      </div>
       <button type="submit" name="show" value="all">Show everyone</button>
     </form>
     <div class="calendar" data-paired-calendar="2027-07" data-refreshed-at="1812646800000" data-household-timezone="America/Chicago" data-calendar-revision="58e6549e00abfde0075996b33d53aaf88ec907f0c48d80bd729b9f414278a43a">
@@ -50,14 +62,14 @@
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-06" aria-label="Tuesday, July 6, 2027"><time class="day-number" datetime="2027-07-06">6</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-07" aria-label="Wednesday, July 7, 2027"><time class="day-number" datetime="2027-07-07">7</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-08" aria-label="Thursday, July 8, 2027"><time class="day-number" datetime="2027-07-08">8</time></a>
-        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-08" aria-label="0 more events, Thursday, July 8"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-07" aria-label="Recital, Thursday, July 8, starting 6:30 PM"><span class="event-title">Recital</span></a></strong><span class="event-timing"><time datetime="2027-07-08T23:30:00.000Z">6:30 PM</time> <span role="img" aria-label="Repeats">↻</span></span></li></ul></td><td><a href="/wall/calendar?view=day&amp;date=2027-07-09" aria-label="Friday, July 9, 2027"><time class="day-number" datetime="2027-07-09">9</time></a>
+        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-08" aria-label="+0 more: 0 events, Thursday, July 8"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-07" aria-label="Recital, Thursday, July 8, starting 6:30 PM"><span class="event-title">Recital</span></a></strong><span class="event-timing"><time datetime="2027-07-08T23:30:00.000Z">6:30 PM</time> <span role="img" aria-label="Repeats">↻</span></span></li></ul></td><td><a href="/wall/calendar?view=day&amp;date=2027-07-09" aria-label="Friday, July 9, 2027"><time class="day-number" datetime="2027-07-09">9</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-10" aria-label="Saturday, July 10, 2027"><time class="day-number" datetime="2027-07-10">10</time></a>
-        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-10" aria-label="0 more events, Saturday, July 10"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d&amp;month=2027-07&amp;occurrence=2027-07-10" aria-label="Birthday, Saturday, July 10"><span class="event-title">Birthday</span></a></strong><span class="event-timing">All day <span role="img" aria-label="Repeats">↻</span></span></li></ul></td></tr><tr><td><a href="/wall/calendar?view=day&amp;date=2027-07-11" aria-label="Sunday, July 11, 2027"><time class="day-number" datetime="2027-07-11">11</time></a>
+        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-10" aria-label="+0 more: 0 events, Saturday, July 10"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d&amp;month=2027-07&amp;occurrence=2027-07-10" aria-label="Birthday, Saturday, July 10"><span class="event-title">Birthday</span></a></strong><span class="event-timing">All day <span role="img" aria-label="Repeats">↻</span></span></li></ul></td></tr><tr><td><a href="/wall/calendar?view=day&amp;date=2027-07-11" aria-label="Sunday, July 11, 2027"><time class="day-number" datetime="2027-07-11">11</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-12" aria-label="Monday, July 12, 2027"><time class="day-number" datetime="2027-07-12">12</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-13" aria-label="Tuesday, July 13, 2027"><time class="day-number" datetime="2027-07-13">13</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-14" aria-label="Wednesday, July 14, 2027"><time class="day-number" datetime="2027-07-14">14</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-15" aria-label="Thursday, July 15, 2027"><time class="day-number" datetime="2027-07-15">15</time></a>
-        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-15" aria-label="0 more events, Thursday, July 15"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-14" aria-label="Piano lesson, moved, Thursday, July 15, starting 4:30 PM"><span class="event-title">Piano lesson, moved</span></a></strong><span class="event-timing"><time datetime="2027-07-15T21:30:00.000Z">4:30 PM</time> <span role="img" aria-label="Repeats">↻</span></span></li></ul></td><td><a href="/wall/calendar?view=day&amp;date=2027-07-16" aria-label="Friday, July 16, 2027"><time class="day-number" datetime="2027-07-16">16</time></a>
+        <ul class="events"><li data-more-on-date hidden=""><a href="/wall/calendar?view=day&amp;date=2027-07-15" aria-label="+0 more: 0 events, Thursday, July 15"><span>+0 more</span></a></li><li><strong><a href="/wall/events/view?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-14" aria-label="Piano lesson, moved, Thursday, July 15, starting 4:30 PM"><span class="event-title">Piano lesson, moved</span></a></strong><span class="event-timing"><time datetime="2027-07-15T21:30:00.000Z">4:30 PM</time> <span role="img" aria-label="Repeats">↻</span></span></li></ul></td><td><a href="/wall/calendar?view=day&amp;date=2027-07-16" aria-label="Friday, July 16, 2027"><time class="day-number" datetime="2027-07-16">16</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-17" aria-label="Saturday, July 17, 2027"><time class="day-number" datetime="2027-07-17">17</time></a>
         </td></tr><tr><td><a href="/wall/calendar?view=day&amp;date=2027-07-18" aria-label="Sunday, July 18, 2027"><time class="day-number" datetime="2027-07-18">18</time></a>
         </td><td><a href="/wall/calendar?view=day&amp;date=2027-07-19" aria-label="Monday, July 19, 2027"><time class="day-number" datetime="2027-07-19">19</time></a>

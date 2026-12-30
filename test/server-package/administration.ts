@@ -6,12 +6,13 @@
 //
 //   node test/server-package/administration.ts <address> <certificate authority file> <action> [<recovery key file>]
 //
-// where <action> is set-up-backups, use-destination, back-up-now, updates or restored.
+// where <action> is set-up-backups, use-destination, back-up-now, updates, restored or password-reset, which reads the
+// new administrator password from standard input and checks that it signs in and the old one does not (#521).
 import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { testAdministratorPassword } from "../browser/support.ts";
 
-const actions = ["set-up-backups", "use-destination", "back-up-now", "updates", "restored"];
+const actions = ["set-up-backups", "use-destination", "back-up-now", "updates", "restored", "password-reset"];
 const [address, certificateAuthority, action, recoveryKeyFile, ...rest] = process.argv.slice(2);
 if (!address || !certificateAuthority || !actions.includes(action ?? "") || rest.length > 0 || (recoveryKeyFile && action !== "set-up-backups")) {
   console.error(`Usage: node test/server-package/administration.ts <address> <certificate authority file> ${actions.join(" | ")} [<recovery key file>]`);
@@ -39,6 +40,14 @@ function ask(path: string, method: "GET" | "POST", cookie = "", fields?: Record<
     asked.on("error", reject);
     asked.end(body);
   });
+}
+
+if (action === "password-reset") {
+  const signIn = async (password: string) => (await ask("/sign-in", "POST", "", { password })).status;
+  const [renewed, old] = [await signIn(readFileSync(0, "utf8").replace(/\n$/, "")), await signIn(testAdministratorPassword)];
+  if (renewed !== 303 || old !== 401) throw new Error(`The new password was answered with ${renewed}, and the old one with ${old}`);
+  console.log("The new administrator password signs in, and the old one does not.");
+  process.exit(0);
 }
 
 const signedIn = await ask("/sign-in", "POST", "", { password: testAdministratorPassword });

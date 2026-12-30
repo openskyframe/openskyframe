@@ -1,6 +1,5 @@
 // Where the day view is scrolled to as its first meal comes or its last one goes while the household looks at it (#179):
-// its hours scroll on their own without meals, and with meals in an element around both, so what scrolls is another one
-// on the page that replaces the first. A display that is awake loads its page anew and leaves the place to the browser;
+// its meals scroll together with its hours, so what scrolls is taller or lower on the page that replaces the first. A display that is awake loads its page anew and leaves the place to the browser;
 // one that is dark keeps it itself, in idle-changed-calendar.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +12,7 @@ test("a day view that is on screen stays scrolled to where it is as its last mea
   const addMeal = "INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-23', 'dinner', 'Soup', '9a8b7c6d-0001-4e5f-8a9b-0c1d2e3f4a5b')";
   change(`INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1); ${addMeal}`);
   const wall = await replaceWithNewPage(paired, `${origin}/wall/calendar?view=day&date=2027-06-23`);
-  const hours = wall.locator(".meals-and-hours, .timed-region:not(.meals-and-hours *)");
+  const hours = wall.locator(".meals-and-hours");
   const meal = wall.getByRole("link", { name: /^Dinner, Soup/ });
   await meal.waitFor();
   await hours.evaluate((scroller) => { scroller.scrollTop = 120; });

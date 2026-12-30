@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import type { Page } from "playwright-core";
-import { recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
+import { displayPower, recordPressesAcrossPages, windowMinimized } from "./client-package/kiosk-display.ts";
 import { blankAndWake, darkTimeKept, kioskDisplay, kioskSampler, kioskShell, rebootingMachine, type KioskDisplay } from "./soak-kiosk.ts";
 
 /** A clock whose pauses pass at once, moving its time on. */
@@ -112,18 +112,23 @@ test("the idle time a blank and wake waits for is the one the wall page last tol
 });
 
 test("a run whose wall display kept its pairing goes on when the household has it go dark within 5 minutes, also when its page tells the kiosk session so only a moment later", async () => {
-  assert.equal(await darkTimeKept(async () => 1, { clock: steppedClock() }), 1);
-  assert.equal(await darkTimeKept(async () => 5, { clock: steppedClock() }), 5);
+  const goesDark = (darkAfterMinutes: number) => ({ darkAfterMinutes, nightHours: null });
+  assert.equal(await darkTimeKept(async () => goesDark(1), { clock: steppedClock() }), 1);
+  assert.equal(await darkTimeKept(async () => goesDark(5), { clock: steppedClock() }), 5);
   const clock = steppedClock();
-  assert.equal(await darkTimeKept(async () => clock.now() < 10_000 ? 360 : 1, { clock }), 1);
+  assert.equal(await darkTimeKept(async () => goesDark(clock.now() < 10_000 ? 360 : 1), { clock }), 1);
 });
 
-test("a run whose wall display kept its pairing stops at its start when the household has it go dark late or never, saying what to set and where, and that the run changes nothing of it", async () => {
-  const toSet = 'The run leaves the household\'s idle settings as they are. In Household administration, under "Wall displays", set "When idle" of this wall display to "Dark only" and "Dark after" to 1 minute, start the run again, and set them back after it';
-  for (const [minutes, why] of [[360, "it goes dark 360 min after its last touch, and every blank and wake would wait that long"], [6, "it goes dark 6 min after its last touch, and every blank and wake would wait that long"],
+test("a run whose wall display kept its pairing stops at its start when the household has it go dark late or never, or gives it night hours, saying what to set and where, and that the run changes nothing of it", async () => {
+  const toSet = 'The run leaves the household\'s idle settings as they are. In Household administration, under "Wall displays", set "When idle" of this wall display to "Dark only" and "Dark after" to 1 minute, leave "Night starts" and "Night ends" empty, start the run again, and set them back after it';
+  const night = { from: "22:00", to: "06:00", timezone: "UTC" };
+  for (const [settings, why] of [[{ darkAfterMinutes: 360, nightHours: null }, "it goes dark 360 min after its last touch, and every blank and wake would wait that long"],
+    [{ darkAfterMinutes: 6, nightHours: night }, "it goes dark 6 min after its last touch, and every blank and wake would wait that long"],
+    [{ darkAfterMinutes: 1, nightHours: night }, "it has night hours from 22:00 to 06:00, in which it goes dark at another time, and as they end it is powered up with no touch"],
+    [{ darkAfterMinutes: null, nightHours: night }, "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"],
     [undefined, "it is not set to go dark, or its page has not told the kiosk session when, and no blank and wake could happen"]] as const) {
     const clock = steppedClock();
-    await assert.rejects(darkTimeKept(async () => minutes, { clock }), { message: `the wall display kept its pairing and the household's idle settings: ${why}. ${toSet}` });
+    await assert.rejects(darkTimeKept(async () => settings, { clock }), { message: `the wall display kept its pairing and the household's idle settings: ${why}. ${toSet}` });
     assert.ok(clock.now() <= 60_000, `Expected the run to stop within a minute, not after ${clock.now() / 1000} s`);
   }
 });
@@ -370,6 +375,26 @@ test("whether the wall display's window is minimized is answered by labwc, and a
   await assert.rejects(windowMinimized(windowsOf([{ minimized: false }], { unreachable: true })),
     /^Error: whether a window is minimized could not be read: wlrctl toplevel find failed: exit status 1, the kiosk session has no Wayland display$/);
   await assert.rejects(windowMinimized(windowsOf([])), /^Error: whether a window is minimized could not be read: /);
+});
+
+test("the display's power is read with the lock that display-power holds while it changes it, so that a reading never makes a change fail (#527)", async (t) => {
+  const runtime = mkdtempSync(join(tmpdir(), "openskyframe-display-lock-"));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  // In wlopm's place: it notes whether display-power could begin a change now.
+  writeFileSync(join(runtime, "wlopm"), `#!/bin/sh
+if flock --nonblock "$XDG_RUNTIME_DIR/openskyframe-display-power.lock" true; then echo free; else echo held; fi >"$XDG_RUNTIME_DIR/lock-seen"
+echo "HEADLESS-1 off"
+`, { mode: 0o755 });
+  const power = await displayPower({
+    async asRoot() { return ""; },
+    async inSession([program, ...args]) {
+      const ran = spawnSync(program, args, { encoding: "utf8", timeout: 10_000, env: { PATH: `${runtime}:${process.env.PATH}`, XDG_RUNTIME_DIR: runtime } });
+      assert.equal(ran.status, 0, ran.stderr);
+      return ran.stdout;
+    },
+  });
+  assert.deepEqual([power, readFileSync(join(runtime, "lock-seen"), "utf8").trim()], ["off", "held"]);
+  assert.match(readFileSync(new URL("../packaging/client/display-power", import.meta.url), "utf8"), /^lock=\$\{XDG_RUNTIME_DIR:-\}\/openskyframe-display-power\.lock$/m);
 });
 
 test("after the waking touch, a reading of the window that fails is not taken as the window shown again: the blank and wake reads it again, and fails within the same 20 s when it never can", async () => {

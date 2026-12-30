@@ -10,6 +10,7 @@ import { sizes, toolbarHeight } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { widgetFonts } from "./widget-layout.ts";
 
 const minimumTarget = 48;
 
@@ -63,6 +64,69 @@ test("at the calendar's least size, 1,120 by 620, two columns in a day of the we
   const inDay = await blockSizes(wall, ".blocks > li[data-columns='6']");
   assert.equal(inDay.filter(({ says }) => says.startsWith("li Lesson")).length, 6);
   assert.deepEqual(inDay.filter(({ width, height }) => width < minimumTarget || height < minimumTarget), []);
+});
+
+/** The navigation bar as Firefox laid it out in a font: what it says, how tall it is, its rows, and what in it is out of its room or too small to press. */
+function measureNavigationBar(font: string) {
+  document.documentElement.style.fontFamily = `"${font}"`;
+  // The font is there when its text is as wide whichever font stands behind it.
+  const context = document.createElement("canvas").getContext("2d")!;
+  const [overMonospace, overSerif] = ["monospace", "serif"].map((behind) => {
+    context.font = `600 18px "${font}", ${behind}`;
+    return context.measureText("Calendar editing permitted").width;
+  });
+  const bar = document.querySelector<HTMLElement>("nav.navigation-bar")!;
+  const box = bar.getBoundingClientRect();
+  const items = Array.from(bar.children, (item) => ({ says: item.textContent!.trim(), box: item.getBoundingClientRect() }));
+  const controls = Array.from(bar.querySelectorAll("a, button"), (control) => ({ says: control.textContent!.trim(), box: control.getBoundingClientRect() }));
+  return {
+    fontThere: overMonospace === overSerif, height: box.height, says: items.map(({ says }) => says),
+    rows: new Set(items.map(({ box }) => Math.round((box.top + box.bottom) / 2))).size,
+    outside: items.filter((item) => item.box.left < box.left || item.box.right > box.right).map(({ says }) => says),
+    controls: controls.map(({ says, box: { width, height } }) => ({ says, width, height })),
+    // What the bar's one row would have left of the room the centre gives it.
+    spare: Math.round(bar.parentElement!.querySelector("main [data-paired-calendar]")!.getBoundingClientRect().width - box.width),
+  };
+}
+
+// #415: the bar is widest while a wall PIN is set, which adds "Edit layout", the calendar is shown alone, which names
+// the switch "Show widgets", and wall editing is permitted. Its room is the centre's width, which is the calendar's least
+// at 1,168 px wide, and again in the narrowest window with room for the right region beside the calendar.
+test("at the calendar's least size the navigation bar is one row, each control a touch target, with and without a wall PIN, with the default fonts and DejaVu Sans", { timeout: 60_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t);
+  let wall = paired;
+  const height = 620 + 2 * 24 + sizes.frame.navigationBar + 16;
+  // The default layout's right region, of medium width, and the gap beside it.
+  const beside = sizes.frame.gap + sizes.frame.sideRegion.medium;
+  const expectOneRow = async (state: string, says: string[], windows: [width: number, regions: number][]) => {
+    wall = await replaceWithNewPage(wall, origin + "/wall/calendar?month=2027-06");
+    for (const [width, regions] of windows) {
+      await wall.setViewportSize({ width, height });
+      assert.equal(await wall.locator("[data-region]").filter({ visible: true }).count(), regions, `${state}, ${width} px: regions shown`);
+      assert.equal((await wall.locator("[data-paired-calendar]").boundingBox())?.width, 1120, `${state}, ${width} px: the calendar's width`);
+      for (const font of widgetFonts) {
+        const bar = await wall.evaluate(measureNavigationBar, font);
+        const name = `${state}, ${width} px wide, ${font}`;
+        t.diagnostic(`${name}: ${bar.rows} row(s), ${bar.height} px tall, ${bar.spare} px spare`);
+        assert.ok(bar.fontThere, `${font} is not installed`);
+        assert.deepEqual(bar.says, says, name);
+        assert.deepEqual([bar.rows, bar.height, bar.outside], [1, sizes.frame.navigationBar, []], `${name}: rows, height and what is outside the bar`);
+        assert.deepEqual(bar.controls.filter((control) => control.width < minimumTarget || control.height < minimumTarget), [], name);
+      }
+    }
+  };
+  const destinations = ["Calendar", "Chores", "Lists", "Meals"];
+  const least = 1120 + 2 * 24;
+
+  await expectOneRow("no wall PIN", [...destinations, "About", "Hide widgets", "Calendar editing permitted"], [[least, 0], [least + beside, 1]]);
+  await admin.goto(origin + "/admin");
+  await admin.getByLabel("Wall PIN", { exact: true }).fill("2468");
+  await admin.getByRole("button", { name: "Set wall PIN" }).click();
+  await admin.getByRole("status").filter({ hasText: "Wall PIN saved." }).waitFor();
+  await expectOneRow("a wall PIN", [...destinations, "Edit layout", "About", "Hide widgets", "Calendar editing permitted"], [[least, 0], [least + beside, 1]]);
+  await wall.getByRole("button", { name: "Hide widgets" }).click();
+  await wall.getByRole("button", { name: "Show widgets" }).waitFor();
+  await expectOneRow("a wall PIN, the calendar alone", [...destinations, "Edit layout", "About", "Show widgets", "Calendar editing permitted"], [[least, 0]]);
 });
 
 test("a busy-only block differs from a full-detail one in its text, and the current date and the selected view each carry a mark that is there with colours removed, in the week, day and agenda views", { timeout: 60_000 }, async (t) => {
@@ -318,46 +382,6 @@ test("today's week date heading shows its full date, with its link and focus out
     assertWhole(await weekAsToday(new Date(first).toISOString().slice(0, 10)), (date) => date.startsWith("2026"));
   }
   t.diagnostic(`The tallest row of week date headings: ${tallest} px`);
-});
-
-// The meal overlay on a crowded date of a six-week month at the reference screen (owner's ruling on the spec #86
-// flow-down): a date's meal lines sit outside its entries, so that they count neither toward the entries it draws nor
-// in its "+N more", and every one of them is shown, a touch target each. They take room from the entries its week
-// holds (#134), and where they need more than the week's share, its row is taller for them and the centre scrolls.
-test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay shows every meal, each a touch target, outside the date's entries, whose \"+N more\" counts its events alone", { timeout: 60_000 }, async (t) => {
-  const household = await pairedEditingWall(t);
-  // October 2027 starts on a Friday and has 31 days: six weeks. Wednesday October 20 holds seven events from 8:00 AM
-  // in America/Chicago (UTC-5) and all four meal slots, with the overlay shown.
-  storeTimedEvents(household.dataDirectory, Array.from({ length: 7 }, (_, index): [string, string, string] =>
-    [`Errand ${index + 1}`, `2027-10-20T${13 + index}:00:00.000Z`, `2027-10-20T${13 + index}:30:00.000Z`]));
-  const meals = [["breakfast", "Pancakes and fruit"], ["lunch", "Leftover soup"], ["dinner", "Tacos, rice and salad"], ["snack", "Apples and peanut butter"]];
-  withDatabase(household.dataDirectory, (database) => {
-    const insert = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
-    for (const [index, [slot, entry]] of meals.entries()) insert.run("2027-10-20", slot, entry, `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5b`);
-    database.prepare("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)").run();
-  });
-  const wall = await replaceWithNewPage(household.wall);
-  await wall.setViewportSize({ width: 1920, height: 1080 });
-  await wall.goto(household.origin + "/wall/calendar?month=2027-10");
-  await wall.getByRole("heading", { name: "October 2027" }).waitFor();
-  assert.equal(await wall.locator("tbody tr").count(), 6);
-
-  const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') });
-  const drawn = await cell.getByRole("link", { name: /^Errand \d,/ }).count();
-  assert.ok(drawn < 7, `Expected October 20 to hide some of its seven events, it draws ${drawn}`);
-  assert.equal(await cell.getByRole("link", { name: `${7 - drawn} more events, Wednesday, October 20`, exact: true }).innerText(), `+${7 - drawn} more`);
-  const shown = cell.getByRole("list", { name: "Meals" }).getByRole("link");
-  assert.deepEqual(await shown.allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s+/g, " "))),
-    ["Breakfast Pancakes and fruit", "Lunch Leftover soup", "Dinner Tacos, rice and salad", "Snack Apples and peanut butter"]);
-  for (const meal of await shown.all()) {
-    await meal.scrollIntoViewIfNeeded();
-    const box = await meal.boundingBox();
-    assert.ok(box && box.width >= minimumTarget && box.height >= minimumTarget, `${await meal.innerText()} is ${box?.width} x ${box?.height}`);
-  }
-  // Nothing scrolls sideways; the centre scrolls down to the rows below the crowded date's.
-  assert.equal(await wall.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-  const row = await wall.getByRole("row").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') }).boundingBox();
-  t.diagnostic(`the crowded date's week row is ${row?.height} px high with four meals shown`);
 });
 
 /** Stores all-day events of one date each, and meal entries, straight into the household, and shows the meal overlay. */

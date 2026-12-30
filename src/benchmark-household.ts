@@ -7,7 +7,7 @@
 // occurrences of June 2027, the month of the benchmark household's "today". The seed draws everything else: each
 // event's identity, title, location, notes and profiles, and each profile's colour.
 import { randomBytes } from "node:crypto";
-import { administratorRecord } from "./administration.ts";
+import { newAdministratorPassword } from "./administrator-password.ts";
 import { paletteKeys } from "./design-tokens.ts";
 import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
 import { type EventTiming, type RecurrenceRule, type Weekday } from "./event-timing.ts";
@@ -123,7 +123,7 @@ export async function loadBenchmarkHousehold(
   { directory, seed = benchmarkSeed, administratorPassword }: { directory: string; seed?: number; administratorPassword: string },
 ): Promise<BenchmarkLoad> {
   if (!validAdministratorPasswordLength(administratorPassword)) return { status: "refused", reason: "password-length" };
-  const administrator = await administratorRecord(administratorPassword);
+  const administrator = await newAdministratorPassword(administratorPassword);
   const unlock = lockDataDirectoryUnlessInUse(directory);
   if (!unlock) return { status: "refused", reason: "server-running" };
   let store;
@@ -162,7 +162,7 @@ export async function loadBenchmarkHousehold(
     store.nativeCalendar.saveSettings({ visibility: "public", wallEditing: true });
     // A credential no browser holds, for a wall display that is revoked once every event is stored.
     const display = randomBytes(32).toString("hex");
-    store.displays.request(display);
+    store.displays.request(display, "no connection");
     const code = store.displays.pendingCode(display);
     if (!code || !store.displays.approve(code)) throw new Error("The benchmark household's wall display could not be paired.");
 

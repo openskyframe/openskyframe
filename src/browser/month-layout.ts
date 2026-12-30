@@ -2,11 +2,11 @@
 // the still calendar's (still-calendar.ts). The picture that covers the page has the places that the page measured
 // (CalendarPlace). What a week holds is found as the page finds it (text-size-fit.ts), of the entries the page draws.
 // Browser source (ADR-0013). Calculation alone.
-import { fitWeeks } from "./text-size-fit.ts";
+import { fitWeeks, monthDateSizes } from "./text-size-fit.ts";
 import type { CalendarPlace } from "./screensaver.ts";
 
 /** The month view's sizes in CSS px, as the stylesheet has them: touch, a date's padding, the gap under its number and between its lines, and the least height of the weeks. */
-export const monthSizes = { touch: 48, padding: 8, gap: 4, border: 1, leastWeek: 132 } as const;
+export const monthSizes = { ...monthDateSizes, leastWeek: 132 } as const;
 /** In rem, the least width of a month at which "+N more" stands beside the date's number (design-tokens.ts, monthMoreBesideNumber). */
 export const moreBesideNumberFrom = 80;
 

@@ -18,6 +18,7 @@
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { applicationVersion } from "../application-version.ts";
+import { reportCrashes } from "../error-name.ts";
 import { nodeVersionRefusal } from "../node-runtime.ts";
 import { clientDirectories, readClientConfiguration, savedCertificateAuthority, takeSetupRequest } from "./client-configuration.ts";
 import { certutil, prepareClientProfile, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
@@ -119,5 +120,6 @@ export async function runClient(args: readonly string[], {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  reportCrashes("The OpenSkyframe client");
   process.exitCode = await runClient(process.argv.slice(2), { nodeVersion: process.versions.node });
 }

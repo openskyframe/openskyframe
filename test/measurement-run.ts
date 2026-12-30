@@ -226,8 +226,8 @@ export function recordOf({ launch, taps, switches, leftByThemselves, neverSettle
 
 /** What the pairing of the harness's own wall display asks of Household administration. */
 export interface PairingAdministration {
-  displays(): Promise<string[]>;
-  approve(code: string): Promise<unknown>;
+  /** Resolves with the id of the wall display approved. */
+  approve(code: string): Promise<string>;
   revoke(displayId: string): Promise<unknown>;
 }
 
@@ -241,22 +241,15 @@ export function ownPairing(administrator: PairingAdministration) {
   let paired: Promise<string> | undefined;
   return {
     pair(code: string) {
-      paired = (async () => {
-        const before = over ? [] : await administrator.displays();
-        if (over) throw new Error("the run is over");
-        approving = true;
-        await administrator.approve(code);
-        const added = (await administrator.displays()).filter((id) => !before.includes(id));
-        if (added.length !== 1) throw new Error(`the harness cannot tell which wall display it paired: ${added.join(", ") || "none"} are new`);
-        return added[0];
-      })();
+      approving = !over;
+      paired = over ? Promise.reject(new Error("the run is over")) : administrator.approve(code);
       return paired;
     },
     async unpair(report: (line: string) => void) {
       over = true;
       const own = await paired?.catch(() => undefined);
       if (own === undefined) {
-        if (approving) report("The harness asked for a wall display to be paired and cannot tell which it is, so it may still be paired: look for it in Household administration, and revoke it.");
+        if (approving) report("The harness asked for a wall display to be paired and had no answer that names it, so it may still be paired: look for it in Household administration, and revoke it.");
         return;
       }
       await administrator.revoke(own).then(() => report("Unpaired the harness's wall display."),

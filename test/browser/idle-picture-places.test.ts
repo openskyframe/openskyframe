@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
+import { prepareWallLayout, defaultRegions, type RegionLayout } from "../../src/wall-layout.ts";
 import { answered, holdClock, idleWall, jump, minutes, run, runningPicture, showsReadOnly } from "./idle-wall.ts";
 import { replaceWithNewPage } from "./support.ts";
 
@@ -14,14 +15,16 @@ type Line = [words: string, scale: number, y: number, canvasWidth: number];
 type DrawnDate = { day: string; entries: number; more: string };
 type DateOnPage = DrawnDate & { number: number; lines: number[] };
 
-/** What each date of the month on screen draws, with how far down the window the middle of its number and of each entry is. */
+/** What is in sight of each date of the month on screen, with how far down the window the middle of its number and of each entry is. A date whose number is under the window's foot is not. */
 const datesOnPage = (wall: Page) => wall.evaluate(() => {
   const middle = (element: Element) => { const { top, bottom } = element.getBoundingClientRect(); return (top + bottom) / 2; };
   const calendar = document.querySelector("main:not([hidden]) .calendar") as HTMLElement;
+  const foot = Math.min(innerHeight, (calendar.closest("main") as Element).getBoundingClientRect().bottom);
+  const inSight = (element: Element) => foot - element.getBoundingClientRect().top >= 1;
   return {
     top: calendar.getBoundingClientRect().top, width: calendar.getBoundingClientRect().width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-    dates: Array.from(calendar.querySelectorAll("td:not(.outside)"), (cell): DateOnPage => {
-      const drawn = Array.from(cell.querySelectorAll(".events > li:not([hidden])"));
+    dates: Array.from(calendar.querySelectorAll("td:not(.outside)")).filter((cell) => inSight(cell.querySelector(".day-number") as Element)).map((cell): DateOnPage => {
+      const drawn = Array.from(cell.querySelectorAll(".events > li:not([hidden])")).filter(inSight);
       const entries = drawn.filter((entry) => entry.querySelector(".event-title"));
       const number = cell.querySelector(".day-number") as Element;
       return {
@@ -149,6 +152,103 @@ for (const textSize of [100, 150, 200]) {
   });
 }
 
+// On a wall display's screen a month never scrolls (#443): the lower its weeks are, the closer together its dates have what
+// they draw, down to the number and "+N more" on one row, with smaller text on a date whose meals need the room.
+test("in weeks of every height that a layout leaves the month, the picture has each number, its count beside it and its entries where the page has them, in letters of the same size, and an empty month's words over no number", { timeout: 170_000 }, async (t) => {
+  const { wall: first, display, origin, dataDirectory } = await idleWall(t);
+  const now = new Date(householdNow());
+  const date = (day: number) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const on = (size: RegionLayout["size"]): RegionLayout => ({ on: true, size, placements: [] });
+  const off: RegionLayout = { on: false, size: "medium", placements: [] };
+  const fill = (events: boolean) => withDatabase(dataDirectory, (database) => {
+    database.exec("DELETE FROM native_calendar_events; DELETE FROM meal_slots; DELETE FROM meal_overlay; INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)");
+    if (!events) return;
+    for (const [day, held, meals] of [[3, 1, 0], [6, 14, 0], [11, 2, 3], [17, 1, 1], [20, 3, 0], [26, 0, 2]]) {
+      for (let which = 0; which < held; which++) database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'all-day', ?, ?, ?, '', '', NULL)")
+        .run(`${day} ${which}`, date(day), date(day + 1), `Visit ${which}`);
+      for (let which = 0; which < meals; which++) database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, 'Soup', ?)")
+        .run(date(day), ["breakfast", "lunch", "dinner"][which], `9a8b7c6d-${String(day * 10 + which).padStart(4, "0")}-4e5f-8a9b-0c1d2e3f4a5b`);
+    }
+  });
+  // Firefox tells the size of a canvas's letters rounded, 19 for 19.125 px.
+  type Written = { words: string; x: number; y: number; size: number; scale: number; across: number };
+  await display.addInitScript(() => {
+    const lines: Written[] = [];
+    Object.assign(globalThis, { lines });
+    for (const { prototype } of [OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D]) {
+      const { fillText } = prototype;
+      prototype.fillText = function (this: typeof prototype, ...[words, x, y, ...rest]: Parameters<typeof fillText>) {
+        const { a, d, e, f } = this.getTransform();
+        const wide = this.measureText(words).width;
+        const middle = x + (this.textAlign === "center" ? 0 : this.textAlign === "right" ? -wide / 2 : wide / 2);
+        const [, size] = / ([\d.]+)px /.exec(` ${this.font} `) ?? [];
+        lines.push({ words, x: e + a * middle, y: f + d * y, size: Number(size), scale: a, across: this.canvas.width });
+        fillText.apply(this, [words, x, y, ...rest]);
+      };
+    }
+  });
+
+  let wall = first;
+  const rooms = new Set<string | null>();
+  const titleSizes = new Set<number>();
+  for (const [layout, regions, holds] of [
+    ["the default layout", defaultRegions, true],
+    ["both side regions at their widest", { top: off, right: on("wide"), bottom: off, left: on("wide") }, true],
+    ["the top and the bottom region at their tallest", { top: on("tall"), right: off, bottom: on("tall"), left: off }, true],
+    ["the top and the right region", { top: on("medium"), right: on("wide"), bottom: on("medium"), left: off }, true],
+    ["all four regions at their largest", { top: on("tall"), right: on("wide"), bottom: on("tall"), left: on("wide") }, true],
+    ["all four regions at their largest, and an empty month", { top: on("tall"), right: on("wide"), bottom: on("tall"), left: on("wide") }, false],
+  ] as const) {
+    fill(holds);
+    withDatabase(dataDirectory, (database) => { prepareWallLayout(database).storeRegions(regions); });
+    wall = await replaceWithNewPage(wall);
+    await wall.setViewportSize({ width: 1920, height: 1080 });
+    await wall.clock.install({ time: householdNow() });
+    await wall.goto(origin + "/wall/calendar");
+    await wall.locator("[data-paired-calendar] tbody").waitFor();
+    await holdClock(wall);
+    const page = await wall.evaluate(() => {
+      const calendar = document.querySelector("main:not([hidden]) .calendar") as HTMLElement;
+      const corner = calendar.getBoundingClientRect();
+      // The middle of some words as they are written, from the calendar's corner.
+      const wordsOf = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        return { words: element.textContent?.trim() ?? "", x: (left + right) / 2 - corner.left, y: (top + bottom) / 2 - corner.top, size: parseFloat(getComputedStyle(element).fontSize) };
+      };
+      const shown = (selector: string) => Array.from(calendar.querySelectorAll(selector)).filter((element) => element.checkVisibility()).map(wordsOf);
+      return {
+        width: corner.width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize), room: calendar.getAttribute("data-month-room"),
+        week: calendar.querySelector("tbody tr")?.getBoundingClientRect().height,
+        numbers: shown("td .day-number"), counts: shown("[data-more-on-date] span"), titles: shown("td .events .event-title"), empty: shown("p.empty"),
+      };
+    });
+    rooms.add(page.room);
+    for (const { size } of page.titles) titleSizes.add(size);
+    t.diagnostic(`${layout}: weeks of ${page.week} px, ${page.room}; ${page.counts.length} counts, ${page.titles.length} titles`);
+    await jump(wall, 10 * minutes);
+    await wall.locator("canvas").waitFor();
+    await run(wall, 1000);
+    const lines = (await wall.evaluate(() => (globalThis as unknown as { lines: Written[] }).lines))
+      .filter(({ scale, across }) => Math.abs(scale - 1) < 1e-6 && Math.abs(across - page.width) < 1.5);
+    const near = (y: number) => y + 5.1 * page.rem;
+    for (const part of ["numbers", "counts", "titles"] as const) for (const { words, x, y, size } of page[part]) {
+      const drawn = lines.filter((line) => Math.abs(line.x - x) < (part === "titles" ? 90 : 4) && Math.abs(line.y - 0.355 * line.size - near(y)) < 2.5 && (part === "counts" ? /^\+\d+ more$/ : /./).test(line.words)
+        && (part === "titles" ? words.startsWith(line.words.replace("…", "")) : part === "counts" || line.words === words));
+      assert.ok(drawn.length > 0, `${layout}: "${words}" of the ${part} is not at ${x.toFixed(1)}, ${near(y).toFixed(1)}: ${JSON.stringify(lines.filter((line) => Math.abs(line.x - x) < 120 && Math.abs(line.y - near(y)) < 60))}`);
+      assert.ok(drawn.every((line) => Math.abs(line.size - size) < 0.6), `${layout}: "${words}" is ${size} px on the page and ${JSON.stringify(drawn)}`);
+    }
+    assert.equal(page.empty.length, holds ? 0 : 1);
+    for (const { x, y, size } of page.empty) {
+      const drawn = lines.filter((line) => /events|month/.test(line.words));
+      assert.ok(drawn.length > 0 && drawn.every((line) => Math.abs(line.x - x) < 4 && Math.abs(line.y - near(y)) < 1.5 * size && Math.abs(line.size - size) < 0.6), `${layout}: ${JSON.stringify([page.empty, drawn])}`);
+    }
+  }
+  assert.deepEqual([...rooms].sort(), ["beside", "close", "numbers"]);
+  assert.equal(titleSizes.size, 2, `Titles of the usual size and smaller ones: ${[...titleSizes].join()}`);
+});
+
 test("the page lays out a changed reply for the picture before the browser can draw anything of it: as that is done its own calendar is as it was, with its focus and its scroll place; a title that is removed is nowhere in the page after the next check; and a reply that says the same is not laid out", { timeout: 120_000 }, async (t) => {
   const { wall, dataDirectory, nextCheck, afterOpening } = await runningPicture(t);
   await afterOpening();
@@ -157,7 +257,8 @@ test("the page lays out a changed reply for the picture before the browser can d
   await wall.evaluate(() => {
     const main = document.querySelector("main") as HTMLElement;
     // A month that is scrolled to its end, in the window and in the centre of its regions, with a link in it that has the focus.
-    Object.assign(main.style, { flex: "none", height: "900px", overflow: "auto" });
+    // The centre is too low for the month to fit: in a higher one the page would fit it anew, and lay the picture's out again.
+    Object.assign(main.style, { flex: "none", height: "600px", overflow: "auto" });
     (main.querySelector(".calendar") as HTMLElement).style.height = "auto";
     (Array.from(main.querySelectorAll("td a")).at(-1) as HTMLElement).focus({ preventScroll: true });
     for (const scroller of [document.documentElement, main]) scroller.scrollTop = 10_000;

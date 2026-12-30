@@ -1,25 +1,28 @@
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
-import type { FallbackSelectors } from "./browser/form-fallback.ts";
-import { hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
-import { pairingDurationMinutes } from "./display-pairing.ts";
+import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
+import type { FormFallbackPage } from "./browser/form-fallback.ts";
+import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { calendarRetryTimes, longestDeparture } from "./browser/wall-connection-timing.ts";
+import { pairingDurationMinutes, shownPairingCode } from "./display-pairing.ts";
+import { escapeHtml } from "./page-shell.ts";
 
-export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
+/** The page a wall display asks to be paired from. `serverUrl` is the address its person already entered, once it was checked. */
+export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>, serverUrl?: string) {
   return adminPage("Connect this wall display", `
     <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error?.message)}
     <form method="post" action="${wallConnectPath}">
-      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
+      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${serverUrl === undefined ? "" : ` value="${escapeHtml(serverUrl)}"`}${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
       <button type="submit">Connect display</button>
     </form>`, wallScriptPath);
 }
 
 export function waitingForDisplayApprovalPage(code: string) {
-  const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
   return adminPage("Pair this wall display", `
-    <p ${wallHooks.clearCalendarSnapshot}>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
-    <output ${wallHooks.pairingCode}><code>${formatted}</code></output>
+    <p ${wallHooks.clearCalendarSnapshot}>Approve this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <output ${wallHooks.pairingCode}><code>${shownPairingCode(code)}</code></output>
     <p>This page opens the calendar when the administrator approves the display.</p>
     <a href="${wallPairingPath}">Check approval</a>`, wallScriptPath);
 }
@@ -40,4 +43,37 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   status: hookSelector(wallHooks.mutationStatus),
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
-} satisfies FallbackSelectors)});\n`;
+  longestDeparture,
+} satisfies FormFallbackPage)});\n`;
+
+/**
+ * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
+ * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is,
+ * and in a scope of its own, since the wall script declares the same names.
+ */
+export const calendarFallbackScript = `(() => {
+${linkBrowserScript("calendar-fallback.ts")}
+sayCalendarNotShown(globalThis, ${JSON.stringify({
+  fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, ...calendarRetryTimes,
+} satisfies CalendarFallbackPage)});
+})();
+`;
+
+/**
+ * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the
+ * disconnected calendar page's header is, and the script that puts it there. In a template nothing of it is on the page
+ * until then. `address` is the page's own, which its button opens again.
+ */
+export function calendarFallback(address: string) {
+  return `<template ${wallHooks.calendarNotShown}>
+    <header>
+      <div>
+        <h1>Calendar not shown</h1>
+        <p class="connection" role="status">This page did not load completely.</p>
+      </div>
+      <div>
+        <a class="retry" href="${escapeHtml(address)}">Open the calendar again</a>
+      </div>
+    </header>
+  </template><script ${wallHooks.calendarFallback}>${calendarFallbackScript}</script>`;
+}

@@ -46,19 +46,24 @@ const watchedFile = "input-watched.json";
 const watchedFor = 15_000;
 
 /**
- * The backstop's word that a touch would be seen now and wake the screen, in the runtime directory given. It counts only
- * while it is fresh and the program that gave it, `program`, still runs: one that was killed has not taken it back.
+ * The backstop's word that a touch would be seen now and wake the screen, and when it was last woken, by a touch or by
+ * the backstop, in the runtime directory given. The first counts only while it is fresh and the program that gave it,
+ * `program`, still runs: one that was killed has not taken it back.
  */
 export function watchNote(runtime: string, now: () => number, program = process.pid) {
   const directory = join(runtime, "openskyframe-client");
   return {
-    note(watched: boolean) {
-      if (watched) writeJson(directory, watchedFile, { at: now(), program });
+    note(watched: boolean, wokenAt?: number) {
+      if (watched || wokenAt !== undefined) writeJson(directory, watchedFile, { ...watched && { at: now(), program }, wokenAt });
       else rmSync(join(directory, watchedFile), { force: true });
     },
     watched() {
       const { at, program: by } = (readJson(join(directory, watchedFile)) ?? {}) as { at?: unknown; program?: unknown };
       return typeof at === "number" && at <= now() && now() - at <= watchedFor && typeof by === "number" && runs(by);
+    },
+    wokenSince(at: number) {
+      const { wokenAt } = (readJson(join(directory, watchedFile)) ?? {}) as { wokenAt?: unknown };
+      return typeof wokenAt === "number" && wokenAt >= at;
     },
   };
 }
@@ -75,7 +80,7 @@ export function runs(process_: number) {
 }
 
 /** What the page said last in this session, in the runtime directory given. */
-export function linkState(runtime: string, now: () => number): Omit<IdleLinkAdapters["backstop"], "watched"> & { read(): LinkState } {
+export function linkState(runtime: string, now: () => number): Omit<IdleLinkAdapters["backstop"], "watched" | "wokenSince"> & { read(): LinkState } {
   const directory = join(runtime, "openskyframe-client");
   function read(): LinkState {
     const kept = (readJson(join(directory, stateFile)) ?? {}) as Record<keyof LinkState, unknown>;
@@ -96,23 +101,37 @@ export const displayPowerProgram = fileURLToPath(new URL("../../../display-power
 
 const runProgram = promisify(execFile);
 
-/** Runs the session's display-power, which bounds each of its own waits, and whose lines go to the journal with this program's own. */
-export const runDisplayPower: IdleLinkAdapters["displayPower"] = async (command) => {
-  const { stdout, stderr } = await runProgram(displayPowerProgram, [command], { timeout: 30_000, killSignal: "SIGKILL" });
-  process.stdout.write(stdout);
-  process.stderr.write(stderr);
-};
+/** Where the lines display-power wrote on its two streams go: to the journal, with this program's own. */
+const journal = { out: (text: string) => { process.stdout.write(text); }, err: (text: string) => { process.stderr.write(text); } };
+
+/**
+ * Runs the session's display-power, which bounds each of its own waits. Its lines are passed on when it fails too: they
+ * say why, and the failure itself is reported by its kind alone.
+ */
+export async function runDisplayPower(command: "off" | "on" | "show", program = displayPowerProgram, { out, err } = journal) {
+  const passOn = ({ stdout = "", stderr = "" }: { stdout?: string; stderr?: string }) => {
+    out(stdout);
+    err(stderr);
+  };
+  try {
+    passOn(await runProgram(program, [command], { timeout: 30_000, killSignal: "SIGKILL" }));
+  } catch (error) {
+    passOn(error as { stdout?: string; stderr?: string });
+    throw error;
+  }
+}
 
 /**
  * What the page server's route reaches: in the kiosk session, its screen and its backstop. Anywhere else, as in a desktop
  * session, the client has no screen to power: the settings are kept and nothing more is done.
  */
-export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower = runDisplayPower): IdleLinkAdapters {
+export function idleLinkOf(environment: Readonly<Record<string, string | undefined>>, displayPower: IdleLinkAdapters["displayPower"] = (command) => runDisplayPower(command)): IdleLinkAdapters {
   const remembered = rememberedSettings(clientDirectories(environment).configuration);
   const clock = { now: machineUptime, wait: (milliseconds: number, ended?: AbortSignal) => setTimeout(milliseconds, undefined, { signal: ended }).catch(() => undefined) };
   const runtime = environment.XDG_RUNTIME_DIR;
   if (environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION !== "1" || !runtime) {
-    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, watched: () => true } };
+    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false } };
   }
-  return { remembered, clock, displayPower, backstop: { ...linkState(runtime, machineUptime), watched: watchNote(runtime, machineUptime).watched }, report: (line) => console.log(`openskyframe-client: ${line}`) };
+  const { watched, wokenSince } = watchNote(runtime, machineUptime);
+  return { remembered, clock, displayPower, backstop: { ...linkState(runtime, machineUptime), watched, wokenSince }, report: (line) => console.log(`openskyframe-client: ${line}`) };
 }

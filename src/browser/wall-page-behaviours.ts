@@ -20,9 +20,10 @@ import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
-import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
+import { keepBarClear, keepEndRegionsInRoom, markRowEnds } from "./text-size-fit.ts";
 import {
-  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, filterChoices, fitAllDay, fitDateHeadings, fitMonth, installDisconnectedCalendarPage,
+  keepFocusClear,
   resizeWatcher,
 } from "./wall-connection-browser.ts";
 import {
@@ -53,6 +54,8 @@ type SizedElement = PageElement & {
   getBoundingClientRect(): { height: number };
   style: { setProperty(name: string, value: string): void };
 };
+
+type FilterRow = PageElement & Parameters<typeof markRowEnds>[0]["row"] & { addEventListener(type: "scroll", listener: () => void): void };
 
 export function startWallPage(browser: WallPageWindow) {
   const find = (selector: string) => browser.document.querySelector(selector);
@@ -118,13 +121,22 @@ export function startWallPage(browser: WallPageWindow) {
       whenResized: (action) => { watch(action); browser.addEventListener("resize", action); },
     });
   }
-  // A week view's row of date headings grows when a heading needs a third line, a month view's weeks fit its calendar,
+  // A week view's row of date headings grows when a heading needs a third line, the all-day events of a week and of a day
+  // leave the hours half of the height, a month view's weeks fit its calendar,
   // and what takes focus is brought clear of the headings and of the bars.
   const centre = find(".wall-calendar main") ?? find("main");
   if (centre) {
-    fitWeekHeadings(browser, centre);
+    fitDateHeadings(browser, centre);
+    fitAllDay(browser, centre);
     fitMonth(browser, centre);
     keepFocusClear(centre);
+    const row = centre.querySelector(filterChoices) as FilterRow | null;
+    if (row) {
+      markRowEnds({
+        row, whenScrolled: (action) => row.addEventListener("scroll", action),
+        whenResized: whenResized([row, ...Array.from(row.querySelectorAll("button"))]),
+      });
+    }
   }
 
   const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;
@@ -218,6 +230,7 @@ export function startWallPage(browser: WallPageWindow) {
     screen: kioskLink({
       fragment: browser.location.hash,
       storage: browserStorage(browser),
+      session: browserSession(browser),
       clock: browserClock(browser),
       paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
       idleSettings: () => statedIdleSettings(page) ?? defaultIdleSettings,

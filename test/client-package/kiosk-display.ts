@@ -69,9 +69,16 @@ export function commandFailure(command: string, error: unknown) {
   return `${command} failed: ${[status, said].filter(Boolean).join(", ")}`;
 }
 
+/**
+ * wlopm, run while display-power changes nothing. labwc lets one program at a time have an output's power, and wlopm 0.1.0
+ * exits with 0 when it is refused: a reading at the moment of a change almost certainly made the change fail (CI run 52599879703), and a
+ * reading that is refused calls the display off, whatever it is. It is a part of a shell's command, run in the session.
+ */
+export const wlopm = 'flock --wait 30 "$XDG_RUNTIME_DIR/openskyframe-display-power.lock" wlopm';
+
 /** What labwc reports the display's power to be: "on", "off", or each output's when they differ. */
 export async function displayPower(shell: KioskShell) {
-  const modes = (await shell.inSession(["wlopm"])).trim().split("\n").map((line) => line.trim().split(/\s+/).at(-1));
+  const modes = (await shell.inSession(["sh", "-c", wlopm])).trim().split("\n").map((line) => line.trim().split(/\s+/).at(-1));
   if (modes.length === 0 || modes.some((mode) => !mode)) throw new Error("labwc reported no output");
   return modes.every((mode) => mode === modes[0]) ? modes[0] as string : modes.join(", ");
 }

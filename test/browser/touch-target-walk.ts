@@ -19,11 +19,12 @@ import { withDatabase } from "../recorded-household.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
+import { explainLoadTimeouts } from "./load-record.ts";
 import type { Exception, PageAddress } from "./page-coverage.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, testAdministratorPassword,
-  unclaimedHousehold, type BrowserPreferences,
+  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
+  testAdministratorPassword, unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -470,6 +471,13 @@ async function saveWithWrongPin(wall: Page, error: RegExp) {
   await wall.getByRole("button", { name: "Save wall layout" }).click();
   await wall.getByRole("alert").filter({ hasText: error }).waitFor();
 }
+/** Posts the form that changes the administrator password, with the new password typed twice unless told otherwise. */
+async function changePassword(admin: Page, { current = testAdministratorPassword, next = testAdministratorPassword, again = next }: { current?: string; next?: string; again?: string } = {}) {
+  await admin.getByLabel("Current password", { exact: true }).fill(current);
+  await admin.getByLabel("New password", { exact: true }).fill(next);
+  await admin.getByLabel("New password again", { exact: true }).fill(again);
+  await admin.getByRole("button", { name: "Change password" }).click();
+}
 const editorSizes = { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 };
 
 /** Reveals the status line a form shows while its change is unconfirmed, to be measured. Returns what hides it again. */
@@ -645,6 +653,14 @@ const entries: Entry[] = [
     await admin.getByRole("alert").waitFor();
     return admin;
   } },
+  { screen: "sign-in after a change without a session", address: "/admin/password", async arrive({ admin }) {
+    // What the late one of a double press on "Change password" ends at. The page posts there as that form would.
+    await admin.locator("form").evaluate((form, path) => form.setAttribute("action", path), "/admin/password");
+    await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await admin.getByRole("button", { name: "Sign in" }).click();
+    await admin.getByRole("alert").filter({ hasText: "If you have just changed it, sign in with the new password." }).waitFor();
+    return admin;
+  } },
   { screen: "household administration", address: "/admin", async arrive({ admin }) {
     await signInTestAdministrator(admin);
     return admin;
@@ -658,6 +674,22 @@ const entries: Entry[] = [
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  // A wall display waiting to pair, which asked from a page of the administrator's browser. Its cookie is dropped, so
+  // that the entries of an unpaired browser at the end of the walk still open on one.
+  { screen: "household administration with a wall display waiting to pair", address: "/admin", async arrive({ admin, origin }) {
+    const waiting = await admin.context().newPage();
+    await waiting.goto(origin + "/wall");
+    await waiting.getByLabel("Server URL").fill(origin);
+    await waiting.getByRole("button", { name: "Connect display" }).click();
+    await waiting.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    const code = (await waiting.locator("output code").innerText()).trim();
+    await waiting.close();
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await admin.goto(origin + "/admin");
+    await admin.getByRole("listitem").filter({ hasText: code }).waitFor();
+    assertTouchSized(await target(admin.getByRole("button", { name: `Approve the wall display showing ${code}`, exact: true })));
     return admin;
   } },
   // The layout editor, as opened, and with a draft whose every region is on and offers a widget to add. Nothing is
@@ -687,6 +719,46 @@ const entries: Entry[] = [
     return admin;
   } },
 
+  // The administrator password: each answer that refuses a change, a change, to the password the walk goes on with, and
+  // the refusal period that the fifth wrong one starts, in which nothing of the walk signs in.
+  { screen: "household administration with a wrong current password", address: "/admin/password", fieldInError: "currentPassword", async arrive({ admin }) {
+    await changePassword(admin, { current: "not the administrator password" });
+    await admin.getByRole("alert").filter({ hasText: "The current password is incorrect." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with a new password that is too short", address: "/admin/password", fieldInError: "newPassword", async arrive({ admin }) {
+    // The browser itself refuses to post one, by the field's shortest length.
+    await admin.locator("input[name=newPassword], input[name=repeatedPassword]").evaluateAll((fields) => fields.forEach((field) => field.removeAttribute("minlength")));
+    await changePassword(admin, { next: "too short" });
+    await admin.getByRole("alert").filter({ hasText: "Use a new password of 15 to 256 characters." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with two new passwords that differ", address: "/admin/password", fieldInError: "repeatedPassword", async arrive({ admin }) {
+    await changePassword(admin, { again: "another password altogether" });
+    await admin.getByRole("alert").filter({ hasText: "The two new passwords are not the same." }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with a changed administrator password", address: "/admin", async arrive({ admin }) {
+    await changePassword(admin);
+    await admin.getByRole("status").filter({ hasText: "Administrator password changed." }).waitFor();
+    // The page is longer than the screen, and opens where it says so.
+    await admin.waitForFunction(() => {
+      const said = [...document.querySelectorAll("[role=status]")].find((status) => status.textContent?.startsWith("Administrator password changed."));
+      const place = said?.getBoundingClientRect();
+      return place !== undefined && place.top >= 0 && place.bottom <= innerHeight;
+    });
+    return admin;
+  } },
+  { screen: "household administration in a refusal period", address: "/admin/password", fieldInError: "currentPassword", async arrive({ admin }) {
+    for (let failure = 1; failure <= 5; failure++) {
+      await changePassword(admin, { current: `not the administrator password ${failure}` });
+      await admin.getByRole("alert").filter({ hasText: "The current password is incorrect." }).waitFor();
+    }
+    await changePassword(admin);
+    await admin.getByRole("alert").filter({ hasText: "Too many wrong passwords were entered in this browser." }).waitFor();
+    return admin;
+  } },
+
   // The wall display's appearance, saved in the theme the walk's browsers prefer: a wall display is drawn in its
   // appearance, whatever its browser prefers, so the wall pages that follow are drawn in the theme the walk checks.
   { screen: "household administration with a saved appearance", address: "/admin", async arrive({ admin }) {
@@ -711,8 +783,18 @@ const entries: Entry[] = [
     await admin.getByRole("alert").filter({ hasText: "The display must go dark later than its screensaver starts." }).waitFor();
     return admin;
   } },
+  // Night hours are never saved in the walk: a walk that runs in the evening would find its pages dark.
+  { screen: "household administration with an error in night hours", address: "/admin/displays/idle", fieldInError: "nightTo", async arrive({ admin }) {
+    const { screensaverAfter, nightStarts, save } = idleControls(admin, 1);
+    await screensaverAfter.fill("10");
+    await nightStarts.fill("22:00");
+    await save.click();
+    await admin.getByRole("alert").filter({ hasText: "Enter the time the night ends, or leave both empty for no night hours." }).waitFor();
+    assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
+    return admin;
+  } },
   { screen: "household administration with saved idle settings", address: "/admin", async arrive({ admin }) {
-    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360 });
+    await setWallIdleSettings(admin, 1, { whenIdle: "both", screensaverAfterMinutes: 10, darkAfterMinutes: 360, nightHours: { from: "", to: "" } });
     assertTouchSized(...await Promise.all(Object.values(idleControls(admin, 1)).map(target)));
     return admin;
   } },
@@ -1169,8 +1251,8 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const wall = walk.wall;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
-    const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 30$/ });
-    const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+    const more = wall.getByRole("link", { name: /^\+\d more: \d events?, Wednesday, June 30$/ });
+    const hidden = Number((await more.getAttribute("aria-label"))?.match(/\d/)?.[0]);
     assert.ok(hidden >= 1 && hidden <= 7, `Expected "+N more" to count what June 30 hides, got ${hidden}`);
     assert.equal(await more.innerText(), `+${hidden} more`);
     const moreBox = await target(more);
@@ -1938,6 +2020,19 @@ const entries: Entry[] = [
     await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
     return unpaired;
   } },
+  // The connect page again for a wall display that is refused a code, as many as may wait from its address already.
+  { screen: "connect refused while too many wall displays wait", address: "/wall/connect", async arrive({ admin, unpaired, origin }) {
+    assert.ok(unpaired);
+    // Away from the pairing code page first, which would leave by itself once its cookie is gone.
+    await unpaired.goto("about:blank");
+    await admin.context().clearCookies({ name: "__Host-openskyframe-wall" });
+    await unpaired.goto(origin + "/wall");
+    await takeEveryWaitingPlace(unpaired, origin);
+    await unpaired.getByLabel("Server URL").fill(origin);
+    await unpaired.getByRole("button", { name: "Connect display" }).click();
+    await unpaired.getByRole("alert").filter({ hasText: "Too many wall displays are waiting to pair." }).waitFor();
+    return unpaired;
+  } },
 ];
 
 /**
@@ -1962,10 +2057,16 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 // The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
 // display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
 const administrationScreens = new Set([
-  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
-  "household administration with a status message", "household administration with an error", "layout editor",
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "sign-in after a change without a session",
+  "household administration",
+  "household administration with a status message", "household administration with an error",
+  "household administration with a wall display waiting to pair", "layout editor",
   "layout editor with every region on", "household administration with a wall PIN set",
+  "household administration with a wrong current password", "household administration with a new password that is too short",
+  "household administration with two new passwords that differ", "household administration with a changed administrator password",
+  "household administration in a refusal period",
   "household administration with a saved appearance", "household administration with an error in idle settings",
+  "household administration with an error in night hours",
   "household administration with saved idle settings", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "invalid wall display, from an appearance", "calendar-only mode not changed in administration",
@@ -2007,13 +2108,12 @@ export const walkedPages: ReadonlyMap<PageAddress, string> = new Map(entries.toR
 /**
  * The walk runs in three parts, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split, and in two halves the first half took 326 to 359 s in CI (#409).
- * The second part starts at the wall layout editor in a refusal period and the third at the confirmation that removes
- * checked items, after the refusals of the lists pages (#379), so that the parts take about as long as each other: the
- * entries they check take about 217 s, 226 s and 206 s on a development machine, with the end of the third, from the
- * lists index, as measured for #409. Every part after the first also opens the earlier parts' entries, which takes
- * about 20 s in the second and 35 s in the third.
+ * The second part starts at the wall layout editor in a refusal period and the third at the item form, after the
+ * refusals of the lists pages (#379) and the rename form, so that the parts take about as long as each other: with the
+ * third at the confirmation before the rename form, it took about 40 s more than the second. Every part after the first
+ * also opens the earlier parts' entries, which takes about 20 s in the second and 35 s in the third.
  */
-const partsStartAt = ["wall layout editor in a refusal period", "remove checked items confirmation"];
+const partsStartAt = ["wall layout editor in a refusal period", "item form"];
 export const walkParts = ["first", "second", "third"] as const;
 export type WalkPart = typeof walkParts[number];
 
@@ -2033,6 +2133,8 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
   assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
     "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
+  // A page that does not load in time says which requests reached the server.
+  for (const browser of [walk.admin.context(), walk.display]) explainLoadTimeouts(browser);
   const starts = [0, ...partsStartAt.map((screen) => entries.findIndex((entry) => entry.screen === screen)), entries.length];
   assert.ok(starts.every((at, index) => index === 0 || at > starts[index - 1]),
     `Expected the walk to hold ${partsStartAt.map((screen) => `"${screen}"`).join(" and ")}, in that order and after its first entry`);

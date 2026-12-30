@@ -16,8 +16,6 @@ import type { Fall, FallingPiece } from "./falling-motion.ts";
 export const mostInASecond = 1.75;
 /** The same for a week, a day or an agenda, whose cards are larger, with more lines on each, so that the picture comes as near to its count as it never does over a month. */
 export const mostInOtherViews = 1.4;
-/** The same for the opening, in which all letters are on their way at once, and the entries take on their colours. */
-export const mostInOpening = 1.6;
 /** The moments of a round are looked at in bins of so many seconds. */
 export const bin = 1 / 8;
 /** The screen is counted in so many cells across, and down, and a part of it, a third each way, is four by four of them. */
@@ -77,55 +75,12 @@ export function edgesOf({ width, height, data }: Pixels, grounds: readonly (read
   return most;
 }
 
-/**
- * Counts the edges in each patch of a larger picture, which is looked at a few rows at a time, from its top down. Here
- * nothing is left out: what runs over from one thing on it to the next counts as it is painted.
- */
-export function edgesByPatch({ width, height, pixelRatio }: { width: number; height: number; pixelRatio: number }, across: number, down: number) {
-  const patches = Array.from({ length: across * down }, (): Edges => ({ along: 0, across: 0 }));
-  // Of each column: the last extreme of its light, and whether it was going up or down.
-  const [extremes, goings] = [new Float32Array(width), new Int8Array(width)];
-  return {
-    patches,
-    look({ height: rows, data }: Pixels, top: number) {
-      for (let row = 0; row < rows; row++) {
-        const patchRow = Math.min(down - 1, Math.floor((top + row) * down / height)) * across;
-        let [extreme, going] = [0, 0];
-        for (let column = 0; column < width; column++) {
-          const at = (row * width + column) * 4;
-          const now = 0.2126 * linear[data[at]] + 0.7152 * linear[data[at + 1]] + 0.0722 * linear[data[at + 2]];
-          const patch = patches[patchRow + Math.floor(column * across / width)];
-          if (column === 0) extreme = now;
-          if (top + row === 0) extremes[column] = now;
-          const [change, fromAbove] = [now - extreme, now - extremes[column]];
-          if (change !== 0) {
-            const way = change > 0 ? 1 : -1;
-            if (way === going) extreme = now;
-            else if (change * way >= 0.1 && Math.min(now, extreme) < 0.8) {
-              [extreme, going] = [now, way];
-              patch.along += 0.5 / pixelRatio;
-            }
-          }
-          if (fromAbove !== 0) {
-            const way = fromAbove > 0 ? 1 : -1;
-            if (way === goings[column]) extremes[column] = now;
-            else if (fromAbove * way >= 0.1 && Math.min(now, extremes[column]) < 0.8) {
-              [extremes[column], goings[column]] = [now, way];
-              patch.across += 0.5 / pixelRatio;
-            }
-          }
-        }
-      }
-    },
-  };
-}
-
 /** Something on its way, by its middle: where it is, how far it is turned, and its size. */
 type Moving = { x: number; y: number; angle: number; width: number; height: number };
 
-/** Counts what flashes in each cell of the screen in each bin of a round, or of the opening, in flashes of a part. */
-export function flashCount(screen: { width: number; height: number }, lasts: number) {
-  const counts = new Float32Array(Math.ceil(lasts / bin) * cells ** 2);
+/** Counts what flashes in each cell of the screen in each bin of a round, in flashes of a part. */
+function flashCount(screen: { width: number; height: number }) {
+  const counts = new Float32Array(Math.ceil(roundLasts / bin) * cells ** 2);
   const [wide, tall] = [screen.width / cells, screen.height / cells];
   // A flash is a quarter of a part getting lighter, and a quarter darker.
   const flash = screen.width * screen.height / 9 / 4;
@@ -157,7 +112,7 @@ export function flashCount(screen: { width: number; height: number }, lasts: num
 
 /** Counts what the pieces of a round flash, a little at a time. */
 export function* flashesOf(falls: readonly Fall[], pieces: readonly FallingPiece[], edges: readonly Edges[], screen: { width: number; height: number }): Generator<void, Float32Array> {
-  const { counts, add } = flashCount(screen, roundLasts);
+  const { counts, add } = flashCount(screen);
   for (const fall of falls) {
     const { width, height, inPlace } = pieces[fall.index];
     /** The two sides that a piece draws in as it folds, or puts out as it unfolds, each as a line on its way. It lies still in its place meanwhile. */

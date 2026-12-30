@@ -89,7 +89,7 @@ export function cardsByDate(page: string) {
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     starts: card.match(/<time datetime="[^"]+">([^<]+)<\/time>/)?.[1].replace(/\s/g, " "),
-  }))]));
+  }))] as const).filter(([, dated]) => dated.length));
 }
 
 /** The dates of a month view on which an event's title is on a card. */
@@ -104,17 +104,20 @@ export function linksOf(page: string) {
 
 /** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */
 export function toolbarOf(page: string) {
-  return page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+  // What a calendar view's head holds for a script that fails has a header too.
+  const main = page.slice(page.indexOf("<main"));
+  return main.slice(main.indexOf("<header"), main.indexOf("</header>"));
 }
 
 /**
  * A wall page without its calendar-only switch's return address, which is the address the page was asked for
  * (spec #82), and without the calendar view its navigation bar carries to the other destinations, which is the view
- * that address names, with or without its date (the owner's ruling: follow today), so that two addresses of the one
- * calendar view can be compared.
+ * that address names, with or without its date (the owner's ruling: follow today), and without the address that the
+ * message of a script that failed opens again, so that two addresses of the one calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
   return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/g, "")
+    .replace(/<a class="retry" href="[^"]*">/, '<a class="retry">')
     .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 
@@ -248,6 +251,15 @@ export async function seriesHousehold(
     restart() {
       app.close();
       app = open();
+    },
+    /** The server stops, a command does its work on the data directory, and the server starts again. */
+    async whileStopped<Result>(work: () => Promise<Result>) {
+      app.close();
+      try {
+        return await work();
+      } finally {
+        app = open();
+      }
     },
     /** Lets time pass on the clock that the limit on wrong passwords runs on. */
     pass(duration: number) { time += duration; },

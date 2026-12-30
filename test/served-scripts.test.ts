@@ -172,7 +172,7 @@ function openDisconnectedPage(
     return found;
   };
   // What the pages run here do not hold: the month view's snapshot holds no week view, for one, nor any weeks.
-  const absent = ["[data-paired", "[data-calendar-behind", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".week-view", ".calendar > table"];
+  const absent = ["[data-paired", "[data-calendar-behind", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".day-view", ".week-view", ".hours-room", ".calendar > table"];
   const root = { dataset: {}, ...element("html") };
   const listeners: { type: string; listener: (event: object) => void }[] = [];
   const visibilityListeners: (() => void)[] = [];
@@ -458,7 +458,8 @@ test("the wall script contains the behaviour that keeps an all-day event's lengt
 
 test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
   const served = await servedToWallDisplay(t);
-  const [, monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
+  // Before it, the script that waits for the stylesheet and the one that says the calendar is not shown.
+  const [, , monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
   const [disconnectedPageScript, ...otherDisconnectedPageScripts] = inlineScripts(served.disconnectedPage);
   assert.deepEqual([otherMonthViewScripts, otherDisconnectedPageScripts], [[], []]);
   // The month view as the server rendered it a second and a half ago, on a wall display whose browser can install

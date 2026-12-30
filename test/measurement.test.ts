@@ -8,11 +8,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
+import { idleSettingsAttributes } from "../src/browser/stated-idle-settings.ts";
+import { hookDataKey } from "../src/browser/wall-markup.ts";
 import { clientDirectories, saveClientConfiguration, setupRequestFile } from "../src/client/client-configuration.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { benchmarkHousehold, benchmarkPassword, copiedDataDirectory } from "./benchmark-fixture.ts";
 import type { WallDisplayBrowser } from "./install-check.ts";
-import { measure, ownClientFolders, readMeasurementArguments } from "./measurement.ts";
+import { measure, measuredFirefoxSettings, ownClientFolders, readMeasurementArguments } from "./measurement.ts";
 import { MeasurementFailure, openStep } from "./measurement-run.ts";
 import { testCertificates } from "./test-certificates.ts";
 import {
@@ -260,6 +263,10 @@ test("a client to be measured as it is set up is refused before anything is star
   assert.ok(!existsSync(join(directory, "data")));
 });
 
+test("the harness's own Firefox does not check whether a page suits its Reader View, which can hold a page for seconds and which the packaged client's does not", () => {
+  assert.deepEqual(measuredFirefoxSettings, { "reader.parse-on-load.enabled": false });
+});
+
 test("a run that ended for want of time warns on its run's page of every pair of views without a sample, and another does not", () => {
   const short: MeasurementRecord = { ...wholeRecord(), ended: "out of time" };
   assert.equal(lackingWarning(short), undefined);
@@ -271,20 +278,35 @@ test("a run that ended for want of time warns on its run's page of every pair of
   assert.equal(lackingWarning({ ...short, ended: "failed" }), undefined);
 });
 
-test("a run that ends before it measures names the step it was at", { timeout: 120_000 }, async (t) => {
+/**
+ * An installation that holds the benchmark household, and a client that kept its pairing and shows its calendar, without a
+ * browser: its page's root element states the attributes given, and the page opened after it, the month's, never comes.
+ */
+async function pairedClient(t: TestContext, { stated = {}, monthOpens }: { stated?: Record<string, string>; monthOpens: () => void }) {
   const directory = copiedDataDirectory(t, (await benchmarkHousehold()).directory);
   const certificates = testCertificates(directory);
   const server = await startAdministrationServer({ directory, host: "127.0.0.1", port: 0, ...certificates });
   t.after(() => server.close());
-  // A client that kept its pairing and shows its calendar, and whose next page, which is the month's, never opens.
-  const stop = new AbortController();
   const shown = { or: () => shown, filter: () => shown, count: async () => 1 };
   const absent = { ...shown, count: async () => 0 };
   const page = {
-    bringToFront: async () => undefined, url: () => `${server.origin}/wall/calendar`, locator: () => shown, getByRole: () => absent, getByLabel: () => absent, evaluate: async () => ({}),
-    context: () => ({ newPage: () => { stop.abort(); return new Promise(() => undefined); } }),
+    bringToFront: async () => undefined, url: () => `${server.origin}/wall/calendar`, locator: () => shown, getByRole: () => absent, getByLabel: () => absent, evaluate: async () => stated,
+    context: () => ({ newPage: () => { monthOpens(); return new Promise(() => undefined); } }),
   };
   const wallDisplay = { packagedClient: true, start: async () => ({ page, context: { close: async () => undefined } }) } as unknown as WallDisplayBrowser;
-  await assert.rejects(measure({ address: server.origin, certificateAuthority: certificates.caPath, administratorPassword: benchmarkPassword, wallDisplay, stop: stop.signal, report: () => undefined }),
+  return { address: server.origin, certificateAuthority: certificates.caPath, administratorPassword: benchmarkPassword, wallDisplay, report: () => undefined };
+}
+
+test("a run that ends before it measures names the step it was at", { timeout: 120_000 }, async (t) => {
+  const stop = new AbortController();
+  await assert.rejects(measure({ ...await pairedClient(t, { monthOpens: () => stop.abort() }), stop: stop.signal }),
     (error: unknown) => error instanceof MeasurementFailure && error.step === openStep("month"));
+});
+
+test("a wall display that kept its pairing and has night hours is refused before anything is measured, saying where they are set", { timeout: 120_000 }, async (t) => {
+  const stated = Object.fromEntries(idleSettingsAttributes({ ...defaultIdleSettings, nightHours: { from: "22:00", to: "06:00", timezone: "Europe/Berlin" } })
+    .flatMap(([hook, value]) => value === undefined ? [] : [[hookDataKey(hook), value]]));
+  const stop = new AbortController();
+  await assert.rejects(measure({ ...await pairedClient(t, { stated, monthOpens: () => stop.abort() }), stop: stop.signal }),
+    (error: unknown) => error instanceof MeasurementFailure && /night hours from 22:00 to 06:00.*Household administration/.test(error.message));
 });

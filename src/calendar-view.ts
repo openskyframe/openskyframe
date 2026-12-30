@@ -25,6 +25,7 @@ import {
 import { profileLabel } from "./profiles-view.ts";
 import { wallFrameContents, wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
+import { calendarFallback } from "./wall-view.ts";
 import { weekView } from "./week-view.ts";
 
 /** What one kind of calendar view decides for a view of that kind. */
@@ -143,8 +144,11 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
  * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as
  * a form names its return view. Its pressed state says whether those events are shown, and its name holds the words
  * it shows and says what pressing it does and for whom. Its text is the profile's name and, when hidden, the word
- * hidden, so that nothing is told by colour alone. After a save that the filter hides, it says so at its end, where
- * there is room for the words: the toolbar's receipt says only what was done. Nothing without profiles.
+ * hidden, so that nothing is told by colour alone. The buttons but Show everyone are in a box of their own, which scrolls
+ * sideways where the month has no room for more than one row of them (filterRowAttribute). A browser may make a box that
+ * scrolls a stop of the Tab key, which this one, having no name, is not: its buttons scroll it. After a save that the
+ * filter hides, it says so at its end, where there is room for the words: the toolbar's receipt says only what was done.
+ * Nothing without profiles.
  */
 function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter, savedIsHidden: boolean) {
   if (!profiles.length) return "";
@@ -169,7 +173,9 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
     <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
       <input type="hidden" name="${wallFormFields.month}" value="${month}">${kind ? `
       <input type="hidden" name="${wallFormFields.view}" value="${kind}">
-      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}${savedIsHidden ? `
+      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}
+      <div class="profile-filter-choices" tabindex="-1">${buttons.join("")}
+      </div>${showEveryone}${savedIsHidden ? `
       <p class="receipt" role="status">${hiddenByFilterNote}</p>` : ""}
     </form>`;
 }
@@ -223,7 +229,10 @@ export type DrawnCalendarView = Parameters<typeof calendarViewFrame> extends [un
 
 /** The live page of a calendar view. */
 export function calendarViewPage(...drawn: DrawnCalendarView) {
-  return wallFramePage({ ...calendarViewFrame(wallHooks.pairedCalendar, ...drawn), guardLiveView: true });
+  const [view, , , , , , { returnTo }] = drawn;
+  return wallFramePage({
+    ...calendarViewFrame(wallHooks.pairedCalendar, ...drawn), guardLiveView: true, fallback: calendarFallback(returnTo ?? calendarViewUrl(view)),
+  });
 }
 
 /** The same calendar view as the frame behind an event panel holds it (event-panel.ts). */
