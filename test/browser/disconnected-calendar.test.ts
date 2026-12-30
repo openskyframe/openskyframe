@@ -351,8 +351,29 @@ function serveWorker(t: TestContext, served: () => ServedWorker) {
   });
 }
 
-/** Has the page open the lists, by an address and not by its link: once the page has noticed the outage, it has no link left. */
-const openLists = (wall: Page) => wall.evaluate(() => { setTimeout(() => location.assign("/wall/lists"), 0); });
+/**
+ * Has the calendar opened as `open` does it, and waits for the end of its opening check with the server. The page's clock
+ * stands still from before it opens, so that it never comes to another check: when the server stops, it cannot notice, and
+ * it leaves only as the test has it leave.
+ */
+async function openToStay(wall: Page, open: () => Promise<unknown>) {
+  await wall.clock.install();
+  await wall.clock.pauseAt(Date.now() + 1000);
+  const openingCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+  await open();
+  await (await openingCheck).finished();
+  await storedSnapshot(wall, "calendar");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+}
+
+/** Presses the link to the lists, whose address is then answered with the disconnected calendar. */
+async function openListsDisconnected(wall: Page) {
+  assert.equal(new URL(wall.url()).pathname, wallCalendarPath);
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+  await wall.waitForURL((url) => url.pathname === "/wall/lists");
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  assert.equal(new URL(wall.url()).pathname, "/wall/lists");
+}
 
 // The worker claims no open page (#538), so the page that brings the first one is in no worker's charge.
 test("a display that has just been paired, on the page that brings its first service worker, opens the disconnected calendar when the server stops answering and its next page is opened", { timeout: 60_000 }, async (t) => {
@@ -361,35 +382,33 @@ test("a display that has just been paired, on the page that brings its first ser
   // The pairing page asks for the worker too, and gets none.
   const { wall, stopServer } = await pairedEditingWall(t);
   served = "unchanged";
-  await wall.reload();
-  await storedSnapshot(wall, "calendar");
-  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await openToStay(wall, () => wall.reload());
   assert.equal(await wall.evaluate(() => navigator.serviceWorker.controller), null);
 
   await stopServer();
-  await openLists(wall);
-  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  await openListsDisconnected(wall);
 });
 
 test("a service worker that changed on the server while a wall page is open answers the next page that is opened", { timeout: 60_000 }, async (t) => {
   let served: ServedWorker = "unchanged";
   serveWorker(t, () => served);
   const { wall: paired, origin, stopServer } = await pairedEditingWall(t);
-  const wall = await replaceWithNewPage(paired, origin + wallCalendarPath);
-  await storedSnapshot(wall, "calendar");
-  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  const wall = await replaceWithNewPage(paired);
+  await openToStay(wall, () => wall.goto(origin + wallCalendarPath));
 
   served = "changed";
   // The page stays open while the browser looks for a changed worker and puts it in place of the one before.
   await wall.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    const before = registration.active;
+    Object.assign(globalThis, { registration, before: registration.active });
     await registration.update();
-    while (registration.active === before || registration.active?.state !== "activated") await new Promise((resolve) => { setTimeout(resolve, 50); });
+  });
+  await wall.waitForFunction(() => {
+    const { registration, before } = globalThis as unknown as { registration: ServiceWorkerRegistration; before: ServiceWorker };
+    return registration.active !== before && registration.active?.state === "activated";
   });
 
   await stopServer();
-  await openLists(wall);
-  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  await openListsDisconnected(wall);
   assert.equal(await wall.locator("meta[name=changed-worker]").count(), 1);
 });
