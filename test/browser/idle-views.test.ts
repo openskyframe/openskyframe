@@ -105,9 +105,7 @@ async function pictureIsThePage(t: TestContext, wall: Page, admin: Page, { cards
   }
   for (const [name, { differ }] of Object.entries(found)) assert.ok(differ < (name === "calendar" ? limit : 0.12), `${name}: ${differ}`);
   // A card without its words, or none, can differ by less: a card's colour is near the calendar's.
-  // A card can end on a part of a px, which the page and the picture round each in its own way: its outermost px is no word.
-  const inside = Object.fromEntries(Object.entries(boxes).map(([name, { x, y, width, height }]) => [name, { x: x + 1, y: y + 1, width: width - 2, height: height - 2 }]));
-  const words = await written(admin, pictures, inside);
+  const words = await written(admin, pictures, boxes);
   t.diagnostic(JSON.stringify(words));
   for (const [name, [onPage, onPicture]] of Object.entries(words)) assert.ok(onPage > 0.005 && onPicture > 0.8 * onPage && onPicture < 1.25 * onPage, `${name}: ${onPage} of it is written on the page, and ${onPicture} in the picture`);
   // The calendar neither moves nor gets another size as the picture opens: only its entries take on other colours.
@@ -236,9 +234,8 @@ test("the picture of a day view that a window with too little height for the hou
     return { toolbar: toolbar.getBoundingClientRect().bottom, date: date.getBoundingClientRect().top };
   });
   assert.ok(scrolled.toolbar < 0 && Math.abs(scrolled.date) <= 1, JSON.stringify(scrolled));
-  // Its letters are twice as large, in half as wide a calendar: more of it is the edge of one. And the page is scrolled to a
-  // part of a px here, which it rounds otherwise than the picture: its words stand a px apart.
-  await pictureIsThePage(t, wall, admin, { cards: 1, limit: 0.04 });
+  // Its letters are twice as large, in half as wide a calendar: more of it is the edge of one.
+  await pictureIsThePage(t, wall, admin, { cards: 1, limit: 0.03 });
 });
 
 // The pictures above differ from the page by less than their limit without it: only the shading and the lines between dates depend on it.

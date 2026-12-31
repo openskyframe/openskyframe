@@ -608,7 +608,8 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
   .view-selector a:nth-child(2) { border-top-right-radius: var(--radius-card); }
   .view-selector a:nth-child(3) { margin-left: 0; border-bottom-left-radius: var(--radius-card); }
   .view-selector a:nth-child(4) { border-bottom-right-radius: var(--radius-card); }
-  .view-selector a:nth-child(n + 3) { order: 2; margin-top: -1.5px; }
+  /* The second row lies over the first one's line by whole px, so that all under the toolbar stays on whole px too. */
+  .view-selector a:nth-child(n + 3) { order: 2; margin-top: -2px; }
   .month-steps a:not(.step) { padding: 0 var(--space-8); }
 }
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text

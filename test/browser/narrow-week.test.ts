@@ -123,7 +123,6 @@ const problemsOn = (page: Page) => page.evaluate(() => {
 const sizesOn = (page: Page) => page.evaluate(() => Object.fromEntries([".week h2", ".week .short-weekday", ".hours > li"].map((selector) =>
   [selector, parseFloat(getComputedStyle(document.querySelector(`main:not([hidden]) ${selector}`)!).fontSize)])));
 
-const drawnSizes = new Map<string, Record<string, number>>();
 for (const textSize of [100, 150, 200]) {
   test(`with text at ${textSize}%, in both fonts and windows from 320 to 1920 px wide, each date of the week is whole in its column, each event's name is whole or ends in an ellipsis, and each link of the view selector is whole in the toolbar, also on the disconnected calendar`, { timeout: 180_000 }, async (t) => {
     const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1000 }, textSize });
@@ -138,11 +137,6 @@ for (const textSize of [100, 150, 200]) {
           await wall.setViewportSize({ width, height: 1000 });
           await settled(wall);
           problems.push(...(await problemsOn(wall)).map((problem) => `${screen}, ${font}, ${width} px: ${problem}`));
-          if (screen === "week") {
-            const sizes = await sizesOn(wall);
-            drawnSizes.set(`${font} ${width} ${textSize}`, sizes);
-            t.diagnostic(`${font}, ${width} px: ${JSON.stringify(sizes)}`);
-          }
         }
       }
     };
@@ -177,11 +171,84 @@ for (const textSize of [100, 150, 200]) {
   });
 }
 
-test("text that a person made larger is drawn larger in every one of these windows", () => {
+test("text that a person made larger is drawn larger in every one of these windows", { timeout: 120_000 }, async (t) => {
+  // Each text size is a browser's own. The three stand open together, and only their sizes are read.
+  const drawn = await Promise.all([100, 150, 200].map(async (textSize) => {
+    const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1000 }, textSize });
+    const wall = await replaceWithNewPage(household.wall, `${household.origin}/wall/calendar?view=week&date=${date}`);
+    await wall.locator(".week h2").first().waitFor();
+    const sizes = new Map<string, Record<string, number>>();
+    for (const font of widgetFonts) {
+      await wall.evaluate((font) => { document.documentElement.style.fontFamily = `"${font}"`; }, font);
+      assert.ok(await isDrawnIn(wall, font), `${font} is not the font drawn`);
+      for (const width of widths) {
+        await wall.setViewportSize({ width, height: 1000 });
+        await settled(wall);
+        sizes.set(`${font} ${width}`, await sizesOn(wall));
+      }
+    }
+    return sizes;
+  }));
   for (const font of widgetFonts) for (const width of widths) {
-    const [usual, larger, largest] = [100, 150, 200].map((textSize) => drawnSizes.get(`${font} ${width} ${textSize}`));
-    assert.ok(usual && larger && largest);
+    const [usual, larger, largest] = drawn.map((sizes) => sizes.get(`${font} ${width}`)!);
+    t.diagnostic(`${font}, ${width} px: ${JSON.stringify([usual, larger, largest])}`);
     for (const what of Object.keys(usual)) assert.ok(usual[what] < larger[what] && larger[what] < largest[what], `${font}, ${width} px, ${what}: ${usual[what]}, ${larger[what]}, ${largest[what]} px`);
+  }
+});
+
+// The wall display's own screen, which is wide enough for all of it: nothing that a narrow window changes is changed there.
+test("at 1920 by 1080 and 100% text the week has its full dates, its hours on one line and the usual room beside its events' words, and every view has the view selector in one row, in both fonts", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  fillWeek(household.dataDirectory);
+  let wall = household.wall;
+  for (const view of ["month", "day", "agenda", "week"]) {
+    wall = await replaceWithNewPage(wall, `${household.origin}/wall/calendar?view=${view}&date=${date}`);
+    await wall.waitForFunction(() => document.querySelector("main")?.checkVisibility() && document.querySelector(".calendar"));
+    for (const font of widgetFonts) {
+      const at = `${view}, ${font}`;
+      await wall.evaluate((font) => { document.documentElement.style.fontFamily = `"${font}"`; }, font);
+      await settled(wall);
+      assert.ok(await isDrawnIn(wall, font), `${font} is not the font drawn`);
+      const { links, corners, title } = await wall.evaluate(() => ({
+        links: [...document.querySelectorAll(".view-selector a")].map((link) => {
+          const { top, height } = link.getBoundingClientRect();
+          return { top, height, padding: getComputedStyle(link).padding };
+        }),
+        corners: getComputedStyle(document.querySelector(".view-selector")!).borderTopLeftRadius,
+        title: getComputedStyle(document.querySelector("h1")!).fontSize,
+      }));
+      assert.deepEqual(links, links.map(() => ({ top: links[0].top, height: 56, padding: "0px 24px" })), at);
+      assert.equal(links.length, 4, at);
+      assert.deepEqual([corners, title], ["999px", "49.5px"], at);
+      if (view !== "week") continue;
+      const week = await wall.evaluate(() => {
+        const linesOf = (element: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return new Set([...range.getClientRects()].filter(({ width }) => width > 0).map(({ bottom }) => Math.round(bottom))).size;
+        };
+        const each = <Found>(selector: string, find: (element: Element, style: CSSStyleDeclaration) => Found) =>
+          [...new Set([...document.querySelectorAll(selector)].map((element) => JSON.stringify(find(element, getComputedStyle(element)))))].map((found) => JSON.parse(found) as Found);
+        return {
+          dates: [...document.querySelectorAll<HTMLElement>(".week h2 time")].map((time) => time.innerText),
+          headings: each(".week h2", (_, { fontSize, padding }) => [fontSize, padding]),
+          hours: each(".week-view > .hours > li", (hour, { fontSize, paddingLeft }) => [fontSize, paddingLeft, linesOf(hour)]),
+          sides: each(".week-view", (_, { paddingLeft, paddingRight, gridTemplateColumns }) => [paddingLeft, paddingRight, gridTemplateColumns.split(" ")[0]]),
+          entries: each(".week .blocks > li:not(.more), .lanes > li:not(.more)", (_, { paddingLeft, paddingRight }) => [paddingLeft, paddingRight]),
+          titles: each(".week .event-title", (title, { fontSize }) => [fontSize, getComputedStyle(title, "::after").content]),
+          times: each(".week .blocks .event-timing", (_, { position, paddingLeft }) => [position, paddingLeft]),
+        };
+      });
+      assert.deepEqual(week, {
+        dates: weekdays,
+        headings: [["27px", "0px 8px"]],
+        hours: [["16.875px", "8px", 1]],
+        sides: [["24px", "24px", "88px"]],
+        entries: [["16px", "8px"]],
+        titles: [["19.125px", "none"]],
+        times: [["static", "16px"]],
+      }, at);
+    }
   }
 });
 
