@@ -8,8 +8,8 @@ export type DisconnectedCalendarDelivery = {
   wallDisplayPaths: string[];
   /**
    * The paths a one-press control of a wall page posts its form to. Such a post is not queued and not sent again:
-   * when the server cannot be reached the wall display lands on the disconnected calendar page. A form posted
-   * anywhere else is left to the browser.
+   * when the server cannot be reached, or took the post and its answer never arrived, the wall display lands on the
+   * disconnected calendar page. A form posted anywhere else is left to the browser.
    */
   onePressPaths: string[];
   /** How an address asks for the disconnected calendar page itself. Answered at once, without asking the server. */

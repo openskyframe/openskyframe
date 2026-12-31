@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -336,4 +338,42 @@ export async function pairedEditingWall(t: TestContext, options: HouseholdOption
   await allowWallEditing(admin);
   if (options.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
   return household;
+}
+
+/**
+ * A server that takes a press and falls silent. Once `fallSilentAtPress` is called, the next post to `path` is handled
+ * whole, so that what it changes is stored, and neither it nor any later request is answered, on connections that stay
+ * open, until `answerAgain`. `posts` holds the path of every post the server received from the press on.
+ */
+export function serverSilentAfterPress(t: TestContext, path: string) {
+  let is: "answering" | "awaiting the press" | "silent" = "answering";
+  const posts: string[] = [];
+  let taken = (_status: number): void => undefined;
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event !== "request" || is === "answering" && posts.length === 0) return Reflect.apply(emit, this, [event, ...given]);
+    const [request, response] = given as [IncomingMessage, ServerResponse];
+    const { pathname } = new URL(request.url ?? "", "https://wall.invalid");
+    const isPress = is === "awaiting the press" && request.method === "POST" && pathname === path;
+    if (request.method === "POST") posts.push(pathname);
+    if (isPress) {
+      is = "silent";
+      // The handler has done its work by the time it sends its reply, which goes nowhere.
+      response.writeHead = ((status: number) => { taken(status); return response; }) as typeof response.writeHead;
+      response.write = () => true;
+      response.end = () => response;
+    } else if (is === "silent") {
+      return true;
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  return {
+    posts,
+    /** Resolves to the status of the answer that was withheld, once the press is handled. */
+    fallSilentAtPress() {
+      is = "awaiting the press";
+      return new Promise<number>((resolve) => { taken = resolve; });
+    },
+    answerAgain() { is = "answering"; },
+  };
 }

@@ -270,7 +270,7 @@ export type RenderedView =
   | MealPlanView
   | ListsConfirmationView
   | ChoresView
-  | Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">
+  | Pick<DisconnectedView, "kind" | "shows" | "unansweredPress">
   | WithoutAccessView;
 
 /**
@@ -423,7 +423,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "unansweredPress">): DisconnectedView {
     return {
       ...view,
       show(shown) {

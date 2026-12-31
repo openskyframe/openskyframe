@@ -330,12 +330,12 @@ export type DisconnectedView = {
    */
   shows: CarriedCalendarView | undefined;
   /**
-   * What the page says when it is the answer to a one-press post that could not reach the server, so that nothing was
-   * saved, as its address tells (`nothingSavedWords`): the service worker answers such a post with this page, and
-   * sends it no further. Such a page never loads itself again, which would send the post. Undefined on a page that
-   * answers none.
+   * What the page says when it stands in for the server's answer to a one-press post, which never arrived, so that the
+   * change may or may not be saved, as its address tells (`unansweredPressWords`): the service worker answers such a
+   * post with this page, and never sends it again. Such a page never loads itself again, which would send the post.
+   * Undefined on a page that answers none.
    */
-  nothingSaved?: string;
+  unansweredPress?: string;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };

@@ -8,7 +8,7 @@ import { agendaView } from "./agenda-view.ts";
 import { shorterHeadings } from "./browser/calendar-heading.ts";
 import {
   calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewTodayUrl, calendarViewUrl,
-  newWallEventUrl, returnViewParameters, wallCalendarPath, wallProfileFilterPath, type CalendarViewAddress,
+  carryingCalendarView, newWallEventUrl, returnViewParameters, wallCalendarPath, wallProfileFilterPath, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { dayView } from "./day-view.ts";
@@ -141,14 +141,14 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
 
 /**
  * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
- * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as
- * a form names its return view. Its pressed state says whether those events are shown, and its name holds the words
- * it shows and says what pressing it does and for whom. Its text is the profile's name and, when hidden, the word
- * hidden, so that nothing is told by colour alone. The buttons but Show everyone are in a box of their own, which scrolls
- * sideways where the month has no room for more than one row of them (filterRowAttribute). A browser may make a box that
- * scrolls a stop of the Tab key, which this one, having no name, is not: its buttons scroll it. After a save that the
- * filter hides, it says so at its end, where there is room for the words: the toolbar's receipt says only what was done.
- * Nothing without profiles.
+ * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as a
+ * form names its return view, and in the address it is posted to, for a press that cannot reach the server. Its pressed
+ * state says whether those events are shown, and its name holds the words it shows and says what pressing it does and
+ * for whom. Its text is the profile's name and, when hidden, the word hidden, so that nothing is told by colour alone.
+ * The buttons but Show everyone are in a box of their own, which scrolls sideways where the month has no room for more
+ * than one row of them (filterRowAttribute). A browser may make a box that scrolls a stop of the Tab key, which this
+ * one, having no name, is not: its buttons scroll it. After a save that the filter hides, it says so at its end, where
+ * there is room for the words: the toolbar's receipt says only what was done. Nothing without profiles.
  */
 function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter, savedIsHidden: boolean) {
   if (!profiles.length) return "";
@@ -170,7 +170,7 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
       <button type="submit" name="${profileFilterFields.show}" value="${profileFilterValues.everyone}">Show everyone</button>` : "";
   const { month, view: kind, date } = returnViewParameters(view);
   return `
-    <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
+    <form class="profile-filter" method="post" action="${escapeHtml(carryingCalendarView(wallProfileFilterPath, view))}" aria-label="Profile filter">
       <input type="hidden" name="${wallFormFields.month}" value="${month}">${kind ? `
       <input type="hidden" name="${wallFormFields.view}" value="${kind}">
       <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}
