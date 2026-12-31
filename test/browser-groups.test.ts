@@ -126,7 +126,8 @@ test("the month view, the install check and the certificate setup are a group of
   assert.deepEqual(filesOf(night), ["test/browser/all-day-low-window.test.ts", "test/browser/idle-night.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
-  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);
+  // The narrow week, on the page and in the picture (#534), is here because CI had room in this group (run 52882939816).
+  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts", "test/browser/narrow-week.test.ts"]);
   const changed = groupOf("test/browser/idle-changed-calendar.test.ts");
   assert.ok(changed);
   assert.deepEqual(filesOf(changed), ["test/browser/idle-changed-calendar.test.ts"]);
