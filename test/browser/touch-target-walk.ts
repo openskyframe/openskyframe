@@ -121,26 +121,18 @@ async function reflowFindings(page: Page) {
   return outside;
 }
 
-// The wall-only screens exempt from reflow at 320 CSS px: their toolbar keeps one row, which the wall display's one fixed
-// 1920 x 1080 screen always has room for. The owner decided that 1.4.10 does not apply to a page shown only on the wall
-// display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
+// The wall-only screens exempt from reflow at 320 CSS px. The owner decided that 1.4.10 does not apply to a page shown only
+// on the wall display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and
+// F4). Since the view selector stands on two rows there (#534), most views reflow all the same and are not listed.
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
-  "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
-  "month view with the widgets shown again", "month view with a series", "month view with lists widgets",
-  "month view with a lists widget whose list was deleted", "month view with profile labels in its widgets",
-  // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
-  // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
-  "agenda view", "agenda view with an event's details open", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
+  // Views (spec #81) whose entries, blocks or columns keep their width.
+  "agenda view", "agenda view with an event's details open", "day view of a crowded date",
   "week view with a crowded date", "agenda view with a crowded date", "disconnected agenda view",
   "disconnected agenda view with an event's details open", "disconnected day view of a crowded date",
   "disconnected week view with a crowded date",
-  // Spec #87's month views with meals, whose toolbar is the month view's.
-  "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
-  // The other views with meals (#179), whose toolbars are those of the same views without.
-  "week view with meals shown", "day view with meals shown", "agenda view with meals shown",
-  // The chores widget's month view (#165), whose toolbar is the month view's.
-  "month view with chores widgets",
+  // The other views with meals (#179).
+  "week view with meals shown", "agenda view with meals shown",
 ]);
 const reflowExemptionsUsed = new Set<string>();
 

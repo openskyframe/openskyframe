@@ -136,6 +136,35 @@ const weekPlaces = [
 .week-view${allDayScrolls} .lanes > li { position: relative; top: auto; z-index: 1; }`,
   ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
 ].join("\n");
+// The sizes that follow a width here go down in steps, each a container query in rem and a size in rem. A size in a
+// container's own unit would not do: Firefox enlarges it with the text, as it does any font size, past the width it was
+// taken from. A size of a narrow week, in rem, is `slope` for each rem of the centre's width and `from` besides. The three slopes are such
+// that in one window larger text always has larger dates and hours, and that "We", "30" and "AM" fit in DejaVu Sans.
+const narrowWeekTypes = {
+  date: { slope: 0.0793, from: 0.04, most: sizes.type.heading },
+  weekday: { slope: 0.0635, from: 0.0137, most: 1.2 },
+  hours: { slope: 0.057, from: 0.0225, most: sizes.type.secondary },
+} as const;
+const inThousandths = (rem: number) => Math.floor(rem * 1000 + 1e-6) / 1000;
+const narrowWeekSteps = Array.from({ length: 26 }, (_, index) => 18.5 - index / 2).map((width) => {
+  const declared = Object.entries(narrowWeekTypes).map(([name, { slope, from, most }]) => `--${name}-type: ${inThousandths(Math.min(most, slope * width + from))}rem;`);
+  return `@container centre (width < ${width + 0.5}rem) { .week-view { ${declared.join(" ")} } }`;
+}).join("\n");
+// An event's title in the week, by the width that its entry has for it. A browser draws the ellipsis of a title only beside
+// the whole of its first letter, "W" at the widest: together 2.11 times the letters' size. A little too narrow for that,
+// the title is smaller; narrower than `leastTitle`, it is the ellipsis alone, no larger than its room.
+const leastTitle = 1.8;
+const steps = (from: number, to: number, step: number) => Array.from({ length: Math.ceil((from - to) / step - 1e-6) }, (_, index) => from - index * step);
+const entryTitleSteps = [
+  ...steps(2.11 * sizes.type.event, leastTitle, 0.05).map((width) =>
+    `@container (width < ${inThousandths(width)}rem) { .week .event-title { font-size: ${inThousandths(Math.max(leastTitle, width - 0.05) / 2.11)}rem; } }`),
+  `@container (width < ${leastTitle}rem) {
+  .week .event-title { font-size: 0; }
+  .week .event-title::after { content: "…"; font-size: var(--type-event); }
+  .week li > :is(.event-timing, [role="paragraph"]) { position: absolute; clip-path: inset(50%); }
+}`,
+  ...steps(sizes.type.event, 0.2, 0.025).map((width) => `@container (width < ${inThousandths(width)}rem) { .week .event-title::after { font-size: ${inThousandths(width - 0.025)}rem; } }`),
+].join("\n");
 const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
 // The layout editor's schematic draws the reference frame at the width of its figure: a length in the frame is that
 // share of the figure's inline size. A row's unit is the frame's width, less its margins and the 11 gaps, over 12.
@@ -432,6 +461,8 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
   ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[2]} { display: inline; }
 }`).join("\n")}
 .access, .connection { color: var(--color-text-primary); font-size: var(--type-label); font-weight: 600; }
+/* A word that is wider than the line, such as "Disconnected" at large text in the narrowest window, breaks, as a heading's does. */
+.wall-calendar .connection { max-width: 100%; overflow-wrap: anywhere; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }
 .receipt { background: var(--fill-success); color: var(--color-success); }
@@ -564,6 +595,22 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
   .week-steps { flex-wrap: wrap; gap: var(--space-8); background: none; }
   .week-steps a, .week-steps a:first-child, .week-steps a:last-child { flex: 0 1 auto; margin-left: 0; border-radius: var(--radius-pill);
     white-space: normal; text-align: center; overflow-wrap: anywhere; }
+}
+/* The view selector in a centre too narrow for its four links in one row as they are (sizes.toolbar): first with less room
+   beside their words, then two over two, as wide as the toolbar's panel. The month steps have less room there too. */
+@container centre (width < ${sizes.toolbar.closeSelector}rem) { .view-selector a { padding: 0 var(--space-8); } }
+@container centre (width < ${sizes.toolbar.foldedSelector}rem) {
+  .view-selector { flex: 1 1 100%; flex-wrap: wrap; border-radius: var(--radius-card); }
+  .view-selector a { flex: 1 1 auto; padding: 0 2px; }
+  .view-selector::after { content: ""; order: 1; flex: 0 0 100%; }
+  .view-selector a:nth-child(n) { border-radius: 0; }
+  .view-selector a:nth-child(1) { border-top-left-radius: var(--radius-card); }
+  .view-selector a:nth-child(2) { border-top-right-radius: var(--radius-card); }
+  .view-selector a:nth-child(3) { margin-left: 0; border-bottom-left-radius: var(--radius-card); }
+  .view-selector a:nth-child(4) { border-bottom-right-radius: var(--radius-card); }
+  /* The second row lies over the first one's line by whole px, so that all under the toolbar stays on whole px too. */
+  .view-selector a:nth-child(n + 3) { order: 2; margin-top: -2px; }
+  .month-steps a:not(.step) { padding: 0 var(--space-8); }
 }
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
@@ -901,12 +948,40 @@ ${timedRegionPlaces}
   .week h2 .full-date { display: none; }
   .week h2 .short-date { display: inline; }
 }
+/* Where the centre is narrow for its text (sizes.weekView), the dates' columns take the room at the sides of the week and
+   most of the hours' column, whose labels are then on two lines, "10" over "AM", and each date has its weekday over its
+   number, in smaller type. An entry has less room beside its words, and its time begins under its title. */
+@container centre (width < ${sizes.weekView.narrow}rem) {
+  .week-view { --weekday-type: ${narrowWeekTypes.weekday.most}rem;
+    --hour-axis: calc(1.8 * var(--hours-type) + 3px); --entry-start: var(--space-8); --entry-end: var(--space-4); padding-inline: 0; }
+  .week-view > .hours > li { padding: 0 calc(100% - var(--hour-axis)) 0 2px; font-size: var(--hours-type); }
+  .week h2 { padding: 0 2px; font-size: var(--date-type); }
+  /* A date nearly fills its column: the focus outline of its link lies close about it, over the edges of the columns beside. */
+  .week h2:focus-within { z-index: 4; overflow: visible; }
+  .week h2 a { min-width: min(100%, var(--touch)); }
+  .week h2 a:focus-visible { outline-offset: 0; }
+  .week .short-weekday { display: block; font-size: var(--weekday-type); }
+  .week :is(.event-timing, [role="paragraph"]) { padding-inline: 0; }
+}
+/* Where it is narrower still, a weekday is two letters, "Th", which still tell each date from the others, and the letters
+   are as large as a column holds of "We" and of "30" in the widest of the common fonts, DejaVu Sans. */
+@container centre (width < ${sizes.weekView.twoLetters}rem) {
+  .week-view { --entry-start: 5px; --entry-end: 0px; }
+  .week h2 { padding: 0; }
+  .week .third-letter { display: none; }
+  .week .blocks > li, .lanes > li { margin-inline: 1px 0; }
+}
+${narrowWeekSteps}
+/* In a window as narrow as a phone's, text at its usual size is not as large as its column holds, so that larger text
+   still is larger there. */
+@container centre (width >= 14rem) and (width < 400px) { .week-view { --date-type: 1rem; --weekday-type: 0.85rem; } }
 /* Today's date in the agenda, the day view and the week view: filled, in heavier type, and in a week's column slim at
    its sides, so that a long date such as "September 30" keeps to the heading's two lines, centred, with corners small enough
    to hold the ends of those lines. */
 .agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
   border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 .week h2 time[aria-current] { padding-inline: var(--space-4); border-radius: var(--radius-date); text-align: center; }
+@container centre (width < ${sizes.weekView.twoLetters}rem) { .week h2 time[aria-current] { padding-inline: 1px; border-radius: 6px; } }
 .week h2 a { border-radius: var(--radius-date); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
 ${weekend.map((date) => `${date} > .blocks, ${date}::before`).join(", ")} { background: var(--fill-weekend); }
@@ -936,6 +1011,16 @@ ${weekend.map((date) => `${date} > .blocks, ${date}::before`).join(", ")} { back
   color: var(--color-text-primary); font-weight: 600; }
 .lanes > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
 .lanes > li.more > a:hover { background: var(--fill-accent); }
+/* An entry of the week, a block or a bar, is the container that the size of its title is queried on: a title that its room
+   cannot hold ends in an ellipsis, which the narrowest entries hold alone. Its link names it whole in each. */
+.week .blocks > li:not(.more), .lanes > li:not(.more) { container-type: inline-size; padding-inline: var(--entry-start) var(--entry-end); }
+.week li:not(.more) > strong > a { padding-inline: var(--entry-start) var(--entry-end); }
+@container centre (width < ${sizes.weekView.closeBlocks}rem) {
+  .week .blocks > ${hook(wallHooks.columns, 2)} { --entry-start: var(--space-8); --entry-end: var(--space-4); }
+  .week .blocks > ${hook(wallHooks.columns, 2)} > :is(.event-timing, [role="paragraph"]) { padding-inline: 0; }
+}
+@container centre (width < ${sizes.weekView.twoLetters}rem) { .week .blocks > ${hook(wallHooks.columns, 2)} { --entry-start: 5px; --entry-end: 0px; } }
+${entryTitleSteps}
 ${weekPlaces}
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */

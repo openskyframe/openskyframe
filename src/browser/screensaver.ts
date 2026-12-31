@@ -87,6 +87,12 @@ export type CalendarData = {
 /** A place on the page and its size, in CSS px. */
 export type PlaceBox = { x: number; y: number; width: number; height: number };
 
+/**
+ * The place of an entry. `words` is only there in a week, where the page has its words otherwise than usual, for want of room: how far
+ * from its edges they begin and end, how much further on its time begins, and the size of the letters of its title. That is 0 for an entry with room for no more than an ellipsis.
+ */
+export type EntryPlace = PlaceBox & { words?: { start: number; end: number; indent: number; title: number } };
+
 /** Where the page has the calendar and its heading, in CSS px from the window's corner, and the size of its text. */
 export type CalendarPlace = {
   rem: number;
@@ -110,21 +116,24 @@ export type CalendarPlace = {
     nothing?: PlaceBox & { size: number };
     /**
      * In the week, day and agenda views, where the page has each of the `days`, from the calendar's corner: the heading's cell
-     * of a week or of a day, or the row of an agenda; its date, with the short form that a narrow column shows of it; and each
+     * of a week or of a day, or the row of an agenda; its date, with the short form that a narrow column shows of it, and where
+     * the page has that on lines of their own, `lines`, each with the size of its letters; and each
      * of its `events` and `counts`. What scrolls with the hours is where it is with them scrolled to their start.
      * Left out where no page has laid them out.
      */
-    dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; events: PlaceBox[]; counts: PlaceBox[] }[];
+    dates?: { row: PlaceBox; heading: PlaceBox; shown?: string; lines?: { words: string; size: number }[]; events: EntryPlace[]; counts: PlaceBox[] }[];
     /**
      * Where the first hour of the week and day views begins, from the calendar's top, how tall each is, and how far up the page
      * has them scrolled, under what stands above them. `above` is how much scrolls with them over the first hour: the room of the
      * planned meals, of which a screensaver is told no more, and over that the all-day region where the page scrolls it away
-     * with the hours. `allDay` is how much of it that region is, and is left out where that stays in place.
+     * with the hours. `allDay` is how much of it that region is, and is left out where that stays in place. `narrow` is only
+     * there in a week too narrow for its text, whose hours begin at the calendar's edge and are each on two lines, "10" over
+     * "AM": the size of their letters.
      */
-    hours?: { y: number; height: number; scrolled: number; above: number; allDay?: number };
+    hours?: { y: number; height: number; scrolled: number; above: number; allDay?: number; narrow?: number };
   };
-  /** Where the words of the heading begin, and what they are where the page has room only for a shorter form of `title`. */
-  title: { x: number; y: number; shown?: string };
+  /** Where the words of the heading begin, what they are where the page has room only for a shorter form of `title`, and the size of their letters, where that is less than usual. */
+  title: { x: number; y: number; shown?: string; size?: number };
   /** The capsule of glass that the page has its heading on, if it has one. */
   heading?: PlaceBox;
 };

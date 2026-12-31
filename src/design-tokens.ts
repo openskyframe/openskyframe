@@ -439,8 +439,11 @@ export const sizes = {
   // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record; the row grows where a font needs a third line), and
   // of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
   // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
-  // hour axis and the padding, over seven dates). Proposed values.
-  weekView: { dateHeading: 88, lane: 56, dateColumn: 136 },
+  // hour axis and the padding, over seven dates). Then, in rem of the 18 px root like the toolbar's, the widths of the
+  // centre below which it is closer together (#534): `closeBlocks`, where two blocks side by side have less room beside
+  // their words, `narrow`, where the dates have the room at the week's sides and most of the hours' column, and `twoLetters`, where a column no longer holds
+  // "Wed" in DejaVu Sans. Proposed values.
+  weekView: { dateHeading: 88, lane: 56, dateColumn: 136, closeBlocks: 60, narrow: 41, twoLetters: 25 },
   // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
   // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
   // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
@@ -453,8 +456,10 @@ export const sizes = {
   // the controls', and where it is narrower than `oneLine` the controls take two lines, broken before Previous. Both are
   // in rem of the 18 px root, so that larger text asks for more room, and are what the month view needs, which has as many controls as any and
   // the longest whole heading, "September 2027", measured with DejaVu Sans, the widest of the common fonts. The centre's
-  // width and the text size alone decide them, so the toolbar has one height in every view.
-  toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
+  // width and the text size alone decide them, so the toolbar has one height in every view. The view selector, 13.2 rem of
+  // words in DejaVu Sans with 24 px at each side of a word, has less room beside them below `closeSelector`, and is two
+  // links over two below `foldedSelector` (#534).
+  toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60, closeSelector: 25, foldedSelector: 18 },
   // In rem, the least width of the centre at which a month's "+N more" stands beside its date's number (#134): a
   // seventh of it holds the cell's padding, the number, a gap and "+99 more", about 200 px with DejaVu Sans, the widest
   // of the common fonts. The wall's 1920 x 1080 frame with its default right region is 87.5 rem.
@@ -578,6 +583,10 @@ export function tokenDeclarations() {
     `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
     `--week-lane: ${rootRem(sizes.weekView.lane)};`,
     `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
+    // The room beside the words of the week's entries, and the type of its hours, its dates and their weekdays, all of which
+    // the stylesheet makes smaller where the week is narrow for its text (sizes.weekView).
+    "--entry-start: var(--space-16);", "--entry-end: var(--space-8);",
+    "--hours-type: var(--type-secondary);", "--date-type: var(--type-heading);", "--weekday-type: var(--type-heading);",
     `${frameLengthProperties.margin}: ${sizes.frame.margin}px;`,
     `${frameLengthProperties.gap}: ${sizes.frame.gap}px;`,
     `${frameLengthProperties.calendarHeight}: ${sizes.frame.calendar.height}px;`,

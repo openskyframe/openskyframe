@@ -310,6 +310,32 @@ test("a title with more lines than a loose card holds ends in \"…\" on it, and
   assert.ok(title.startsWith(loose.join(" ").slice(0, -1)));
 });
 
+test("a week whose dates the page has on two lines is drawn with them so, each line in letters of its own size, with its hours on two lines at its edge and an entry too narrow for a letter as an ellipsis alone", () => {
+  const { place, days } = views.week;
+  const dates = place.calendar.dates!.map((date, at) => ({
+    ...date, shown: `Dy ${41 + at}`, lines: [{ words: "Dy", size: 14 }, { words: String(41 + at), size: 22 }],
+    events: date.events.map((box) => ({ ...box, words: { start: 5, end: 0, indent: 0, title: 0 } })),
+  }));
+  const data: CalendarData = { ...views.week, place: { ...place, title: { ...place.title, size: 30 }, calendar: { ...place.calendar, dates, hours: { ...place.calendar.hours!, narrow: 12 } } } };
+  const screen = start({ ...wordsAlone, data });
+  screen.draw(0.9);
+  const words = screen.words() as Words[];
+  const weekdays = words.filter(({ text }) => text === "Dy");
+  assert.equal(weekdays.length, 7);
+  dates.forEach(({ heading }, at) => {
+    const number = words.find(({ text }) => text === String(41 + at));
+    assert.ok(number, String(41 + at));
+    const weekday = weekdays.toSorted((one, other) => one.x - other.x)[at];
+    // Today's lines have one middle, and the others one beginning.
+    assert.ok(Math.abs(weekday.x - number.x) < (days[at].today ? 8 : 0.5), `${weekday.x} and ${number.x}`);
+    assert.ok(number.y > weekday.y + 14 && number.y < place.calendar.y + heading.y + heading.height, `${weekday.y} and ${number.y}`);
+  });
+  assert.ok(words.some(({ text }) => text === "PM") && !words.some(({ text }) => /^\d+ [AP]M$/.test(text)), "The hours are not on two lines");
+  const titles = days.flatMap(({ events }) => events.map(({ title }) => title));
+  assert.deepEqual(words.filter(({ text }) => titles.includes(text)), []);
+  assert.ok(words.some(({ text }) => text === "…"));
+});
+
 test("the places that a page has for other dates, or for other entries, are not used", () => {
   const { place, days } = views.week;
   const calendar = place.calendar;

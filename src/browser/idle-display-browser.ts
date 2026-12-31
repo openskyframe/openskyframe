@@ -5,6 +5,7 @@ import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { shorterHeadings, shownDates } from "./calendar-heading.ts";
+import { typeSizes } from "./calendar-painting.ts";
 import { calendarOfView, datesOfView } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import { readPluginStatus } from "./screensaver-plugin.ts";
@@ -13,7 +14,7 @@ import { calendarViewMarked, calendarViewNamed, wallScreensaverFramePath } from 
 import { calendarLaidOut } from "./wall-connection-browser.ts";
 import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, monthRoomAttribute, monthTextAttribute, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
-import type { CalendarData, CalendarPlace, PaintedCanvas, PlaceBox, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
+import type { CalendarData, CalendarPlace, EntryPlace, PaintedCanvas, PlaceBox, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { OtherView, ReadElement } from "./screensaver-calendar.ts";
 import type { FrameMessage } from "./screensaver-frame.ts";
 import type { CalendarViewAddress } from "./wall-addresses.ts";
@@ -109,6 +110,9 @@ const pictureColours = {
   hairline: "--picture-hairline", shadow: "--picture-shadow",
 };
 
+/** How far from the edge of an entry of a week its words usually begin, and how much further on its time does, in px. */
+const usualEntry = { start: 16, indent: 16 };
+
 /** What scrolls the hours of each view that has them. */
 const hoursScroller = { week: ".week-view", day: ".meals-and-hours" } as const;
 
@@ -152,22 +156,48 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     // The all-day events stay in place, or scroll away with the hours as the page has fitted them (fitAllDayNow).
     const allDayScrolls = calendar.querySelector(hookSelector(wallHooks.allDayScrolls)) !== null;
     const itemBox = (item: IdleElement) => boxOf(item, allDayScrolls || item.hasAttribute(wallHooks.startStep) ? scrolled : 0);
+    const styled = (element: unknown, name: string) => parseFloat(browser.getComputedStyle(element).getPropertyValue(name)) || 0;
+    /** An entry of a week, with how the page has its words where it has too little room for them as they usually are. */
+    const entryPlace = (item: IdleElement): EntryPlace => {
+      const [title, timing] = [item.querySelector(".event-title"), item.querySelector(".event-timing")];
+      if (view !== "week" || !title || !timing) return itemBox(item);
+      const words = { start: styled(item, "padding-left"), end: styled(item, "padding-right"), indent: styled(timing, "padding-left"), title: styled(title, "font-size") };
+      const asUsual = words.start === usualEntry.start && words.indent === usualEntry.indent && words.title === styled(item, "font-size");
+      return { ...itemBox(item), ...!asUsual && { words } };
+    };
+    /** The lines of a short date whose weekday the page has over its number, each as it is shown. */
+    const linesOf = (short: IdleElement) => {
+      const weekday = short.querySelector(".short-weekday");
+      if (!weekday || browser.getComputedStyle(weekday).getPropertyValue("display") !== "block") return undefined;
+      const letters = weekday.textContent?.trim() ?? "";
+      const third = weekday.querySelector(".third-letter");
+      const number = (short.textContent?.trim() ?? "").slice(letters.length).trim();
+      return [
+        { words: third && third.getBoundingClientRect().width === 0 ? letters.slice(0, -(third.textContent?.length ?? 0)) : letters, size: styled(weekday, "font-size") },
+        { words: number, size: styled(short, "font-size") },
+      ];
+    };
     const [first, second] = Array.from(calendar.querySelectorAll(".hours li"), (hour) => boxOf(hour, scrolled).y);
     // The planned meals stand over the hours and scroll with them.
     const meals = calendar.querySelector(".meals");
     const mealsTake = first === undefined || !meals ? 0 : first - boxOf(meals, scrolled).y;
     // Over both stand the day's all-day region or the week's lanes, the first of which begins right under the line at the dates' foot.
     const regionFrom = allDayScrolls ? Math.min(...Array.from(calendar.querySelectorAll(".all-day-region, .lanes > li"), (each) => boxOf(each, scrolled).y)) : Infinity;
+    // A week whose hours begin at its edge has them on two lines.
+    const week = view === "week" ? calendar.querySelector(".week-view") : null;
+    const hoursSize = week && styled(week, "padding-left") === 0 ? styled(calendar.querySelector(".hours li"), "font-size") : undefined;
     const allDay = first === undefined || regionFrom === Infinity ? 0 : first - mealsTake - regionFrom;
     return {
       dates: datesOfView(view, calendar).map(({ row, heading, entries, counts }) => {
         const short = heading?.querySelector(".short-date");
+        const lines = short && short.getBoundingClientRect().width > 0 ? linesOf(short) : undefined;
         return {
-          row: boxOf(row), heading: boxOf(heading), ...short && short.getBoundingClientRect().width > 0 && { shown: short.textContent?.trim() ?? "" },
-          events: entries.map(itemBox), counts: counts.map(itemBox),
+          row: boxOf(row), heading: boxOf(heading), ...short && short.getBoundingClientRect().width > 0 && { shown: lines?.map(({ words }) => words).join(" ") ?? short.textContent?.trim() ?? "" },
+          ...lines && { lines },
+          events: entries.map(entryPlace), counts: counts.map(itemBox),
         };
       }),
-      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above: allDay + mealsTake, ...allDay > 0 && { allDay } } },
+      ...first !== undefined && second !== undefined && { hours: { y: first, height: second - first, scrolled, above: allDay + mealsTake, ...allDay > 0 && { allDay }, ...hoursSize !== undefined && { narrow: hoursSize } } },
     };
   }
 
@@ -224,11 +254,12 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     const title = heading.getBoundingClientRect();
     const shown = shorterTitle(heading, shows);
     const capsule = (heading.closest(".wall-calendar header > *") as IdleElement | null)?.getBoundingClientRect();
+    const [rem, titleSize] = [root, heading].map((element) => parseFloat(browser.getComputedStyle(element).fontSize));
     return {
-      rem: parseFloat(browser.getComputedStyle(root).fontSize),
+      rem,
       calendar: { x, y, width, bottom: Math.min(foot, find("main")?.getBoundingClientRect().bottom ?? foot),
         ...shows.kind === "month" ? datesOfMonth(calendar, { x, y }) : datesOfOther(shows.kind, calendar, { x, y }) },
-      title: { x: title.x, y: title.y, ...shown !== undefined && { shown } },
+      title: { x: title.x, y: title.y, ...shown !== undefined && { shown }, ...titleSize < typeSizes(rem).title && { size: titleSize } },
       ...capsule && { heading: { x: capsule.x, y: capsule.y, width: capsule.width, height: capsule.bottom - capsule.y } },
     };
   }

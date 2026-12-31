@@ -1,1 +1,2 @@
 test/browser/idle-picture-places.test.ts
+test/browser/narrow-week.test.ts
