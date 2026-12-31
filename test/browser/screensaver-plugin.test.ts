@@ -92,7 +92,8 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   assert.deepEqual(resized.size, { width: 1600, height: 900, pixelRatio: 1 });
   const before = resized.now.time;
   await jump(wall, minutes);
-  const later = await report<Report>(({ now }) => now.time !== before);
+  // Another minute can begin just before a picture is taken, which may then still show the time before it. The newest that was sent is waited for.
+  const later = await report<Report>(async ({ now, sums }) => now.time !== before && sums.clock === await sum("clock"));
   assert.equal(later.now.time.replace(/\s/g, " "), inChicago(later.now.instant));
   assert.deepEqual([...new Set(later.calls)].sort(), ["clock", "resize", "theme", "update"]);
   for (const call of ["clock", "resize", "theme", "update"]) assert.equal(later.sums[call], await sum(call), call);
