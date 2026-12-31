@@ -27,6 +27,7 @@ import { wallPinField } from "../src/wall-pin.ts";
 import { withDatabase } from "./recorded-household.ts";
 import { postedBy, withFields, type Fields } from "./series-fixture.ts";
 import { testCertificates } from "./test-certificates.ts";
+import { guardInPlace, killedUnstarted, unstartedKillGuard } from "./unstarted-kill-guard.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "openskyframe-log-audit-"));
 const certificates = testCertificates(scratch);
@@ -268,12 +269,15 @@ test("the kiosk session's backstop writes nothing of a client configuration that
   writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), '{"serverAddress": MARKER, "idleMinutes": 5}');
 
   // No process has this ID, so the session is over at once.
-  const { status, written } = await ran([source("client/kiosk-idle.ts")], { HOME: home, XDG_RUNTIME_DIR: home, LABWC_PID: "999999999" });
+  const { status, written } = await ran([...unstartedKillGuard, source("client/kiosk-idle.ts")], { HOME: home, XDG_RUNTIME_DIR: home, LABWC_PID: "999999999" });
 
   assert.equal(status, 0, written);
   assert.match(written, /^kiosk-idle: the client's saved configuration could not be read \(SyntaxError\)\.$/m);
   assert.match(written, /^kiosk-idle: the idle time could not be read, so the display is never blanked/m);
   assert.doesNotMatch(written, /MARKER/);
+  // swayidle could not be started here, so there is nothing to stop.
+  assert.ok(written.includes(guardInPlace), written);
+  assert.ok(!written.includes(killedUnstarted), written);
 });
 
 test("what the client's page server reports of a display that takes no power and of a disk that takes nothing names the kind of error, not its text", async () => {
