@@ -8,7 +8,7 @@ import {
   toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import type { MonthSpacing } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, rootRem, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
+import { paletteKeys, reducedEffectsDeclarations, rootFontSize, rootRem, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -31,6 +31,12 @@ const moreOnDate = `[${wallHooks.moreOnDate}]`;
 const monthLaid = (...spacings: MonthSpacing[]) => `.calendar:is(${spacings.map((spacing) => `[${monthRoomAttribute}="${spacing}"]`).join(", ")})`;
 // What stands "+N more" at the end of the row of a date's number.
 const moreBesideNumber = `position: absolute; top: var(${monthSpaceProperty}); right: var(--space-8); max-width: calc(100% - var(--touch) - 3 * var(--space-8));`;
+// Where the month is short of room and a date is narrow, a number has no room beside its figures but what a touch area
+// leaves. Today's figures need more for the round ends of their fill once the text is larger than usual, and none at the
+// usual size. "+N more" beside them then has that much less room round its words.
+const besideTodaysFigures = `max(0px, 0.85 * (1rem - ${rootFontSize}px))`;
+// The width of today's fill for two figures, on a "+N more": a ch is a figure of its size, as bold.
+const todaysWidth = `2ch * ${sizes.type.numeral / sizes.type.event} + 4px + 2 * ${besideTodaysFigures}`;
 // The words of an empty month in the dates outside it, in a month that has what the selectors name.
 const besideTheDates = (dates: string, ...also: string[]) => [monthLaid("numbers"), `[${monthRoomAttribute}]:has(td .meals)`]
   .map((calendar) => `${calendar}:has(${dates})${also.map((each) => each.startsWith(":") ? each : `:has(${each})`).join("")} > table ~ .empty`).join(", ");
@@ -601,7 +607,10 @@ th + th, td + td { border-left: 1px solid var(--color-border); }
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
 th:first-child, th:last-child { font-weight: 400; }
 td.outside { background: var(--color-background); }
-.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(${monthRowProperty}); padding: 0 var(--space-8);
+/* As tall as its figures' line where that outgrows a touch area, at a large text size, with room beside them for the
+   round ends of today's fill, which they lie in whole. */
+.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: max(var(${monthRowProperty}), var(--type-numeral));
+  padding: 0 max(var(--space-8), 0.375rem);
   border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
 /* Today is told by a filled figure, heavier type and a bar across the top of its day. */
@@ -695,7 +704,9 @@ ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { ${moreBes
 @container centre (width < ${sizes.monthMoreBesideNumber}rem) {
   ${monthLaid("beside", "close", "numbers")} td > :first-child { margin-left: calc(-1 * var(--space-4)); }
   ${monthLaid("beside", "close", "numbers")} .day-number { padding: 0; }
+  ${monthLaid("beside", "close", "numbers")} .day-number[aria-current] { padding: 0 ${besideTodaysFigures}; }
   ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} { right: var(--space-4); max-width: calc(100% - var(--touch) - 3 * var(--space-4)); white-space: nowrap; }
+  ${monthLaid("beside", "close", "numbers")} td:has(.day-number[aria-current]) > .events > li${moreOnDate} { max-width: calc(100% - max(var(--touch), ${todaysWidth}) - 3 * var(--space-4)); }
   ${monthLaid("beside", "close", "numbers")} .events > li${moreOnDate} > :is(a, span) { padding: 0 var(--space-8); }
   ${monthLaid("beside", "close", "numbers")} td a:focus-visible { outline-offset: -3px; }
   ${monthLaid("beside", "close", "numbers")} td > a:focus-visible .day-number { font-size: 1.375rem; }
@@ -750,9 +761,9 @@ td[${monthTextAttribute}="one-line"] .meal-entry { overflow: hidden; white-space
 .calendar:has(> table) { position: relative; }
 .calendar > table ~ .empty { position: absolute; bottom: var(--space-8); left: 50%; transform: translateX(-50%); max-width: calc(100% - 2 * var(--space-16));
   padding: var(--space-8) var(--space-24); border: 0; border-radius: var(--radius-pill); background: var(--color-surface-calendar); pointer-events: none; }
-/* Its last week is never too low to hold its numbers, whose figures outgrow their touch-sized boxes at a large text
-   size, with the line under them; a week's share of the room is taller than that at the default size. */
-.calendar:has(> table ~ .empty) tbody > tr:last-child > td { height: max(var(${monthWeekProperty}), calc(max(var(--space-8) + var(--touch), var(--space-8) + var(--touch) / 2 + 0.875rem) + 2rem + var(--space-8))); }
+/* Its last week is never too low to hold its numbers, which are taller than a touch area at a large text size,
+   with the line under them; a week's share of the room is taller than that at the default size. */
+.calendar:has(> table ~ .empty) tbody > tr:last-child > td { height: max(var(${monthWeekProperty}), calc(var(--space-8) + max(var(--touch), var(--type-numeral)) + 2rem + var(--space-8))); }
 /* On a wall display's screen the script says how low the weeks are, and this one is as low as the others. Where no line
    fits under a number, or a date draws meals, the words stand in the dates outside the month, two or more side by side
    at the end of the last week or, of five weeks, at the start of the first. */

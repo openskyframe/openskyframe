@@ -110,8 +110,9 @@ test("the month view, the install check and the certificate setup are a group of
   const monthFit = groupOf("test/browser/month-fit.test.ts");
   assert.ok(monthFit);
   assert.deepEqual(filesOf(monthFit), ["test/browser/month-fit.test.ts", "test/browser/month-never-scrolls.test.ts", "test/browser/profile-filter.test.ts"]);
+  // Today's number (#515), in both themes and on the disconnected calendar too, is here: CI had the most room in this group.
   assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/today-number.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);

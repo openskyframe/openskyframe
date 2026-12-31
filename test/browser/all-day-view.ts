@@ -76,5 +76,5 @@ export async function drawnIn(page: Page, font: string) {
 export const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
   const brush = document.createElement("canvas").getContext("2d")!;
   const width = (family: string) => { brush.font = `600 18px ${family}`; return brush.measureText("Wednesday, September 30").width; };
-  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
+  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar")!).fontFamily.includes(font);
 }, font);
