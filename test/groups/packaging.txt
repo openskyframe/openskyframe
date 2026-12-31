@@ -9,6 +9,8 @@ test/compose-update-script.test.ts
 test/development-tools.test.ts
 test/install-check.test.ts
 test/maintainer-scripts.test.ts
+test/measurement-run.test.ts
+test/measurement.test.ts
 test/node-runtime.test.ts
 test/packaged-client.test.ts
 test/part-written-file.test.ts
