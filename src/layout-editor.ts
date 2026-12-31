@@ -465,8 +465,7 @@ export function layoutEditorPage(
       <p class="layout-connection" role="status" ${wallHooks.layoutEditorStatus} hidden></p>
       ${wallPinEditorField(error)}` : ""}
       <p class="layout-actions">
-        ${wall ? button({ kind: "save" }, "Save wall layout", "Save wall layout").replace(">", ` ${wallHooks.layoutSave}>`)
-          : button({ kind: "save" }, "Save wall layout", "Save wall layout")}
+        ${button({ kind: "save" }, "Save wall layout", "Save wall layout")}
         <a class="cancel" href="${wall ? wallCalendarPath : "/admin"}">Cancel</a>
       </p>
     </form>`, wall ? [wallScriptPath, wallLayoutPaths.editorScript] : wallLayoutPaths.editorScript);

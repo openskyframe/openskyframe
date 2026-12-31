@@ -232,11 +232,11 @@ test("a form's page is not told that it will be revealed when the browser refuse
 
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
-  message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+  message: "", canSubmit: true, awaitsServer: false, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
   showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
-  ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
+  ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false,
 };
 
 test("an edit form asks about the event and the revision it holds, on opening and 15 seconds after each reply", async () => {
@@ -371,7 +371,7 @@ test("a server error reply pauses saving with the draft as typed, without markin
   await settled();
 
   assert.deepEqual(form.shown, {
-    ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+    ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false,
   });
   assert.deepEqual(form.fields, typed);
   assert.equal(moments[2].markedDisconnected, false);
@@ -385,7 +385,7 @@ test("a server error reply pauses saving with the draft as typed, without markin
 
 const unreadable = "<html>not a snapshot</html>";
 const savingPaused: FormState = {
-  ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+  ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false,
 };
 
 test("a snapshot reply that cannot be read as JSON pauses saving as a server error does, and the form asks again 3 seconds later", async () => {
@@ -1307,7 +1307,7 @@ test("a current-event reply that is not the declared change reply is shown as a 
   const page = await askingForCurrentEvent();
   page.currentEventRequest.reply(200, "<!doctype html><title>Edit event</title>");
   await settled();
-  assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false });
+  assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false });
   assert.deepEqual(page.form.fields, typed);
   assert.equal(page.network.requests.length, 3);
 });
@@ -1337,6 +1337,53 @@ test("pressing \"Review current occurrence\" on an occurrence form asks its own 
   network.requests[3].reply(200, snapshotReply({ eventState: "current" }));
   await settled();
   assert.deepEqual(changeRequests().map((request) => request.form), [occurrenceBody("revision-2")]);
+});
+
+test("a page about an entire series brought back from the back-forward cache is opened at its form's address and never loaded again, which could send its form and the password a second time (#472)", async () => {
+  const about = { kind: "form", subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } } as const;
+  for (const [action, address] of [["Saving", editAddress], ["Deleting", "/wall/events/delete"]] as const) {
+    const display = wallDisplay();
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({ ...about, action, address });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    await settled();
+
+    page.putAway();
+    page.restore();
+
+    assert.equal(page.instructions.includes("reload"), false, action);
+    assert.equal(page.instructions.at(-1), "go to " + address);
+  }
+});
+
+test("a series review whose Cancel got no answer asks the server at once, stays as it was, and its Cancel cannot be pressed until the server answers (#472)", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({
+    kind: "form", action: "Saving", address: editAddress,
+    subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" },
+  });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(page.form.shown?.awaitsServer, false);
+
+  page.startLeaving();
+  network.leavePostUnanswered();
+  await settled();
+  network.requests[1].fail();
+  await settled();
+  assert.deepEqual(page.form.shown, connectionLost);
+  assert.equal(page.revealed(), true);
+  assert.equal(page.form.reads.includes("password"), false);
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[2].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.deepEqual(page.form.shown, savingAllowed);
+  assert.equal(page.form.nativeSubmissions, 0);
 });
 
 test("the pages about an entire series send no change by fetch: the series form, the series review and the series deletion confirmation are each handed to the browser after a snapshot request, and the script reads their revision alone", async () => {
@@ -1667,7 +1714,7 @@ test("a change refused as stale after the offline signal shows the current event
   await settled();
 
   assert.deepEqual(form.shown, {
-    message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+    message: "", canSubmit: true, awaitsServer: false, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
     showsDraft: true, showsCurrentEvent: true,
     error: "Another wall display changed this event. Review it, then save again.", subjectReplacedBy: "",
   });
@@ -2167,7 +2214,7 @@ async function connectedStoredForm() {
 
 const storedSavingAllowed: FormState = { ...savingAllowed };
 const storedSavingPaused: FormState = {
-  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false,
+  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false, awaitsServer: true,
   subjectReplacedBy: "Unavailable while disconnected",
 };
 
@@ -2273,7 +2320,7 @@ test("a form that names no event and no month says the server, not the calendar 
   network.requests[1].reply(500, "Internal error");
   await settled();
   assert.deepEqual(form.shown, {
-    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false,
   });
 
   display.clock.advance(3_000);

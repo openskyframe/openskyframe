@@ -48,7 +48,7 @@ async function connectedEditor(draftChanged: boolean, display = wallDisplay()) {
   assert.equal(editor.network.requests[0].url, "/wall/snapshot?month=2027-06");
   editor.network.requests[0].reply(200, snapshotReply(display.clock.now()));
   await settled();
-  assert.deepEqual(editor.page.editor.shown, { message: "", canSave: true });
+  assert.deepEqual(editor.page.editor.shown, { message: "", canPost: true });
   return { display, ...editor };
 }
 
@@ -82,7 +82,7 @@ test("a wall editor holding a draft that differs from the stored layout stays wh
   network.requests[1].fail();
   await settled();
 
-  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canSave: false });
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
   assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to") || instruction === "reload" || instruction === "hide"), false);
   assert.deepEqual(page.form.fields, { "right.1.size": "medium", pin });
   assert.deepEqual(page.form.reads, []);
@@ -92,12 +92,12 @@ test("a wall editor holding a draft that differs from the stored layout stays wh
   await settled();
   network.requests[2].fail();
   await settled();
-  assert.equal(page.editor.shown?.canSave, false);
+  assert.equal(page.editor.shown?.canPost, false);
   display.clock.advance(5_000);
   await settled();
   network.requests[3].reply(200, snapshotReply(display.clock.now()));
   await settled();
-  assert.deepEqual(page.editor.shown, { message: "", canSave: true });
+  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
   assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
 });
 
@@ -106,15 +106,84 @@ test("a wall editor holding a draft that goes offline stays with Save paused, an
 
   network.goOffline();
   await settled();
-  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canSave: false });
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
 
   display.clock.advance(1_000);
   network.comeOnline();
   await settled();
   network.requests.at(-1)?.reply(200, snapshotReply(display.clock.now()));
   await settled();
-  assert.deepEqual(page.editor.shown, { message: "", canSave: true });
+  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
   assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+});
+
+test("a wall editor whose step got no answer asks the server at once, though the browser said that it was about to leave, and stays with its draft and nothing that can be pressed until the server answers (#472)", async () => {
+  const { display, network, page } = await connectedEditor(true);
+  Object.assign(page.form.fields, { "right.1.size": "medium", pin });
+
+  // The browser sends the step, and the service worker has it stay on the page.
+  page.startLeaving();
+  await settled();
+  assert.equal(network.requests.length, 1);
+  network.leavePostUnanswered();
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].fail();
+  await settled();
+
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
+  assert.doesNotMatch(layoutEditorMessages.connectionLost, /nothing/i);
+  assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to") || instruction === "reload" || instruction === "hide"), false);
+  assert.deepEqual(page.form.fields, { "right.1.size": "medium", pin });
+  assert.deepEqual(page.form.reads, []);
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[2].reply(200, snapshotReply(display.clock.now()));
+  await settled();
+  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+  assert.equal(page.form.nativeSubmissions, 0);
+  assert.deepEqual(network.requests.map(({ method }) => method), ["GET", "GET", "GET"]);
+});
+
+test("a wall editor whose step got no answer while it was asking the server asks again 3 seconds after that request, which the browser cancelled, has ended (#472)", async () => {
+  const { display, network, page } = await connectedEditor(true);
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.leavePostUnanswered();
+  network.requests[1].cancel();
+  await settled();
+  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[2].fail();
+  await settled();
+
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
+});
+
+test("a wall editor with no draft open whose step got no answer leaves for the disconnected calendar (#472)", async () => {
+  const { network, page } = await connectedEditor(false);
+
+  page.startLeaving();
+  network.leavePostUnanswered();
+  await settled();
+  network.requests[1].fail();
+  await settled();
+
+  assert.equal(page.instructions.at(-1), disconnectedJune);
+});
+
+test("a wall editor brought back from the back-forward cache is opened at its own address and never loaded again, which could send a step or a Save a second time (#472)", async () => {
+  const { page } = await connectedEditor(true);
+
+  page.putAway();
+  page.restore();
+
+  assert.equal(page.instructions.includes("reload"), false);
+  assert.equal(page.instructions.at(-1), "go to /wall/layout");
 });
 
 test("after the wall editor has left for the disconnected calendar, the wall display is on the calendar when the server answers again, and not on the editor", async () => {

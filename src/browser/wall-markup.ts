@@ -190,8 +190,6 @@ export const wallHooks = {
   wallLayoutEditor: "data-wall-layout-editor",
   layoutDraftChanged: "data-layout-draft-changed",
   layoutEditorStatus: "data-layout-editor-status",
-  // Its Save button, which the script disables while saving is paused.
-  layoutSave: "data-layout-save",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",

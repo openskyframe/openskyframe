@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import type { IncomingMessage } from "node:http";
+import { Server } from "node:https";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword } from "./support.ts";
@@ -34,6 +36,14 @@ test("a wall display edits an entire series and then deletes it using only the k
   wall.on("request", (request) => {
     if (request.method() !== "POST") return;
     posts.push({ navigation: request.isNavigationRequest(), accept: request.headers().accept ?? "", body: new URLSearchParams(request.postData() ?? "") });
+  });
+  // What the server receives. Playwright does not report a post that the service worker passes on and the server answers
+  // with a redirect, as it does the save of the series (#472).
+  let received = 0;
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event === "request" && (given[0] as IncomingMessage).method === "POST") received += 1;
+    return Reflect.apply(emit, this, [event, ...given]);
   });
   // On every page this wall display opens from here on, the test is told each time a script reads a whole form,
   // which is how the wall script reads the fields of a change it sends itself, and would read a password among them.
@@ -209,7 +219,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await lessons.count(), 0);
 
   // Every post was the browser's own, and what the display keeps holds no password and no administrator session.
-  assert.equal(posts.length, 8);
+  assert.equal(received, 8);
   for (const post of posts) assert.equal(post.navigation, true);
   // No script read a whole form on the series form, the review or the series deletion confirmation, through their
   // snapshot requests and their eight posts: the password fields were never read.

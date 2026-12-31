@@ -24,7 +24,7 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
+  draftPosts, onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
@@ -155,7 +155,7 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
-], Object.keys(onePressPosts));
+], Object.keys(onePressPosts), draftPosts);
 
 const headers = {
   "Cache-Control": "no-store",

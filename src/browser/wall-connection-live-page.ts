@@ -74,6 +74,12 @@ export type LivePage = {
    * the page. It may not be shown any more: it is a day old, or another page of this display cleared what is kept.
    */
   calendarMayNotBeShown?(): void;
+  /**
+   * The address that a page restored from the back-forward cache is opened anew at, on a page that can be the server's
+   * answer to a form the browser posted: the browser loads such a page again by sending that form a second time. Left
+   * out, the page is loaded again.
+   */
+  restoredAt?: string;
   /** How long after a snapshot request has its outcome the page asks again. Left out, the refresh interval. */
   nextRequestAfter?(): number;
 };
@@ -479,7 +485,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     } else if (happened === "put away") {
       if (held) hideHeld();
       else page.hide();
-    } else if (happened === "restored") leave();
+    } else if (happened === "restored") leave(live.restoredAt);
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
@@ -502,6 +508,13 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
           // it settles.
           if (!leaving && !asking) waitForNextRequest();
         }
+      });
+      // No page is coming in answer to that post: the server is asked at once, or soon after the request in flight, which
+      // the browser may have cancelled as it sent the post.
+      network.onUnansweredPost(() => {
+        pressArrivesUntil = undefined;
+        askAgainSoon = asking;
+        refresh();
       });
       refresh();
     }).catch(() => {

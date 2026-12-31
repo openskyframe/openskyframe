@@ -137,6 +137,7 @@ export function inMemoryNetwork(
 ) {
   const requests: InMemoryRequest[] = [];
   const listeners: ((online: boolean) => void)[] = [];
+  const unansweredPostListeners: (() => void)[] = [];
   let installed = (): void => undefined;
   const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve) => {
     installed = resolve;
@@ -179,6 +180,7 @@ export function inMemoryNetwork(
       });
     },
     onConnectivity(listener) { listeners.push(listener); },
+    onUnansweredPost(listener) { unansweredPostListeners.push(listener); },
   };
   return {
     ...network,
@@ -186,6 +188,8 @@ export function inMemoryNetwork(
     requests,
     /** The browser's service worker becomes active. */
     installed: () => installed(),
+    /** A form with a draft that the browser posted got no answer, and the browser stays on the page. */
+    leavePostUnanswered() { for (const listener of unansweredPostListeners) listener(); },
     /** The browser reports that it is offline. */
     goOffline() { for (const listener of listeners) listener(false); },
     /** The browser reports that it is online. */

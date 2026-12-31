@@ -9,9 +9,17 @@ export type DisconnectedCalendarDelivery = {
   /**
    * The paths a one-press control of a wall page posts its form to. Such a post is not queued and not sent again:
    * when the server cannot be reached, or took the post and its answer never arrived, the wall display lands on the
-   * disconnected calendar page. A form posted anywhere else is left to the browser.
+   * disconnected calendar page.
    */
   onePressPaths: string[];
+  /**
+   * The paths a form that holds a draft is posted to by the browser. Such a post is sent once too. When it gets no
+   * answer, the browser stays on the page that sent it, which has the draft. A form posted anywhere else is left to
+   * the browser.
+   */
+  draftPaths: string[];
+  /** What the wall display's pages are then sent. It says nothing of what was posted. */
+  unansweredPost: string;
   /** How an address asks for the disconnected calendar page itself. Answered at once, without asking the server. */
   disconnectedCalendar: { path: string; parameter: string; value: string };
   /** The whole disconnected calendar page. It needs nothing from the server. */
@@ -24,9 +32,22 @@ export type DisconnectedCalendarDelivery = {
 export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, delivery: DisconnectedCalendarDelivery) {
   const wallDisplayPaths = new Set(delivery.wallDisplayPaths);
   const onePressPaths = new Set(delivery.onePressPaths);
+  const draftPaths = new Set(delivery.draftPaths);
 
   function disconnectedResponse() {
     return new Response(delivery.page, { headers: delivery.pageHeaders });
+  }
+
+  /**
+   * Has the browser stay on the page it is on, as it does on a reply with no content, and tells the pages that a post
+   * got no answer: that page hears nothing of it from the browser. Nothing waits for the telling, least of all the
+   * worker's own end: Firefox can leave what a worker asks of its clients waiting for good (#538).
+   */
+  function stayOnPage() {
+    void worker.clients.matchAll({ type: "window", includeUncontrolled: true }).then((pages) => {
+      for (const page of pages) page.postMessage(delivery.unansweredPost);
+    }).catch(() => undefined);
+    return new Response(null, { status: 204 });
   }
 
   /**
@@ -62,6 +83,21 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
     }
   }
 
+  /**
+   * The server's reply to a form with a draft, passed on as it arrives, as the browser itself would show it: a page that
+   * answers such a form is made to be shown before the end of it has come. Rejects when the server cannot be reached, or
+   * has not begun to answer within `networkTimeout`.
+   */
+  async function begunReply(request: Request) {
+    const silence = new AbortController();
+    const limit = setTimeout(() => silence.abort(), delivery.networkTimeout);
+    try {
+      return await fetch(request, { signal: silence.signal });
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
   // A changed worker takes over at once, without waiting for open pages to close. On activation it claims none of
   // them: it answers page loads alone, which come to it by its scope, claimed or not, and Firefox can leave
   // `clients.claim()` waiting for good. An activation that waits for it holds back every page of the server for about
@@ -71,9 +107,21 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
   worker.addEventListener("fetch", (event) => {
     const request = event.request;
     const url = new URL(request.url);
-    const paths = request.method === "GET" ? wallDisplayPaths : request.method === "POST" ? onePressPaths : undefined;
-    if (request.mode !== "navigate" || url.origin !== worker.location.origin || !paths?.has(url.pathname)) return;
+    if (request.mode !== "navigate" || url.origin !== worker.location.origin) return;
     const { path, parameter, value } = delivery.disconnectedCalendar;
+    // Going back to a page that answered a form, which the browser asks for from what it kept: "only-if-cached" when the
+    // answer had come to it directly, and "force-cache" when it had come through this worker. Passed on, the latter would
+    // send the form again. The disconnected calendar page leads on to the calendar instead.
+    if (request.method === "POST" && ["only-if-cached", "force-cache"].includes(request.cache) && (draftPaths.has(url.pathname) || onePressPaths.has(url.pathname))) {
+      event.respondWith(Promise.resolve(disconnectedResponse()));
+      return;
+    }
+    if (request.method === "POST" && draftPaths.has(url.pathname)) {
+      event.respondWith(begunReply(request).catch(stayOnPage));
+      return;
+    }
+    const paths = request.method === "GET" ? wallDisplayPaths : request.method === "POST" ? onePressPaths : undefined;
+    if (!paths?.has(url.pathname)) return;
     if (url.pathname === path && url.searchParams.get(parameter) === value) {
       event.respondWith(Promise.resolve(disconnectedResponse()));
     } else {

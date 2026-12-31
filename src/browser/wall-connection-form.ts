@@ -101,6 +101,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     const state = {
       message,
       canSubmit: message === "",
+      awaitsServer: false,
       buttonReads: undefined,
       checksRequiredFields: true,
       offersReturn: false,
@@ -118,7 +119,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
 
   /** The server answered, but not with what was asked for. The draft stays as visible as it was. */
   function showServerUnavailable() {
-    show(words.unavailable, { showsDraft, showsCurrentEvent: false });
+    show(words.unavailable, { awaitsServer: true, showsDraft, showsCurrentEvent: false });
   }
 
   /**
@@ -235,11 +236,11 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // The page goes and the draft does not: the form has it again once it is opened again.
         if (event.returnView !== undefined) panel?.keepDraft();
         if (event.returnView !== undefined) return { goTo: disconnectedCalendarViewUrl(event.returnView) };
-        show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
+        show(words.connectionLost, { awaitsServer: true, showsDraft, showsCurrentEvent: false });
         return "stay";
       }
       if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarViewUrl(carried) };
-      show(words.connectionLost, { showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
+      show(words.connectionLost, { awaitsServer: true, showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },
     afterServerError() {
@@ -248,6 +249,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     },
     ...(behind ? { calendarMayNotBeShown: behind.mayNotBeShown } : {}),
     isSendingChange: () => saving,
+    // A page about an entire series can be the server's answer to a form the browser posted, the series review among them,
+    // which loading it again would send again. The form's own address opens it, with the draft that was kept.
+    restoredAt: event?.scope === changeScopes.series ? view.address : undefined,
     // A form that cannot be sent is waiting for the connection or the permission to come back.
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
   });

@@ -65,6 +65,11 @@ export type WallNetwork = {
   request(request: { url: string; timeout: number; form?: string; asksForJson?: boolean }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
   onConnectivity(listener: (online: boolean) => void): void;
+  /**
+   * Calls the listener when a form with a draft that the browser posted got no answer from the server, and the browser
+   * stays on the page that sent it. The server may have received it.
+   */
+  onUnansweredPost(listener: () => void): void;
 };
 
 /** A live calendar view as the server rendered it, of whichever kind. */
@@ -265,6 +270,11 @@ export type FormState = {
   message: string;
   /** Whether the form's button can be pressed. */
   canSubmit: boolean;
+  /**
+   * Whether the server does not answer as it should. While it does not, the Cancel of the series review, which asks the
+   * server for the series form, cannot be pressed either. The Cancel of every other form is a link, and stays one.
+   */
+  awaitsServer: boolean;
   /** What the button reads in place of the form's own words. */
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
@@ -302,8 +312,11 @@ export type LayoutEditorView = {
 export type LayoutEditorState = {
   /** The status line. Empty shows none. */
   message: string;
-  /** Whether Save can be pressed. */
-  canSave: boolean;
+  /**
+   * Whether the draft can be posted: with Save, or for a step of it, by a button or by dragging a widget. While it cannot,
+   * no button of the editor's form can be pressed and nothing can be dragged.
+   */
+  canPost: boolean;
 };
 
 /**
@@ -368,6 +381,8 @@ export type DisconnectedScreen = {
  */
 export type ListsConfirmationView = {
   kind: "lists confirmation";
+  /** The address the confirmation is opened at, whichever address the page is at: it can be the answer to its own refused post. */
+  address?: string;
   /** The calendar view the page's address carries, as a lists form's subject has it. */
   returnView?: CarriedCalendarView;
 };

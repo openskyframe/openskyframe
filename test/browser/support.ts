@@ -366,3 +366,35 @@ export function serverSilentAfterPress(t: TestContext, path: string) {
     answerAgain() { is = "answering"; },
   };
 }
+
+/** Everything the wall display's browser keeps for its pages, and the address and the history state of the page. */
+export function keptBy(wall: Page) {
+  return wall.evaluate(async () => {
+    const cached: string[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) cached.push(request.url, await (await cache.match(request))?.text() ?? "");
+    }
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, cached, location.href, history.state]);
+  });
+}
+
+/** Fails when the browser has left the page for its own error page, naming that page. */
+export async function assertNoErrorPage(wall: Page, after: string) {
+  // The press has had the time that the browser needs to open its error page.
+  await wall.waitForTimeout(1_500);
+  assert.doesNotMatch(await wall.title(), /Problem loading page/, `after ${after}`);
+}
+
+/** Every post the wall display's browser sends from now on, by its path. */
+export function postsOf(wall: Page) {
+  const posts: string[] = [];
+  wall.context().on("request", (request) => { if (request.method() === "POST") posts.push(new URL(request.url()).pathname); });
+  return posts;
+}
+
+/** The first answer the wall display's page gets when it asks the server whether anything changed. */
+export const firstCheck = (wall: Page) => wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+
+/** What a screen reader calls the control with the focus. */
+export const focusedName = (wall: Page) => wall.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);

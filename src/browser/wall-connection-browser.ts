@@ -6,7 +6,7 @@ import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, unansweredPressWords,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, carryingCalendarView, listParameter, disconnectedPageReturnView, unansweredPostMessage, unansweredPressWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { calendarRetryTimes } from "./wall-connection-timing.ts";
@@ -18,7 +18,7 @@ import {
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, ListsConfirmationView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
@@ -64,6 +64,22 @@ type FormElement = PageElement & {
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
 
+/**
+ * Says of buttons whether they can be pressed for now, to a screen reader too. They keep the focus, which a disabled
+ * button loses: the household comes back to where it was. What such a press would do is up to `refusePosts`.
+ */
+function tellPressable(buttons: Iterable<PageElement>, canBePressed: boolean) {
+  for (const button of buttons) {
+    if (canBePressed) button.removeAttribute("aria-disabled");
+    else button.setAttribute("aria-disabled", "true");
+  }
+}
+
+/** Has the browser not send a form while `isRefused`, however that is asked for: a press, the Enter key in a field, or a script. */
+function refusePosts(form: PageElement, isRefused: () => boolean) {
+  form.addEventListener("submit", (event) => { if (isRefused()) event.preventDefault(); });
+}
+
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
@@ -84,7 +100,11 @@ export type BrowserWindow = {
     search: string;
   };
   navigator: {
-    serviceWorker?: { register(path: string, options: { scope: string }): Promise<unknown>; ready: Promise<unknown> };
+    serviceWorker?: {
+      register(path: string, options: { scope: string }): Promise<unknown>;
+      ready: Promise<unknown>;
+      addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+    };
     locks?: { request<T>(name: string, action: () => T): Promise<T> };
   };
   localStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
@@ -173,6 +193,10 @@ function browserNetwork(browser: BrowserWindow): WallNetwork {
     onConnectivity(listener) {
       browser.addEventListener("offline", () => listener(false));
       browser.addEventListener("online", () => listener(true));
+    },
+    onUnansweredPost(listener) {
+      const { serviceWorker } = browser.navigator;
+      serviceWorker?.addEventListener("message", ({ data }) => { if (data === unansweredPostMessage) listener(); });
     },
   };
 }
@@ -269,6 +293,14 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   });
 }
 
+/** A confirmation about a shared list. It is opened at the address it is posted to, with its list named there too. */
+function listsConfirmationView(browser: BrowserWindow, form: FormElement): ListsConfirmationView {
+  const { pathname, search } = browser.location;
+  const [returnView, list] = [carriedCalendarView(search), form.elements[listFormFields.list]?.value];
+  const address = list === undefined ? undefined : carryingCalendarView(pathname + "?" + new URLSearchParams({ [listParameter]: list }), returnView);
+  return { kind: "lists confirmation", returnView, address };
+}
+
 /** The meal plan for one week: the week its address names, and the revision of the week it shows. */
 function mealPlanView(browser: BrowserWindow, plan: PageElement): MealPlanView {
   return {
@@ -294,6 +326,10 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
   let sendingNatively = false;
+  // The Cancel of the series review, which sends a form of its own.
+  const back = form.querySelector("button.cancel") as (PageElement & { form: PageElement | null }) | null;
+  let awaitsServer = false;
+  if (back?.form) refusePosts(back.form, () => awaitsServer);
   return {
     kind: "form",
     action,
@@ -313,6 +349,8 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
       }
       if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !panelHolds;
       button.disabled = !state.canSubmit;
+      awaitsServer = state.awaitsServer;
+      if (back) tellPressable([back], !awaitsServer);
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
       if (error) {
@@ -377,13 +415,16 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
 /** The layout editor at the wall display as the server rendered it, with the DOM work of what the connection module shows on it. */
 function layoutEditorView(editor: PageElement): LayoutEditorView {
   const status = editor.querySelector(hookSelector(wallHooks.layoutEditorStatus));
-  const save = editor.querySelector(hookSelector(wallHooks.layoutSave)) as SubmitButton | null;
+  let isPaused = false;
+  refusePosts(editor, () => isPaused);
   return {
     kind: "layout editor",
     month: editor.dataset[hookDataKey(wallHooks.wallLayoutEditor)] ?? "",
     draftChanged: editor.dataset[hookDataKey(wallHooks.layoutDraftChanged)] === "true",
-    show({ message, canSave }) {
-      if (save) save.disabled = !canSave;
+    show({ message, canPost }) {
+      isPaused = !canPost;
+      // The drag handles, which the editor's own script adds, are buttons of the form too.
+      tellPressable(editor.querySelectorAll("button"), canPost);
       if (!status) return;
       status.textContent = message;
       status.hidden = message === "";
@@ -1172,7 +1213,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
-  else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
+  else if (listsConfirmation) view = listsConfirmationView(browser, listsConfirmation as FormElement);
   else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view is served hidden as a whole. Of the disconnected calendar page only the calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.

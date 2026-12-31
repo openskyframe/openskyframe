@@ -57,7 +57,8 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/lists-widget.test.ts", "test/browser/wall-regions.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/lists-widget.test.ts",
+    "test/browser/lost-server-drafts.test.ts", "test/browser/wall-regions.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
@@ -82,8 +83,10 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
   // The content a page opens with (#466) is here because CI had the most room in this group, and so is the review of an
-  // event that another wall display changed (#469).
-  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts", "test/browser/review-changed-event.test.ts"]);
+  // event that another wall display changed (#469), and a series review or a list's deletion pressed as the server is lost
+  // (#472).
+  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts",
+    "test/browser/lost-server-passwords.test.ts", "test/browser/review-changed-event.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
