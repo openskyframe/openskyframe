@@ -89,10 +89,16 @@ export function carriedCalendarView(query: string): CarriedCalendarView {
   return calendarViewNamed(parameters) ?? calendarViewFollowingToday(parameters) ?? { kind: "month" };
 }
 
-/** The calendar view a calendar address on this server names, such as the one a widget is on, as `carriedCalendarView` reads it. */
-export function calendarViewOf(address: string) {
-  return carriedCalendarView(address.slice(Math.max(0, address.indexOf("?"))));
+/**
+ * The calendar view a calendar address on this server shows, such as the one a widget is on. It is read as
+ * `carriedCalendarView` reads it, but that a kind of view with a date that is no calendar date is that kind's view of
+ * today, which the calendar shows at such an address.
+ */
+export function calendarViewOf(address: string): CarriedCalendarView {
+  const parameters = namingParameters(address.slice(Math.max(0, address.indexOf("?"))));
+  return calendarViewNamed(parameters) ?? { kind: namedKind(parameters.view) ?? "month" };
 }
+
 /**
  * Meals: the meal plan one week at a time, a meal slot's form, which is posted to its own address, and where the
  * calendar's control posts whether the meal overlay is shown, which returns to the calendar it was pressed on.
@@ -203,7 +209,10 @@ function carriedViewQuery(view: CarriedCalendarView) {
     : calendarViewQuery(view);
 }
 
-/** An address of the lists pages that carries the calendar view given, or the address as it is when none is carried. */
+/**
+ * An address of the wall display that carries the calendar view given: a page's, such as a list's, or one that a
+ * control is posted to. The address as it is when no view is given, and for the month of today, which carries nothing.
+ */
 export function carryingCalendarView(address: string, view: CarriedCalendarView | undefined) {
   const query = view === undefined ? "" : carriedViewQuery(view);
   if (query === "") return address;

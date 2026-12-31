@@ -149,6 +149,21 @@ for (const { control, button, on, returns, restore } of switches) {
   });
 }
 
+test("calendar only and the meal overlay, pressed on a kind of view whose address names a date that does not exist, lead to that kind's view of today, which the address shows and an answered press returns to", async (t) => {
+  const home = await household(t);
+  const shownAt = async (address: string) => (await home.served(address)).match(new RegExp(` ${wallHooks.pairedCalendar}="([^"]*)"`))?.[1];
+  for (const kind of ["day", "week", "agenda"]) {
+    const [on, ofToday] = [`/wall/calendar?view=${kind}&date=2027-02-30`, `/wall/calendar?view=${kind}`];
+    assert.equal(await shownAt(on), kind + ":2027-06-01");
+    for (const { button } of [calendarOnly, mealOverlay]) {
+      const display = await displayOn(home, on);
+      await leadsTo(display, pressOf(display.calendar, button).address, ofToday, `/wall/calendar?disconnected=1&view=${kind}`);
+    }
+    assert.equal(await home.pressAnswered(on, mealOverlay.button), on);
+    assert.equal(await shownAt(ofToday), kind + ":2027-06-01");
+  }
+});
+
 /** The page a display opens from another by a link to an address that starts as given, such as the navigation bar's. */
 async function followed(home: Household, page: string, start: string) {
   const href = linksTo(page, start)[0];
