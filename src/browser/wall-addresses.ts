@@ -269,27 +269,28 @@ export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
 /** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
 export const wallProfileFilterPath = wallRootPath + "/profile-filter";
 
-const nothingSaved = "Nothing was saved.";
+const mayNotBeSaved = "The change may not have been saved.";
 /**
- * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when the
- * post could not reach the server. The service worker answers a post to one of them with that page, and nothing is
- * queued or sent again. Each control's address carries the calendar view that an answered press leads to
+ * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when no
+ * answer to the post arrived. It never says that nothing was saved: the server may have taken the press before it was
+ * lost or fell silent, and the display cannot tell. The service worker answers such a post with that page, and nothing
+ * is queued or sent again. Each control's address carries the calendar view that an answered press leads to
  * (carryingCalendarView), which is where that page leads. A new one-press control joins by being added here. The
  * confirmation that removes a list's checked items is among them: it holds no draft, and is pressed once. A form that
  * holds a draft or takes a password is not: the layout editor's, a series edit's and the deletion of a list are left to
  * the browser.
  */
 export const onePressPosts: Readonly<Record<string, string>> = {
-  [wallListItemCheckPath]: nothingSaved,
-  [wallListItemUncheckPath]: nothingSaved,
-  [wallListItemMoveUpPath]: nothingSaved,
-  [wallListItemMoveDownPath]: nothingSaved,
-  [wallListItemRemovePath]: nothingSaved,
-  [wallListRemoveCheckedPath]: nothingSaved,
-  [wallChoreCompletionPath]: "Nothing was recorded.",
-  [wallMealOverlayPath]: nothingSaved,
-  [wallCalendarOnlyPath]: nothingSaved,
-  [wallProfileFilterPath]: nothingSaved,
+  [wallListItemCheckPath]: mayNotBeSaved,
+  [wallListItemUncheckPath]: mayNotBeSaved,
+  [wallListItemMoveUpPath]: mayNotBeSaved,
+  [wallListItemMoveDownPath]: mayNotBeSaved,
+  [wallListItemRemovePath]: mayNotBeSaved,
+  [wallListRemoveCheckedPath]: mayNotBeSaved,
+  [wallChoreCompletionPath]: mayNotBeSaved,
+  [wallMealOverlayPath]: mayNotBeSaved,
+  [wallCalendarOnlyPath]: mayNotBeSaved,
+  [wallProfileFilterPath]: mayNotBeSaved,
 };
 
 /**
@@ -297,7 +298,7 @@ export const onePressPosts: Readonly<Record<string, string>> = {
  * answers none. The confirmation that removes the checked items is opened at the path it is posted to: the address it
  * is opened at names its list, while a post names it in the form.
  */
-export function nothingSavedWords(path: string, query: string) {
+export function unansweredPressWords(path: string, query: string) {
   if (!Object.hasOwn(onePressPosts, path) || new URLSearchParams(query).has(listParameter)) return undefined;
   return onePressPosts[path];
 }

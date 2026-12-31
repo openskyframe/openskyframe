@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { setImmediate as settled } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import {
-  calendarViewMarked, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
+  calendarViewMarked, carriedCalendarView, disconnectedPageReturnView, unansweredPressWords,
 } from "../src/browser/wall-addresses.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
@@ -87,10 +87,10 @@ async function displayOn({ served }: Household, address: string) {
 /** The disconnected calendar page that the service worker answers a press with, at the address the press was posted to. */
 async function pressUnanswered({ storage, clock }: Pick<Awaited<ReturnType<typeof displayOn>>, "storage" | "clock">, postedTo: string) {
   const { pathname, search } = new URL(postedTo, origin);
-  const nothingSaved = nothingSavedWords(pathname, search);
-  assert.ok(nothingSaved, `Expected ${postedTo} to be a one-press address`);
+  const unansweredPress = unansweredPressWords(pathname, search);
+  assert.ok(unansweredPress, `Expected ${postedTo} to be a one-press address`);
   const network = inMemoryNetwork(clock);
-  const page = inMemoryPage({ kind: "disconnected", shows: disconnectedPageReturnView(pathname, search), nothingSaved });
+  const page = inMemoryPage({ kind: "disconnected", shows: disconnectedPageReturnView(pathname, search), unansweredPress });
   connectWallDisplay({ storage, clock, network, page });
   await settled();
   return { network, page };
