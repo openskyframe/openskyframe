@@ -13,7 +13,10 @@ import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from ".
 const day = 24 * 60 * 60 * 1000;
 const noon = Date.UTC(2027, 5, 1, 12);
 
-/** Each control pressed, with the address its post goes to and the words said of it. */
+/**
+ * Each control pressed, with the path its post goes to and the words said of it. The view a control's address names
+ * beside the path, and where it leads, are in wall-connection-pressed-view.test.ts.
+ */
 const presses = [
   { control: "a list's check-off", address: "/wall/lists/items/check", words: "Nothing was saved." },
   { control: "a list's uncheck", address: "/wall/lists/items/uncheck", words: "Nothing was saved." },
@@ -79,14 +82,21 @@ for (const { control, address, words } of presses) {
     }
   });
 
-  test(`when the server answers again, the disconnected calendar that answered ${control} goes to the calendar and never sends the press`, async () => {
-    const { network, page } = await openDisconnectedAt(address, await displayWithKeptCalendar());
+  test(`when the server answers again, the disconnected calendar that answered ${control} goes to the calendar view its address names and never sends the press`, async () => {
+    const { network, page } = await openDisconnectedAt(address + "?month=2027-06", await displayWithKeptCalendar());
     network.requests[0].reply(200);
     await settled();
-    assert.match(page.instructions.at(-1) ?? "", /^go to \/wall\/calendar(\?month=2027-06)?$/);
+    assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
     assert.deepEqual(network.requests.map(({ method, url }) => method + " " + url), ["GET /wall/pairing-status"]);
   });
 }
+
+test("when the server answers again, the disconnected calendar that answered a profile filter whose address names no view, as a page from before #470 posts it, goes to the view of the calendar it kept", async () => {
+  const { network, page } = await openDisconnectedAt("/wall/profile-filter", await displayWithKeptCalendar());
+  network.requests[0].reply(200);
+  await settled();
+  assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+});
 
 test("the disconnected calendar at its own address, or in place of a page that was opened, says nothing about what was saved and reloads when it is brought back from the back-forward cache", async () => {
   for (const address of opened) {
