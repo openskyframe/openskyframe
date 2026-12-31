@@ -57,6 +57,7 @@ export async function reportOn(wall: Page, reader: Page) {
  * Follows, from before a wall page's plugin starts, what the page asks of it and what it has answered. A plugin that has
  * a call to answer is given a few seconds for it by the display's clock, however fast this machine is: a test that has
  * the clock jump waits until each is answered, or the page would take the plugin for one that hangs.
+ * It is for one plugin on each page: the calls are counted in the plugin's frame, and the answers on the page.
  */
 export async function followPlugin(wall: Page) {
   // For a test that reads what was sent: `sent`, in the frame's window.

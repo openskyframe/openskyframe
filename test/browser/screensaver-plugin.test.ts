@@ -73,6 +73,8 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   for (let check = 0; check < 2; check++) {
     await household.passes(400);
     await wall.clock.runFor(1000);
+    // The server first: its reply can have the plugin told something new.
+    await answered(wall);
     await allAnswered();
     await jump(wall, 15_000);
     await answered(wall);
@@ -86,6 +88,7 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   const resized = await report<Report>(({ size }) => size.width === 1600);
   assert.deepEqual(resized.size, { width: 1600, height: 900, pixelRatio: 1 });
   const before = resized.now.time;
+  await answered(wall);
   await allAnswered();
   await jump(wall, minutes);
   // Another minute can begin just before a picture is taken, which may then still show the time before it. The newest that was sent is waited for.
