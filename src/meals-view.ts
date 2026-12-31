@@ -3,7 +3,7 @@
 // style of their own; every form is sent by the browser and works without scripts.
 import { adminPage, fieldErrorAttributes, pageErrorId } from "./admin-view.ts";
 import {
-  carriedCalendarUrl, wallMealOverlayPath, wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath, type CarriedCalendarView,
+  calendarViewOf, carriedCalendarUrl, carryingCalendarView, wallMealOverlayPath, wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { mealFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarDate } from "./browser/calendar-date.ts";
@@ -37,15 +37,16 @@ const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "
 export const mealOverlayToggleName = "Meals on the calendar";
 
 /**
- * The meal overlay's control on a calendar view, the same on each: a toggle button that shows Meals, pressed while the overlay is shown,
- * so that it is announced as "Meals on the calendar, toggle button, pressed" or "not pressed". It is a form, which the browser posts with
- * no script: the state it asks for, the opposite of the one shown, and the calendar address it was pressed on, which
- * the answer returns to. It sits after the view selector in the toolbar's row of controls, short enough, with its gap,
- * for the 122 px that spec #81 keeps there, so that the toolbar stays its fixed 145 px at the reference screen (spec #86
- * flow-down).
+ * The meal overlay's control on a calendar view, the same on each: a toggle button that shows Meals, pressed while the
+ * overlay is shown, so that it is announced as "Meals on the calendar, toggle button, pressed" or "not pressed". It is
+ * a form, which the browser posts with no script: the state it asks for, the opposite of the one shown, and the
+ * calendar address it was pressed on, which the answer returns to. The address it is posted to carries that calendar's
+ * view, for a press that cannot reach the server. It sits after the view selector in the toolbar's row of controls,
+ * short enough, with its gap, for the 122 px that spec #81 keeps there, so that the toolbar stays its fixed 145 px at
+ * the reference screen (spec #86 flow-down).
  */
 export function mealOverlaySwitch(shown: boolean, returnTo: string) {
-  return `<form method="post" action="${wallMealOverlayPath}" class="meal-overlay-switch">`
+  return `<form method="post" action="${escapeHtml(carryingCalendarView(wallMealOverlayPath, calendarViewOf(returnTo)))}" class="meal-overlay-switch">`
     + `<input type="hidden" name="${mealFormFields.overlay}" value="${shown ? "hidden" : "shown"}">`
     + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
     + `<button type="submit" aria-pressed="${shown}" aria-label="${mealOverlayToggleName}">Meals</button></form>`;

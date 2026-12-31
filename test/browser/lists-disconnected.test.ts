@@ -275,3 +275,41 @@ test("with the server stopped, a list's check-off, the meal overlay switch, the 
   assert.equal(await wall.getByRole("button", { name: "Uncheck Milk" }).count(), 0);
   assert.deepEqual(posts, []);
 });
+
+test("with the server stopped, the meal overlay switch pressed on a month other than today's and the calendar-only switch pressed on the day view of today land on the disconnected calendar, and when the server returns the display is at the very address each was pressed on, and no press was sent (#470)", { timeout: 90_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const { origin } = household;
+  let wall = await replaceWithNewPage(household.wall, origin + "/wall/calendar");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  // The month after next, by this computer's clock: never the household's month of today, whatever its timezone.
+  const today = new Date();
+  const otherMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 2, 1)).toISOString().slice(0, 7);
+
+  const posts: string[] = [];
+  wall.context().on("request", (request) => { if (request.method() === "POST") posts.push(request.url()); });
+  for (const { pressedOn, name, postedTo } of [
+    { pressedOn: `/wall/calendar?month=${otherMonth}`, name: "Meals on the calendar", postedTo: "/wall/meals/overlay" },
+    { pressedOn: "/wall/calendar?view=day", name: "Hide widgets", postedTo: "/wall/calendar-only" },
+  ]) {
+    wall = await replaceWithNewPage(wall);
+    // As above: the page's first question is answered before the server stops, so that the press comes before the next.
+    const firstCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+    await wall.goto(origin + pressedOn);
+    const button = wall.getByRole("button", { name, exact: true });
+    await button.waitFor();
+    await (await firstCheck).finished();
+
+    await household.stopServer();
+    await button.click();
+    await wall.waitForURL((url) => url.pathname === postedTo);
+    await wall.getByText("Disconnected \u00b7 Calendar read-only. Nothing was saved.", { exact: true }).waitFor();
+
+    posts.length = 0;
+    await household.restartServer();
+    await wall.waitForURL((url) => url.pathname === "/wall/calendar", { timeout: 25_000 });
+    assert.equal(wall.url(), origin + pressedOn);
+    // The switch is as it was: the press was not sent.
+    await button.waitFor();
+    assert.deepEqual(posts, [], name);
+  }
+});

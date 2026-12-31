@@ -177,15 +177,16 @@ function calendarViewFollowingToday({ month, view, date }: NamingParameters): Ca
 
 /**
  * The calendar view the disconnected calendar page's address names, besides its mark, as the page returns to it when
- * the server answers again: a view at its date, or a kind of view with no date. On the calendar's own address and
- * the lists, meals and chores addresses, which name the month of today by naming nothing, an address naming nothing is the month of
- * today. Undefined when it names none of these, and the page then returns to the view of the snapshot it kept.
+ * the server answers again: a view at its date, or a kind of view with no date. On the calendar's own address and the
+ * lists, meals, chores and calendar-only addresses, which name the month of today by naming nothing, an address naming
+ * nothing is the month of today. The profile filter's address always names a view at its date. Undefined when it names
+ * none of these, and the page then returns to the view of the snapshot it kept.
  */
 export function disconnectedPageReturnView(path: string, query: string): CarriedCalendarView | undefined {
   const parameters = namingParameters(query);
   const followsToday = calendarViewFollowingToday(parameters);
   const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath
-    && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath) && !path.startsWith(wallChoresPath);
+    && path !== wallCalendarOnlyPath && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath) && !path.startsWith(wallChoresPath);
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
 }
 
@@ -260,7 +261,10 @@ export function wallListDeleteUrl(id: string, view?: CarriedCalendarView) {
 export function wallListItemEditUrl(listId: string, itemId: string, view?: CarriedCalendarView) {
   return carryingCalendarView(wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId }), view);
 }
-/** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
+/**
+ * Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on.
+ * It is posted to with the view of that calendar, as every one-press address is (`onePressPosts`).
+ */
 export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
 /** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
 export const wallProfileFilterPath = wallRootPath + "/profile-filter";
@@ -269,9 +273,11 @@ const nothingSaved = "Nothing was saved.";
 /**
  * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when the
  * post could not reach the server. The service worker answers a post to one of them with that page, and nothing is
- * queued or sent again. A new one-press control joins by being added here. The confirmation that removes a list's
- * checked items is among them: it holds no draft, and is pressed once. A form that holds a draft or takes a password is
- * not: the layout editor's, a series edit's and the deletion of a list are left to the browser.
+ * queued or sent again. Each control's address carries the calendar view that an answered press leads to
+ * (carryingCalendarView), which is where that page leads. A new one-press control joins by being added here. The
+ * confirmation that removes a list's checked items is among them: it holds no draft, and is pressed once. A form that
+ * holds a draft or takes a password is not: the layout editor's, a series edit's and the deletion of a list are left to
+ * the browser.
  */
 export const onePressPosts: Readonly<Record<string, string>> = {
   [wallListItemCheckPath]: nothingSaved,
