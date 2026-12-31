@@ -91,6 +91,13 @@ for (const { control, address, words } of presses) {
   });
 }
 
+test("when the server answers again, the disconnected calendar that answered a profile filter whose address names no view, as a page from before #470 posts it, goes to the view of the calendar it kept", async () => {
+  const { network, page } = await openDisconnectedAt("/wall/profile-filter", await displayWithKeptCalendar());
+  network.requests[0].reply(200);
+  await settled();
+  assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+});
+
 test("the disconnected calendar at its own address, or in place of a page that was opened, says nothing about what was saved and reloads when it is brought back from the back-forward cache", async () => {
   for (const address of opened) {
     const kept = await openDisconnectedAt(address, await displayWithKeptCalendar());
