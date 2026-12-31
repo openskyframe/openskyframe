@@ -11,10 +11,12 @@
 #         the page. With no window minimized, as after every such pause while the display is on, it does nothing. Nor
 #         does it while the display is off, as when the page went dark within a second of an input: the window of a
 #         blank display stays hidden until the display is woken.
+#   is-off  changes nothing, and succeeds only when every output is read to have no power. The client asks it before it
+#         starts again after a Firefox that hung (#512).
 #
 # off and on fail when the display is not changed, so that whoever asked can try again.
 #
-# Usage: /usr/lib/openskyframe-client/display-power off|on|show
+# Usage: /usr/lib/openskyframe-client/display-power off|on|show|is-off
 #
 # One change is made at a time, so that a touch that comes while the display is being powered down powers it up after
 # that, and is not lost to it. Nothing is waited for without end, since a touch has to wake the display whatever hangs:
@@ -82,8 +84,11 @@ case ${1-} in
       echo "display-power: $shown window(s) shown again."
     fi
     ;;
+  is-off)
+    none_on && none_on && [ -n "$outputs" ]
+    ;;
   *)
-    echo "Usage: display-power off|on|show" >&2
+    echo "Usage: display-power off|on|show|is-off" >&2
     exit 2
     ;;
 esac

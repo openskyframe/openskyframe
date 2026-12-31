@@ -1,5 +1,5 @@
 // Says that the calendar is not shown when a calendar view's wall script did not get as far as showing it (#468). The
-// centre of such a page is served hidden, for the wall script to show once it has kept the calendar. A script that
+// centre of such a page is served hidden, for the wall script to show once it has asked to keep the calendar. A script that
 // failed never asks the server again, and has not found whether the page is older than a disconnection, so its calendar
 // is taken off the page instead, with the regions around it. The wall script says so itself when it cannot keep the
 // calendar. Such a page opens its calendar again by itself about once a minute (#497).

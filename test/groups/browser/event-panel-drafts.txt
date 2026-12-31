@@ -1,1 +1,2 @@
+test/browser/content-at-once.test.ts
 test/browser/event-panel-drafts.test.ts

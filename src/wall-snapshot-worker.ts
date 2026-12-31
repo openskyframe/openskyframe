@@ -2,6 +2,7 @@
 // that it delivers when the server cannot be reached.
 import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
+import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
 import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addresses.ts";
 import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
 import { stylesheet, stylesheetHash } from "./stylesheet.ts";
@@ -25,7 +26,7 @@ export function wallSnapshotWorker(
   const disconnectedPageHeaders = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'sha256-${stylesheetHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+    "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self' ${kioskLinkOrigin}; style-src 'sha256-${stylesheetHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
   };
   const delivery = {
     wallDisplayPaths,

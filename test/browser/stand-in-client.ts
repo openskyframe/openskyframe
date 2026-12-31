@@ -10,11 +10,14 @@ type Sent = { method?: string; host?: string; origin?: string; type?: string; co
 /** A page server in the client's place. Firefox takes it for the one at the client's fixed port, whatever else runs there. */
 export async function standInClient(t: TestContext, answer = (_request: IncomingMessage, response: ServerResponse) => { response.writeHead(204).end(); }) {
   const sent: Sent[] = [];
+  /** The signs of life (signs-of-life.ts), which come between the rest at any time, are kept apart from it. */
+  const signs: Sent[] = [];
   const server = createServer(async (request, response) => {
     const { host, origin, cookie, "content-type": type } = request.headers;
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(part as Buffer);
-    sent.push({ method: request.method, host, origin, type, cookie, body: Buffer.concat(parts).toString("utf8") });
+    const body = Buffer.concat(parts).toString("utf8");
+    (/^{"kind":"(?:alive|leaving)"/.test(body) ? signs : sent).push({ method: request.method, host, origin, type, cookie, body });
     if (origin) response.setHeader("Access-Control-Allow-Origin", origin);
     answer(request, response);
   });
@@ -27,6 +30,7 @@ export async function standInClient(t: TestContext, answer = (_request: Incoming
   return {
     close,
     sent,
+    signs,
     firefoxSettings: { "network.socket.forcePort": `47380=${(server.address() as AddressInfo).port}` },
     async until(count: number) {
       for (const deadline = Date.now() + 10_000; sent.length < count;) {

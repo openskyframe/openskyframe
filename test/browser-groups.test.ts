@@ -70,7 +70,7 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   const meals = groupOf("test/browser/meals-disconnected.test.ts");
   assert.ok(meals);
   // What the wall page tells the packaged client (#405) is here because CI had the most room in this group (run 52433303613).
-  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts", "test/browser/signs-of-life.test.ts"]);
 });
 
 test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event is a group apart from the panel, so each stays well under the limit", () => {
@@ -80,7 +80,8 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   const panel = groupOf("test/browser/event-panel.test.ts");
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
-  assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts"]);
+  // The content a page opens with (#466) is here because CI had the most room in this group.
+  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 

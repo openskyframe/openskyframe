@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { silentRestarts } from "../src/client/idle-session.ts";
 import { removeMachine } from "./stand-in-machine.ts";
 
 const clientLoop = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "kiosk-client");
@@ -70,7 +71,7 @@ exec ${realSleep} 0.002`);
   // Reads what is never written, and so ends with the test's process, however that ends; the loop ends with it.
   const compositor = spawn("cat", { stdio: ["pipe", "ignore", "ignore"] });
   const loop = spawn("sh", [clientLoop], {
-    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, XDG_RUNTIME_DIR: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: ["ignore", "pipe", "pipe"],
   });
   let journal = "";
   for (const output of [loop.stdout, loop.stderr]) output.on("data", (written) => { journal += String(written); });
@@ -94,11 +95,15 @@ exec ${realSleep} 0.002`);
   });
   return {
     notes, starts,
+    /** What the clients of this session know of a Firefox that hung. */
+    restarts: silentRestarts(directory),
     /** Kills the client last started, whose window was seen: no window is listed again before the next client runs. */
     killClient: () => {
       appendFileSync(join(directory, "notes"), "killed\n");
       process.kill(starts().clients.at(-1)!, "SIGKILL");
     },
+    /** What a client of the test waits for. */
+    go: () => writeFileSync(join(directory, "go"), ""),
     endCompositor: () => compositor.kill("SIGKILL"),
     ended: () => loop.exitCode !== null || loop.signalCode !== null,
     /** The loop's own lines: bash, where it is sh, also reports a client that was killed. */
@@ -261,4 +266,32 @@ test("the kiosk session has its Firefox never offer Troubleshoot Mode, whose win
   chmodSync(join(home, "labwc"), 0o755);
   const run = spawnSync("sh", [join(dirname(clientLoop), "kiosk-session")], { env: { PATH: `${home}:${process.env.PATH}`, HOME: home }, encoding: "utf8", timeout: 30_000 });
   assert.equal(run.stdout, "MOZ_DISABLE_AUTO_SAFE_MODE=1\n", run.stderr);
+});
+
+test("a start after a Firefox that hung stays one until a client has shown its window, also when the first shows none and is ended for that, or ends by itself (#512)", async (t) => {
+  // The third client shows its window, once it is told to.
+  const session = kioskSession(t, { client: `[ "$start" != 1 ] || { ${realSleep} 0.2; exit 0; }
+[ "$start" != 3 ] || { until [ -e "$MACHINE/go" ]; do ${realSleep} 0.01; done; ${opensWindow}; }` });
+  session.restarts.save({ at: 1, inRow: 1 });
+  await session.until("the third client starting", () => session.starts().clients.length === 3);
+  assert.equal(session.restarts.afterHang(), true);
+  session.go();
+  await session.until("its window being noted", () => session.journal().some((line) => line.includes("shows a window again")));
+  await session.until("the hang being over", () => !session.restarts.afterHang());
+  session.restarts.save({ at: 2, inRow: 2 });
+  assert.equal(session.restarts.afterHang(), true, "the window of the client that hung counted as the next one's");
+});
+
+test("a restart for silence that cannot be noted leaves what is known of the last window as it is: the next start is an ordinary one, though an older restart is noted (#512)", (t) => {
+  const runtime = mkdtempSync(join(tmpdir(), "openskyframe-restarts-"));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  const directory = join(runtime, "openskyframe-client");
+  const restarts = silentRestarts(runtime);
+  restarts.save({ at: 1, inRow: 1 });
+  writeFileSync(join(directory, "window-shown"), "");
+  // The note cannot be written here, though files can be removed, as on a disk that is full.
+  mkdirSync(join(directory, `silent-restarts.json.${"0".repeat(16)}.partial`));
+  assert.throws(() => restarts.save({ at: 2, inRow: 2 }));
+  assert.deepEqual(restarts.read(), { at: 1, inRow: 1 });
+  assert.equal(restarts.afterHang(), false);
 });

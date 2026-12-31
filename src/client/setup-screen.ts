@@ -215,6 +215,8 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
       link.answer(request, response, saved).catch(() => { response.destroy(); });
       return;
     }
+    // What comes says nothing of itself: this screen, or a server that may be lost.
+    if (url.pathname === clientPages.start || url.pathname === clientPages.setup) idle?.firefox?.left();
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {
       response.writeHead(303, { ...headers, Location: wallHandoverUrl(saved) });
       response.end();
@@ -243,7 +245,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
   return {
     origin,
     /** Tells the kiosk session that the client starts, which counts as a touch. */
-    clientStarted: async () => { await link?.clientStarted(); },
+    clientStarted: async (how?: { afterHang: boolean }) => { await link?.clientStarted(how); },
     close: () => new Promise<void>((resolve) => {
       link?.close();
       server.close(() => resolve());
