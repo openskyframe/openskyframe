@@ -1,2 +1,3 @@
 test/browser/content-at-once.test.ts
 test/browser/event-panel-drafts.test.ts
+test/browser/review-changed-event.test.ts

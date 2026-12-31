@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { snapshotKey, snapshotStore } from "../src/browser/calendar-snapshot.ts";
-import { disconnectedPageReturnView, unansweredPressWords } from "../src/browser/wall-addresses.ts";
+import { disconnectedPageReturnView, onePressPosts, unansweredPressWords } from "../src/browser/wall-addresses.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
@@ -59,6 +59,10 @@ async function openDisconnectedAt(address: string, { storage, clock } = { storag
   await settled();
   return { network, page };
 }
+
+test("every address a one-press control posts to is among the presses told here (#469)", () => {
+  assert.deepEqual(presses.map(({ address }) => address).sort(), Object.keys(onePressPosts).sort());
+});
 
 for (const { control, address } of presses) {
   test(`the disconnected calendar that answers ${control} says as it opens that the change may not have been saved, beside the kept calendar and with none kept (#469)`, async () => {
