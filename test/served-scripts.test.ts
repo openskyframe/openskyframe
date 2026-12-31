@@ -346,6 +346,29 @@ test("the wall script on the pairing code page installs the disconnected calenda
   assert.deepEqual(opened, ["/wall/calendar"]);
 });
 
+test("the wall script on the pairing code page puts the warning into the page's status message a minute before the code expires (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const status = { textContent: "", dataset: { pairingCodeWarning: "300000" } };
+  const page = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {}, "[data-pairing-code-warning]": status },
+    fetch: () => Promise.resolve({ status: 204 }),
+  });
+  await settled();
+
+  assert.equal(status.textContent, "");
+  assert.deepEqual(page.timers.map(({ delay }) => delay).sort(), [240_000, 3000]);
+});
+
+test("the wall script asks for a new pairing code by itself on the page of an expired one that the packaged client opened, and waits for a press in any other browser (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  for (const [hash, submits] of [["#" + new URLSearchParams({ connect: origin }), 1], ["", 0]] as const) {
+    let submitted = 0;
+    openLiveWallPage(wallScript, { elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code-expired]": { requestSubmit() { submitted++; } } }, hash });
+    await settled();
+    assert.equal(submitted, submits, hash);
+  }
+});
+
 test("the wall script on an event editor shows the time fields of the chosen event type, and again when the browser shows the page", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const timed = { hidden: false, disabled: false, dataset: { eventKind: "timed" } };

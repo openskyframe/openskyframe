@@ -17,7 +17,7 @@ import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
   calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
-  wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
+  wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallNewPairingCodePath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScreensaverFramePath, wallScreensaverPluginPath, wallScriptPath,
   wallSnapshotPath, wallSnapshotWorkerPath,
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
@@ -67,7 +67,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -2313,6 +2313,15 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
+  const tooManyWaiting = { message: "Too many wall displays are waiting to pair. Try again in a few minutes." };
+
+  /** The page of a wall display that is not paired: its code, that its code expired, or the connect page when it has none. */
+  function pairingPage(display: string | undefined, error?: PageError) {
+    const shown = display === undefined ? undefined : store.displays.unpairedCode(display);
+    if (!shown) return connectDisplayPage(error);
+    return shown.left > 0 ? waitingForDisplayApprovalPage(shown, error) : pairingCodeExpiredPage(error);
+  }
+
   async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -2384,8 +2393,15 @@ export function openAdministration({
     }
     if (request.method === "GET" && path === wallPairingPath) {
       if (paired) return redirect(wallCalendarPath);
-      const code = display && store.displays.pendingCode(display);
-      return wallHtml(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
+      return wallHtml(pairingPage(display));
+    }
+    if (request.method === "POST" && path === wallNewPairingCodePath) {
+      // Approved just before, or with nothing to replace: the start of pairing shows what is so now.
+      if (paired || !display || !store.displays.unpairedCode(display)) return redirect(wallPairingPath);
+      const paused = refusedWhilePaused({ wall: true, page: (message) => pairingPage(display, { message }) });
+      if (paused) return paused;
+      if (store.displays.replaceCode(display, address) === "refused") return wallHtml(pairingPage(display, tooManyWaiting), 429);
+      return redirect(wallPairingPath);
     }
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
@@ -2395,9 +2411,13 @@ export function openAdministration({
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
+      // A display whose code expired gets the new one on the credential it has, as by Show a new code, so that the two
+      // pressed at once leave it with one.
+      const replaced = display ? store.displays.replaceCode(display, address) : "nothing";
+      if (replaced === "replaced") return redirect(wallPairingPath);
       const token = randomBytes(32).toString("base64url");
-      if (!store.displays.request(digest(token).toString("hex"), address)) {
-        return wallHtml(connectDisplayPage({ message: "Too many wall displays are waiting to pair. Try again in a few minutes." }, origin), 429);
+      if (replaced === "refused" || !store.displays.request(digest(token).toString("hex"), address)) {
+        return wallHtml(connectDisplayPage(tooManyWaiting, origin), 429);
       }
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
@@ -2417,7 +2437,7 @@ export function openAdministration({
         const approved = namesOne ? store.displays.approve(chosen) : undefined;
         if (approved === undefined) {
           return administrationPage(household, {
-            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired." },
+            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired or was replaced by a new one." },
           }, 400);
         }
         return redirect(`/admin?${approvedParameter}=${approved}`);

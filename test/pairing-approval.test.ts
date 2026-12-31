@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { kioskLink } from "../src/browser/kiosk-link.ts";
-import { awaitPairingApproval } from "../src/browser/pairing-approval.ts";
+import { awaitPairingApproval, warnBeforeCodeExpires } from "../src/browser/pairing-approval.ts";
 import { wallHandoverUrl } from "../src/browser/wall-addresses.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
@@ -107,4 +107,36 @@ test("a browser that keeps nothing for its window opens the calendar of an appro
   page.checks[0].answer(200);
   await page.settled();
   assert.deepEqual([page.opened, page.waits], [["/wall/calendar"], []]);
+});
+
+/** What the status message of a pairing code page is given in the time passed, second by second, and when. */
+function warningsOf(left: number, { seconds = left / 1_000 + 60, clockSetAt = -1 } = {}) {
+  const clock = inMemoryClock(Date.UTC(2027, 5, 10, 17));
+  const said: [number, string][] = [];
+  let passed = 0;
+  warnBeforeCodeExpires({ left, clock, say: (warning) => { said.push([passed, warning]); } });
+  while (passed < seconds) {
+    passed++;
+    if (passed === clockSetAt) clock.setBack(60 * 60_000);
+    clock.advance(1_000);
+  }
+  return said;
+}
+
+test("a pairing code page says a minute before the code expires how long is left, again at 30 and 10 seconds, and then that it expired, and no more often (#310)", () => {
+  assert.deepEqual(warningsOf(300_000), [
+    [240, "This code expires in less than 1 minute. To go on, choose Show a new code."],
+    [270, "This code expires in less than 30 seconds. To go on, choose Show a new code."],
+    [290, "This code expires in less than 10 seconds. To go on, choose Show a new code."],
+    [300, "This code has expired. To go on, choose Show a new code."],
+  ]);
+});
+
+test("a pairing code page opened in the code's last minute does not say again what the server already wrote on it (#310)", () => {
+  assert.deepEqual(warningsOf(45_000).map(([at]) => at), [15, 35, 45]);
+  assert.deepEqual(warningsOf(5_000).map(([at]) => at), [5]);
+});
+
+test("setting the wall display's clock back moves none of the warnings (#310)", () => {
+  assert.deepEqual(warningsOf(300_000, { clockSetAt: 100 }).map(([at]) => at), [240, 270, 290, 300]);
 });

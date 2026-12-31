@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
@@ -170,6 +171,16 @@ export async function takeEveryWaitingPlace(page: Page, origin: string) {
     return statuses;
   }, origin);
   assert.deepEqual(answers.filter((status) => status !== 0), [429], "Expected codes until every place was taken, and then a refusal");
+}
+
+/** Has the pairing codes that wait for approval last so much longer from now, as the server of this data directory keeps them. */
+export function pairingCodesLast(dataDirectory: string, milliseconds: number) {
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    database.prepare("UPDATE wall_display SET pairing_expires_at = ? WHERE pairing_code IS NOT NULL").run(Date.now() + milliseconds);
+  } finally {
+    database.close();
+  }
 }
 
 /**
