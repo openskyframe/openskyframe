@@ -72,6 +72,32 @@ test("two quick presses of Show a new code leave the wall display with the one c
   await approveShownPairingCode(admin, wall);
 });
 
+test("a press of Show a new code is not lost when the page learns at the same moment that the code expired", { timeout: 60_000 }, async (t) => {
+  const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t);
+  await claimHousehold(admin, origin, setupCode);
+  // The page's checks are answered when the test says so: that the code is gone, right behind the press.
+  await wall.addInitScript(() => {
+    const page = window as unknown as { answerChecks: () => void };
+    const checked = new Promise<void>((resolve) => { page.answerChecks = resolve; });
+    const ask = window.fetch.bind(window);
+    window.fetch = async (...request) => {
+      if (request[0] !== "/wall/pairing-status") return ask(...request);
+      await checked;
+      return new Response(null, { status: 410 });
+    };
+  });
+  await connect(wall, origin);
+  const old = await shownCode(wall);
+  pairingCodesLast(dataDirectory, 0);
+  await newCodeButton(wall).evaluate((button: HTMLElement) => {
+    button.click();
+    (window as unknown as { answerChecks: () => void }).answerChecks();
+  });
+
+  await wall.locator("output code").filter({ hasNotText: old }).waitFor({ timeout: 15_000 });
+  assert.equal(await wall.getByRole("heading", { name: "Pairing code expired" }).count(), 0);
+});
+
 test("in a browser without scripts, Check approval shows the warning in the code's last minute, and Show a new code replaces a code that lasts and one that expired", { timeout: 90_000 }, async (t) => {
   const { admin, origin, setupCode, dataDirectory, certificates } = await unclaimedHousehold(t);
   await claimHousehold(admin, origin, setupCode);

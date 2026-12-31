@@ -170,6 +170,9 @@ export function startWallPage(browser: WallPageWindow) {
       open: (address) => browser.location.replace(address),
       later: (action, delay) => { browser.setTimeout(action, delay); },
       session: () => browser.sessionStorage,
+      // Its one form asks for a new code.
+      whenSubmitted: (action) => browser.addEventListener("submit", action),
+      whenRestored: (action) => browser.addEventListener("pageshow", (event) => { if (event.persisted) action(); }),
     });
     const warning = find(hookSelector(wallHooks.pairingCodeWarning));
     if (warning) {

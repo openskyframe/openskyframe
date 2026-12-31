@@ -2322,6 +2322,11 @@ export function openAdministration({
     return shown.left > 0 ? waitingForDisplayApprovalPage(shown, error) : pairingCodeExpiredPage(error);
   }
 
+  /** The cookie that a display with a new code already has, for its full time again: it may be long since it first asked. */
+  function renewedDisplayCookie(request: Request) {
+    return cookie(displayCookie, cookieValue(request, displayCookie) ?? "", displayCookieDuration);
+  }
+
   async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -2401,7 +2406,7 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (message) => pairingPage(display, { message }) });
       if (paused) return paused;
       if (store.displays.replaceCode(display, address) === "refused") return wallHtml(pairingPage(display, tooManyWaiting), 429);
-      return redirect(wallPairingPath);
+      return redirect(wallPairingPath, renewedDisplayCookie(request));
     }
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
@@ -2414,7 +2419,7 @@ export function openAdministration({
       // A display whose code expired gets the new one on the credential it has, as by Show a new code, so that the two
       // pressed at once leave it with one.
       const replaced = display ? store.displays.replaceCode(display, address) : "nothing";
-      if (replaced === "replaced") return redirect(wallPairingPath);
+      if (replaced === "replaced") return redirect(wallPairingPath, renewedDisplayCookie(request));
       const token = randomBytes(32).toString("base64url");
       if (replaced === "refused" || !store.displays.request(digest(token).toString("hex"), address)) {
         return wallHtml(connectDisplayPage(tooManyWaiting, origin), 429);

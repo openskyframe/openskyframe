@@ -209,6 +209,30 @@ test("only the wall display that holds the pending pairing can replace its code:
   assert.notEqual(codeOn(await household.page(other.cookie)), other.code);
 });
 
+test("an answer that replaced a code sets the display's own cookie again for a full year, by Show a new code or by the connect form after an expiry, and no other answer sets one", async (t) => {
+  const household = await claimedHousehold(t);
+  const connected = await household.connect();
+  const [set] = connected.headers.getSetCookie();
+  assert.match(set, /; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000$/);
+  const cookie = set.split(";")[0];
+  const sets = async (answer: Promise<Response>) => (await answer).headers.getSetCookie();
+
+  assert.deepEqual(await sets(household.askNewCode(cookie)), [set]);
+  household.pass(300 * 24 * 60 * 60_000);
+  assert.deepEqual(await sets(household.askNewCode(cookie)), [set]);
+  household.pass(fiveMinutes);
+  assert.deepEqual(await sets(household.connect(wallAddress, cookie)), [set]);
+
+  // Nothing is replaced: the connect form while a code is good, a connection without an address, an unknown display, an approved one.
+  assert.deepEqual(await sets(household.connect(wallAddress, cookie)), []);
+  assert.deepEqual(await sets(household.askNewCode(cookie, null)), []);
+  assert.deepEqual(await sets(household.askNewCode(`__Host-openskyframe-wall=${"A".repeat(43)}`)), []);
+  // The administrator signs in anew, months later.
+  await household.restart();
+  assert.equal(await household.approve(codeOn(await household.page(cookie)) ?? ""), 303);
+  assert.deepEqual(await sets(household.askNewCode(cookie)), []);
+});
+
 test("two presses at once, and a connect form posted with them, end with one code, the one that the page shows, while the code is good and after it expired", async (t) => {
   for (const passed of [0, fiveMinutes]) {
     const household = await claimedHousehold(t);
@@ -220,7 +244,8 @@ test("two presses at once, and a connect form posted with them, end with one cod
     ]);
 
     assert.deepEqual(pressed.map(({ status }) => status), [303, 303, 303, 303]);
-    assert.deepEqual(pressed.flatMap(({ headers }) => headers.getSetCookie()), []);
+    // Whatever cookie an answer sets, it is the one that the display has.
+    for (const { headers } of pressed) for (const set of headers.getSetCookie()) assert.equal(set.split(";")[0], wall.cookie);
     const code = codeOn(await household.page(wall.cookie)) ?? "";
     assert.deepEqual(await household.listed(), [code]);
     assert.deepEqual(household.stored(), { codes: 1, displays: 1 });

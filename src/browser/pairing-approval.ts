@@ -6,6 +6,8 @@ import { wallCalendarPath, wallPairingPath, wallPairingStatusPath } from "./wall
 import type { WallClock, WallStorage } from "./wall-connection.ts";
 
 const approvalCheckDelay = 3000;
+/** How long the page of the form that was sent is waited for. A page that is still there then was not replaced. */
+const longestSubmission = 30_000;
 
 export type PairingCodePage = {
   /** Asks the server; rejects when the server cannot be reached. */
@@ -15,9 +17,26 @@ export type PairingCodePage = {
   later(action: () => void, delay: number): void;
   /** What the browser keeps for this window alone. Reading it can throw. */
   session(): Pick<WallStorage, "setItem">;
+  /** Calls the action each time Show a new code is on its way to the server. */
+  whenSubmitted(action: () => void): void;
+  /** Calls the action each time the browser shows this page again as it was, after another one. */
+  whenRestored(action: () => void): void;
 };
 
-export function awaitPairingApproval({ request, open, later, session }: PairingCodePage) {
+/**
+ * Checks every 3 seconds whether the administrator approved the display, and leaves for the calendar when they did and for
+ * the start of pairing when the code is gone. While Show a new code is on its way it goes on checking and leaves for
+ * nothing: the browser would drop the press for it, and the answer to the press leads to the page that is right.
+ */
+export function awaitPairingApproval({ request, open, later, session, whenSubmitted, whenRestored }: PairingCodePage) {
+  /** The press whose answer is waited for. */
+  let submission: object | undefined;
+  whenSubmitted(() => {
+    const own = submission = {};
+    later(() => { if (submission === own) submission = undefined; }, longestSubmission);
+  });
+  whenRestored(() => { submission = undefined; });
+
   async function checkApproval() {
     try {
       const response = await request(wallPairingStatusPath);
@@ -25,11 +44,10 @@ export function awaitPairingApproval({ request, open, later, session }: PairingC
         // Whoever approves the display is about to look at it, as whoever touches it is: the packaged client's screen may
         // have been powered off behind this page, which cannot tell, so the calendar says that it is awake (kiosk-link.ts).
         try { session().setItem(awakeUntakenKey, "1"); } catch { /* A screen without power waits for a touch. */ }
-        open(wallCalendarPath);
-        return;
       }
-      if (response.status === 410) {
-        open(wallPairingPath);
+      const leadsTo = response.status === 200 ? wallCalendarPath : response.status === 410 ? wallPairingPath : undefined;
+      if (leadsTo !== undefined && !submission) {
+        open(leadsTo);
         return;
       }
     } catch {

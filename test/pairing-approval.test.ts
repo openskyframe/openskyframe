@@ -11,6 +11,8 @@ function pairingCodePage({ session = () => inMemoryStorage() } = {}) {
   const checks: { path: string; answer(status: number): void; fail(): void }[] = [];
   const waits: { delay: number; elapse(): void }[] = [];
   const opened: string[] = [];
+  let submit = () => {};
+  let restore = () => {};
   awaitPairingApproval({
     request: (path) => new Promise((resolve, reject) => {
       checks.push({ path, answer: (status) => resolve({ status }), fail: () => reject(new TypeError("The server is unreachable")) });
@@ -18,9 +20,11 @@ function pairingCodePage({ session = () => inMemoryStorage() } = {}) {
     open: (address) => { opened.push(address); },
     later: (action, delay) => { waits.push({ delay, elapse: action }); },
     session,
+    whenSubmitted: (action) => { submit = action; },
+    whenRestored: (action) => { restore = action; },
   });
   const settled = () => new Promise((resolve) => setImmediate(resolve));
-  return { checks, waits, opened, settled };
+  return { checks, waits, opened, settled, submit: () => submit(), restore: () => restore() };
 }
 
 test("a pairing code page that learns the wall display is paired opens the calendar", async () => {
@@ -139,4 +143,59 @@ test("a pairing code page opened in the code's last minute does not say again wh
 
 test("setting the wall display's clock back moves none of the warnings (#310)", () => {
   assert.deepEqual(warningsOf(300_000, { clockSetAt: 100 }).map(([at]) => at), [240, 270, 290, 300]);
+});
+
+/** A pairing code page on which Show a new code was pressed while a check was on its way, and that check answered with `status`. */
+async function pressedDuringCheck(status: number, session = () => inMemoryStorage()) {
+  const page = pairingCodePage({ session });
+  page.submit();
+  page.checks[0].answer(status);
+  await page.settled();
+  /** Lets the next check run, and answers it. */
+  const checkAgain = async (answer: number) => {
+    page.waits.findLast(({ delay }) => delay === 3000)?.elapse();
+    page.checks[page.checks.length - 1].answer(answer);
+    await page.settled();
+  };
+  return { ...page, checkAgain };
+}
+
+test("a pairing code page whose form is on its way leaves for no other page, whatever the checks say, and goes on checking (#310)", async () => {
+  for (const status of [410, 200]) {
+    const page = await pressedDuringCheck(status);
+    assert.deepEqual(page.opened, [], String(status));
+    await page.checkAgain(status);
+    assert.equal(page.checks.length, 2, String(status));
+    assert.deepEqual(page.opened, [], String(status));
+  }
+});
+
+test("a pairing code page that is still there 30 seconds after its form was sent, or that the browser restored, leaves again when a check says so (#310)", async () => {
+  const failed = await pressedDuringCheck(410);
+  failed.waits.find(({ delay }) => delay === 30_000)?.elapse();
+  await failed.checkAgain(410);
+  assert.deepEqual(failed.opened, ["/wall"]);
+
+  const restored = await pressedDuringCheck(410);
+  restored.restore();
+  await restored.checkAgain(200);
+  assert.deepEqual(restored.opened, ["/wall/calendar"]);
+});
+
+test("the 30 seconds count from the last press (#310)", async () => {
+  const page = await pressedDuringCheck(204);
+  page.submit();
+  const [first, second] = page.waits.filter(({ delay }) => delay === 30_000);
+  first.elapse();
+  await page.checkAgain(410);
+  assert.deepEqual(page.opened, []);
+  second.elapse();
+  await page.checkAgain(410);
+  assert.deepEqual(page.opened, ["/wall"]);
+});
+
+test("a display approved while its form was on its way still tells the packaged client that it is awake (#310, #513)", async () => {
+  const session = inMemoryStorage();
+  await pressedDuringCheck(200, () => session);
+  assert.equal(session.getItem("openskyframe.wall.awakeUntaken"), "1");
 });
