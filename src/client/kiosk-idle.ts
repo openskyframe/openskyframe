@@ -233,7 +233,8 @@ function watchWithSwayidle(listener: (happened: Watched) => void) {
   start();
   return () => {
     ended = true;
-    child?.kill("SIGTERM");
+    // One that could not be started has no process ID, and Node may then signal any other, or its own process group.
+    if (child?.pid !== undefined) child.kill("SIGTERM");
   };
 }
 
