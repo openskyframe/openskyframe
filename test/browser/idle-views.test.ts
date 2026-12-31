@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { dateOf, dayOf } from "../../src/browser/calendar-date.ts";
-import type { PluginCall } from "../../src/browser/screensaver-plugin.ts";
-import { calendarViewUrl, wallScreensaverFramePath } from "../../src/browser/wall-addresses.ts";
+import { calendarViewUrl } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { householdNow } from "./household-clock.ts";
 import { answered, differences, holdClock, idleWall, jump, minutes, replaced, run, throughOpening, written } from "./idle-wall.ts";
+import { followPlugin } from "./plugin-wall.ts";
 import { replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 const views = ["week", "day", "agenda"] as const;
@@ -241,29 +241,20 @@ test("the picture of a day view that a window with too little height for the hou
 // The pictures above differ from the page by less than their limit without it: only the shading and the lines between dates depend on it.
 for (const [view, options] of [["day", { allDayEvents: 26 }], ["week", { allDayEvents: 3, textSize: 200 }]] as const) {
   test(`a screensaver is told how much of what scrolls with the hours of the ${view} view its all-day events are, and nothing of them once they stay in place`, { timeout: 90_000 }, async (t) => {
-    const { wall, display, dataDirectory } = await idleView(t, view, "light", { ...options, screensaverPlugin: "export function start() { return { frame() {}, update() {}, stop() {} }; }" });
-    // What the wall page sends the plugin's frame, as the frame's window is told it.
-    await display.addInitScript(() => {
-      if (parent === window) return;
-      const sent: unknown[] = [];
-      Object.assign(globalThis, { sent });
-      addEventListener("message", ({ data }) => { sent.push(data); });
-    });
+    const { wall, dataDirectory } = await idleView(t, view, "light", { ...options, screensaverPlugin: "export function start() { return { frame() {}, update() {}, stop() {} }; }" });
+    const plugin = await followPlugin(wall);
     const onPage = await wall.evaluate(() => {
       const top = Math.min(...[...document.querySelectorAll(".all-day-region, .lanes > li")].map((each) => each.getBoundingClientRect().top));
       return { scrolls: document.querySelector("[data-all-day-scrolls]") !== null, allDay: document.querySelector(".hours > li")!.getBoundingClientRect().top - top };
     });
     assert.ok(onPage.scrolls && onPage.allDay > 100, JSON.stringify(onPage));
     await jump(wall, 10 * minutes);
-    /** The hours in the latest call of this name, once there is one. */
+    /** The hours in the latest call of this name, once there is one. The clock stands still: it would run for what the plugin has yet to answer too. */
     const hoursIn = async (call: "start" | "update") => {
       for (let waits = 0; waits < 200; waits++) {
-        const hours = await wall.frames().find((opened) => opened.url().endsWith(wallScreensaverFramePath))?.evaluate((call) => {
-          const last = (globalThis as unknown as { sent: PluginCall[] }).sent.filter((message) => message.call === call).at(-1);
-          return (last?.call === "start" ? last.options.data : last?.call === "update" ? last.data : undefined)?.place?.calendar.hours;
-        }, call);
+        const last = (await plugin.calls()).filter((asked) => asked.call === call).at(-1);
+        const hours = (last?.call === "start" ? last.options.data : last?.call === "update" ? last.data : undefined)?.place?.calendar.hours;
         if (hours) return hours;
-        await run(wall, 40);
         await wall.waitForTimeout(20);
       }
       assert.fail(`The plugin was sent no hours in "${call}"`);
@@ -276,6 +267,7 @@ for (const [view, options] of [["day", { allDayEvents: 26 }], ["week", { allDayE
     // The next reply has few enough of them.
     await answered(wall);
     withDatabase(dataDirectory, (database) => { database.exec("DELETE FROM native_calendar_events WHERE title LIKE 'Trip %'"); });
+    await plugin.allAnswered();
     await jump(wall, 20_000);
     await answered(wall);
     const inPlace = await hoursIn("update");
