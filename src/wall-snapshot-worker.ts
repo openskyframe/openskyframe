@@ -16,7 +16,8 @@ const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts"
 
 /**
  * The service worker's text. A navigation to one of `wallDisplayPaths`, and a form a page posts to one of
- * `onePressPaths`, is answered with the disconnected calendar page when the server cannot be reached.
+ * `onePressPaths`, is answered with the disconnected calendar page when the server cannot be reached, or took the
+ * request and its answer never arrived.
  */
 export function wallSnapshotWorker(
   renderDisconnectedPage: (script: string, styles: string) => string, wallDisplayPaths: string[], onePressPaths: string[] = [],
