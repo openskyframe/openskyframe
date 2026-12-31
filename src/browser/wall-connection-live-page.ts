@@ -10,7 +10,7 @@ import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import { calendarReturnedTo, calendarViewNamed, wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
-import { longestDeparture, longestWaitBetweenExpiryChecks, refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import { lockWait, longestDeparture, longestWaitBetweenExpiryChecks, refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
 import type { MealPlanReply } from "./meal-plan-reply.ts";
@@ -38,11 +38,17 @@ export type LivePage = {
    */
   mealPlanReplyUrl?(): string;
   /**
-   * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
-   * Left out, or in a browser that can never open the disconnected calendar page, the page clears what a
-   * disconnection left behind and is revealed.
+   * Readies storage and lets the household see the page, before that unless the display was disconnected. Resolves to
+   * false when the page left instead. Left out, or in a browser that can never open the disconnected calendar page, the
+   * page is revealed, on a display that was disconnected once it has cleared what that left behind.
    */
   open?(): Promise<boolean>;
+  /**
+   * Says that the page is not to be taken for current, as it still waits for the lock on what the display keeps after
+   * longer than that ever takes (`lockWait`), and asks the server nothing until it has it. The page asks for nothing
+   * from then on. Left out, it does what it does when the server is lost, and asks once it has the lock.
+   */
+  lockIsLate?(): void;
   /**
    * Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page.
    * `lists` is what the lists reply said, on a page that asks for it, and `plan` what the meal plan reply said, on the
@@ -112,6 +118,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // The two clocks as the server was lost, until the next calendar that is kept, and the wait for the end of what is kept.
   let serverLost: { at: number; monotonic: number } | undefined;
   let stopWaitingForExpiry = (): void => undefined;
+  let stopWaitingForLock = (): void => undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
   function startLeaving(takeOffScreen = () => page.hide()) {
@@ -119,6 +126,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     leaving = true;
     stopWaiting();
     stopWaitingForExpiry();
+    stopWaitingForLock();
     // The last reply's calendar stays until the next page is there.
     if (readOnly === undefined || readOnly === hidden) takeOffScreen();
   }
@@ -436,13 +444,31 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     askAgainSoon = false;
   }
 
-  /** Clears what a disconnection left behind before anyone sees the page. */
-  async function openAfterDisconnection() {
-    const cleared = snapshots.clearDisconnected();
+  /**
+   * Shows the page: at once, unless the display was disconnected. What that left behind is cleared before anyone sees the
+   * page. Should another page of this display lose the server as this one waits for the lock, what that page keeps stays.
+   */
+  async function openAndReveal() {
+    const wasDisconnected = snapshots.wasDisconnected();
+    const ready = wasDisconnected ? snapshots.clearDisconnected() : snapshots.withLock(() => undefined).catch(() => undefined);
     page.undertakeReveal();
-    await cleared;
-    page.reveal();
+    if (!wasDisconnected) page.reveal();
+    await ready;
+    if (wasDisconnected) page.reveal();
     return true;
+  }
+
+  /** Looks whether the page has the lock yet, and has it say so once that is late. */
+  function waitForLock() {
+    let looks = 0;
+    const look = () => {
+      // The page the household pressed for is arriving, which this one would get in the way of.
+      if (pressArrivesFor() <= 0) looks++;
+      if (looks < lockWait.times) stopWaitingForLock = clock.wait(lockWait.between, look);
+      else if (live.lockIsLate) live.lockIsLate();
+      else loseConnection();
+    };
+    stopWaitingForLock = clock.wait(lockWait.between, look);
   }
 
   page.listen((happened) => {
@@ -457,9 +483,12 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
-  const opened = live.open && canWorkDisconnected ? live.open() : openAfterDisconnection();
+  const opened = live.open && canWorkDisconnected ? live.open() : openAndReveal();
   // Without the disconnected calendar page the live page is the server's own: it is shown and never asks.
   if (disconnectedPageReady !== undefined) {
+    waitForLock();
+    const settled = () => stopWaitingForLock();
+    opened.then(settled, settled);
     Promise.all([disconnectedPageReady, opened]).then(([, revealed]) => {
       if (!revealed) return;
       network.onConnectivity((online) => {

@@ -4,7 +4,7 @@
 // its own, with no calendar.
 import { calendarViewMark, calendarViewMarked, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { pageDocument } from "./page-shell.ts";
+import { pageDocument, stylesheetFirst } from "./page-shell.ts";
 import { wallScript } from "./wall-view.ts";
 
 const opens = `<div class="wall-calendar" ${wallHooks.calendarBehind}="`;
@@ -18,7 +18,7 @@ const closes = '" inert aria-hidden="true">';
  */
 export function eventPanelPage(title: string, returnView: CalendarViewAddress, { messages = "", content }: { messages?: string; content: string }) {
   return pageDocument({
-    title, layout: "over-calendar",
+    title, layout: "over-calendar", head: `<script>${stylesheetFirst}</script>`,
     body: `<div class="sheet"><main ${wallHooks.eventPanel}><p class="brand">OpenSkyframe</p><section><h1>${title}</h1>
     ${messages}
     ${content}</section></main></div>

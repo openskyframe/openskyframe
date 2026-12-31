@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { snapshotKey } from "../../src/browser/calendar-snapshot.ts";
 import { wallHandoverUrl } from "../../src/browser/wall-addresses.ts";
 import { standInClient } from "./stand-in-client.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
@@ -93,4 +94,37 @@ test("a page whose own process ends says nothing of leaving, so that the client 
   for (const one of processes) process.kill(one, "SIGKILL");
   await new Promise((resolve) => setTimeout(resolve, 5_000));
   assert.deepEqual(signs(from), []);
+});
+
+test("a calendar that waits for its lock, and then says that it is not shown, goes on saying that it is alive, and says that it leaves as it opens itself again (#466)", { timeout: 90_000 }, async (t) => {
+  const { wall, origin, display, client, signs, pages, until } = await watchedWall(t);
+  const other = await display.newPage();
+  await other.goto(`${origin}/styles.css`);
+  await other.evaluate((key) => new Promise<void>((held) => {
+    void navigator.locks.request(key, () => {
+      held();
+      return new Promise<void>(() => {});
+    });
+  }), snapshotKey);
+  await until("the calendar page's sign of life", () => signs().includes(alive));
+  await wall.clock.install();
+  let from = client.signs.length;
+  await wall.goto(`${origin}/wall/calendar`);
+  await wall.locator("[data-paired-calendar]").waitFor();
+  await until("the waiting page's first sign of life", () => signs(from).includes(alive));
+  const waiting = pages(from)[signs(from).indexOf(alive)]!;
+  from = client.signs.length;
+  await wall.clock.runFor(125_000);
+  await wall.getByRole("heading", { name: "Calendar not shown", exact: true }).waitFor();
+  await until("its two while it waited", () => signs(from).length >= 2);
+  assert.deepEqual([signs(from), pages(from)], [[alive, alive], [waiting, waiting]]);
+
+  from = client.signs.length;
+  // Just past the next minute, and the try a minute after it said so.
+  await wall.clock.runFor(56_000);
+  await wall.locator("[data-paired-calendar]").waitFor();
+  await until("the words of the page that left and of the one that came", () => signs(from).length >= 3);
+  assert.deepEqual(pages(from).filter((page) => page === waiting).length, 2);
+  assert.deepEqual(signs(from).filter((_, at) => pages(from)[at] === waiting).sort(), [alive, leaving]);
+  assert.deepEqual(signs(from).filter((_, at) => pages(from)[at] !== waiting), [alive]);
 });

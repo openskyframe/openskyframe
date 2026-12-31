@@ -1371,7 +1371,6 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       hide();
       for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
     },
-    followsReadOnly: () => left?.readOnly === true,
     showReadOnly(shown) {
       const centre = calendar?.closest("main");
       if (!calendar || !centre) return;
