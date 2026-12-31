@@ -96,14 +96,14 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
    * That was so of one in thirty with a plugin that had nothing else to do, of one in three while a plugin tried ways to
    * the network, and is so of each while a plugin hangs. So the time alone does not end the wait before five were taken.
    */
-  const report = async <Report>(ready: (report: Report) => boolean = () => true): Promise<Report> => {
+  const report = async <Report>(ready: (report: Report) => boolean | Promise<boolean> = () => true): Promise<Report> => {
     const until = performance.now() + 20_000;
     let last: unknown;
     let pictures = 0;
     for (; pictures < 5 || performance.now() < until; pictures++) {
       await passes(40);
       last = await reportOn(wall, admin) ?? last;
-      if (last !== undefined && ready(last as Report)) return last as Report;
+      if (last !== undefined && await ready(last as Report)) return last as Report;
     }
     assert.fail(`The plugin did not draw what was waited for, but ${JSON.stringify(last)}, in ${pictures} pictures; the page heard "done" ${await heard("done")} times and "failed" ${await heard("failed")} times`);
   };
