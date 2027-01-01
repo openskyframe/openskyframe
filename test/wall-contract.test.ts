@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createContext, Script, type Context } from "node:vm";
+import { Script } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { changeReplyStatus, readChangeReply } from "../src/browser/change-reply.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
@@ -340,41 +340,50 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
   });
 });
 
-/** Whether the scope that the scripts run in `page` share already has the name: no script may declare it with `let` then. */
-function isDeclared(name: string, page: Context) {
+/** Whether the browser would read this as a script. Nothing of it is run. */
+function isScript(text: string) {
   try {
-    new Script(`let ${name};`).runInContext(page);
+    new Script(text);
+    return true;
+  } catch {
     return false;
-  } catch (error) {
-    // Anything else says that the name is none, as a word of the language.
-    return (error as Error).message === `Identifier '${name}' has already been declared`;
   }
 }
 
-/** The names a script declares in the scope it shares with the page's other scripts, however it declares them. */
-function sharedNames(text: string) {
-  const script = new Script(text);
-  const page = createContext({});
-  try {
-    script.runInContext(page);
-  } catch {
-    // Every name is declared before the first line runs, and a script that needs a page stops soon after.
-  }
-  const empty = createContext({});
-  const words = new Set(text.match(/[A-Za-z_$][\w$]*/g));
-  return new Set([...words].filter((word) => isDeclared(word, page) && !isDeclared(word, empty)));
+/**
+ * Those of the names that a script declares in the scope it shares with the page's other scripts. The language has no
+ * script that declares a name there, in whichever way, and declares it again with `let`. So this needs nothing of how an
+ * engine keeps the names of a script that ran, which differs between versions of Node. Each half of the names is asked
+ * about only when the script declares one of the whole. A function inside a block is not found.
+ */
+function declaredAmong(names: string[], script: string): string[] {
+  if (names.length === 0 || isScript(`${script}\nlet ${names.join(", ")};`)) return [];
+  if (names.length === 1) return names;
+  const half = names.length / 2;
+  return [...declaredAmong(names.slice(0, half), script), ...declaredAmong(names.slice(half), script)];
+}
+
+/** The names that both scripts declare in the scope they share. */
+function declaredByBoth(earlier: string, later: string) {
+  for (const script of [earlier, later]) assert.ok(isScript(script), "Expected a script");
+  const words = (script: string) => new Set(script.match(/[A-Za-z_$][\w$]*/g));
+  const inLater = words(later);
+  // A word of the language is no name in the browser source, which is strict.
+  const names = [...words(earlier)].filter((word) => inLater.has(word) && isScript(`"use strict"; let ${word};`));
+  return declaredAmong(declaredAmong(names, later), earlier);
 }
 
 /** The names that two scripts of one page both declare in the scope they share, with the page and the two scripts. */
 function namesDeclaredTwice(pages: Record<string, PageScript[]>) {
-  const known = new Map<string, Set<string>>();
-  const namesOf = ({ text }: PageScript) => {
-    const names = known.get(text) ?? sharedNames(text);
-    known.set(text, names);
+  const known = new Map<string, string[]>();
+  const bothDeclare = (earlier: string, later: string) => {
+    const pair = JSON.stringify([earlier, later]);
+    const names = known.get(pair) ?? declaredByBoth(earlier, later);
+    known.set(pair, names);
     return names;
   };
   return Object.entries(pages).flatMap(([page, scripts]) => scripts.flatMap((later, index) => scripts.slice(0, index).flatMap((earlier) => {
-    const both = [...namesOf(later)].filter((name) => namesOf(earlier).has(name));
+    const both = bothDeclare(earlier.text, later.text);
     return both.length > 0 ? [`${page}: ${earlier.script} and ${later.script} both declare ${both.join(", ")}`] : [];
   })));
 }
@@ -397,6 +406,14 @@ test("a name that two scripts of one page share is found whichever way each decl
   assert.deepEqual(declared("var shown = 1;", "async function shown() {}"), found);
   assert.deepEqual(declared("let shown;", "(() => {\nconst shown = 1;\n})();"), []);
   assert.deepEqual(declared("let shown;", "let hidden; shown = 1;"), []);
+  for (const declaration of [
+    "function shown() {}", "async function shown() {}", "function* shown() {}", "var shown = 1;", "let shown;", "const shown = 1;", "class shown {}",
+    "const { title: shown } = document;", "const [hidden, shown] = [1, 2];",
+  ]) {
+    assert.deepEqual(declared(declaration, "let shown;"), found, declaration);
+    assert.deepEqual(declared("let shown;", declaration), found, declaration);
+    assert.deepEqual(declared(declaration, "shown = 1; { let shown; } (() => { var shown; })();"), [], declaration);
+  }
 });
 
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {
