@@ -210,6 +210,11 @@ export const wallHooks = {
   clearCalendarSnapshot: "data-clear-calendar-snapshot",
   // Pairing code page: approval is awaited.
   pairingCode: "data-pairing-code",
+  // The status message that says how long the code still lasts, in its last minute. Its value is how many milliseconds
+  // the code had left as the page was rendered.
+  pairingCodeWarning: "data-pairing-code-warning",
+  // The page of a wall display whose code expired: the form that asks for a new one.
+  pairingCodeExpired: "data-pairing-code-expired",
 
   // Disconnected calendar page.
   connectionMessage: "data-connection-message",

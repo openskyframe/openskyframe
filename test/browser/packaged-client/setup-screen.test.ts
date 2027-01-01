@@ -154,11 +154,12 @@ test("after the handed-over wall page's pairing code expires, and after its disp
   closeAfterTest(() => database.close());
   database.prepare("UPDATE wall_display SET pairing_expires_at = 0 WHERE pairing_code IS NOT NULL").run();
 
-  // The wall page finds the code expired, goes back to the bare wall address and asks for a new code by itself.
+  // The wall page finds the code expired, goes back to the bare wall address and asks for a new code by itself, for which
+  // it sends no address (#310).
   await wall.locator("code").filter({ hasNotText: firstCode }).waitFor({ timeout: 15_000 });
   assert.equal(new URL(wall.url()).origin, server.origin);
   assert.equal(new URL(wall.url()).hash, "");
-  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }]);
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   await approveShownPairingCode(admin, wall);
 
   // The administrator revokes the display pairing: the wall page shows a new code, again with no address entered.
@@ -168,7 +169,7 @@ test("after the handed-over wall page's pairing code expires, and after its disp
   await revoke.click();
   await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout: 30_000 });
   assert.equal(await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).count(), 0);
-  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }, { serverUrl: server.origin }]);
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }]);
   await approveShownPairingCode(admin, wall);
 });
 
