@@ -29,7 +29,7 @@ export const layoutEditorScript = linkBrowserScript("layout-editor-page.ts") + "
  * then for each region `<region>.on`, `<region>.size` and `<region>.add` (the type chosen to add), and for each of its
  * placements, numbered from 1 in order, `<region>.<n>.type`, `<region>.<n>.size` and `<region>.<n>.option.<name>`.
  */
-export const layoutEditorFields = { revision: "revision", navigation: "navigation", action: wallFormFields.layoutAction } as const;
+export const layoutEditorFields = { revision: "revision", navigation: "navigation", action: wallFormFields.layoutAction, saveUnanswered: "saveUnanswered" } as const;
 
 const regionField = (region: RegionName, part: "on" | "size" | "add") => `${region}.${part}`;
 const placementField = (region: RegionName, index: number, part: "type" | "size") => `${region}.${index + 1}.${part}`;
@@ -71,7 +71,7 @@ function isRegionName(value: string): value is RegionName {
 
 /** A posted draft, read: the arrangement, the revision it was held at and the step asked for; or why it is refused. */
 export type PostedDraft =
-  | { status: "draft"; layout: LayoutArrangement; revision: string; step: EditorStep; adding: Partial<Record<RegionName, string>> }
+  | { status: "draft"; layout: LayoutArrangement; revision: string; step: EditorStep; adding: Partial<Record<RegionName, string>>; saveUnanswered: boolean }
   | { status: "refused"; sentence: string };
 
 /**
@@ -146,7 +146,7 @@ export function readPostedDraft(form: URLSearchParams, registry: readonly Widget
 
   const step = readStep(fields.get(layoutEditorFields.action) ?? "", regions);
   if (!step) return refused(`The layout editor has no action named “${fields.get(layoutEditorFields.action) ?? ""}”.`);
-  return { status: "draft", layout: { navigation, regions }, revision, step, adding };
+  return { status: "draft", layout: { navigation, regions }, revision, step, adding, saveUnanswered: fields.get(layoutEditorFields.saveUnanswered) === "yes" };
 }
 
 function readStep(value: string, regions: Record<RegionName, RegionLayout>): EditorStep | undefined {
@@ -288,13 +288,15 @@ function movedSize(placement: WidgetPlacement, to: RegionName, registry: readonl
 }
 
 /** What the editor tells beside the draft: the layout was saved, there was nothing to save, or it changed elsewhere. */
-export type EditorNotice = "saved" | "unchanged" | "stale";
+export type EditorNotice = "saved" | "unchanged" | "stale" | "stale after an unanswered save";
 
 const notices: Record<EditorNotice, string> = {
   saved: '<p role="status">Wall layout saved. Every paired wall display shows it at its next check.</p>',
   unchanged: '<p role="status">Nothing to save: the draft is the stored wall layout.</p>',
   stale: '<p class="error" role="alert">The wall layout was changed elsewhere after this editor was opened. '
     + "Saving again stores this draft in its place.</p>",
+  "stale after an unanswered save": '<p class="error" role="alert">The wall layout has changed since this editor was opened. '
+    + "The change may be the save that got no answer. Saving again stores this draft in its place.</p>",
 };
 
 const positionLabels: Record<NavigationPosition, string> = { top: "Top", bottom: "Bottom" };
@@ -429,6 +431,8 @@ function problemList(problems: readonly LayoutProblem[]) {
 export interface WallDoor {
   month: string;
   draftChanged: boolean;
+  /** Whether a Save of this draft got no answer, so that the stored layout may have changed by it. */
+  saveUnanswered?: boolean;
 }
 
 /**
@@ -462,11 +466,11 @@ export function layoutEditorPage(
         ${layoutPresets.map((preset) => button({ kind: "preset", preset }, preset.label, `Apply the ${preset.label} preset`)).join("")}
         ${button({ kind: "restore-default" }, "Restore default", "Restore default layout")}
       </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}${wall ? `
+      <input type="hidden" name="${layoutEditorFields.saveUnanswered}" value="${wall.saveUnanswered ? "yes" : ""}" ${wallHooks.layoutSaveUnanswered}>
       <p class="layout-connection" role="status" ${wallHooks.layoutEditorStatus} hidden></p>
       ${wallPinEditorField(error)}` : ""}
       <p class="layout-actions">
-        ${wall ? button({ kind: "save" }, "Save wall layout", "Save wall layout").replace(">", ` ${wallHooks.layoutSave}>`)
-          : button({ kind: "save" }, "Save wall layout", "Save wall layout")}
+        ${button({ kind: "save" }, "Save wall layout", "Save wall layout")}
         <a class="cancel" href="${wall ? wallCalendarPath : "/admin"}">Cancel</a>
       </p>
     </form>`, wall ? [wallScriptPath, wallLayoutPaths.editorScript] : wallLayoutPaths.editorScript);

@@ -93,6 +93,12 @@ test("the bars that float over the calendar, whose check walks every control of 
   assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
 });
 
+test("a page with a draft or a password, pressed while the server is lost or slow, which takes longer than an answer may, is a group of its own (#472)", () => {
+  const lost = groups.find((group) => filesOf(group).includes("test/browser/lost-server-drafts.test.ts"));
+  assert.ok(lost);
+  assert.deepEqual(filesOf(lost), ["test/browser/lost-server-drafts.test.ts", "test/browser/lost-server-passwords.test.ts"]);
+});
+
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const pages = groupOf("test/browser/page-semantics.test.ts");

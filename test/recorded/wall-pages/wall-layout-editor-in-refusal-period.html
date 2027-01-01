@@ -70,11 +70,12 @@
         <p class="help">The left region holds no widget.</p>
         <label>Widget to add to the left region<select name="left.add"><option value="clock">Clock</option><option value="lists:6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">Shared list: Groceries &amp; &quot;essentials&quot;</option><option value="lists:1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b">Shared list: Packing</option><option value="meals">Meals today</option><option value="chores:everyone">Chores: Everyone</option><option value="chores:household">Chores: Shared chores</option></select></label><button type="submit" name="action" value="add:left" aria-label="Add widget to the left region">Add widget</button>
       </fieldset>
+      <input type="hidden" name="saveUnanswered" value="" data-layout-save-unanswered>
       <p class="layout-connection" role="status" data-layout-editor-status hidden></p>
       <label>Wall PIN<input type="password" name="pin" inputmode="numeric" maxlength="8" autocomplete="new-password" aria-describedby="page-error wall-pin-help" aria-invalid="true" autofocus></label>
       <div id="wall-pin-help" class="help">Type the wall PIN to save. It authorizes this one save only, and does not sign this wall display in.</div>
       <p class="layout-actions">
-        <button type="submit" name="action" value="save" aria-label="Save wall layout" data-layout-save>Save wall layout</button>
+        <button type="submit" name="action" value="save" aria-label="Save wall layout">Save wall layout</button>
         <a class="cancel" href="/wall/calendar">Cancel</a>
       </p>
     </form></section></main></body>

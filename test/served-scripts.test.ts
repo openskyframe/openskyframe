@@ -477,7 +477,7 @@ test("the script served with the month view keeps the calendar that page shows, 
 
   const monthView = openLiveWallPage(monthViewScript, {
     elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
-    navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+    navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve(), addEventListener() {} } },
     clock,
     root: { theme: "dark", effects: "reduced", whenIdle: "dark", screensaverAfter: "5", darkAfter: "60" },
   });
@@ -583,7 +583,7 @@ test("a live page that leaves by itself marks that in the browser's session, and
     // The server does not answer, so the page goes to the disconnected calendar page.
     const { opened, session } = openLiveWallPage(script, {
       elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
-      navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+      navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve(), addEventListener() {} } },
       clock: { now: noon }, hidden,
     });
     await settled();

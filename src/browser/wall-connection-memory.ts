@@ -137,6 +137,7 @@ export function inMemoryNetwork(
 ) {
   const requests: InMemoryRequest[] = [];
   const listeners: ((online: boolean) => void)[] = [];
+  const unansweredPostListeners: (() => void)[] = [];
   let installed = (): void => undefined;
   const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve) => {
     installed = resolve;
@@ -179,6 +180,7 @@ export function inMemoryNetwork(
       });
     },
     onConnectivity(listener) { listeners.push(listener); },
+    onUnansweredPost(listener) { unansweredPostListeners.push(listener); },
   };
   return {
     ...network,
@@ -186,6 +188,8 @@ export function inMemoryNetwork(
     requests,
     /** The browser's service worker becomes active. */
     installed: () => installed(),
+    /** A form with a draft that the browser posted got no answer, and the browser stays on the page. */
+    leavePostUnanswered() { for (const listener of unansweredPostListeners) listener(); },
     /** The browser reports that it is offline. */
     goOffline() { for (const listener of listeners) listener(false); },
     /** The browser reports that it is online. */
@@ -254,7 +258,7 @@ export type PageInstruction = string;
  * shows around the form as rendered, on the index or a list's page.
  */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
-  & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
+  & Partial<Pick<FormView, "renderedError" | "renderedCurrent" | "cancelPosts">>
   /** `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then. */
   & { currentEvent?: string; pageContent?: ListsContent; calendarBehind?: string };
 
@@ -300,6 +304,8 @@ export function inMemoryPage(
     told(instruction);
   };
   const submitListeners: (() => void)[] = [];
+  const cancelListeners: (() => void)[] = [];
+  const editorPostListeners: ((post: "save" | "step") => void)[] = [];
   const dismissListeners: ((dismissal: PanelDismissal) => void)[] = [];
   /** What is on screen behind and in place of an event panel, and what became of the draft in it. */
   const panel = {
@@ -408,7 +414,10 @@ export function inMemoryPage(
         tell("put page");
       },
       onSubmit(listener) { submitListeners.push(listener); },
-      submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+      submitNatively() { form.nativeSubmissions++; tell("submit natively"); return true; },
+      cancelPosts: view.cancelPosts ?? false,
+      onCancelPost(listener) { cancelListeners.push(listener); },
+      forgetPassword() { delete form.fields.password; },
       ...inPanel(calendarBehind),
     };
   }
@@ -417,10 +426,20 @@ export function inMemoryPage(
    * The layout editor of a page whose view is one: what it was last told to show. Its form is the browser's to send,
    * as `form` is for a form the browser sends: a test types into `form.fields`, and the module never reads them.
    */
-  const editor = { shown: undefined as LayoutEditorState | undefined };
+  const editor = {
+    shown: undefined as LayoutEditorState | undefined,
+    /** Whether the draft says that a Save of it got no answer. */
+    saveUnanswered: false,
+  };
 
   function layoutEditorView(view: Pick<LayoutEditorView, "kind" | "month" | "draftChanged">): LayoutEditorView {
-    return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
+    return {
+      ...view,
+      show(state) { editor.shown = state; tell("show editor"); },
+      onPost(listener) { editorPostListeners.push(listener); },
+      forgetPin() { delete form.fields.pin; },
+      markSaveUnanswered() { editor.saveUnanswered = true; },
+    };
   }
 
   function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "unansweredPress">): DisconnectedView {
@@ -461,6 +480,18 @@ export function inMemoryPage(
     editor,
     /** The household closes the event panel: with Cancel, or with Escape or a press outside it. */
     dismiss(dismissal: PanelDismissal) { for (const listener of dismissListeners) listener(dismissal); },
+    /** The household presses the series review's Cancel, which the browser posts. */
+    pressCancelPost() {
+      if (form.shown?.awaitsServer || form.shown?.isSending) return;
+      for (const listener of cancelListeners) listener();
+      happens("about to leave");
+    },
+    /** The household presses a button of the layout editor or drags a widget, and the browser posts the draft. */
+    pressEditor(post: "save" | "step") {
+      if (editor.shown?.canPost === false) return;
+      for (const listener of editorPostListeners) listener(post);
+      happens("about to leave");
+    },
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;

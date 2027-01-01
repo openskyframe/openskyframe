@@ -3,8 +3,8 @@
 import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
 import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
-import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addresses.ts";
-import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
+import { disconnectedCalendarMark, unansweredPostMessage, wallCalendarPath, wallListDeletePath } from "./browser/wall-addresses.ts";
+import { passwordAnswerTimeout, serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
 import { stylesheet, stylesheetHash } from "./stylesheet.ts";
 
 // The disconnected calendar page runs on the connection module and the idle module, as the live wall pages do. Its script
@@ -17,10 +17,12 @@ const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts"
 /**
  * The service worker's text. A navigation to one of `wallDisplayPaths`, and a form a page posts to one of
  * `onePressPaths`, is answered with the disconnected calendar page when the server cannot be reached, or took the
- * request and its answer never arrived.
+ * request and its answer never arrived. After such a form posted to one of `draftPaths` the browser stays on the page
+ * that holds the draft.
  */
 export function wallSnapshotWorker(
   renderDisconnectedPage: (script: string, styles: string) => string, wallDisplayPaths: string[], onePressPaths: string[] = [],
+  draftPaths: readonly string[] = [],
 ) {
   const disconnectedPage = renderDisconnectedPage(disconnectedCalendarScript, stylesheet);
   const scriptHash = createHash("sha256").update(disconnectedCalendarScript).digest("base64");
@@ -32,10 +34,14 @@ export function wallSnapshotWorker(
   const delivery = {
     wallDisplayPaths,
     onePressPaths,
+    draftPaths,
+    unansweredPost: unansweredPostMessage,
     disconnectedCalendar: { path: wallCalendarPath, ...disconnectedCalendarMark },
     page: disconnectedPage,
     pageHeaders: disconnectedPageHeaders,
     networkTimeout: serverAnswerTimeout,
+    passwordPaths: [...draftPaths, wallListDeletePath],
+    passwordTimeout: passwordAnswerTimeout,
   };
   return `${snapshotWorkerSource}\ndeliverDisconnectedCalendar(self, ${JSON.stringify(delivery)});\n`;
 }

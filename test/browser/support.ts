@@ -366,3 +366,95 @@ export function serverSilentAfterPress(t: TestContext, path: string) {
     answerAgain() { is = "answering"; },
   };
 }
+
+/** Everything the wall display's browser keeps for its pages, and the address and the history state of the page. */
+export function keptBy(wall: Page) {
+  return wall.evaluate(async () => {
+    const cached: string[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) cached.push(request.url, await (await cache.match(request))?.text() ?? "");
+    }
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, cached, location.href, history.state]);
+  });
+}
+
+/** Fails when the browser has left the page for its own error page, naming that page. */
+export async function assertNoErrorPage(wall: Page, after: string) {
+  // The press has had the time that the browser needs to open its error page.
+  await wall.waitForTimeout(1_500);
+  assert.doesNotMatch(await wall.title(), /Problem loading page/, `after ${after}`);
+}
+
+/** Every post the wall display's browser sends from now on, by its path. */
+export function postsOf(wall: Page) {
+  const posts: string[] = [];
+  wall.context().on("request", (request) => { if (request.method() === "POST") posts.push(new URL(request.url()).pathname); });
+  return posts;
+}
+
+/** The first answer the wall display's page gets when it asks the server whether anything changed. */
+export const firstCheck = (wall: Page) => wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+
+/** What a screen reader calls the control with the focus. */
+export const focusedName = (wall: Page) => wall.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+
+/**
+ * Presses a button in the page itself, by its name: Playwright holds its own presses back while the page is being left, as
+ * a finger is not.
+ */
+export function pressInPage(page: Page, name: string) {
+  return page.evaluate((sought) => {
+    const button = [...document.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === sought);
+    if (!button) throw new Error("No button " + sought);
+    setTimeout(() => button.click());
+  }, name);
+}
+
+/**
+ * What the page shows while a post is on its way, once its status line says the given words, with the buttons that are not
+ * behind a panel. Read in the page itself: Playwright's locators can wait for the navigation to end.
+ */
+export async function whileWaiting(page: Page, words: string) {
+  const limit = Date.now() + 6_000;
+  for (;;) {
+    const seen = await page.evaluate(() => {
+      const isShown = (element: Element) => element.getClientRects().length > 0;
+      return {
+        status: [...document.querySelectorAll('[role="status"]')].filter(isShown).map((element) => element.textContent?.trim()).join(" "),
+        buttons: [...document.querySelectorAll<HTMLButtonElement>("main button")].filter((button) => isShown(button) && !button.closest("[inert]")).map((button) => ({
+          name: button.getAttribute("aria-label") ?? button.textContent?.trim(),
+          told: button.getAttribute("aria-disabled"),
+          border: getComputedStyle(button).borderTopStyle,
+        })),
+        focused: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim(),
+      };
+    });
+    if (seen.status.includes(words)) return seen;
+    if (Date.now() > limit) throw new Error(`The status line never said "${words}": ${JSON.stringify(seen)}`);
+    await page.waitForTimeout(100);
+  }
+}
+
+/**
+ * Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once.
+ * `posts` are those it received since.
+ */
+export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: number) {
+  let isSlow = false;
+  const posts: string[] = [];
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    const [request, response] = given as [IncomingMessage, ServerResponse];
+    if (isSlow && event === "request" && request.method === "POST" && new URL(request.url ?? "", "https://wall.invalid").pathname === path) {
+      posts.push(path);
+      const held = response as unknown as Record<string, (...args: unknown[]) => unknown>;
+      for (const name of ["writeHead", "write", "end"]) {
+        const own = held[name].bind(response);
+        held[name] = (...args) => { setTimeout(() => own(...args), milliseconds); return name === "write" ? true : response; };
+      }
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  return { posts, start() { isSlow = true; } };
+}
