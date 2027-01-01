@@ -50,10 +50,14 @@ export function comparableChangeReply(reply: string) {
   return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"').replace(/("revision":")[0-9a-f-]{36}"/, '$1random"');
 }
 
+/** A script of a page: its address, or how it opens when it is inline, and its text. */
+export type PageScript = { script: string; text: string };
+
 /**
  * Every wall page, every kind of snapshot reply, every change reply and the current-state reply of an event, a list
  * and a meal slot, for one fixed household on one fixed day,
- * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove.
+ * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove. And the scripts
+ * of each page, which `comparable` leaves out.
  */
 export async function wallRenderings() {
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
@@ -69,10 +73,21 @@ export async function wallRenderings() {
     const cookie = (response: Response) => response.headers.get("set-cookie")?.split(";")[0] ?? "";
     const pages: Record<string, string> = {};
     const replies: Record<string, string> = {};
+    const scripts: Record<string, PageScript[]> = {};
+    const keepPage = async (name: string, text: string) => {
+      pages[name] = comparable(text);
+      scripts[name] = await Promise.all(Array.from(text.matchAll(/(<script[^>]*>)([\s\S]*?)<\/script>/g), async ([, script, inline]) => {
+        const address = / src="([^"]+)"/.exec(script)?.[1];
+        if (address === undefined) return { script, text: inline };
+        const sent = await send(address);
+        assert.equal(sent.status, 200, address);
+        return { script: address, text: await sent.text() };
+      }));
+    };
     const page = async (name: string, response: Response | Promise<Response>, status = 200) => {
       const sent = await response;
       assert.equal(sent.status, status, name);
-      pages[name] = comparable(await sent.text());
+      await keepPage(name, await sent.text());
     };
     const changeReplies: Record<string, string> = {};
     // A change as the wall display's script sends it: the form's fields, posted asking for JSON.
@@ -344,7 +359,7 @@ export async function wallRenderings() {
       timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
       repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
     }, wall), 400);
-    pages["disconnected-calendar"] = comparable(disconnectedCalendarPage("the page's script", "the stylesheet"));
+    await keepPage("disconnected-calendar", disconnectedCalendarPage("the page's script", "the stylesheet"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
@@ -568,7 +583,7 @@ export async function wallRenderings() {
     const unapproved = cookie(await post("/wall/connect", { serverUrl: origin + "/" }));
     mock.timers.setTime(Date.now() + 5 * 60_000);
     await page("pairing-code-expired", send("/wall", unapproved));
-    return { pages, replies, changeReplies };
+    return { pages, scripts, replies, changeReplies };
   } finally {
     app.close();
     rmSync(directory, { recursive: true, force: true });

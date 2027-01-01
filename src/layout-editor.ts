@@ -5,7 +5,7 @@
 // page: each region with its switch, its size, its units used and its widgets, an "Add widget" choice, the problems
 // the draft has, and a schematic of the frame drawn from the draft.
 import { adminPage, errorMessage, escapeHtml, type PageError } from "./admin-view.ts";
-import { linkBrowserScript } from "./browser-script.ts";
+import { inScopeOfItsOwn, linkBrowserScript } from "./browser-script.ts";
 import { cannotBePlacedSentence, dropAction } from "./browser/layout-drag.ts";
 import { wallCalendarPath, wallLayoutEditorPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -20,9 +20,10 @@ import { optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orien
 
 /**
  * The editor page's script, which is browser source (ADR-0013): the drag handles, linked with the line that hands
- * them the page. The editor works without it.
+ * them the page. The editor works without it. At a wall display it comes after the wall script, which declares the same
+ * names, so it has a scope of its own.
  */
-export const layoutEditorScript = linkBrowserScript("layout-editor-page.ts") + "\nstartLayoutEditor(globalThis);\n";
+export const layoutEditorScript = inScopeOfItsOwn(linkBrowserScript("layout-editor-page.ts") + "\nstartLayoutEditor(globalThis);");
 
 /**
  * The editor's form fields: the held revision, the navigation bar's position and the action of the button pressed,

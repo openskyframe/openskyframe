@@ -122,7 +122,7 @@ test("the layout editor's page loads its script from its address, which contains
   assert.match(layoutEditor.policy, /(?:^|; )script-src 'self'(?:;|$)/);
   assert.match(layoutEditor.script, /^function dropOutcome\(/m);
   assert.match(layoutEditor.script, /^function startLayoutEditor\(/m);
-  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n$/);
+  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n\}\)\(\);\n$/);
 
   const asked: string[] = [];
   runInNewContext(layoutEditor.script, { document: { querySelectorAll: (selector: string) => (asked.push(selector), []) } });

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createContext, Script, type Context } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { changeReplyStatus, readChangeReply } from "../src/browser/change-reply.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
-import { wallRenderings } from "./wall-renderings.ts";
+import { wallRenderings, type PageScript } from "./wall-renderings.ts";
 import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-recording.ts";
 
 const source = new URL("../src/", import.meta.url);
@@ -337,6 +338,65 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
     "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
+});
+
+/** Whether the scope that the scripts run in `page` share already has the name: no script may declare it with `let` then. */
+function isDeclared(name: string, page: Context) {
+  try {
+    new Script(`let ${name};`).runInContext(page);
+    return false;
+  } catch (error) {
+    // Anything else says that the name is none, as a word of the language.
+    return (error as Error).message === `Identifier '${name}' has already been declared`;
+  }
+}
+
+/** The names a script declares in the scope it shares with the page's other scripts, however it declares them. */
+function sharedNames(text: string) {
+  const script = new Script(text);
+  const page = createContext({});
+  try {
+    script.runInContext(page);
+  } catch {
+    // Every name is declared before the first line runs, and a script that needs a page stops soon after.
+  }
+  const empty = createContext({});
+  const words = new Set(text.match(/[A-Za-z_$][\w$]*/g));
+  return new Set([...words].filter((word) => isDeclared(word, page) && !isDeclared(word, empty)));
+}
+
+/** The names that two scripts of one page both declare in the scope they share, with the page and the two scripts. */
+function namesDeclaredTwice(pages: Record<string, PageScript[]>) {
+  const known = new Map<string, Set<string>>();
+  const namesOf = ({ text }: PageScript) => {
+    const names = known.get(text) ?? sharedNames(text);
+    known.set(text, names);
+    return names;
+  };
+  return Object.entries(pages).flatMap(([page, scripts]) => scripts.flatMap((later, index) => scripts.slice(0, index).flatMap((earlier) => {
+    const both = [...namesOf(later)].filter((name) => namesOf(earlier).has(name));
+    return both.length > 0 ? [`${page}: ${earlier.script} and ${later.script} both declare ${both.join(", ")}`] : [];
+  })));
+}
+
+test("no two scripts of a wall page declare the same name in the scope they share, where the browser may refuse the later one whole", async () => {
+  const { pages, scripts } = await rendered();
+  assert.deepEqual(Object.keys(scripts), Object.keys(pages));
+  assert.deepEqual(scripts["wall-layout-editor"].map(({ script }) => script), ["/wall/client.js", "/layout-editor.js"]);
+
+  assert.deepEqual(namesDeclaredTwice(scripts), []);
+});
+
+test("a name that two scripts of one page share is found whichever way each declares it, two functions of one name among them, and not one that a script keeps in a scope of its own", () => {
+  const declared = (first: string, second: string) => namesDeclaredTwice({ page: [{ script: "first", text: first }, { script: "second", text: second }] });
+  const found = ["page: first and second both declare shown"];
+
+  assert.deepEqual(declared("function shown() {}", "function shown() {}"), found);
+  assert.deepEqual(declared("const shown = 1;", "document.title; const shown = 2;"), found);
+  assert.deepEqual(declared("const { title: shown } = document;", "class shown {}"), found);
+  assert.deepEqual(declared("var shown = 1;", "async function shown() {}"), found);
+  assert.deepEqual(declared("let shown;", "(() => {\nconst shown = 1;\n})();"), []);
+  assert.deepEqual(declared("let shown;", "let hidden; shown = 1;"), []);
 });
 
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {
