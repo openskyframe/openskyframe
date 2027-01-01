@@ -741,15 +741,15 @@ test("on a page with the agenda, the wall script shows today's entries the serve
   }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
 });
 
-test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that nothing was saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
+test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that the change may not have been saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
   const { disconnectedPage } = await servedToWallDisplay(t);
   const [script] = inlineScripts(disconnectedPage);
   const unreachable = "The local server is unreachable.";
   for (const [pathname, search, message] of [
-    ["/wall/lists/items/check", "", unreachable + " Nothing was saved."],
-    ["/wall/chores/completion", "", unreachable + " Nothing was recorded."],
-    ["/wall/lists/remove-checked", "", unreachable + " Nothing was saved."],
-    ["/wall/lists/remove-checked", "?view=week", unreachable + " Nothing was saved."],
+    ["/wall/lists/items/check", "", unreachable + " The change may not have been saved."],
+    ["/wall/chores/completion", "", unreachable + " The change may not have been saved."],
+    ["/wall/lists/remove-checked", "", unreachable + " The change may not have been saved."],
+    ["/wall/lists/remove-checked", "?view=week", unreachable + " The change may not have been saved."],
     ["/wall/lists/remove-checked", "?list=groceries", unreachable],
     ["/wall/calendar", "?disconnected=1", unreachable],
   ]) {

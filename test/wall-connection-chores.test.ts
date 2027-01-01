@@ -90,12 +90,12 @@ test("the chores page, its address carrying the week view with no date, asks for
  */
 function openPageAnsweringAChorePress(storage: ReturnType<typeof inMemoryStorage>, clock: ReturnType<typeof inMemoryClock>, shows?: { kind: "week" | "day" | "agenda" | "month"; date?: string }) {
   const network = inMemoryNetwork(clock);
-  const page = inMemoryPage({ kind: "disconnected", shows: shows ?? { kind: "month" }, nothingSaved: "Nothing was recorded." });
+  const page = inMemoryPage({ kind: "disconnected", shows: shows ?? { kind: "month" }, unansweredPress: "The change may not have been saved." });
   connectWallDisplay({ storage, clock, network, page });
   return { network, page };
 }
 
-test("a chore's Complete or Undo that cannot reach the server lands on the disconnected calendar, which says that nothing was recorded beside the kept calendar", async () => {
+test("a chore's Complete or Undo that cannot reach the server lands on the disconnected calendar, which says that the change may not have been saved beside the kept calendar", async () => {
   const { storage, clock, latest } = openChoresPage();
   await settled();
   latest().reply(200, snapshotReply());
@@ -103,15 +103,15 @@ test("a chore's Complete or Undo that cannot reach the server lands on the disco
 
   const { page } = openPageAnsweringAChorePress(storage, clock);
   await settled();
-  assert.equal(page.screen()?.message, "Disconnected \u00b7 Calendar read-only. Nothing was recorded.");
+  assert.equal(page.screen()?.message, "Disconnected \u00b7 Calendar read-only. The change may not have been saved.");
   assert.match(page.screen()?.calendar?.html ?? "", /Dentist/);
 });
 
-test("with no calendar kept, the disconnected calendar that answers a chore's Complete or Undo says that the server is unreachable and that nothing was recorded", async () => {
+test("with no calendar kept, the disconnected calendar that answers a chore's Complete or Undo says that the server is unreachable and that the change may not have been saved", async () => {
   const storage = inMemoryStorage();
   const { page } = openPageAnsweringAChorePress(storage, inMemoryClock(noon));
   await settled();
-  assert.equal(page.screen()?.message, "The local server is unreachable. Nothing was recorded.");
+  assert.equal(page.screen()?.message, "The local server is unreachable. The change may not have been saved.");
   assert.equal(page.screen()?.calendar, undefined);
 });
 

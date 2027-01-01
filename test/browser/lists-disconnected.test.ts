@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
 import {
-  claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates, unclaimedHousehold,
+  claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, serverSilentAfterPress, testAdministratorPassword, testCertificates, unclaimedHousehold,
 } from "./support.ts";
 
 test("when the server stops with text typed into a list's item field, the text stays in the visible field and the words \"Unavailable while disconnected\" replace the list (#173)", { timeout: 90_000 }, async (t) => {
@@ -212,7 +212,7 @@ test("from the week view of today, the lists pages carry only the kind of view, 
   assert.equal(await weekShown(), shownWeek);
 });
 
-test("with the server stopped, a list's check-off, the meal overlay switch, the calendar-only switch and the profile filter each land on the disconnected calendar, which says that nothing was saved, and when the server returns the display is on the calendar, the item, the switches and the filter are as they were, and no press was sent (#413)", { timeout: 120_000 }, async (t) => {
+test("with the server stopped, a list's check-off, the meal overlay switch, the calendar-only switch and the profile filter each land on the disconnected calendar, which says that the change may not have been saved, and when the server returns the display is on the calendar, the item, the switches and the filter are as they were, and no press was sent (#413)", { timeout: 120_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   const { admin, origin } = household;
   await admin.goto(origin + "/admin/profiles");
@@ -256,7 +256,7 @@ test("with the server stopped, a list's check-off, the meal overlay switch, the 
     await household.stopServer();
     await button.click();
     await wall.waitForURL((url) => url.pathname === postedTo);
-    await wall.getByText("Disconnected \u00b7 Calendar read-only. Nothing was saved.", { exact: true }).waitFor();
+    await wall.getByText("Disconnected \u00b7 Calendar read-only. The change may not have been saved.", { exact: true }).waitFor();
     assert.equal(await wall.getByText("Milk").count(), 0);
 
     // The server returns: the page goes to the calendar, and nothing pressed is sent.
@@ -302,7 +302,7 @@ test("with the server stopped, the meal overlay switch pressed on a month other 
     await household.stopServer();
     await button.click();
     await wall.waitForURL((url) => url.pathname === postedTo);
-    await wall.getByText("Disconnected \u00b7 Calendar read-only. Nothing was saved.", { exact: true }).waitFor();
+    await wall.getByText("Disconnected \u00b7 Calendar read-only. The change may not have been saved.", { exact: true }).waitFor();
 
     posts.length = 0;
     await household.restartServer();
@@ -312,4 +312,42 @@ test("with the server stopped, the meal overlay switch pressed on a month other 
     await button.waitFor();
     assert.deepEqual(posts, [], name);
   }
+});
+
+test("a list's check-off that the server stores and then answers nothing lands on the disconnected calendar, which does not say that nothing was saved, and when the server answers again the item is checked and no press was sent a second time (#469)", { timeout: 90_000 }, async (t) => {
+  const server = serverSilentAfterPress(t, "/wall/lists/items/check");
+  const household = await pairedEditingWall(t);
+  let wall = await replaceWithNewPage(household.wall, household.origin + "/wall/lists");
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  await wall.getByLabel("Item", { exact: true }).fill("Milk");
+  await wall.getByRole("button", { name: "Add item" }).click();
+  await wall.getByRole("button", { name: "Check off Milk" }).waitFor();
+  const listAddress = wall.url();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+  // As above: the page's first questions are answered before the press, so that it comes before the next.
+  wall = await replaceWithNewPage(wall);
+  const firstCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/lists/reply");
+  await wall.goto(listAddress);
+  await wall.getByRole("button", { name: "Check off Milk" }).waitFor();
+  await (await firstCheck).finished();
+
+  const withheld = server.fallSilentAtPress();
+  await wall.getByRole("button", { name: "Check off Milk" }).click();
+  assert.equal(await withheld, 303);
+  await wall.waitForURL((url) => url.pathname === "/wall/lists/items/check");
+  const message = wall.getByText("Disconnected \u00b7 Calendar read-only");
+  await message.waitFor();
+  assert.doesNotMatch(await message.innerText(), /Nothing was saved/);
+  assert.equal(await message.innerText(), "Disconnected \u00b7 Calendar read-only. The change may not have been saved.");
+
+  server.answerAgain();
+  await wall.waitForURL((url) => url.pathname === "/wall/calendar" && !url.searchParams.has("disconnected"), { timeout: 25_000 });
+  wall = await replaceWithNewPage(wall, listAddress);
+  await wall.getByRole("button", { name: "Uncheck Milk" }).waitFor();
+  assert.equal(await wall.getByRole("button", { name: "Check off Milk" }).count(), 0);
+  assert.deepEqual(server.posts, ["/wall/lists/items/check"]);
 });
