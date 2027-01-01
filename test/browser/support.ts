@@ -436,13 +436,18 @@ export async function whileWaiting(page: Page, words: string) {
   }
 }
 
-/** Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once. */
+/**
+ * Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once.
+ * `posts` are those it received since.
+ */
 export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: number) {
   let isSlow = false;
+  const posts: string[] = [];
   const { emit } = Server.prototype;
   t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
     const [request, response] = given as [IncomingMessage, ServerResponse];
     if (isSlow && event === "request" && request.method === "POST" && new URL(request.url ?? "", "https://wall.invalid").pathname === path) {
+      posts.push(path);
       const held = response as unknown as Record<string, (...args: unknown[]) => unknown>;
       for (const name of ["writeHead", "write", "end"]) {
         const own = held[name].bind(response);
@@ -451,5 +456,5 @@ export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: n
     }
     return Reflect.apply(emit, this, [event, ...given]);
   });
-  return { start() { isSlow = true; } };
+  return { posts, start() { isSlow = true; } };
 }

@@ -6,7 +6,7 @@ import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, carryingCalendarView, listParameter, disconnectedPageReturnView, unansweredPostMessage, unansweredPressWords,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, carryingCalendarView, changeScopes, listParameter, disconnectedPageReturnView, unansweredPostMessage, unansweredPressWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { calendarRetryTimes } from "./wall-connection-timing.ts";
@@ -342,6 +342,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   let sent = false;
   // The Cancel of the series review, which sends a form of its own.
   const back = form.querySelector("button.cancel") as (PageElement & { form: PageElement | null }) | null;
+  const keepsFocus = subject.about === "event" && subject.scope === changeScopes.series;
   let cancelHeld = false;
   let cancelSent = (): void => undefined;
   if (back?.form) refusePosts(back.form, () => cancelHeld, () => cancelSent());
@@ -363,11 +364,10 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         if (contents.length) browser.document.title = state.subjectReplacedBy + " \u00b7 OpenSkyframe";
       }
       if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !panelHolds;
-      // The buttons of the series review keep the focus while they cannot be pressed, and so does any button whose press is
-      // being sent. The module refuses a press of them.
-      const keepsFocus = back !== null || state.isSending;
+      // The buttons of a page about an entire series keep the focus while they cannot be pressed. The module refuses a press
+      // of them.
       button.disabled = !keepsFocus && !state.canSubmit;
-      tellPressable([button], !keepsFocus || state.canSubmit && !state.isSending);
+      if (keepsFocus) tellPressable([button], state.canSubmit && !state.isSending);
       cancelHeld = state.awaitsServer || state.isSending;
       if (back) tellPressable([back], !cancelHeld);
       button.textContent = state.buttonReads ?? buttonLabel;

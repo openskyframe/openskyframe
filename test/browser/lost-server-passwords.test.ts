@@ -7,8 +7,8 @@ import {
   assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, pressInPage, whileWaiting, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo, testAdministratorPassword,
 } from "./support.ts";
 
-/** The series review at a wall display: a daily series of four, its third occurrence cancelled, edited to end after two. */
-async function seriesReview(t: TestContext, view: "month" | "week" = "month") {
+/** The series form at a wall display, open for a daily series of four whose third occurrence is cancelled. */
+async function seriesForm(t: TestContext, view: "month" | "week" = "month") {
   const household = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(household.wall, household.origin + "/wall/calendar?month=2027-06");
   const lessonOf = (date: string) => wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) })
@@ -31,6 +31,13 @@ async function seriesReview(t: TestContext, view: "month" | "week" = "month") {
     await wall.getByRole("link", { name: /Swim lesson/ }).first().click();
   } else await lessonOf("2027-06-08").click();
   await wall.getByRole("link", { name: "Edit entire series", exact: true }).click();
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  return { ...household, wall };
+}
+
+/** The series review at a wall display: that series, renamed and edited to end after two. */
+async function seriesReview(t: TestContext, view: "month" | "week" = "month") {
+  const { wall, ...household } = await seriesForm(t, view);
   await wall.getByLabel("Title").fill("Swim practice");
   await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
   await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
@@ -79,6 +86,34 @@ for (const view of ["month", "week"] as const) test(`on the series review reache
   assert.equal(await wall.getByLabel("Number of occurrences", { exact: true }).inputValue(), "2");
   assert.equal(await passwordField.inputValue(), "");
   assert.equal((await keptBy(wall)).includes(testAdministratorPassword), false);
+});
+
+test("a series form's Save pressed again, and its Cancel and Escape, send and close nothing while the server takes 4 seconds to answer, and the calendar then says that it is saved; with the server stopped its button keeps the focus", { timeout: 120_000 }, async (t) => {
+  const slow = serverSlowToAnswer(t, "/wall/events/edit", 4_000);
+  const { wall, stopServer } = await seriesForm(t);
+  const openForm = wall.url();
+  slow.start();
+  await wall.getByLabel("Title").fill("Swim practice");
+  await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+  await wall.getByRole("button", { name: "Save series" }).focus();
+  await pressInPage(wall, "Save series");
+
+  const held = await whileWaiting(wall, "Waiting for the server to answer.");
+  assert.deepEqual(held.buttons, [{ name: "Save series", told: "true", border: "dashed" }]);
+  assert.equal(held.focused, "Save series");
+  await pressInPage(wall, "Save series");
+  await wall.evaluate(() => [...document.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Cancel")!.click());
+  await wall.keyboard.press("Escape");
+  await wall.getByRole("status").filter({ hasText: "Series saved." }).waitFor({ timeout: 12_000 });
+  assert.deepEqual(slow.posts, ["/wall/events/edit"]);
+
+  await wall.goto(openForm);
+  await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+  const save = wall.getByRole("button", { name: "Save series" });
+  await save.focus();
+  await stopServer();
+  await wall.waitForFunction(() => document.activeElement?.getAttribute("aria-disabled") === "true", undefined, { timeout: 25_000 });
+  assert.equal(await focusedName(wall), "Save series");
 });
 
 test("a series review's Save that a working server takes 5 seconds to answer leads to the calendar that says so", { timeout: 90_000 }, async (t) => {
