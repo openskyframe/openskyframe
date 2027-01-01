@@ -6,7 +6,7 @@ import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, unansweredPressWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { calendarRetryTimes } from "./wall-connection-timing.ts";
@@ -939,8 +939,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
-    // The service worker answers a one-press post that cannot reach the server with this page, at the address posted to.
-    nothingSaved: nothingSavedWords(browser.location.pathname, browser.location.search),
+    // The service worker answers a one-press post that got no answer from the server with this page, at the address posted to.
+    unansweredPress: unansweredPressWords(browser.location.pathname, browser.location.search),
     show(screen) {
       // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
       const place = placeOf(browser);
