@@ -414,7 +414,7 @@ export function inMemoryPage(
         tell("put page");
       },
       onSubmit(listener) { submitListeners.push(listener); },
-      submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+      submitNatively() { form.nativeSubmissions++; tell("submit natively"); return true; },
       cancelPosts: view.cancelPosts ?? false,
       onCancelPost(listener) { cancelListeners.push(listener); },
       forgetPassword() { delete form.fields.password; },
@@ -482,6 +482,7 @@ export function inMemoryPage(
     dismiss(dismissal: PanelDismissal) { for (const listener of dismissListeners) listener(dismissal); },
     /** The household presses the series review's Cancel, which the browser posts. */
     pressCancelPost() {
+      if (form.shown?.awaitsServer || form.shown?.isSending) return;
       for (const listener of cancelListeners) listener();
       happens("about to leave");
     },

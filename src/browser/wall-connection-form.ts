@@ -14,6 +14,7 @@ import {
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { followPost } from "./wall-connection-post.ts";
 import { calendarBehind } from "./wall-connection-event-panel.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -104,20 +105,35 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const behind = panel && returnView && calendarBehind(panel, returnView, adapters.clock, () => live.isHeld());
   // Whether the browser is sending the form: until its answer comes, or the server has said something else.
   let sentNatively = false;
-  // What the browser is sending of the pages about an entire series, and what is said of the last such post when it got
-  // no answer.
-  let posted: keyof typeof unansweredSeriesPosts | undefined;
+  // What is said of the last post of a page about an entire series when it got no answer.
   let unanswered = "";
   // Whether a save of this form got no answer: a change of the series since may be that save.
   let saveUnanswered = false;
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain: (() => void) | undefined;
+  // Such a post that the browser is sending, which holds the form until its answer takes the page's place.
+  const post = followPost<keyof typeof unansweredSeriesPosts>(adapters.clock, {
+    changed: showWait,
+    unanswered(sent) {
+      sentNatively = false;
+      unanswered = unansweredSeriesPosts[sent];
+      if (sent === "save") saveUnanswered = true;
+      view.forgetPassword();
+      showWait();
+    },
+  });
+  /** Shows the form as it was last shown, or else as the server rendered it, with what there is to say of a post. */
+  function showWait() {
+    if (showAgain) showAgain();
+    else show("", { showsDraft, showsCurrentEvent: view.renderedCurrent });
+  }
 
   function show(message: string, shown: Partial<Omit<FormState, "error">> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
     const state = {
       message,
       canSubmit: message === "",
       awaitsServer: false,
+      isSending: false,
       buttonReads: undefined,
       checksRequiredFields: true,
       offersReturn: false,
@@ -129,7 +145,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     showsDraft = state.showsDraft;
     replacedBy = state.subjectReplacedBy;
     asksForCurrentEvent = state.buttonReads !== undefined;
-    showAgain = () => view.show({ ...state, message: [unanswered, state.message].filter(Boolean).join(" "), error });
+    showAgain = () => view.show({
+      ...state, message: [post.words(), unanswered, state.message].filter(Boolean).join(" "), isSending: post.onItsWay() !== undefined, error,
+    });
     showAgain();
   }
 
@@ -230,7 +248,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else if (reply.canEdit !== true) {
         show("Calendar is read-only. " + view.action + " is unavailable.", panels);
       } else if (reply.eventState === "changed") {
-        show(saveUnanswered ? "This " + names.name + " has changed since you opened this form." : "Another wall display changed " + names.changed + ".", {
+        show(saveUnanswered || post.onItsWay() === "save" ? "This " + names.name + " has changed since you opened this form." : "Another wall display changed " + names.changed + ".", {
           ...panels, canSubmit: true, buttonReads: "Review current " + names.name, checksRequiredFields: false,
         });
       } else {
@@ -252,7 +270,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // The page goes and the draft does not: the form has it again once it is opened again.
         // The series review stays, reached from any view: nothing keeps the draft it holds. So does a form that has to say
         // that a post of it got no answer.
-        const leaves = event.returnView !== undefined && !view.cancelPosts && unanswered === "";
+        const leaves = event.returnView !== undefined && !view.cancelPosts && unanswered === "" && post.onItsWay() === undefined;
         if (leaves) panel?.keepDraft();
         if (leaves && event.returnView !== undefined) return { goTo: disconnectedCalendarViewUrl(event.returnView) };
         show(words.connectionLost, { awaitsServer: true, showsDraft, showsCurrentEvent: false });
@@ -262,16 +280,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       show(words.connectionLost, { awaitsServer: true, showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },
-    afterUnansweredPost() {
-      if (posted === undefined) return;
-      sentNatively = false;
-      unanswered = unansweredSeriesPosts[posted];
-      if (posted === "save") saveUnanswered = true;
-      posted = undefined;
-      view.forgetPassword();
-      if (showAgain) showAgain();
-      else show("", { showsDraft, showsCurrentEvent: view.renderedCurrent });
-    },
+    afterUnansweredPost: post.end,
     afterServerError() {
       sentNatively = false;
       showServerUnavailable();
@@ -351,7 +360,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
    * the browser sends is posted by the browser, as before, and the page that answers it shows the current event.
    */
   async function save() {
-    if (!canSubmit || saving || live.isLeaving()) return;
+    if (!canSubmit || saving || post.onItsWay() !== undefined || live.isLeaving()) return;
     saving = true;
     // What the error line says was about the press before this one, and so is what is said of a post without an answer.
     if (error !== "" || unanswered !== "") {
@@ -366,16 +375,17 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       const reviewed = event === undefined ? view.revision() : undefined;
       const reply = await live.askServer();
       const mayChange = reply !== undefined && (event === undefined || reply.canEdit === true);
-      if (!mayChange || !canSubmit || live.isLeaving()) return;
+      // Cancel can have been pressed on the series review while the server was asked, and its post is on its way.
+      if (!mayChange || !canSubmit || post.onItsWay() !== undefined || live.isLeaving()) return;
       // What the form changes, asked for afresh after an outage, was told while the server was asked, and it is another
       // than at the press: the form now shows it for review with the error line that says so, and the next press saves.
       if (event === undefined && view.revision() !== reviewed) return;
       if (sentByBrowser) {
         sentNatively = true;
-        if (event?.scope === changeScopes.series && view.action === "Saving") posted = asksForCurrentEvent ? "review" : "save";
         // Should the answer never come, the draft is there with the identity of its one save.
         panel?.keepDraft("sent");
-        view.submitNatively();
+        const sent = view.submitNatively();
+        if (sent && event?.scope === changeScopes.series && view.action === "Saving") post.begin(asksForCurrentEvent ? "review" : "save");
       } else await sendChange();
     } finally {
       saving = false;
@@ -383,15 +393,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   view.onCancelPost(() => {
-    posted = "cancel";
-    if (unanswered === "") return;
     unanswered = "";
-    showAgain?.();
+    post.begin("cancel");
   });
 
   // A change that is on its way is not closed over: what became of it is told on the panel.
   panel?.onDismiss((dismissal) => {
-    if (saving || sentNatively || live.isLeaving() || returnView === undefined) return;
+    if (saving || sentNatively || post.onItsWay() !== undefined || live.isLeaving() || returnView === undefined) return;
     if (dismissal === "keeps the draft") panel.keepDraft();
     else panel.discardDraft();
     live.leave(calendarViewUrl(returnView), true, panel.close);

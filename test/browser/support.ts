@@ -399,6 +399,43 @@ export const firstCheck = (wall: Page) => wall.waitForResponse((response) => new
 /** What a screen reader calls the control with the focus. */
 export const focusedName = (wall: Page) => wall.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
 
+/**
+ * Presses a button in the page itself, by its name: Playwright holds its own presses back while the page is being left, as
+ * a finger is not.
+ */
+export function pressInPage(page: Page, name: string) {
+  return page.evaluate((sought) => {
+    const button = [...document.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === sought);
+    if (!button) throw new Error("No button " + sought);
+    setTimeout(() => button.click());
+  }, name);
+}
+
+/**
+ * What the page shows while a post is on its way, once its status line says the given words, with the buttons that are not
+ * behind a panel. Read in the page itself: Playwright's locators can wait for the navigation to end.
+ */
+export async function whileWaiting(page: Page, words: string) {
+  const limit = Date.now() + 6_000;
+  for (;;) {
+    const seen = await page.evaluate(() => {
+      const isShown = (element: Element) => element.getClientRects().length > 0;
+      return {
+        status: [...document.querySelectorAll('[role="status"]')].filter(isShown).map((element) => element.textContent?.trim()).join(" "),
+        buttons: [...document.querySelectorAll<HTMLButtonElement>("main button")].filter((button) => isShown(button) && !button.closest("[inert]")).map((button) => ({
+          name: button.getAttribute("aria-label") ?? button.textContent?.trim(),
+          told: button.getAttribute("aria-disabled"),
+          border: getComputedStyle(button).borderTopStyle,
+        })),
+        focused: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim(),
+      };
+    });
+    if (seen.status.includes(words)) return seen;
+    if (Date.now() > limit) throw new Error(`The status line never said "${words}": ${JSON.stringify(seen)}`);
+    await page.waitForTimeout(100);
+  }
+}
+
 /** Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once. */
 export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: number) {
   let isSlow = false;

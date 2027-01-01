@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo, testAdministratorPassword,
+  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, pressInPage, whileWaiting, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo, testAdministratorPassword,
 } from "./support.ts";
 
 /** The series review at a wall display: a daily series of four, its third occurrence cancelled, edited to end after two. */
@@ -93,10 +93,21 @@ test("a series review's Save that a working server takes 5 seconds to answer lea
 test("a series review's Save that the server stores and then answers nothing says that the change may not have been saved, empties the password, and does not blame another wall display", { timeout: 90_000 }, async (t) => {
   const server = serverSilentAfterPress(t, "/wall/events/edit");
   const { wall } = await seriesReview(t);
+  // A press that the browser refuses, with the password field empty, holds nothing.
+  await wall.getByRole("button", { name: "Save series and remove this change" }).click();
+  await wall.waitForTimeout(1_500);
+  assert.equal(await wall.getByText("Waiting for the server").isVisible(), false);
+  assert.equal(await wall.getByRole("button", { name: "Cancel", exact: true }).getAttribute("aria-disabled"), null);
   await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
   const withheld = server.fallSilentAtPress();
   await wall.getByRole("button", { name: "Save series and remove this change" }).click();
   assert.equal(await withheld, 303);
+  // While the page waits it says so, keeps the focus, and takes neither button for another post.
+  const held = await whileWaiting(wall, "Waiting for the server to answer.");
+  const heldButton = { told: "true", border: "dashed" };
+  assert.deepEqual(held.buttons, [{ name: "Save series and remove this change", ...heldButton }, { name: "Cancel", ...heldButton }]);
+  assert.equal(held.focused, "Save series and remove this change");
+  await pressInPage(wall, "Cancel");
   await wall.getByRole("status").filter({ hasText: "The change may not have been saved. Type the administrator password again to save." }).waitFor({ timeout: 20_000 });
   assert.equal(await wall.getByLabel("Administrator password").inputValue(), "");
 

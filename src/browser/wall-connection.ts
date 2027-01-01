@@ -241,8 +241,11 @@ export type FormView = {
   onCancelPost(listener: () => void): void;
   /** Empties the administrator password's field, unread. */
   forgetPassword(): void;
-  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
-  submitNatively(): void;
+  /**
+   * Has the browser send the form its own way, as if the button had been pressed. That replaces the page.
+   * Returns whether it does: it sends none that holds an empty required field.
+   */
+  submitNatively(): boolean;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
   panel?: EventPanel;
 };
@@ -284,6 +287,11 @@ export type FormState = {
    * server for the series form, cannot be pressed either. The Cancel of every other form is a link, and stays one.
    */
   awaitsServer: boolean;
+  /**
+   * Whether the browser is sending a form of a page about an entire series. Until its answer comes no other can be sent:
+   * neither button can be pressed, and the one with the focus keeps it.
+   */
+  isSending: boolean;
   /** What the button reads in place of the form's own words. */
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */

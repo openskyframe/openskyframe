@@ -8,6 +8,7 @@
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { disconnectedCalendarViewUrl, mayNotBeSaved, wallLayoutEditorPath } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { followPost } from "./wall-connection-post.ts";
 import { refreshInterval, retryInterval } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { LayoutEditorView, WallDisplayAdapters } from "./wall-connection.ts";
@@ -25,23 +26,29 @@ export const unansweredLayoutPosts = {
 } as const;
 
 export function connectLayoutEditorView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: LayoutEditorView) {
-  // Until the first reply the buttons are as the server rendered them, which is pressable.
-  let canPost = true;
-  // The post the browser is sending, and what is said of the last one when it got no answer.
-  let posted: keyof typeof unansweredLayoutPosts | undefined;
-  let unanswered = "";
+  // What the connection has to say. Until the first reply that is nothing, and the buttons are as the server rendered
+  // them, which is pressable.
   let shown = "";
+  // What is said of the last post when it got no answer.
+  let unanswered = "";
+  // The post the browser is sending, which holds every button until its answer takes the page's place.
+  const post = followPost<keyof typeof unansweredLayoutPosts>(adapters.clock, {
+    changed: () => show(shown),
+    unanswered(sent) {
+      unanswered = unansweredLayoutPosts[sent];
+      if (sent === "save") view.markSaveUnanswered();
+      view.forgetPin();
+      show(shown);
+    },
+  });
   function show(message: string) {
     shown = message;
-    canPost = message === "";
-    view.show({ message: [unanswered, message].filter(Boolean).join(" "), canPost });
+    view.show({ message: [post.words(), unanswered, message].filter(Boolean).join(" "), canPost: message === "" && post.onItsWay() === undefined });
   }
-  view.onPost((post) => {
-    posted = post;
+  view.onPost((sent) => {
     // Said anew should this one get no answer either, which a screen reader then hears.
-    if (unanswered === "") return;
     unanswered = "";
-    show(shown);
+    post.begin(sent);
   });
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ month: view.month }),
@@ -52,22 +59,15 @@ export function connectLayoutEditorView(adapters: WallDisplayAdapters, snapshots
       return "stay";
     },
     afterConnectionLoss() {
-      if (!view.draftChanged && unanswered === "") return { goTo: disconnectedCalendarViewUrl({ kind: "month", date: view.month + "-01" }) };
+      if (!view.draftChanged && unanswered === "" && post.onItsWay() === undefined) return { goTo: disconnectedCalendarViewUrl({ kind: "month", date: view.month + "-01" }) };
       show(layoutEditorMessages.connectionLost);
       return "stay";
     },
-    afterUnansweredPost() {
-      if (posted === undefined) return;
-      unanswered = unansweredLayoutPosts[posted];
-      if (posted === "save") view.markSaveUnanswered();
-      posted = undefined;
-      view.forgetPin();
-      show(shown);
-    },
+    afterUnansweredPost: post.end,
     afterServerError: () => show(layoutEditorMessages.serverUnavailable),
     // The page can be the server's answer to a step or a refused Save, which loading it again would send again.
     restoredAt: wallLayoutEditorPath,
     // An editor that is paused asks again soon, so that its buttons come back as soon as the server answers.
-    nextRequestAfter: () => canPost ? refreshInterval : retryInterval,
+    nextRequestAfter: () => shown === "" ? refreshInterval : retryInterval,
   });
 }

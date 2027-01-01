@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import { layoutEditorMessages, unansweredLayoutPosts } from "../src/browser/wall-connection-layout-editor.ts";
+import { waitingForAnswer } from "../src/browser/wall-connection-post.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -184,7 +185,7 @@ test("a wall editor whose Save got no answer says that the change may not have b
     assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.save, canPost: true });
 
     page.pressEditor("step");
-    assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+    assert.deepEqual(page.editor.shown, { message: "", canPost: false });
     network.leavePostUnanswered();
     assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step, canPost: true });
     await settled();
@@ -193,6 +194,46 @@ test("a wall editor whose Save got no answer says that the change may not have b
     assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step + " " + layoutEditorMessages.connectionLost, canPost: false });
     assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
   }
+});
+
+test("from a Save until its answer nothing else can be posted from the wall editor, which says after a second that it waits; no answer is the Save's, whatever was pressed meanwhile or the server answered to a check (#472)", async () => {
+  // The service worker says that no answer came, or nothing does and the browser has not left the page for 30 seconds.
+  for (const told of [true, false]) {
+    const { display, network, page } = await connectedEditor(true);
+    page.form.fields.pin = pin;
+
+    page.pressEditor("save");
+    assert.deepEqual(page.editor.shown, { message: "", canPost: false });
+    display.clock.advance(999);
+    assert.deepEqual(page.editor.shown, { message: "", canPost: false });
+    display.clock.advance(1);
+    assert.deepEqual(page.editor.shown, { message: waitingForAnswer, canPost: false });
+    page.pressEditor("step");
+
+    // The server answers a check, and does not give the buttons back.
+    display.clock.advance(14_000);
+    await settled();
+    network.requests[1].reply(200, snapshotReply(display.clock.now()));
+    await settled();
+    assert.deepEqual(page.editor.shown, { message: waitingForAnswer, canPost: false });
+    assert.deepEqual(page.form.fields, { pin });
+
+    if (told) network.leavePostUnanswered();
+    else display.clock.advance(15_000);
+    assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.save, canPost: true });
+    assert.equal(page.editor.saveUnanswered, true);
+    assert.deepEqual(page.form.fields, {});
+  }
+});
+
+test("a wall editor with no draft open stays for the answer to a post when the browser goes offline (#472)", async () => {
+  const { network, page } = await connectedEditor(false);
+
+  page.pressEditor("save");
+  network.goOffline();
+
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
+  assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
 });
 
 test("a wall editor that posted nothing says nothing of a post that another page of the display left without an answer (#472)", async () => {

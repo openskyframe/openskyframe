@@ -20,6 +20,9 @@ export const passwordWaitLimit = 10_000;
  */
 export const passwordAnswerTimeout = passwordWaitLimit + serverAnswerTimeout;
 
+/** How long after a form with a draft was sent the page says that it waits for the server: a quick answer shows nothing. */
+export const postWaitShownAfter = 1000;
+
 /** How long after a snapshot request has its outcome a live wall page asks again. */
 export const refreshInterval = 15_000;
 

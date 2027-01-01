@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import {
-  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo,
+  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, pressInPage, whileWaiting, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo,
 } from "./support.ts";
 
 const pin = "86420975";
 const connectionLost = "Calendar connection lost. Saving is paused until the server answers. The draft is kept.";
+const waiting = "Waiting for the server to answer.";
 const stepNotMade = "The server did not answer, so the last step was not made.";
 const maySaved = "The server did not answer. The change may not have been saved. Type the wall PIN again to save.";
 
@@ -20,9 +21,17 @@ function draftOrder(wall: Page) {
 
 /** Drags the widget Today with the mouse to just above the widget Clock. */
 async function dragTodayAboveClock(wall: Page) {
+  await dragAt(wall, await dragPlaces(wall));
+}
+
+async function dragPlaces(wall: Page) {
   const handle = await wall.locator('[data-layout-widget="Today"] .layout-drag-handle').boundingBox();
   const clock = await wall.locator('[data-layout-region="right"] [data-layout-widget="Clock"]').boundingBox();
   assert.ok(handle && clock);
+  return { handle, clock };
+}
+
+async function dragAt(wall: Page, { handle, clock }: Awaited<ReturnType<typeof dragPlaces>>) {
   await wall.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await wall.mouse.down();
   await wall.mouse.move(clock.x + clock.width / 2, clock.y + 4, { steps: 4 });
@@ -68,7 +77,6 @@ function pressable(wall: Page) {
   return wall.locator("form.layout-editor button").evaluateAll((buttons) => buttons
     .filter((button) => !(button as HTMLButtonElement).disabled && button.getAttribute("aria-disabled") !== "true").map((button) => button.getAttribute("aria-label")));
 }
-
 
 for (const press of ["a drag", "a step"] as const) {
   test(`in the layout editor with a changed draft, ${press} made after the server stopped and before the editor says so leaves it on screen with its draft, then no button can be pressed and nothing dragged, and once the server is back a step and a Save with the wall PIN store that draft`, { timeout: 120_000 }, async (t) => {
@@ -139,11 +147,20 @@ for (const press of ["a drag", "a step"] as const) {
 test("a Save with the wall PIN that the server stores and then answers nothing leaves the layout editor on screen, which does not say that nothing was changed, and once the server answers a second Save finds the draft stored", { timeout: 120_000 }, async (t) => {
   const server = serverSilentAfterPress(t, "/wall/layout");
   const { wall } = await editorWithDraft(t);
+  await addDragHandles(wall);
+  const places = await dragPlaces(wall);
   await wall.getByLabel("Wall PIN", { exact: true }).fill(pin);
 
   const withheld = server.fallSilentAtPress();
-  await wall.getByRole("button", { name: "Save wall layout" }).click();
+  await wall.getByRole("button", { name: "Save wall layout" }).focus();
+  await pressInPage(wall, "Save wall layout");
   assert.equal(await withheld, 303);
+  // While the page waits it says so, keeps the focus, and takes neither a step nor a drag for another post.
+  const held = await whileWaiting(wall, waiting);
+  assert.deepEqual(held.buttons.filter((button) => button.told !== "true"), []);
+  assert.equal(held.focused, "Save wall layout");
+  await pressInPage(wall, "Move earlier: Today in the right region");
+  await dragAt(wall, places);
   await wall.getByRole("status").filter({ hasText: maySaved }).waitFor({ timeout: 20_000 });
   await wall.getByRole("status").filter({ hasText: connectionLost }).waitFor({ timeout: 10_000 });
   await assertNoErrorPage(wall, "a Save that got no answer");

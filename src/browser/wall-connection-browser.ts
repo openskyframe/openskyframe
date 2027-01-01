@@ -338,11 +338,13 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
   let sendingNatively = false;
+  // Whether that had the browser send it, which it does not with a required field empty.
+  let sent = false;
   // The Cancel of the series review, which sends a form of its own.
   const back = form.querySelector("button.cancel") as (PageElement & { form: PageElement | null }) | null;
-  let awaitsServer = false;
+  let cancelHeld = false;
   let cancelSent = (): void => undefined;
-  if (back?.form) refusePosts(back.form, () => awaitsServer, () => cancelSent());
+  if (back?.form) refusePosts(back.form, () => cancelHeld, () => cancelSent());
   return {
     kind: "form",
     action,
@@ -361,9 +363,13 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         if (contents.length) browser.document.title = state.subjectReplacedBy + " \u00b7 OpenSkyframe";
       }
       if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !panelHolds;
-      button.disabled = !state.canSubmit;
-      awaitsServer = state.awaitsServer;
-      if (back) tellPressable([back], !awaitsServer);
+      // The buttons of the series review keep the focus while they cannot be pressed, and so does any button whose press is
+      // being sent. The module refuses a press of them.
+      const keepsFocus = back !== null || state.isSending;
+      button.disabled = !keepsFocus && !state.canSubmit;
+      tellPressable([button], !keepsFocus || state.canSubmit && !state.isSending);
+      cancelHeld = state.awaitsServer || state.isSending;
+      if (back) tellPressable([back], !cancelHeld);
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
       if (error) {
@@ -409,7 +415,10 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {
-        if (sendingNatively) return;
+        if (sendingNatively) {
+          sent = true;
+          return;
+        }
         event.preventDefault();
         listener();
       });
@@ -419,11 +428,13 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     forgetPassword: () => emptyPasswordField(form),
     submitNatively() {
       sendingNatively = true;
+      sent = false;
       try {
         form.requestSubmit(button);
       } finally {
         sendingNatively = false;
       }
+      return sent;
     },
   };
 }
