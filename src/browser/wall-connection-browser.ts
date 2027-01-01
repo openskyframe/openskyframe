@@ -1420,9 +1420,9 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       const centre = formPage ?? hidden;
       if (!centre) return;
       const { document } = browser;
-      // An event panel or another sheet holds its content in a section, and a page of the frame its heading in a header, as
-      // the disconnected calendar page does.
-      const sheet = centre.querySelector(":scope > section");
+      // An event panel or another sheet holds its heading and content in a section. A page of the frame holds its heading in a
+      // header, as the disconnected calendar page does, and can have sections beside that.
+      const sheet = centre.querySelector(":scope > header") ? null : centre.querySelector(":scope > section");
       // The heading that is there is what the panel is named by.
       const heading = sheet?.querySelector("h1") ?? document.createElement("h1");
       heading.textContent = "Connection lost";

@@ -8,7 +8,8 @@ import { withDatabase } from "../recorded-household.ts";
 import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { householdNow } from "./household-clock.ts";
 import { firstCheck, pairedEditingWall, replaceWithNewPage } from "./support.ts";
-import { assertEveryControlIsTouchSized } from "./touch-target-walk.ts";
+import { assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
+import { assertEveryControlIsTouchSized, assertReflows } from "./touch-target-walk.ts";
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const month = "/wall/calendar?month=2027-06";
@@ -95,10 +96,13 @@ test("with its service worker refused a month view shows an event that was chang
   await event(wall, "Dentist, 4 pm").waitFor();
 
   const details = new URL((await wall.getByRole("link", { name: "Dentist, 4 pm" }).first().getAttribute("href"))!, origin).href;
-  for (const [address, shown] of [
-    [details, wall.getByRole("main").getByText("Dentist, 4 pm", { exact: true })],
-    [origin + "/wall/lists", wall.getByRole("heading", { name: "Lists", exact: true })],
-    [origin + "/wall/layout", wall.getByRole("button", { name: "Add widget to the right region" })],
+  // The frame's pages keep their bar of glass with the heading, and the navigation bar. The others are sheets, with nothing to press.
+  for (const [address, shown, frame] of [
+    [details, wall.getByRole("main").getByText("Dentist, 4 pm", { exact: true }), false],
+    [origin + "/wall/lists", wall.getByRole("heading", { name: "Lists", exact: true }), true],
+    [origin + "/wall/chores", wall.getByRole("heading", { name: "Chores", exact: true }), true],
+    [origin + "/wall/meals", wall.getByRole("heading", { name: /^Meals/ }), true],
+    [origin + "/wall/layout", wall.getByRole("button", { name: "Add widget to the right region" }), false],
   ] as const) {
     const checked = firstCheck(wall);
     await wall.goto(address);
@@ -112,9 +116,16 @@ test("with its service worker refused a month view shows an event that was chang
     assert.equal(await wall.getByRole("main").getByRole("status").innerText(), "The local server is unreachable.", address);
     assert.deepEqual([wall.url(), await wall.title(), await shown.count()], [address, "Connection lost · OpenSkyframe", 0]);
     assert.equal(await wall.getByText("Dentist").filter({ visible: true }).count(), 0, address);
-    await assertAuditedInEveryAppearance(wall, `${address} with the connection lost`);
-    // The pages about one event and the editor have no navigation bar, and so nothing to press.
-    if (address.endsWith("/lists")) await assertEveryControlIsTouchSized(wall, `${address} with the connection lost`);
+    assert.deepEqual(await wall.evaluate(() => [...document.querySelector("main")!.children].filter((part) => !part.matches(".brand")).map((part) => part.localName)),
+      [frame ? "header" : "section"], address);
+    const screen = `${address} with the connection lost`;
+    await assertAuditedInEveryAppearance(wall, screen);
+    await assertPageStructure(wall, screen);
+    await assertReflows(wall, screen);
+    if (frame) {
+      await assertEveryControlIsTouchSized(wall, screen);
+      await assertKeyboardReachesEveryControl(wall, screen);
+    }
     await restartServer();
     await wall.clock.runFor(4_000);
     await shown.waitFor();

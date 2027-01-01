@@ -335,6 +335,24 @@ test("a lock that the browser refuses after the two minutes has the month view s
   assert.deepEqual(checking.page.instructions, ["reveal", "say not shown"]);
 });
 
+test("a month view that says that its calendar is not shown goes on saying so until it leaves for the disconnected calendar, when another page lost the server before the lock came", async () => {
+  const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+  const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
+  const page = inMemoryPage(monthView);
+  storage.holdLock();
+  await settled();
+  connectWallDisplay({ storage, clock, network: inMemoryNetwork(clock), page });
+  await settled();
+  clock.advance(twoMinutes);
+  await settled();
+  assert.deepEqual(page.instructions, ["reveal", "say not shown"]);
+  snapshots.markDisconnected();
+  storage.letGoOfLock();
+  await settled();
+  // It is never hidden between the two, which would leave the screen empty.
+  assert.deepEqual(page.instructions, ["reveal", "say not shown", `go to ${disconnected}&month=2027-06`]);
+});
+
 test("a page that leaves by itself while it waits for the lock leaves no timer of that wait behind, whether it waits as it opens or for a check", async () => {
   for (const view of Object.values(pages)) {
     const opening = open(view);
@@ -492,10 +510,10 @@ for (const [what, { view, opensAgain }] of Object.entries(leavingPages)) {
       await settled();
       lost();
       await pass(3_000);
-      const asked = network.requests.length;
-      await answer(network.requests.at(-1)!);
-      while (network.requests.length > asked && goesTo().length === 0) {
-        await answer(network.requests.at(-1)!);
+      // The calendar, and then the page's own content on a page that asks for it.
+      for (let request = network.requests.length - 1, answers = 0; request < network.requests.length && goesTo().length === 0; request++) {
+        assert.ok(++answers <= 3, "Expected the page to open again after at most three answers");
+        await answer(network.requests[request]);
       }
       assert.deepEqual(goesTo(), [opensAgain]);
       await answerAll();
