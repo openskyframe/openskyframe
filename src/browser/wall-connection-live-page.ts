@@ -126,6 +126,8 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // "hidden" while such a page shows nothing, and undefined while the page is not held.
   let lastReply: { snapshot: SnapshotReply; requestedAt: number } | undefined;
   let readOnly: string | undefined;
+  // When the browser began to ask for the page: until the first reply, what the page shows is no newer than that.
+  const openedAt = Math.floor(clock.now() - clock.monotonic());
   // The two clocks as the server was lost, until the next calendar that is kept, and the wait for the end of what is kept.
   let serverLost: { at: number; monotonic: number } | undefined;
   let stopWaitingForExpiry = (): void => undefined;
@@ -229,12 +231,13 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   storage.onChange((key) => {
     if (key !== null && key !== invalidationKey && key !== snapshotKey) return;
     showHeld();
-    // What the message says counts, not only what is kept by now: a page can have kept a calendar again since the clearing
-    // that this one hears of.
-    const cleared = key === null || key === invalidationKey || snapshots.read() === undefined;
+    // Another page can have cleared what was kept and kept a calendar again before this one hears of either. So the time
+    // of the clearing counts too: what this page shows goes unless the server confirmed it since.
+    const cleared = !snapshots.mayShowReplyOf(lastReply?.requestedAt ?? openedAt);
     if (cleared) live.calendarMayNotBeShown?.();
     // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
-    // server shows what was cleared: the server is asked now, and the picture ends if it does not answer.
+    // server shows what was cleared: the server is asked now. If it does not answer, the picture ends, unless a calendar
+    // was kept again.
     if (serverLost && cleared) void refresh();
   });
 

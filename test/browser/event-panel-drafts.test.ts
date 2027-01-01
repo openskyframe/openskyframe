@@ -161,15 +161,33 @@ test("a draft is gone once its event is saved, deleted or may not be shown any m
   await wall.waitForFunction(() => sessionStorage.getItem("openskyframe.wall.eventDrafts") === null, undefined, { timeout: 5_000 });
 });
 
-/** Has an event form's page hear only `delay` milliseconds later what another window changed in the display's storage. */
-function holdBackStorageMessages(delay: number) {
+/**
+ * Has an event form's page hear only `delay` milliseconds later what another window changed in the display's storage. At
+ * each clearing it hears of, the page notes whether the last calendar it kept itself was asked for after that clearing:
+ * "newer", or "older" once one was not.
+ */
+function watchStorageMessages(delay: number) {
   if (!location.pathname.startsWith("/wall/events")) return;
+  const snapshotKey = "openskyframe.disconnectedCalendar";
+  let ownRequestedAt = 0;
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    setItem.call(this, key, value);
+    if (key === snapshotKey) ownRequestedAt = JSON.parse(value).requestedAt;
+  };
   const listen = window.addEventListener.bind(window) as (type: string, listener: (event: Event) => void, options?: unknown) => void;
   let heldBack = 0;
   window.addEventListener = ((type: string, listener: (event: Event) => void, options?: unknown) => {
-    listen(type, type !== "storage" ? listener : (event) => setTimeout(() => {
-      document.documentElement.dataset.messagesHeldBack = String(++heldBack);
+    const hear = (event: Event) => {
+      const noted = document.documentElement.dataset;
+      if ((event as StorageEvent).key === snapshotKey + ".invalidatedAt" && noted.keptCalendar !== "older") {
+        noted.keptCalendar = ownRequestedAt > Number(localStorage.getItem(snapshotKey + ".invalidatedAt")) ? "newer" : "older";
+      }
       listener(event);
+    };
+    listen(type, type !== "storage" ? listener : delay === 0 ? hear : (event) => setTimeout(() => {
+      document.documentElement.dataset.messagesHeldBack = String(++heldBack);
+      hear(event);
     }, delay), options);
   }) as typeof window.addEventListener;
 }
@@ -177,13 +195,13 @@ function holdBackStorageMessages(delay: number) {
 /** A panel over the month as the server is lost and comes back, with another window of the display open beside it. */
 async function keptThroughOutage(t: TestContext, heldBackBy = 0) {
   const household = await pairedEditingWall(t, { viewport: wallScreen });
-  if (heldBackBy > 0) await household.wall.context().addInitScript(holdBackStorageMessages, heldBackBy);
+  await household.wall.context().addInitScript(watchStorageMessages, heldBackBy);
   const wall = await replaceWithNewPage(household.wall, household.origin + june);
   await calendarShown(wall);
   await openAdd(wall);
   await wall.getByLabel("Title").fill("Kept in the month");
   // Another window of this display shows the calendar. As the server is back it clears what is kept, and the calendar
-  // behind the panel is drawn again from the panel's own next reply.
+  // behind the panel is drawn again from the panel's own next reply, unless the panel's last one is newer.
   const other = await wall.context().newPage();
   await other.goto(household.origin + june);
   await calendarShown(other);
@@ -197,7 +215,8 @@ async function keptThroughOutage(t: TestContext, heldBackBy = 0) {
   await household.restartServer();
   await wall.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".panel-fields + button")?.disabled, undefined, { timeout: 25_000 });
   await calendarShown(other);
-  await wall.locator("[data-calendar-behind] table:not([data-from-before])").waitFor({ timeout: 25_000 });
+  // A calendar that the panel asked for after that clearing is right, and may stay as it is.
+  await wall.locator("[data-calendar-behind] table:not([data-from-before]), [data-kept-calendar=newer] [data-calendar-behind] table").waitFor({ timeout: 25_000 });
   if (heldBackBy > 0) assert.ok(await wall.evaluate(() => Number(document.documentElement.dataset.messagesHeldBack)) > 0);
   await other.close();
   // The same panel with its draft, over one calendar, and no calendar in the panel's place.
@@ -234,7 +253,7 @@ test("a panel that is open as the server is lost keeps its draft and its calenda
 });
 
 // Each with a server and a browser of its own, at once: both mostly wait for the server to be missed and found again.
-test("a panel that hears 300 ms or 2.5 seconds late that another window cleared the calendar keeps its draft, and its calendar is drawn again", { timeout: 120_000 }, async (t) => {
+test("a panel that hears 300 ms or 2.5 seconds late that another window cleared the calendar keeps its draft, and a calendar older than that is drawn again", { timeout: 120_000 }, async (t) => {
   await Promise.all([300, 2500].map((heldBackBy) => keptThroughOutage(t, heldBackBy)));
 });
 
