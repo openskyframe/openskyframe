@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withDatabase } from "../recorded-household.ts";
 import { answered, jump, minutes } from "./idle-wall.ts";
-import { pluginWall, reporting } from "./plugin-wall.ts";
+import { followPlugin, pluginWall, reporting } from "./plugin-wall.ts";
 import { setWallAppearance } from "./support.ts";
 
 /** A plugin that draws its report in every frame. `body` can change `report`, and `calls` are more of what it answers to. */
@@ -42,14 +42,8 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
       };
     }`;
   const household = await pluginWall(t, plugin);
-  const { wall, admin, dataDirectory, leaveAlone, report, frame, touch, display } = household;
-  // What the wall page sends the frame, as the frame's window is told it.
-  await display.addInitScript(() => {
-    if (parent === window) return;
-    const sent: unknown[] = [];
-    Object.assign(globalThis, { sent });
-    addEventListener("message", ({ data }) => { sent.push(data); });
-  });
+  const { wall, admin, dataDirectory, leaveAlone, report, frame, touch } = household;
+  const { allAnswered } = await followPlugin(wall);
   await leaveAlone();
   type Report = Told & { keys: string[]; canvas: number[]; sum: number; sums: Record<string, number>; calls: string[]; background: string };
   const first = await report<Report>();
@@ -79,6 +73,9 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   for (let check = 0; check < 2; check++) {
     await household.passes(400);
     await wall.clock.runFor(1000);
+    // The server first: its reply can have the plugin told something new.
+    await answered(wall);
+    await allAnswered();
     await jump(wall, 15_000);
     await answered(wall);
   }
@@ -91,6 +88,8 @@ test("a plugin that starts is given the calendar, the size, the theme and the ti
   const resized = await report<Report>(({ size }) => size.width === 1600);
   assert.deepEqual(resized.size, { width: 1600, height: 900, pixelRatio: 1 });
   const before = resized.now.time;
+  await answered(wall);
+  await allAnswered();
   await jump(wall, minutes);
   // Another minute can begin just before a picture is taken, which may then still show the time before it. The newest that was sent is waited for.
   const later = await report<Report>(async ({ now, sums }) => now.time !== before && sums.clock === await sum("clock"));
