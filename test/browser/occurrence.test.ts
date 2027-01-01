@@ -91,10 +91,15 @@ test("a wall display changes one occurrence of a series and cancels another usin
   await wall.getByRole("heading", { name: "Edit this occurrence" }).waitFor();
   assert.equal(await title.inputValue(), "Swim lesson");
   await retype(title, "Swim gala");
-  await tabTo(start);
-  await wall.keyboard.type("061320270230PM");
-  await tabTo(end);
-  await wall.keyboard.type("061320270400PM");
+  // The form's own control, which stands in for the browser's fields.
+  const pressTimes = async (name: string, times: number) => {
+    await tabTo(wall.getByRole("button", { name, exact: true }));
+    for (let press = 0; press < times; press++) await wall.keyboard.press("Enter");
+  };
+  await pressTimes("Start, the day after", 4);
+  await pressTimes("Start, an hour earlier", 2);
+  await pressTimes("Start, 5 minutes later", 6);
+  await pressTimes("End after 1½ hours", 1);
   assert.deepEqual([await start.inputValue(), await end.inputValue()], ["2027-06-13T14:30", "2027-06-13T16:00"]);
   await retype(wall.getByLabel("Location"), "City pool");
   await retype(wall.getByLabel("Notes"), "Bring goggles");

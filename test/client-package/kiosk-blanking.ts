@@ -30,6 +30,8 @@
 //     told from a touch by what it recorded (page-record.ts);
 //   - an event created while the display was blank is shown with no touch beyond the waking one, and a second touch over
 //     the control activates it;
+//   - in the event form that touch opens, a tap on each kind of field brings up the on-screen keyboard or is answered by a
+//     control of the form's own (#570, kiosk-fields.ts);
 //   - when the administrator changes the wall display to Screensaver only while its screen is off, the page says that it
 //     is awake, and with no input the display is on, the window shown and the page visible; the changed settings reach the
 //     client (#366, #405);
@@ -52,6 +54,7 @@ import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
 import { approvedInTheDark } from "./kiosk-approval.ts";
+import { everyKindOfFieldAnswersATap } from "./kiosk-fields.ts";
 import { sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
 import { launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
@@ -735,6 +738,23 @@ try {
   await inSession(["wlrctl", "pointer", "click"]);
   await wall.getByLabel("Title").waitFor({ timeout: 15_000 });
   report("Passed: the touch that wakes the display leaves the control under it unactivated, and a second touch activates it.");
+
+  // The form that touch opened, tapped field by field (#570). The keyboard takes its height from the page.
+  const wholeHeight = await inPage<number>(wall, "reading the page's height", "innerHeight");
+  const tapped = await everyKindOfFieldAnswersATap({
+    wall,
+    async tap(control) {
+      await pointAt(wall, control);
+      await inSession(["wlrctl", "pointer", "click"]);
+    },
+    async keyboardIs(shown) {
+      for (const deadline = Date.now() + 15_000; Date.now() < deadline; await pause(300)) {
+        if ((await inPage<number>(wall, "reading the page's height", "innerHeight") < wholeHeight) === shown) return true;
+      }
+      return false;
+    },
+  });
+  report(`Passed: a tap on each kind of field of the event form is answered: ${tapped.join("; ")}.`);
 
   // Awake with no input: the administrator changes the wall display to Screensaver only while its screen is off, and the
   // hidden page learns of it at its next check with the server.
