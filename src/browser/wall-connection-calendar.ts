@@ -19,7 +19,9 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
 
   let saysNotShown = false;
 
+  /** Says it once. The browser can refuse the lock after the page has said that it waited too long for it. */
   function sayNotShown() {
+    if (saysNotShown) return;
     saysNotShown = true;
     page.sayCalendarNotShown();
     // A picture that began meanwhile shows the same calendar.
@@ -48,9 +50,8 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
     // A page older than the disconnection is not the display's current authorization. Another page of this display can
     // have lost the server since this one was shown.
     if (!retained && snapshots.wasDisconnected()) {
-      if (atOnce) page.hide();
-      page.goTo(disconnectedCalendarViewUrl(dropsTo));
-      return false;
+      if (atOnce && !saysNotShown) page.hide();
+      return { goTo: disconnectedCalendarViewUrl(dropsTo) };
     }
     // The page opens its calendar again by itself, and asks for nothing.
     if (saysNotShown) return false;
@@ -60,7 +61,7 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
 
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ ...asks }),
-    lockIsLate: sayNotShown,
+    sayNotShown,
     /**
      * Keeps the page's own calendar. A page that cannot, as when the browser refuses the lock,
      * could neither clear what a disconnection left nor keep a later calendar, and does not ask for one: it says that

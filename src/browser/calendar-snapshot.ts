@@ -195,9 +195,13 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     }).catch(clear);
   }
 
-  /** Resolves to false when the snapshot was refused. `requestedAt` is the display's clock at the start of the request. */
-  function keep(snapshot: unknown, requestedAt: number, authorizedRefresh = false) {
+  /**
+   * Resolves to false when the snapshot was refused. `requestedAt` is the display's clock at the start of the request, and
+   * `isWanted` says, once the lock is there, whether the snapshot is still to be kept.
+   */
+  function keep(snapshot: unknown, requestedAt: number, authorizedRefresh = false, isWanted = () => true) {
     return withLock(() => {
+      if (!isWanted()) return false;
       const time = now();
       if (!validSnapshot(snapshot) || time < requestedAt || time - requestedAt >= snapshotLifetime) return false;
       try {

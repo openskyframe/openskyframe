@@ -460,6 +460,11 @@ export function disconnectedCalendarViewUrl(view?: CarriedCalendarView) {
   return carryingCalendarView(wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value, view);
 }
 
+/** Whether an address is that of the disconnected calendar page, as a calendar view or another page drops to it. */
+export function isDisconnectedCalendarUrl(url: string) {
+  return url.startsWith(disconnectedCalendarViewUrl());
+}
+
 /**
  * The address a post that names the calendar address it came from is answered with: that address when it is one of
  * the wall calendar's, on this server, whatever it asks of the calendar; otherwise the calendar's default address.

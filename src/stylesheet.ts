@@ -1058,6 +1058,7 @@ ${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
+.sheet p[role="status"]${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); }
 .sheet p[role="status"]${mutationStatus}, .lists p${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
 .unmatched > li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
@@ -1180,6 +1181,7 @@ ${panel} { ${lensEdge.surface} flex: 1; display: flex; flex-direction: column; m
   border-radius: var(--radius-capsule); background: var(--panel); }
 ${panel}::before { ${lensEdge.rim} }
 ${panel} > * { flex: none; margin: 0 ${panelInset} var(--space-12); }
+${panel} > ${connectionMessage} { margin-bottom: var(--space-24); }
 ${panel} > h1 { margin: var(--space-24) ${panelInset} var(--space-16); line-height: 1.15; }
 ${panel} > form { flex: 0 1 auto; grid-template-rows: minmax(0, 1fr); gap: 0 var(--space-12); min-height: 0; margin: 0; }
 ${panel} > form[hidden] { display: grid !important; visibility: hidden; }

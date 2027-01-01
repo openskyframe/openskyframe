@@ -1314,6 +1314,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     shown.hidden = true;
     if (behind) behind.hidden = true;
   };
+  const hideEverything = () => {
+    hide();
+    for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
+  };
   /** Whether the page has shown a day or a week, whose place the page that replaces it takes over. */
   const showedHours = () => calendar !== null && place.date !== undefined;
   const leaveCalendarPlace = () => {
@@ -1411,6 +1415,34 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
     sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },
+    sayConnectionLost() {
+      hideEverything();
+      const centre = formPage ?? hidden;
+      if (!centre) return;
+      const { document } = browser;
+      // An event panel or another sheet holds its content in a section, and a page of the frame its heading in a header, as
+      // the disconnected calendar page does.
+      const sheet = centre.querySelector(":scope > section");
+      // The heading that is there is what the panel is named by.
+      const heading = sheet?.querySelector("h1") ?? document.createElement("h1");
+      heading.textContent = "Connection lost";
+      const message = document.createElement("p");
+      message.className = "connection";
+      message.setAttribute(wallHooks.connectionMessage, "");
+      message.setAttribute("role", "status");
+      message.textContent = "The local server is unreachable.";
+      if (sheet) {
+        for (const beside of Array.from(centre.querySelectorAll(":scope > :not(.brand)"))) if (beside !== sheet) beside.remove();
+        sheet.replaceChildren(heading, message);
+      } else {
+        const [header, words] = [document.createElement("header"), document.createElement("div")];
+        words.append(heading, message);
+        header.append(words);
+        centre.replaceChildren(header);
+      }
+      document.title = "Connection lost \u00b7 OpenSkyframe";
+      centre.hidden = false;
+    },
     reveal() {
       if (form) {
         form.hidden = false;
@@ -1439,10 +1471,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       }
     },
     hide,
-    hideEverything() {
-      hide();
-      for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
-    },
+    hideEverything,
     showReadOnly(shown) {
       const centre = calendar?.closest("main");
       if (!calendar || !centre) return;

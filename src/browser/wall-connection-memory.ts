@@ -17,6 +17,8 @@ export function inMemoryStorage() {
   let available = true;
   let locksRefused = false;
   let letGo = (): void => undefined;
+  // What refuses each request for the lock that nobody has been granted yet.
+  const waiting = new Set<(reason: Error) => void>();
   const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
   const whileAvailable = <T>(action: () => T) => {
     if (!available) throw new Error("This browser refuses storage");
@@ -28,9 +30,12 @@ export function inMemoryStorage() {
     removeItem: (key) => whileAvailable(() => { entries.delete(key); }),
     lock(_name, action) {
       if (locksRefused) return Promise.reject(new Error("This browser refuses the lock"));
-      const held = lastHolder.then(action);
-      lastHolder = held.catch(() => undefined);
-      return held;
+      return new Promise((resolve, reject) => {
+        waiting.add(reject);
+        const held = lastHolder.then(() => waiting.delete(reject) ? action() : undefined);
+        lastHolder = held.catch(() => undefined);
+        held.then((done) => resolve(done as Awaited<ReturnType<typeof action>>), reject);
+      });
     },
     onChange(listener) { changeListeners.push(listener); },
   };
@@ -41,6 +46,11 @@ export function inMemoryStorage() {
     refuse() { available = false; },
     /** The browser refuses every lock asked for from now on: the promise of the request is rejected. */
     refuseLocks() { locksRefused = true; },
+    /** The browser refuses, now, every lock that is being waited for, and grants none of them later. */
+    refuseWaiting() {
+      for (const refuse of waiting) refuse(new Error("This browser refuses the lock"));
+      waiting.clear();
+    },
     /** Another of this display's pages holds the lock from now until `letGoOfLock`, so that nobody else is granted it. */
     holdLock() { void storage.lock("held", () => new Promise<void>((resolve) => { letGo = resolve; })); },
     letGoOfLock() { letGo(); },
@@ -134,7 +144,7 @@ export type InMemoryRequest = {
 
 /**
  * The network of one page. `disconnectedPage` says whether the browser can open the disconnected calendar page
- * without the server: "ready", "installing" (until `installed()` is called) or "unsupported".
+ * without the server: "ready", "installing" (until `installed()` or `refuseInstallation()` is called) or "unsupported".
  */
 export function inMemoryNetwork(
   clock: WallClock,
@@ -144,8 +154,10 @@ export function inMemoryNetwork(
   const listeners: ((online: boolean) => void)[] = [];
   const unansweredPostListeners: (() => void)[] = [];
   let installed = (): void => undefined;
-  const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve) => {
+  let refused = (_reason: Error): void => undefined;
+  const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve, reject) => {
     installed = resolve;
+    refused = reject;
     if (disconnectedPage === "ready") resolve();
   });
   const network: WallNetwork = {
@@ -193,6 +205,8 @@ export function inMemoryNetwork(
     requests,
     /** The browser's service worker becomes active. */
     installed: () => installed(),
+    /** The browser refuses to install its service worker, as one that keeps nothing for a site does. */
+    refuseInstallation: () => refused(new Error("This browser refuses the service worker")),
     /** A form with a draft that the browser posted got no answer, and the browser stays on the page. */
     leavePostUnanswered() { for (const listener of unansweredPostListeners) listener(); },
     /** The browser reports that it is offline. */
@@ -210,6 +224,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
   let holds = covered;
   let ended = false;
   let serverLost = false;
+  let touchesKept = false;
   let settingsChanged = 0;
   const calendars: CalendarSnapshot[] = [];
   const listeners: (() => void)[] = [];
@@ -229,7 +244,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     loseServer() { serverLost = true; },
     // As the idle module does: the page is let go, with no touch.
     endPicture() { if (holds) wake(); },
-    keepTouchesFromPage() {},
+    keepTouchesFromPage() { touchesKept = true; },
+    giveTouchesToPage() { touchesKept = false; },
     end() { ended = true; holds = false; },
   };
   return {
@@ -242,6 +258,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     ended: () => ended,
     /** Whether the picture says that the server is lost. */
     saysServerLost: () => holds && serverLost,
+    /** Whether nothing that is done to the display reaches the page, as it is to be replaced. */
+    keepsTouches: () => touchesKept,
     /** Nobody has touched the display for a while: a picture covers the page. */
     start() { holds = true; },
     /** A touch has ended the picture, and is over itself. */
@@ -252,7 +270,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" and "say not shown" on a calendar view.
+ * "submit natively" on a form, "show editor" on the layout editor, "show read-only <title>" and "say not shown" on a calendar view, and
+ * "say connection lost" on any other page.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
@@ -299,6 +318,7 @@ export function inMemoryPage(
   let revealed = false;
   let revealUndertaken = false;
   let notShown = false;
+  let connectionLost = false;
   let appearance = stated;
   let idleSettings = statedIdleSettings;
   let screen: DisconnectedScreen | undefined;
@@ -470,6 +490,7 @@ export function inMemoryPage(
     applyIdleSettings(applied) { idleSettings = applied; },
     undertakeReveal() { revealUndertaken = true; },
     sayCalendarNotShown() { notShown = true; revealed = false; readOnly = undefined; tell("say not shown"); },
+    sayConnectionLost() { connectionLost = true; revealed = false; panel.calendar = undefined; tell("say connection lost"); },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
@@ -529,6 +550,8 @@ export function inMemoryPage(
     revealed: () => revealed,
     /** Whether a calendar view says that its calendar is not shown, in place of the calendar. */
     saysNotShown: () => notShown,
+    /** Whether the page says that the connection is lost in place of everything it held. */
+    saysConnectionLost: () => connectionLost,
     /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself, and a calendar view say that its calendar is not shown. */
     revealUndertaken: () => revealUndertaken,
     /**

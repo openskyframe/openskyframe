@@ -6,4 +6,5 @@ test/browser/native-event.test.ts
 test/browser/occurrence.test.ts
 test/browser/series-editing.test.ts
 test/browser/series.test.ts
+test/browser/stopped-checks.test.ts
 test/browser/wall-headings.test.ts
