@@ -44,8 +44,13 @@ export function inMemoryStorage() {
     /** Another of this display's pages holds the lock from now until `letGoOfLock`, so that nobody else is granted it. */
     holdLock() { void storage.lock("held", () => new Promise<void>((resolve) => { letGo = resolve; })); },
     letGoOfLock() { letGo(); },
-    /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
-    changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
+    /**
+     * The browser tells this display's open pages that another of its pages changed what is kept under `key`, or cleared
+     * everything, with no key. It can do so late, when something is kept there again.
+     */
+    changedElsewhere(key: string | null) {
+      for (const listener of changeListeners) listener(key, key === null ? null : entries.get(key) ?? null);
+    },
     /** Another of this display's pages clears everything kept at once: the browser reports that with no key. */
     clearedElsewhere() {
       entries.clear();
