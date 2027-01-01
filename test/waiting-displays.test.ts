@@ -152,7 +152,7 @@ test("an approval from the list without an administrator session, from another o
   assert.equal((await household.post(action, fields, household.admin)).status, 303);
   const again = await household.post(action, fields, household.admin);
   assert.equal(again.status, 400);
-  assert.match(await again.text(), /role="alert"[^>]*>This request approved nothing\. That wall display may already be approved, or its code expired\./);
+  assert.match(await again.text(), /role="alert"[^>]*>This request approved nothing\. That wall display may already be approved, or its code expired or was replaced by a new one\./);
   assert.equal(await household.status(other.cookie), 204);
 
   // The list was read while the other was waiting; its code expires before the approval arrives.

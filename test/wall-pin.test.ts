@@ -214,6 +214,23 @@ test("a Save of a draft equal to the stored layout, or of one held at a revision
   assert.deepEqual(home.rightRegion(), ["upcoming", "agenda"]);
 });
 
+test("a draft whose Save got no answer says so through every step, and when the stored layout has changed since, the editor does not say that it was changed elsewhere (#472)", async (t) => {
+  const home = await pinHousehold(t);
+  const held = await home.draft();
+  const admin = await (await home.send("/admin/layout", home.admin)).text();
+  assert.equal((await home.post("/admin/layout", pressed(admin, "Save wall layout", { "right.1.size": "medium" }), home.admin)).status, 303);
+
+  const refused = await home.press(held, "Save wall layout", { pin: wrongPin, saveUnanswered: "yes" });
+  assert.equal(refused.status, 409);
+  const shown = await refused.text();
+  assert.match(shown, /The wall layout has changed since this editor was opened\. The change may be the save that got no answer\./);
+  assert.doesNotMatch(shown, /elsewhere/);
+  // The editor now holds the stored revision: a later change is another's.
+  assert.match(shown, /name="saveUnanswered" value=""/);
+
+  assert.match(await (await home.press(held, "Move the navigation bar", { saveUnanswered: "yes" })).text(), /name="saveUnanswered" value="yes"/);
+});
+
 test("the fifth consecutive wrong wall PIN from one wall display starts a one-minute refusal period, in which its Save is refused unchecked, while a second paired wall display can still save, and wrong series passwords from the same display did not count towards it", async (t) => {
   const home = await pinHousehold(t);
   // Four wrong series passwords from the wall display, then five wrong PINs, each of which is checked: had the

@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
 import { stylesheet } from "../src/stylesheet.ts";
+import { passwordAnswerTimeout, passwordWaitLimit, serverAnswerTimeout } from "../src/browser/wall-connection-timing.ts";
 
 const origin = "https://192.168.50.20:8443";
 const wallPages = [
@@ -15,18 +16,21 @@ const wallPages = [
   "/wall/meals", "/wall/meals/slot", "/wall/chores",
 ];
 /**
- * Where the one-press controls of a list's page and the confirmation that removes the checked items post their
- * forms, and where the chores page's Complete and Undo, a calendar view's meal overlay switch, the navigation bar's
+ * Where the one-press controls of a list's page and the confirmations that remove the checked items and delete the
+ * list post their forms, and where the chores page's Complete and Undo, a calendar view's meal overlay switch, the navigation bar's
  * calendar-only switch and the filter bar's buttons post theirs (owner's ruling on spec #81's flow-down into spec #85).
  */
 const onePressPosts = [
   "/wall/lists/items/check", "/wall/lists/items/uncheck", "/wall/lists/items/move-up", "/wall/lists/items/move-down",
-  "/wall/lists/items/remove", "/wall/lists/remove-checked", "/wall/chores/completion", "/wall/meals/overlay", "/wall/calendar-only",
+  "/wall/lists/items/remove", "/wall/lists/remove-checked", "/wall/lists/delete", "/wall/chores/completion", "/wall/meals/overlay", "/wall/calendar-only",
   "/wall/profile-filter",
 ];
 
+/** Where the browser itself posts a form that holds a draft: the layout editor's, and those of an entire series (#472). */
+const draftPosts = ["/wall/layout", "/wall/events/edit"];
+
 type WorkerEvent = { waitUntil(work: Promise<unknown>): void };
-type PageRequest = { url: string; mode: string; method: string };
+type PageRequest = { url: string; mode: string; method: string; cache?: string };
 
 async function workerRoute(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
@@ -48,6 +52,13 @@ async function installedWorker(t: TestContext) {
   };
   const timeouts: { after: number; expire(): void; stopped: boolean }[] = [];
   const skippedWaiting = Promise.resolve("skipped waiting");
+  const pages = {
+    /** What the worker sent the wall display's two open pages, one of which it does not control. */
+    told: [] as unknown[],
+    /** Gives the worker its pages. A test can have it wait for good, as Firefox can with what a worker asks of its clients (#538). */
+    match: async (_asked: unknown): Promise<{ postMessage(message: unknown): void }[]> =>
+      [0, 1].map(() => ({ postMessage: (message: unknown) => { pages.told.push(message); } })),
+  };
 
   runInNewContext(await (await workerRoute(t)).text(), {
     self: {
@@ -55,7 +66,7 @@ async function installedWorker(t: TestContext) {
       location: { origin },
       skipWaiting: () => skippedWaiting,
       // Firefox can leave this waiting for good (#538).
-      clients: { claim: () => new Promise(() => {}) },
+      clients: { claim: () => new Promise(() => {}), matchAll: (asked: unknown) => pages.match(asked) },
     },
     fetch: (request: PageRequest, { signal }: { signal: AbortSignal }) => {
       network.requests.push({ request, signal });
@@ -95,7 +106,7 @@ async function installedWorker(t: TestContext) {
     return answer;
   }
 
-  return { dispatch, answerTo, network, timeouts, skippedWaiting };
+  return { dispatch, answerTo, network, pages, timeouts, skippedWaiting };
 }
 
 const unreachable = () => Promise.reject(new TypeError("The server is unreachable"));
@@ -277,7 +288,8 @@ test("the service worker leaves alone everything but a navigation to a wall page
     "a snapshot request": { url: origin + "/wall/snapshot?month=2027-06", mode: "cors" },
     "a pairing check": { url: origin + "/wall/pairing-status", mode: "cors" },
     "a request for a wall page that is not a navigation": { url: origin + "/wall/calendar", mode: "same-origin" },
-    "a form submission": { url: origin + "/wall/events/edit", method: "POST" },
+    "a form submission": { url: origin + "/wall/events", method: "POST" },
+    "a change the page's script sends": { url: origin + "/wall/events/edit", method: "POST", mode: "cors" },
     "a form submission to connect": { url: origin + "/wall", method: "POST" },
     "a navigation to another origin": { url: "https://calendar.example/wall/calendar" },
     "a navigation to a page outside the wall": { url: origin + "/admin" },
@@ -302,9 +314,80 @@ test("a one-press control of a list's page, the chores page, the meal overlay, t
     onePressPosts.map((path) => [origin + path, "POST"]));
 });
 
-test("the service worker answers the posts of the one-press controls and of nothing else: a form that holds a draft or takes a password is not among them (#413)", async (t) => {
+test("the service worker answers the posts of the one-press controls with the disconnected calendar and of nothing else: a form that holds a draft is not among them, and leaves the browser on its page (#413, #472)", async (t) => {
   const [, delivery] = (await (await workerRoute(t)).text()).match(/^deliverDisconnectedCalendar\(self, (.*)\);$/m) ?? [];
   assert.deepEqual([...JSON.parse(delivery).onePressPaths].sort(), [...onePressPosts].sort());
+  assert.deepEqual([...JSON.parse(delivery).draftPaths].sort(), [...draftPosts].sort());
+});
+
+for (const [lost, stop] of [
+  ["cannot be reached", (worker) => { worker.network.answer = unreachable; }],
+  ["takes the post and answers nothing for 14 seconds", () => {}],
+] as [string, (worker: Awaited<ReturnType<typeof installedWorker>>) => void][]) {
+  test(`a post of a form with a draft while the server ${lost} leaves the browser on its page, is sent once, and is told to every open page without anything of what was posted (#472)`, async (t) => {
+    for (const path of draftPosts) {
+      const worker = await installedWorker(t);
+      stop(worker);
+      const url = origin + path + "?month=2027-06";
+
+      const answer = worker.answerTo({ url, method: "POST" });
+      await settled();
+      worker.timeouts.at(-1)?.expire();
+
+      assert.equal((await answer)?.status, 204, path);
+      assert.deepEqual(worker.timeouts.map(({ after }) => after), [14_000]);
+      await settled();
+      assert.deepEqual(worker.pages.told, ["openskyframe.unansweredPost", "openskyframe.unansweredPost"]);
+      assert.deepEqual(worker.network.requests.map(({ request }) => [request.url, request.method]), [[url, "POST"]]);
+    }
+  });
+}
+
+test("the browser stays on the page of a form with a draft that got no answer also when the worker is never given its pages, and nothing of the worker waits for them (#472, #538)", async (t) => {
+  const worker = await installedWorker(t);
+  worker.network.answer = unreachable;
+  let asked: unknown;
+  worker.pages.match = (pages) => { asked = pages; return new Promise(() => {}); };
+
+  assert.equal((await worker.answerTo({ url: origin + "/wall/layout", method: "POST" }))?.status, 204);
+  // A page opened before the worker was there is not controlled by it, and is told too.
+  assert.deepEqual({ ...asked as object }, { type: "window", includeUncontrolled: true });
+  assert.deepEqual(worker.pages.told, []);
+});
+
+test("the server has as long to begin its answer to a post that can carry a password as it may let the check wait, and then what any answer has; another press has 4 seconds (#472)", async (t) => {
+  // The server's own limit, which it takes from the same place.
+  assert.equal(passwordAnswerTimeout, passwordWaitLimit + serverAnswerTimeout);
+  for (const [path, limit] of [...draftPosts.map((path) => [path, passwordAnswerTimeout] as const),
+    ["/wall/lists/delete", passwordAnswerTimeout], ["/wall/lists/items/check", serverAnswerTimeout]] as const) {
+    const worker = await installedWorker(t);
+    void worker.answerTo({ url: origin + path, method: "POST" });
+    assert.deepEqual(worker.timeouts.map(({ after }) => after), [limit], path);
+  }
+  const worker = await installedWorker(t);
+  void worker.answerTo({ url: origin + "/wall/layout" });
+  assert.deepEqual(worker.timeouts.map(({ after }) => after), [serverAnswerTimeout], "the page itself");
+});
+
+test("going back to a page that answered a post sends nothing again, neither a draft nor a password, and is answered with the disconnected calendar page (#472)", async (t) => {
+  const worker = await installedWorker(t);
+  for (const address of ["/wall/layout", "/wall/events/edit?event=event-7&scope=series", "/wall/lists/delete?view=week"]) {
+    for (const cache of ["only-if-cached", "force-cache"]) {
+      await assertDisconnectedCalendarPage(await worker.answerTo({ url: origin + address, method: "POST", cache }));
+    }
+  }
+  assert.deepEqual(worker.network.requests, []);
+  assert.deepEqual(worker.pages.told, []);
+});
+
+test("the server's answer to a form with a draft is passed on as it arrives, a refusal among them, and no page is told (#472)", async (t) => {
+  const worker = await installedWorker(t);
+  // Its end has not come yet.
+  const fromServer = new Response(new ReadableStream(), { status: 401 });
+  worker.network.answer = () => Promise.resolve(fromServer);
+
+  assert.equal(await worker.answerTo({ url: origin + "/wall/layout", method: "POST" }), fromServer);
+  assert.deepEqual(worker.pages.told, []);
 });
 
 test("a one-press post the server answers with a redirect is passed through unchanged, and a post anywhere else on the lists is left to the browser (#173)", async (t) => {

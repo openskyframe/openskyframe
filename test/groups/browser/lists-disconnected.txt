@@ -1,2 +1,3 @@
+test/browser/chores-outage.test.ts
 test/browser/lists-disconnected.test.ts
 test/browser/lists-wall-pin.test.ts

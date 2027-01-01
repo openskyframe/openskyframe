@@ -2716,7 +2716,7 @@ for (const [name, action, address] of [
     const allowed = page.form.shown;
     assert.equal(allowed?.canSubmit, true);
     const connectionLost = {
-      ...allowed, message: `Calendar connection lost. ${action} is unavailable.`, canSubmit: false, showsCurrentEvent: false,
+      ...allowed, message: `Calendar connection lost. ${action} is unavailable.`, canSubmit: false, awaitsServer: true, showsCurrentEvent: false,
     };
     clock.advance(5_000);
     await settled();

@@ -74,6 +74,17 @@ export type LivePage = {
    * the page. It may not be shown any more: it is a day old, or another page of this display cleared what is kept.
    */
   calendarMayNotBeShown?(): void;
+  /**
+   * A form with a draft that a page of this display posted got no answer, and the browser stayed on that page. Called
+   * before the server is asked, on every page that is open.
+   */
+  afterUnansweredPost?(): void;
+  /**
+   * The address that a page restored from the back-forward cache is opened anew at, on a page that can be the server's
+   * answer to a form the browser posted: the browser loads such a page again by sending that form a second time. Left
+   * out, the page is loaded again.
+   */
+  restoredAt?: string;
   /** How long after a snapshot request has its outcome the page asks again. Left out, the refresh interval. */
   nextRequestAfter?(): number;
 };
@@ -115,6 +126,8 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // "hidden" while such a page shows nothing, and undefined while the page is not held.
   let lastReply: { snapshot: SnapshotReply; requestedAt: number } | undefined;
   let readOnly: string | undefined;
+  // When the browser began to ask for the page: until the first reply, what the page shows is no newer than that.
+  const openedAt = Math.floor(clock.now() - clock.monotonic());
   // The two clocks as the server was lost, until the next calendar that is kept, and the wait for the end of what is kept.
   let serverLost: { at: number; monotonic: number } | undefined;
   let stopWaitingForExpiry = (): void => undefined;
@@ -218,10 +231,16 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   storage.onChange((key) => {
     if (key !== null && key !== invalidationKey && key !== snapshotKey) return;
     showHeld();
-    if (snapshots.read() === undefined) live.calendarMayNotBeShown?.();
+    // Another page can have cleared what was kept and kept a calendar again before this one hears of either. So the time
+    // of the clearing counts too: what this page shows goes unless the server confirmed it since.
+    // With no key everything was cleared, the time of that too.
+    const cleared = key === null || !snapshots.mayShowReplyOf(lastReply?.requestedAt ?? openedAt);
+    if (cleared) live.calendarMayNotBeShown?.();
     // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
-    // server shows what was cleared: the server is asked now, and the picture ends if it does not answer.
-    if (serverLost && snapshots.read() === undefined) void refresh();
+    // server shows what was cleared: the server is asked now. If it does not answer, the picture ends, unless a calendar
+    // was kept again. That one is there does not tell of a clearing: each page without the server writes it anew at every
+    // request that fails, and two of them would have each other ask without end.
+    if (serverLost && cleared && (key !== snapshotKey || snapshots.read() === undefined)) void refresh();
   });
 
   idleness?.onRelease(() => {
@@ -479,7 +498,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     } else if (happened === "put away") {
       if (held) hideHeld();
       else page.hide();
-    } else if (happened === "restored") leave();
+    } else if (happened === "restored") leave(live.restoredAt);
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
@@ -502,6 +521,14 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
           // it settles.
           if (!leaving && !asking) waitForNextRequest();
         }
+      });
+      // No page is coming in answer to that post: the server is asked at once, or soon after the request in flight, which
+      // the browser may have cancelled as it sent the post.
+      network.onUnansweredPost(() => {
+        pressArrivesUntil = undefined;
+        askAgainSoon = asking;
+        live.afterUnansweredPost?.();
+        refresh();
       });
       refresh();
     }).catch(() => {

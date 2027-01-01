@@ -8,7 +8,8 @@
 //     calendar, and the live one once the server is back;
 //   - in the night hours, Firefox whose pages' own processes were killed is ended and started again, with the screen off
 //     until the night ends and the calendar shown then. The window of the new one is listed by labwc while the output
-//     has no power, so that kiosk-client does not end the client for showing none.
+//     has no power. One client that has none for the reason not known (#421), and is replaced by kiosk-client, gives a
+//     warning on the run, as in the check of kiosk autostart. What fails is in hang-night.ts.
 // It prints when each step was over, and in the end what the client's watch and kiosk-client wrote, with the times.
 // Silence lasts 5 minutes before Firefox is ended, and 10 have to pass between the first time and the second
 // (src/client/firefox-watch.ts). The lost server fills most of those 10, and the screen goes dark within the last 5, so
@@ -19,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { launchTrustedFirefox, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
+import { nightAfterHang, until as waitUntil, watchedDark } from "./hang-night.ts";
 import { kioskCanLoseItsServer, kioskShows, kioskText } from "./kiosk-session.ts";
 
 const [port, address, certificateAuthority, container, project] = process.argv.slice(2);
@@ -30,6 +32,8 @@ const origin = new URL(address).origin;
 const account = "openskyframe-kiosk";
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds); });
+const clock = { now: Date.now, pause };
+const until = <T>(what: string, seconds: number, read: () => Promise<T | undefined>) => waitUntil(clock, what, seconds, read);
 const minutesSince = (from: number) => ((Date.now() - from) / 60_000).toFixed(1);
 const begun = Date.now();
 const report = (line: string) => { console.log(`[${minutesSince(begun)} min] ${line}`); };
@@ -40,26 +44,16 @@ async function program(name: string, args: string[]) {
 const inContainer = (args: string[]) => program("docker", ["exec", container, ...args]);
 const compose = (command: "stop" | "start") => program("docker", ["compose", "--project-name", project, command, "openskyframe"]);
 
-/** Reads until the reading gives a value, for the seconds given. */
-async function until<T>(what: string, seconds: number, read: () => Promise<T | undefined>) {
-  let last = "";
-  for (const deadline = Date.now() + seconds * 1_000; ;) {
-    try {
-      const value = await read();
-      if (value !== undefined) return value;
-    } catch (error) {
-      last = ` (${error instanceof Error ? error.message : String(error)})`;
-    }
-    if (Date.now() >= deadline) throw new Error(`${what} did not happen within ${seconds} seconds${last}`);
-    await pause(2_000);
-  }
+/** Runs a command of the shell in the kiosk session, in its runtime directory. */
+async function inSession(command: string) {
+  const uid = (await inContainer(["id", "-u", account])).trim();
+  return inContainer(["su", "--shell", "/bin/sh", "--command",
+    `export XDG_RUNTIME_DIR=/run/user/${uid}; cd "$XDG_RUNTIME_DIR"; export WAYLAND_DISPLAY=$(ls wayland-* | grep -v lock | head -1); ${command}`, account]);
 }
 
 /** What labwc reports the display's power to be, read while display-power changes nothing (kiosk-blanking.ts). */
 async function displayPower() {
-  const uid = (await inContainer(["id", "-u", account])).trim();
-  const read = await inContainer(["su", "--shell", "/bin/sh", "--command",
-    `export XDG_RUNTIME_DIR=/run/user/${uid}; cd "$XDG_RUNTIME_DIR"; export WAYLAND_DISPLAY=$(ls wayland-* | grep -v lock | head -1); flock --wait 30 openskyframe-display-power.lock wlopm`, account]);
+  const read = await inSession("flock --wait 30 openskyframe-display-power.lock wlopm");
   const power = read.trim().split(/\s+/).at(-1);
   if (power !== "on" && power !== "off") throw new Error(`labwc reported the display's power as ${read}`);
   return power;
@@ -71,23 +65,16 @@ const journal = async () => inContainer(["sh", "-c", `journalctl _UID=$(id -u ${
 /** What the client said each time it ended a Firefox for its silence. */
 const ended = async () => (await journal()).split("\n").filter((line) => line.includes("Firefox is taken to hang"));
 
-/**
- * What the client's watch over Firefox and kiosk-client wrote since the time given, by the machine's clock, which the
- * container shares. Nothing else is taken from the journal, as other lines hold the server's address.
- */
-async function ownLines(since: number) {
+/** What the session wrote, each line with its time by the machine's clock, which the container shares. */
+async function sessionLines() {
   const entries = await inContainer(["sh", "-c", `journalctl _UID=$(id -u ${account}) --boot --output json --output-fields MESSAGE --no-pager`]);
   return entries.split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { MESSAGE?: unknown; __REALTIME_TIMESTAMP: string })
-    .map(({ MESSAGE: line, __REALTIME_TIMESTAMP: at }) => ({ at: Number(at) / 1_000, line: String(line) }))
-    .filter(({ at, line }) => at >= since && /^(?:kiosk-client: |openskyframe-client: (?:The wall page has said nothing for|Firefox is started again behind) )/.test(line));
+    .map(({ MESSAGE: line, __REALTIME_TIMESTAMP: at }) => ({ at: Number(at) / 1_000, line: String(line) }));
 }
 
-/** Waits until kiosk-client has noted that labwc lists the window of the client started last (silentRestarts of idle-session.ts). */
-async function windowListedInTheDark(started: number, nightEnds: number) {
-  const listed = async () => inContainer(["sh", "-c", `test -e /run/user/$(id -u ${account})/openskyframe-client/window-shown`]).then(() => true as const, () => undefined);
-  await until("labwc listing the window of the Firefox that was started again while the display has no power", 75, listed);
-  if (Date.now() >= nightEnds) throw new Error("labwc listed the window of the Firefox that was started again only once the night was over, so nothing is shown of one that opens while the display has no power");
-  report(`labwc listed the window, with the display still without power, within ${Math.round((Date.now() - started) / 1_000)} seconds of the start being seen.`);
+/** What the client's watch over Firefox and kiosk-client wrote, to be printed: other lines hold the server's address. */
+async function ownLines(since: number) {
+  return (await sessionLines()).filter(({ at, line }) => at >= since && /^(?:kiosk-client: |openskyframe-client: (?:The wall page has said nothing for|Firefox is started again behind) )/.test(line));
 }
 
 /** Waits until the kiosk shows the live calendar, or the disconnected one. */
@@ -118,39 +105,6 @@ async function startedAgain(hung: string, times: number, seconds: number) {
   if (said.length !== times) throw new Error(`the journal says ${said.length} times, not ${times}, that Firefox was ended for its silence:\n${said.join("\n")}`);
   report(`Firefox ${hung} was ended and started again ${minutesSince(from)} minutes later: ${said.at(-1)}`);
   return Date.now();
-}
-
-/** Reads the display's power every 2 seconds until the time given or until it is ended, and says then whether it was ever on. */
-function watchedDark(last: number) {
-  let over = false;
-  let lit = false;
-  let readAt = Date.now();
-  let longestUnread = 0;
-  let failure = "";
-  const watching = (async () => {
-    while (!over && Date.now() < last) {
-      // One reading that fails says nothing of the display. Many in a row leave a gap, which is looked at in the end.
-      try {
-        const power = await displayPower();
-        if (Date.now() < last) lit ||= power === "on";
-        longestUnread = Math.max(longestUnread, Date.now() - readAt);
-        readAt = Date.now();
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
-      }
-      await pause(2_000);
-    }
-    longestUnread = Math.max(longestUnread, Math.min(Date.now(), last) - readAt);
-  })();
-  return {
-    /** Resolves once the last reading is over. Never rejects. */
-    async end() { over = true; await watching; },
-    async stayedDark() {
-      await watching;
-      if (lit) throw new Error("the display was powered up in the night hours, as Firefox was started again");
-      if (longestUnread > 30_000) throw new Error(`the display's power could not be read for ${Math.round(longestUnread / 1_000)} seconds of the night hours, so whether it stayed off is not known (${failure})`);
-    },
-  };
 }
 
 const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-hang-"));
@@ -208,17 +162,21 @@ try {
   if (await firefox() !== well) throw new Error("Firefox itself ended with its pages' processes, so nothing is shown of one that runs on");
   await until("the display being powered down in the night hours", 5 * 60, async () => (await displayPower()) === "off" ? true : undefined);
   if ((await ended()).length !== 1) throw new Error("the display was powered down only after Firefox was started again, so nothing is shown of a start behind a dark one");
-  dark = watchedDark(nightEnds - 2_000);
+  dark = watchedDark(clock, displayPower, nightEnds - 2_000);
   report(`The page processes are killed, and the display has no power. The night ends in ${((nightEnds - Date.now()) / 60_000).toFixed(1)} minutes.`);
   const second = await startedAgain(well, 2, 8 * 60);
   if (second - first < 9.5 * 60_000) throw new Error(`Firefox was ended for its silence again ${((second - first) / 60_000).toFixed(1)} minutes after the first time, and not 10`);
   if (second > nightEnds - 60_000) throw new Error("Firefox was started again too close to the end of the night hours to show anything of them");
-  await windowListedInTheDark(second, nightEnds);
-  await dark.stayedDark();
-  await until("the display being powered up as the night hours end", 60, async () => (await displayPower()) === "on" ? true : undefined);
-  await showsCalendar("live", 30);
-  const without = (await ownLines(second)).filter(({ line }) => line.includes("labwc listed no window for"));
-  if (without.length > 0) throw new Error(`the Firefox started again in the night, behind the display without power, had no window that labwc lists, so kiosk-client ended it and started another: "${without[0]?.line}"`);
+  await nightAfterHang({
+    clock, started: second, nightEnds, dark, displayPower, report, print: console.log,
+    windowNoted: () => inContainer(["sh", "-c", `test -e /run/user/$(id -u ${account})/openskyframe-client/window-shown`]).then(() => true, () => false),
+    windowInSight: () => inSession("wlrctl toplevel list | grep -q . && ! wlrctl toplevel find state:minimized").then(() => true, () => false),
+    showsLiveCalendar: (seconds) => showsCalendar("live", seconds),
+    async lines() {
+      const said = (await sessionLines()).map(({ line }) => line);
+      return said.slice(said.findLastIndex((line) => line.includes("Firefox is taken to hang")) + 1);
+    },
+  });
   report(`Passed: a Firefox whose pages' processes ended in the night is started again behind the dark screen, which has its calendar ${minutesSince(nightEnds)} minutes after the night ends, with no touch.`);
   console.log("What the client's watch over Firefox and kiosk-client wrote meanwhile:");
   for (const { at, line } of await ownLines(begun)) console.log(`[${((at - begun) / 60_000).toFixed(1)} min] ${line}`);

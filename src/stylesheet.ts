@@ -25,6 +25,8 @@ const mutationStatus = `[${wallHooks.mutationStatus}]`;
 const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
+const pairingCodeWarning = `[${wallHooks.pairingCodeWarning}]`;
+const pairingCodeExpired = `[${wallHooks.pairingCodeExpired}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
 // A month whose dates lay out what they draw in one of the ways given (MonthSpacing), as the page's script says it.
@@ -1140,6 +1142,10 @@ button:disabled, button:disabled:hover { background: var(--fill-disabled); color
 .retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
 textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
   border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
+/* The same for a button that keeps the focus while it cannot be pressed: every button of the layout editor and of a
+   page about an entire series. */
+:is(button[type="submit"], .layout-editor :is(fieldset, p) button)[aria-disabled="true"] {
+  background: var(--fill-disabled); color: var(--color-text-secondary); border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
@@ -1222,6 +1228,19 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* How long the code still lasts, in its last minute. Empty before that, it takes no room, but is there to be announced. */
+.sheet ${pairingCodeWarning}:not(:empty) { margin-bottom: var(--space-24); padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+  border-radius: var(--radius-compact); background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 600; }
+@media (forced-colors: active) { .sheet ${pairingCodeWarning}:not(:empty) { border: 1px solid; } }
+/* Side by side, or one above the other when larger text leaves no room for both. */
+form:is(.pairing-actions, ${pairingCodeExpired}) { display: flex; flex-wrap: wrap; gap: var(--space-12); }
+form:is(.pairing-actions, ${pairingCodeExpired}) > * { max-width: 100%; padding: var(--space-8) min(var(--space-32), 7%); text-align: center; }
+form.pairing-actions > * { margin-top: 0; }
+/* Where the sheet is hardly wider than a long word, the buttons take most of its margin and its long words hyphenate. */
+@media (max-width: 15em) {
+  form:is(.pairing-actions, ${pairingCodeExpired}) { margin-inline: calc(-1 * var(--space-24)); }
+  .sheet section:has(> form:is(.pairing-actions, ${pairingCodeExpired})) > p { hyphens: auto; hyphenate-limit-chars: 12; overflow-wrap: anywhere; }
+}
 /* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
 .sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */

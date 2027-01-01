@@ -65,6 +65,11 @@ export type WallNetwork = {
   request(request: { url: string; timeout: number; form?: string; asksForJson?: boolean }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
   onConnectivity(listener: (online: boolean) => void): void;
+  /**
+   * Calls the listener when a form with a draft that the browser posted got no answer from the server, and the browser
+   * stays on the page that sent it. The server may have received it.
+   */
+  onUnansweredPost(listener: () => void): void;
 };
 
 /** A live calendar view as the server rendered it, of whichever kind. */
@@ -227,8 +232,20 @@ export type FormView = {
   putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
-  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
-  submitNatively(): void;
+  /**
+   * Whether its Cancel sends a form, as the series review's does, which leaves for the series form with the draft. On
+   * every other form Cancel is a link.
+   */
+  cancelPosts: boolean;
+  /** Calls the listener when the browser sends the form of such a Cancel. */
+  onCancelPost(listener: () => void): void;
+  /** Empties the administrator password's field, unread. */
+  forgetPassword(): void;
+  /**
+   * Has the browser send the form its own way, as if the button had been pressed. That replaces the page.
+   * Returns whether it does: it sends none that holds an empty required field.
+   */
+  submitNatively(): boolean;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
   panel?: EventPanel;
 };
@@ -265,6 +282,16 @@ export type FormState = {
   message: string;
   /** Whether the form's button can be pressed. */
   canSubmit: boolean;
+  /**
+   * Whether the server does not answer as it should. While it does not, the Cancel of the series review, which asks the
+   * server for the series form, cannot be pressed either. The Cancel of every other form is a link, and stays one.
+   */
+  awaitsServer: boolean;
+  /**
+   * Whether the browser is sending a form of a page about an entire series. Until its answer comes no other can be sent:
+   * neither button can be pressed, and the one with the focus keeps it.
+   */
+  isSending: boolean;
   /** What the button reads in place of the form's own words. */
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
@@ -296,14 +323,23 @@ export type LayoutEditorView = {
   draftChanged: boolean;
   /** Shows the editor in this state. The draft's fields are never touched. */
   show(state: LayoutEditorState): void;
+  /** Calls the listener when the browser posts the draft: with Save, or for a step of it. */
+  onPost(listener: (post: "save" | "step") => void): void;
+  /** Empties the wall PIN's field, unread. */
+  forgetPin(): void;
+  /** Has the draft say, from now on and through every step, that a Save of it got no answer. */
+  markSaveUnanswered(): void;
 };
 
 /** What the layout editor shows about the connection, all of it decided by this module. */
 export type LayoutEditorState = {
   /** The status line. Empty shows none. */
   message: string;
-  /** Whether Save can be pressed. */
-  canSave: boolean;
+  /**
+   * Whether the draft can be posted: with Save, or for a step of it, by a button or by dragging a widget. While it cannot,
+   * no button of the editor's form can be pressed and nothing can be dragged.
+   */
+  canPost: boolean;
 };
 
 /**
@@ -330,12 +366,12 @@ export type DisconnectedView = {
    */
   shows: CarriedCalendarView | undefined;
   /**
-   * What the page says when it is the answer to a one-press post that could not reach the server, so that nothing was
-   * saved, as its address tells (`nothingSavedWords`): the service worker answers such a post with this page, and
-   * sends it no further. Such a page never loads itself again, which would send the post. Undefined on a page that
-   * answers none.
+   * What the page says when it stands in for the server's answer to a one-press post, which never arrived, so that the
+   * change may or may not be saved, as its address tells (`unansweredPressWords`): the service worker answers such a
+   * post with this page, and never sends it again. Such a page never loads itself again, which would send the post.
+   * Undefined on a page that answers none.
    */
-  nothingSaved?: string;
+  unansweredPress?: string;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -368,6 +404,8 @@ export type DisconnectedScreen = {
  */
 export type ListsConfirmationView = {
   kind: "lists confirmation";
+  /** The address the confirmation is opened at, whichever address the page is at: it can be the answer to its own refused post. */
+  address?: string;
   /** The calendar view the page's address carries, as a lists form's subject has it. */
   returnView?: CarriedCalendarView;
 };
