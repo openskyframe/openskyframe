@@ -190,8 +190,8 @@ export const wallHooks = {
   wallLayoutEditor: "data-wall-layout-editor",
   layoutDraftChanged: "data-layout-draft-changed",
   layoutEditorStatus: "data-layout-editor-status",
-  // Its Save button, which the script disables while saving is paused.
-  layoutSave: "data-layout-save",
+  // Its hidden field that says, with "yes", that a Save of this draft got no answer.
+  layoutSaveUnanswered: "data-layout-save-unanswered",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -428,6 +428,9 @@ export const wallFormFields = {
   // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
   layoutAction: "action",
 } as const;
+
+/** What the layout editor's Save posts as its action. Every other button of the editor, and a drag, posts a step. */
+export const layoutSaveAction = "save";
 
 /**
  * The form fields of the pages about an entire series that only the server reads: the series form, the review of

@@ -24,6 +24,7 @@ const presses = [
   { control: "a list item's move down", address: "/wall/lists/items/move-down" },
   { control: "a list item's removal", address: "/wall/lists/items/remove" },
   { control: "the confirmed removal of a list's checked items", address: "/wall/lists/remove-checked" },
+  { control: "the confirmed deletion of a list", address: "/wall/lists/delete" },
   { control: "the meal overlay switch", address: "/wall/meals/overlay" },
   { control: "the calendar-only switch", address: "/wall/calendar-only" },
   { control: "the profile filter", address: "/wall/profile-filter" },
@@ -33,8 +34,9 @@ const presses = [
 /** Addresses the disconnected calendar is at without answering a one-press post. */
 const opened = [
   "/wall/calendar?disconnected=1", "/wall/calendar", "/wall/lists", "/wall/lists/view?list=groceries", "/wall/meals", "/wall/chores",
-  // The confirmation's page and its post share a path: only the page's address names the list.
+  // A confirmation's page and its post share a path: only the page's address names the list.
   "/wall/lists/remove-checked?list=groceries", "/wall/lists/remove-checked?list=groceries&view=week",
+  "/wall/lists/delete?list=groceries", "/wall/lists/delete?list=groceries&view=week",
 ];
 
 async function displayWithKeptCalendar() {

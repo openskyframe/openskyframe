@@ -14,6 +14,8 @@ export function connectListsConfirmationView(adapters: WallDisplayAdapters, snap
     // calendar view the wall left, so that the snapshot kept stays of that view.
     snapshotQuery: () => carriedSnapshotParameters(view.returnView),
     afterReply: () => "stay",
+    // The page can be the server's answer to a refused deletion, which loading it again would send again.
+    restoredAt: view.kind === "lists confirmation" ? view.address : undefined,
     // The disconnected page of the view the wall left.
     afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(view.returnView) }),
   });

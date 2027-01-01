@@ -1140,6 +1140,10 @@ button:disabled, button:disabled:hover { background: var(--fill-disabled); color
 .retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
 textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
   border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
+/* The same for a button that keeps the focus while it cannot be pressed: every button of the layout editor and of a
+   page about an entire series. */
+:is(button[type="submit"], .layout-editor :is(fieldset, p) button)[aria-disabled="true"] {
+  background: var(--fill-disabled); color: var(--color-text-secondary); border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
