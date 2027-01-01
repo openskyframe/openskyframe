@@ -218,11 +218,11 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
 // control's boundary, and the boundary of each entry, today, error and status message, against the colour behind it,
 // or, with `focused`, the focus outline of the control that has focus. Each finding names the element.
-// In a month whose weeks are lowest, as six of them are beside widgets, the stylesheet draws the boundary of a date's
-// link round the number in it, and that of a date's "+N more" round its words: there, and nowhere else, it is read there.
+// In a month whose weeks are lowest, as six of them are between widgets, the stylesheet draws the boundary of a date's
+// link round the number in it: there, and nowhere else, it is read at the number.
 function forcedColoursFindings(page: Page, focused = false) {
   const lowest: MonthSpacing[] = ["close", "numbers"];
-  return page.evaluate(({ focused, lowestWeeks, more }) => {
+  return page.evaluate(({ focused, lowestWeeks }) => {
     const parse = (value: string) => {
       const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
       return [numbers[0], numbers[1], numbers[2], value.startsWith("rgba") ? numbers[3] : 1];
@@ -263,9 +263,7 @@ function forcedColoursFindings(page: Page, focused = false) {
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && !element.closest("[inert]") && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
-        const drawn = !element.closest(lowestWeeks) ? element
-          : element.matches("td > a") ? element.querySelector(":scope > .day-number") ?? element
-          : element.matches(`.events > li[${more}]`) ? element.querySelector(":scope > :is(a, span)") ?? element : element;
+        const drawn = element.matches("td > a") && element.closest(lowestWeeks) && element.querySelector(":scope > .day-number") || element;
         const style = getComputedStyle(drawn);
         const sides = ["top", "right", "bottom", "left"].map((side) => ({
           side, style: style.getPropertyValue(`border-${side}-style`), width: parseFloat(style.getPropertyValue(`border-${side}-width`)),
@@ -274,7 +272,7 @@ function forcedColoursFindings(page: Page, focused = false) {
         const weak = sides.filter(({ style, width, reached }) => ["none", "hidden"].includes(style) || width < 1 || reached < 3);
         return weak.length ? [`${describe(element)} has no boundary on its ${weak.map(({ side, reached }) => `${side} (${reached.toFixed(2)}:1)`).join(", ")}`] : [];
       });
-  }, { focused, lowestWeeks: lowest.map((spacing) => `.calendar[${monthRoomAttribute}="${spacing}"]`).join(", "), more: wallHooks.moreOnDate });
+  }, { focused, lowestWeeks: lowest.map((spacing) => `.calendar[${monthRoomAttribute}="${spacing}"]`).join(", ") });
 }
 
 // Each screen where focus is followed by keyboard through every control with forced colours emulated.
@@ -323,21 +321,6 @@ async function assertForcedColoursKeepBoundaries(page: Page, screen: string, pre
     assert.deepEqual(findings, [], `${screen}: expected a visible focus outline on each control with forced colours`);
   }
   await page.emulateMedia({ forcedColors: preferences.forcedColors ?? "none" });
-  await fitMonthAgain(page);
-}
-
-/**
- * Has a month view fit its weeks again, as one just opened does, by a taller window and then its own size again. Forced
- * colours put a border round each event, which a month of low weeks has no room for, so there "+1 more" took the place
- * of an event's title, and stayed once the walk had switched them off, until something else had the month fitted again.
- */
-async function fitMonthAgain(page: Page) {
-  const size = page.viewportSize();
-  if (!size || await page.locator(`[${monthRoomAttribute}]`).count() === 0) return;
-  for (const height of [size.height + 10, size.height]) {
-    await page.setViewportSize({ ...size, height });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  }
 }
 
 // Every visible text against the colour painted behind it, and every field's and outlined control's boundary.
@@ -416,6 +399,13 @@ const eventActions = (wall: Page) => [
   wall.getByRole("link", { name: "Return to calendar" }),
 ];
 const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
+// The months the walk looks at widgets and meals in, and the week it plans its dinner in, whatever the date today. They
+// are past, so the event in progress now is never in them: between two regions, or beside an event, "+N more" may take a
+// meal's or an event's place. The first has six weeks and no event. The second has five, and one event, which the walk
+// stores on another date of the week of the dinner, so that its views show a meal and an event.
+const lowWeeksMonth = "/wall/calendar?month=2026-08";
+const plannedMonth = "/wall/calendar?month=2026-09";
+const plannedWeek = "/wall/meals?week=2026-09-06";
 const mealSlots = (wall: Page) => wall.locator(".meal-slots a");
 // The name aria-labelledby gives a control: the text of each referenced element, in order.
 function labelledName(control: Locator) {
@@ -1276,7 +1266,9 @@ const entries: Entry[] = [
     return wall;
   } },
   // The meals widget (#180): the administrator places one in the left region, and the calendar page says that nothing
-  // is planned today and leads to the meal plan; its other state is below, once a meal is planned.
+  // is planned today and leads to the meal plan; its other state is below, once a meal is planned. The month has six
+  // weeks, which are so low between two regions that a date's boundary moves from its link to its number with forced
+  // colours (forcedColoursFindings).
   { screen: "month view with a meals widget and nothing planned", async arrive({ admin, wall, origin }) {
     await admin.goto(origin + "/admin/layout");
     await admin.getByRole("button", { name: "Turn on the left region" }).click();
@@ -1287,18 +1279,10 @@ const entries: Entry[] = [
     await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
     // The pointer is where it last pressed: moved off, so that no widget of the calendar page fades under it as it is read.
     await wall.mouse.move(0, 0);
-    await wall.goto(origin + "/wall/calendar");
+    await wall.goto(origin + lowWeeksMonth);
     await wall.getByText("Nothing planned today.").waitFor();
-    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
-    return wall;
-  } },
-  // A month of six weeks between the two regions, whichever month it is today: its weeks are so low that the boundary of
-  // a date moves from its link to its number with forced colours (forcedColoursFindings).
-  { screen: "six-week month view between widgets", sizes: { h1: 36, th: 14, ".day-number": 24, "nav a": 16 }, async arrive({ wall, origin }) {
-    await wall.goto(origin + sixWeekMonth);
-    await wall.getByRole("heading", { name: "May 2027" }).waitFor();
     await wall.locator(`.calendar:is([${monthRoomAttribute}="close"], [${monthRoomAttribute}="numbers"])`).waitFor();
-    assert.equal(await wall.locator("tbody tr").count(), 6);
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
     return wall;
   } },
   // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
@@ -1316,7 +1300,14 @@ const entries: Entry[] = [
     assert.match(await labelledName(slots.first()), new RegExp(`^${firstDate.trim()} Breakfast Empty$`));
     return wall;
   } },
-  { screen: "meal slot form", async arrive({ wall }) {
+  { screen: "meal slot form", async arrive({ wall, origin, dataDirectory }) {
+    withDatabase(dataDirectory, (database) => database.exec(`
+      INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('7a8b9c0d-0002-4f60-8a9b-1c2d3e4f5a6b', 'timed', '2026-09-09T17:00:00.000Z', '2026-09-09T19:00:00.000Z', 'Family walk', '', '', 'America/Chicago');
+      INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT '7a8b9c0d-0002-4f60-8a9b-1c2d3e4f5a6b', id FROM household_profiles;
+    `));
+    await wall.goto(origin + plannedWeek);
+    await wall.getByRole("heading", { name: /^Meals, September 6/, level: 1 }).waitFor();
     await mealSlots(wall).nth(2).click();
     await wall.getByLabel("Meal entry").fill("Tacos");
     return wall;
@@ -1329,8 +1320,7 @@ const entries: Entry[] = [
   // The meal overlay shown from the month view's toolbar, on the month of the meal entry just saved: the control says
   // what it will do now, and the meal follows its date's events as a link to its slot's form (#177).
   { screen: "month view with meals shown", async arrive({ wall, origin }) {
-    const date = await wall.locator(".meal-day h2 time").first().getAttribute("datetime") ?? "";
-    await wall.goto(`${origin}/wall/calendar?month=${date.slice(0, 7)}`);
+    await wall.goto(origin + plannedMonth);
     const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
     const show = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed: false });
     assertTouchSized(await target(show));
@@ -1370,14 +1360,14 @@ const entries: Entry[] = [
     await wall.getByLabel("Meal entry").fill("Pancakes");
     await wall.getByRole("button", { name: "Save meal" }).click();
     await wall.getByRole("link", { name: /Breakfast Pancakes$/ }).waitFor();
-    await wall.goto(origin + "/wall/calendar");
+    await wall.goto(origin + plannedMonth);
     const entry = wall.getByRole("region", { name: "Meals today" }).getByText("Pancakes", { exact: true });
     const shown = await entry.boundingBox();
     assert.ok(shown);
     await wall.mouse.click(shown.x + shown.width / 2, shown.y + shown.height / 2);
     await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
     await wall.mouse.move(0, 0);
-    await wall.goto(origin + "/wall/calendar");
+    await wall.goto(origin + plannedMonth);
     await entry.waitFor();
     assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })));
     return wall;
@@ -1524,10 +1514,12 @@ const entries: Entry[] = [
   { screen: "chore history", async arrive({ admin }) {
     await admin.getByRole("link", { name: "Chore history" }).click();
     await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
-    // History opens on today's month. The skipped occurrence was due yesterday, which on the first of a month is in the one before.
-    const undoSkip = admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / });
-    if (await undoSkip.count() === 0) await admin.getByRole("link", { name: "Previous month" }).click();
-    await undoSkip.waitFor();
+    // History opens on today's month. The skipped occurrence was due yesterday: on the first of a month, in the one before.
+    const today = calendarDateFormat("America/Chicago").format(Date.now());
+    const due = dateOf(dayOf(today) - 1);
+    if (due.slice(0, 7) !== today.slice(0, 7)) await admin.getByRole("link", { name: "Previous month" }).click();
+    const dueInWords = new Date(due).toLocaleDateString("en-US", { dateStyle: "full", timeZone: "UTC" });
+    await admin.getByRole("button", { name: `Undo skip of Water the plants, Household, due ${dueInWords}`, exact: true }).waitFor();
     return admin;
   } },
   // A chore assigned to Teen, so that the wall's page groups its occurrences by assignee, under a heading for Teen
@@ -1590,7 +1582,7 @@ const entries: Entry[] = [
     const save = async () => {
       await admin.getByRole("button", { name: "Save wall layout" }).click();
       await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
-      walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar");
+      walk.wall = await replaceWithNewPage(walk.wall, origin + plannedMonth);
       return walk.wall;
     };
     // A widget is added at its medium size.
@@ -1628,7 +1620,7 @@ const entries: Entry[] = [
   // field, Save meal is disabled and the status line says saving is paused (#178).
   { screen: "meal slot form while disconnected", async arrive({ wall, display, origin }) {
     await display.setOffline(false);
-    await wall.goto(origin + "/wall/meals");
+    await wall.goto(origin + plannedWeek);
     await mealSlots(wall).nth(2).click();
     const entry = wall.getByLabel("Meal entry");
     assert.equal(await entry.inputValue(), "Tacos");
