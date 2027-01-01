@@ -258,6 +258,9 @@ inside systemctl show --property NRestarts "$session"
 
 log "4, continued. a client whose Firefox runs with no window: the session ends it and starts it again, and the wall display has its window"
 kiosk window "$bidi" 120 "$in_session"
+# That client may have come after one without a window that this check did not cause (#421). kiosk-client, which looks every
+# 2 seconds, gives the next one 60 seconds again only once it has seen this window.
+sleep 5
 # What makes Firefox start without its window is not known, so the check has it start so by its own means, once: a
 # firefox-esr found before Debian's, which runs Debian's with --headless when a file asks for it. That Firefox
 # runs, answers WebDriver BiDi and loads its page, and labwc lists no window, which is how the failures are read.
