@@ -8,12 +8,12 @@
 //     calendar, and the live one once the server is back;
 //   - in the night hours, Firefox whose pages' own processes were killed is ended and started again, with the screen off
 //     until the night ends and the calendar shown then. The window of the new one is listed by labwc while the output
-//     has no power. One that has none for the reason not known (#421), and is replaced by kiosk-client, gives a warning
-//     on the run, as in the check of kiosk autostart. What fails is in hang-night.ts.
+//     has no power. One client that has none for the reason not known (#421), and is replaced by kiosk-client, gives a
+//     warning on the run, as in the check of kiosk autostart. What fails is in hang-night.ts.
 // It prints when each step was over, and in the end what the client's watch and kiosk-client wrote, with the times.
 // Silence lasts 5 minutes before Firefox is ended, and 10 have to pass between the first time and the second
 // (src/client/firefox-watch.ts). The lost server fills most of those 10, and the screen goes dark within the last 5, so
-// this takes about 25 minutes. The night is a minute longer than that needs, for a second client without a window.
+// this takes about 25 minutes, of which none is only waited for.
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,9 +153,8 @@ try {
   const timezone = await until("the household's timezone", 10, async () =>
     await kioskText(Number(port), "[data-household-timezone]", "data-household-timezone") || undefined);
   const clockTime = (at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
-  // The kiosk is told of them within 3 minutes, Firefox is started again within 6 from then, and its window may come up to
-  // 4 later (hang-night.ts). Each has taken less so far, and the night ends after that.
-  const nightEnds = Math.ceil((Date.now() + 11 * 60_000) / 60_000) * 60_000;
+  // The kiosk is told of them within 3 minutes, and Firefox is started again within 6 from then: the night ends after that.
+  const nightEnds = Math.ceil((Date.now() + 10 * 60_000) / 60_000) * 60_000;
   await setWallIdleSettings(admin, display, { nightHours: { from: clockTime(Date.now() - 3_600_000), to: clockTime(nightEnds) } });
   await until("the kiosk being told of the night hours", 3 * 60, async () =>
     (await inContainer(["sh", "-c", `cat ~${account}/.config/openskyframe-client/idle-settings.json`])).includes(`"to":"${clockTime(nightEnds)}"`) ? true : undefined);

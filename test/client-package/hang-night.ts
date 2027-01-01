@@ -3,17 +3,18 @@
 // test/hang-night.test.ts runs it against a night that is recorded or made up, on a clock of its own.
 //
 // Firefox runs without a window now and then, for a reason not known (#421). The session ends such a client and starts
-// another, which passes here with a warning on the run, as it does in the check of kiosk autostart. What fails is a night
-// in which no start shows a window, one in which the display is lit, a morning without the calendar, and a missing
-// window of which the session's own lines tell another reason.
+// another. Once in the night, that passes here with a warning on the run. What fails is a second one in a row, a client
+// that had no window in any other way, a display that is lit in the night, and a morning without the calendar.
 
 export interface Clock { now(): number; pause(milliseconds: number): Promise<void> }
 
+/** How long a window may take when no client was ended for showing none, in seconds. */
+const firstWindowWithin = 75;
 /**
- * How long a window is waited for. kiosk-client gives a client 60 seconds to show one and the next 120, and needs up to
- * 12 to end a client and start another: a window that only the third client shows is there after some 210.
+ * How long it may take when one was: kiosk-client gives that client 60 seconds and needs up to 12 to end it and start the
+ * next, which has the rest to show its window. A second one without a window is given 120, and so is always too many.
  */
-const windowWithin = 220;
+const windowWithin = 90;
 
 /** Reads until the reading gives a value, for the seconds given. */
 export async function until<T>(clock: Clock, what: string, seconds: number, read: () => Promise<T | undefined>) {
@@ -68,14 +69,19 @@ const withoutWindow = /^kiosk-client: labwc listed no window for /;
 /**
  * The clients that kiosk-client ended for showing no window, in the session's lines since Firefox was ended for its
  * silence: how many, and for each that is not as in #421 what its own lines tell of the reason. There, Firefox runs and
- * its page is heard, on which the client has the display powered off again, and labwc lists no window to hide.
+ * its page is heard, on which the client has the display powered off again, and labwc lists no window to hide. Also how
+ * many clients were started, as one that exits by itself before it shows a window is in no line of kiosk-client's.
  */
 export function missingWindows(lines: readonly string[]) {
   let client: string[] = [];
   let count = 0;
+  let clients = 0;
   const explained: string[] = [];
   for (const line of lines) {
-    if (/^OpenSkyframe client .*: opening /.test(line)) client = [];
+    if (/^OpenSkyframe client .*: opening /.test(line)) {
+      client = [];
+      clients += 1;
+    }
     client.push(line);
     if (!withoutWindow.test(line)) continue;
     count += 1;
@@ -83,7 +89,7 @@ export function missingWindows(lines: readonly string[]) {
     else if (client.some((said) => said.startsWith("kiosk-client: labwc's windows could not be listed"))) explained.push("labwc's windows could not be listed");
     else if (!client.includes("display-power: no window was minimized.")) explained.push("its page was not heard while labwc listed no window, so Firefox did not run as it does in #421");
   }
-  return { count, explained };
+  return { count, clients, explained };
 }
 
 export interface HangNight {
@@ -110,12 +116,15 @@ export interface HangNight {
 export async function nightAfterHang({ clock, started, nightEnds, dark, displayPower, windowNoted, windowInSight, showsLiveCalendar, lines, report, print }: HangNight) {
   await until(clock, "labwc listing the window of a Firefox that was started again while the display has no power", windowWithin, async () => await windowNoted() || undefined);
   if (clock.now() >= nightEnds) throw new Error("labwc listed the window of the Firefox that was started again only once the night was over, so nothing is shown of one that opens while the display has no power");
-  report(`labwc listed the window, with the display still without power, within ${Math.round((clock.now() - started) / 1_000)} seconds of the start being seen.`);
+  const windowAfter = Math.round((clock.now() - started) / 1_000);
+  const { count, clients, explained } = missingWindows(await lines());
+  if (explained.length > 0) throw new Error(`behind the display without power, a client showed no window for a reason that the session tells: ${explained.join("; ")}`);
+  if (clients > count + 1) throw new Error(`behind the display without power, ${clients - count - 1} client(s) ended by themselves before one showed a window`);
+  if (count === 0 && windowAfter > firstWindowWithin) throw new Error(`behind the display without power, a window was there only after ${windowAfter} seconds, and the session does not say that a client had none`);
+  report(`labwc listed the window, with the display still without power, within ${windowAfter} seconds of the start being seen.`);
   await dark.stayedDark();
   await until(clock, "the display being powered up as the night hours end", 60, async () => (await displayPower()) === "on" ? true : undefined);
   await showsLiveCalendar(30);
   await until(clock, "the calendar's window being in sight after the night hours", 30, async () => await windowInSight() || undefined);
-  const { count, explained } = missingWindows(await lines());
-  if (explained.length > 0) throw new Error(`behind the display without power, ${explained.length} of ${count} client(s) that showed no window did so for a reason that the session tells: ${explained.join("; ")}`);
   if (count > 0) print(`::warning title=The kiosk's client showed no window::Behind the display without power, the kiosk session started its client again ${count} time(s) because Firefox ran with no window, which the check had not caused (#421).`);
 }
