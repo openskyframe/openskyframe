@@ -1,7 +1,7 @@
 // What the panel an event is added or edited in keeps of an unfinished event (#353), in Firefox: as it is closed, as the
 // server is lost and as the event changes elsewhere, and when it is gone. The panel itself is in event-panel.test.ts.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { addEvent, calendarShown, dialog, june, keepTyped, openAdd, storedDrafts, wallScreen } from "./event-panel-steps.ts";
 import { pairedEditingWall, replaceWithNewPage, tabTo } from "./support.ts";
@@ -161,8 +161,23 @@ test("a draft is gone once its event is saved, deleted or may not be shown any m
   await wall.waitForFunction(() => sessionStorage.getItem("openskyframe.wall.eventDrafts") === null, undefined, { timeout: 5_000 });
 });
 
-test("a panel that is open as the server is lost keeps its draft and its calendar, and from a week view the draft is there again once the server is", { timeout: 120_000 }, async (t) => {
+/** Has an event form's page hear only `delay` milliseconds later what another window changed in the display's storage. */
+function holdBackStorageMessages(delay: number) {
+  if (!location.pathname.startsWith("/wall/events")) return;
+  const listen = window.addEventListener.bind(window) as (type: string, listener: (event: Event) => void, options?: unknown) => void;
+  let heldBack = 0;
+  window.addEventListener = ((type: string, listener: (event: Event) => void, options?: unknown) => {
+    listen(type, type !== "storage" ? listener : (event) => setTimeout(() => {
+      document.documentElement.dataset.messagesHeldBack = String(++heldBack);
+      listener(event);
+    }, delay), options);
+  }) as typeof window.addEventListener;
+}
+
+/** A panel over the month as the server is lost and comes back, with another window of the display open beside it. */
+async function keptThroughOutage(t: TestContext, heldBackBy = 0) {
   const household = await pairedEditingWall(t, { viewport: wallScreen });
+  if (heldBackBy > 0) await household.wall.context().addInitScript(holdBackStorageMessages, heldBackBy);
   const wall = await replaceWithNewPage(household.wall, household.origin + june);
   await calendarShown(wall);
   await openAdd(wall);
@@ -183,6 +198,7 @@ test("a panel that is open as the server is lost keeps its draft and its calenda
   await wall.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".panel-fields + button")?.disabled, undefined, { timeout: 25_000 });
   await calendarShown(other);
   await wall.locator("[data-calendar-behind] table:not([data-from-before])").waitFor({ timeout: 25_000 });
+  if (heldBackBy > 0) assert.ok(await wall.evaluate(() => Number(document.documentElement.dataset.messagesHeldBack)) > 0);
   await other.close();
   // The same panel with its draft, over one calendar, and no calendar in the panel's place.
   assert.equal(await dialog(wall, "Add event").isVisible(), true);
@@ -196,6 +212,11 @@ test("a panel that is open as the server is lost keeps its draft and its calenda
       month: behind.textContent!.match(/June 2027/g)?.length,
     };
   }), { panels: 1, behind: 1, live: 0, grids: 1, all: 1, inert: true, month: 1 });
+  return { household, wall };
+}
+
+test("a panel that is open as the server is lost keeps its draft and its calendar, and from a week view the draft is there again once the server is", { timeout: 120_000 }, async (t) => {
+  const { household, wall } = await keptThroughOutage(t);
   await tabTo(wall, wall.getByRole("button", { name: "Save event" }));
   await wall.keyboard.press("Enter");
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
@@ -210,6 +231,11 @@ test("a panel that is open as the server is lost keeps its draft and its calenda
   await calendarShown(week);
   await openAdd(week);
   assert.equal(await week.getByLabel("Title").inputValue(), "Kept from the week");
+});
+
+// Each with a server and a browser of its own, at once: both mostly wait for the server to be missed and found again.
+test("a panel that hears 300 ms or 2.5 seconds late that another window cleared the calendar keeps its draft, and its calendar is drawn again", { timeout: 120_000 }, async (t) => {
+  await Promise.all([300, 2500].map((heldBackBy) => keptThroughOutage(t, heldBackBy)));
 });
 
 test("a draft of an event that another wall display changes while the panel is closed is there again, and is not saved over that change before it was reviewed", { timeout: 90_000 }, async (t) => {

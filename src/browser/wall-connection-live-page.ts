@@ -229,10 +229,13 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   storage.onChange((key) => {
     if (key !== null && key !== invalidationKey && key !== snapshotKey) return;
     showHeld();
-    if (snapshots.read() === undefined) live.calendarMayNotBeShown?.();
+    // What the message says counts, not only what is kept by now: a page can have kept a calendar again since the clearing
+    // that this one hears of.
+    const cleared = key === null || key === invalidationKey || snapshots.read() === undefined;
+    if (cleared) live.calendarMayNotBeShown?.();
     // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
     // server shows what was cleared: the server is asked now, and the picture ends if it does not answer.
-    if (serverLost && snapshots.read() === undefined) void refresh();
+    if (serverLost && cleared) void refresh();
   });
 
   idleness?.onRelease(() => {
