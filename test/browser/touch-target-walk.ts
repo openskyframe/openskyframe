@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
-import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { monthRoomAttribute, wallHooks, type MonthSpacing } from "../../src/browser/wall-markup.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
@@ -218,8 +218,11 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
 // control's boundary, and the boundary of each entry, today, error and status message, against the colour behind it,
 // or, with `focused`, the focus outline of the control that has focus. Each finding names the element.
+// In a month whose weeks are lowest, as six of them are beside widgets, the stylesheet draws the boundary of a date's
+// link round the number in it, and that of a date's "+N more" round its words: there, and nowhere else, it is read there.
 function forcedColoursFindings(page: Page, focused = false) {
-  return page.evaluate((focused) => {
+  const lowest: MonthSpacing[] = ["close", "numbers"];
+  return page.evaluate(({ focused, lowestWeeks, more }) => {
     const parse = (value: string) => {
       const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
       return [numbers[0], numbers[1], numbers[2], value.startsWith("rgba") ? numbers[3] : 1];
@@ -260,15 +263,18 @@ function forcedColoursFindings(page: Page, focused = false) {
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && !element.closest("[inert]") && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
-        const style = getComputedStyle(element);
+        const drawn = !element.closest(lowestWeeks) ? element
+          : element.matches("td > a") ? element.querySelector(":scope > .day-number") ?? element
+          : element.matches(`.events > li[${more}]`) ? element.querySelector(":scope > :is(a, span)") ?? element : element;
+        const style = getComputedStyle(drawn);
         const sides = ["top", "right", "bottom", "left"].map((side) => ({
           side, style: style.getPropertyValue(`border-${side}-style`), width: parseFloat(style.getPropertyValue(`border-${side}-width`)),
-          reached: ratio(parse(style.getPropertyValue(`border-${side}-color`)), behind(element.parentElement)),
+          reached: ratio(parse(style.getPropertyValue(`border-${side}-color`)), behind(drawn.parentElement)),
         }));
         const weak = sides.filter(({ style, width, reached }) => ["none", "hidden"].includes(style) || width < 1 || reached < 3);
         return weak.length ? [`${describe(element)} has no boundary on its ${weak.map(({ side, reached }) => `${side} (${reached.toFixed(2)}:1)`).join(", ")}`] : [];
       });
-  }, focused);
+  }, { focused, lowestWeeks: lowest.map((spacing) => `.calendar[${monthRoomAttribute}="${spacing}"]`).join(", "), more: wallHooks.moreOnDate });
 }
 
 // Each screen where focus is followed by keyboard through every control with forced colours emulated.
@@ -317,6 +323,21 @@ async function assertForcedColoursKeepBoundaries(page: Page, screen: string, pre
     assert.deepEqual(findings, [], `${screen}: expected a visible focus outline on each control with forced colours`);
   }
   await page.emulateMedia({ forcedColors: preferences.forcedColors ?? "none" });
+  await fitMonthAgain(page);
+}
+
+/**
+ * Has a month view fit its weeks again, as one just opened does, by a taller window and then its own size again. Forced
+ * colours put a border round each event, which a month of low weeks has no room for, so there "+1 more" took the place
+ * of an event's title, and stayed once the walk had switched them off, until something else had the month fitted again.
+ */
+async function fitMonthAgain(page: Page) {
+  const size = page.viewportSize();
+  if (!size || await page.locator(`[${monthRoomAttribute}]`).count() === 0) return;
+  for (const height of [size.height + 10, size.height]) {
+    await page.setViewportSize({ ...size, height });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
 }
 
 // Every visible text against the colour painted behind it, and every field's and outlined control's boundary.
@@ -1271,6 +1292,15 @@ const entries: Entry[] = [
     assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
     return wall;
   } },
+  // A month of six weeks between the two regions, whichever month it is today: its weeks are so low that the boundary of
+  // a date moves from its link to its number with forced colours (forcedColoursFindings).
+  { screen: "six-week month view between widgets", sizes: { h1: 36, th: 14, ".day-number": 24, "nav a": 16 }, async arrive({ wall, origin }) {
+    await wall.goto(origin + sixWeekMonth);
+    await wall.getByRole("heading", { name: "May 2027" }).waitFor();
+    await wall.locator(`.calendar:is([${monthRoomAttribute}="close"], [${monthRoomAttribute}="numbers"])`).waitFor();
+    assert.equal(await wall.locator("tbody tr").count(), 6);
+    return wall;
+  } },
   // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
   { screen: "meal plan", async arrive({ wall }) {
     await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Meals" }).click();
@@ -1494,7 +1524,10 @@ const entries: Entry[] = [
   { screen: "chore history", async arrive({ admin }) {
     await admin.getByRole("link", { name: "Chore history" }).click();
     await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
-    await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
+    // History opens on today's month. The skipped occurrence was due yesterday, which on the first of a month is in the one before.
+    const undoSkip = admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / });
+    if (await undoSkip.count() === 0) await admin.getByRole("link", { name: "Previous month" }).click();
+    await undoSkip.waitFor();
     return admin;
   } },
   // A chore assigned to Teen, so that the wall's page groups its occurrences by assignee, under a heading for Teen
