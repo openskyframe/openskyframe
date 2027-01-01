@@ -26,6 +26,7 @@ const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const pairingCodeWarning = `[${wallHooks.pairingCodeWarning}]`;
+const pairingCodeExpired = `[${wallHooks.pairingCodeExpired}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
 // A month whose dates lay out what they draw in one of the ways given (MonthSpacing), as the page's script says it.
@@ -1228,8 +1229,14 @@ output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia
   border-radius: var(--radius-compact); background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 600; }
 @media (forced-colors: active) { .sheet ${pairingCodeWarning}:not(:empty) { border: 1px solid; } }
 /* Side by side, or one above the other when larger text leaves no room for both. */
-form.pairing-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); }
-form.pairing-actions > * { max-width: 100%; margin-top: 0; padding: var(--space-8) min(var(--space-32), 7%); text-align: center; }
+form:is(.pairing-actions, ${pairingCodeExpired}) { display: flex; flex-wrap: wrap; gap: var(--space-12); }
+form:is(.pairing-actions, ${pairingCodeExpired}) > * { max-width: 100%; padding: var(--space-8) min(var(--space-32), 7%); text-align: center; }
+form.pairing-actions > * { margin-top: 0; }
+/* Where the sheet is hardly wider than a long word, the buttons take most of its margin and its long words hyphenate. */
+@media (max-width: 15em) {
+  form:is(.pairing-actions, ${pairingCodeExpired}) { margin-inline: calc(-1 * var(--space-24)); }
+  .sheet section:has(> form:is(.pairing-actions, ${pairingCodeExpired})) > p { hyphens: auto; hyphenate-limit-chars: 12; overflow-wrap: anywhere; }
+}
 /* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
 .sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */

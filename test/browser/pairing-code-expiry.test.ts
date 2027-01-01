@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { isDrawnIn } from "./all-day-view.ts";
 import { approveShownPairingCode, claimHousehold, launchTrustedFirefox, pairingCodesLast, unclaimedHousehold } from "./support.ts";
+import { widgetFonts } from "./widget-layout.ts";
 
 const shownCode = async (wall: Page) => (await wall.locator("output code").innerText()).trim();
 const warningOf = (wall: Page) => wall.locator(`[${wallHooks.pairingCodeWarning}]`);
@@ -123,15 +125,25 @@ test("in a browser without scripts, Check approval shows the warning in the code
   }
 });
 
-test("at doubled text size in a window 320 CSS px wide, the pairing code page with its warning and the page of an expired code keep everything of the sheet in the window and the text of each button inside it", { timeout: 60_000 }, async (t) => {
+test("at doubled text size in a window 320 CSS px wide, in both fonts a wall display is most often drawn in, the pairing code page with its warning and the page of an expired code keep everything of the sheet in the window and the text of each button inside it", { timeout: 60_000 }, async (t) => {
   const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t, { viewport: { width: 320, height: 640 }, textSize: 200 });
   await claimHousehold(admin, origin, setupCode);
   await connect(wall, origin);
   const assertFits = async (screen: string) => {
-    const beyond = await wall.evaluate(() => [...document.querySelectorAll("main section, main section *")]
-      .filter((element) => element.getBoundingClientRect().right > 320.5 || (element.matches("button, a") && element.scrollWidth > element.clientWidth))
-      .map((element) => `${element.localName} "${(element.textContent ?? "").trim().slice(0, 30)}"`));
-    assert.deepEqual(beyond, [], screen);
+    for (const font of widgetFonts) {
+      await wall.evaluate((font) => { document.documentElement.style.fontFamily = `"${font}"`; }, font);
+      assert.ok(await isDrawnIn(wall, font, "main section button"), `${font} is not the font drawn`);
+      // A word too long for its line runs out of its element without making it wider, so the words are measured too.
+      const beyond = await wall.evaluate(() => [...document.querySelectorAll("main section, main section *")]
+        .filter((element) => {
+          const words = document.createRange();
+          words.selectNodeContents(element);
+          const { right } = element.getBoundingClientRect();
+          return right > 320.5 || words.getBoundingClientRect().right > right + 0.5 || (element.matches("button, a") && element.scrollWidth > element.clientWidth);
+        })
+        .map((element) => `${element.localName} "${(element.textContent ?? "").trim().slice(0, 30)}"`));
+      assert.deepEqual(beyond, [], `${screen}, ${font}`);
+    }
   };
   await assertFits("pairing code");
   pairingCodesLast(dataDirectory, 58_000);
