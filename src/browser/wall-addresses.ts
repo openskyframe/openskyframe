@@ -280,16 +280,17 @@ export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
 /** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
 export const wallProfileFilterPath = wallRootPath + "/profile-filter";
 
-const mayNotBeSaved = "The change may not have been saved.";
+/** What a wall page says of a change that was sent, when no answer to it came. */
+export const mayNotBeSaved = "The change may not have been saved.";
 /**
  * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when no
  * answer to the post arrived. It never says that nothing was saved: the server may have taken the press before it was
  * lost or fell silent, and the display cannot tell. The service worker answers such a post with that page, and nothing
  * is queued or sent again. Each control's address carries the calendar view that an answered press leads to
  * (carryingCalendarView), which is where that page leads. A new one-press control joins by being added here. The
- * confirmation that removes a list's checked items is among them: it holds no draft, and is pressed once. A form that
- * holds a draft or takes a password is not: the layout editor's, a series edit's and the deletion of a list are left to
- * the browser.
+ * confirmations that remove a list's checked items and that delete a list are among them: they hold no draft, and are
+ * pressed once. The administrator password typed for a deletion travels in the post alone, and goes with the page. A
+ * form that holds a draft is not among them (`draftPosts`).
  */
 export const onePressPosts: Readonly<Record<string, string>> = {
   [wallListItemCheckPath]: mayNotBeSaved,
@@ -298,6 +299,7 @@ export const onePressPosts: Readonly<Record<string, string>> = {
   [wallListItemMoveDownPath]: mayNotBeSaved,
   [wallListItemRemovePath]: mayNotBeSaved,
   [wallListRemoveCheckedPath]: mayNotBeSaved,
+  [wallListDeletePath]: mayNotBeSaved,
   [wallChoreCompletionPath]: mayNotBeSaved,
   [wallMealOverlayPath]: mayNotBeSaved,
   [wallCalendarOnlyPath]: mayNotBeSaved,
@@ -306,8 +308,8 @@ export const onePressPosts: Readonly<Record<string, string>> = {
 
 /**
  * What the disconnected calendar page at this address says of the one-press post it answers, or undefined when it
- * answers none. The confirmation that removes the checked items is opened at the path it is posted to: the address it
- * is opened at names its list, while a post names it in the form.
+ * answers none. The confirmations about a list are opened at the path they are posted to: the address one is opened at
+ * names its list, while a post names it in the form.
  */
 export function unansweredPressWords(path: string, query: string) {
   if (!Object.hasOwn(onePressPosts, path) || new URLSearchParams(query).has(listParameter)) return undefined;
@@ -319,6 +321,19 @@ export function unansweredPressWords(path: string, query: string) {
  * editor, post to it for a draft step or a Save that carries the PIN.
  */
 export const wallLayoutEditorPath = wallRootPath + "/layout";
+
+/**
+ * The addresses of the layout editor's form, whose every step posts the draft, and of the series form, to which the
+ * series review posts its save and its Cancel. The other forms that the browser itself posts with something typed into
+ * them are not among them, and are left to the browser: the add form, those that create a list and add an item to one, and
+ * the confirmation that deletes a series. When no answer to such a
+ * post arrives, the service worker has the browser stay on the page with the draft, and tells that page
+ * (`unansweredPostMessage`). Nothing is queued or sent again.
+ */
+export const draftPosts: readonly string[] = [wallLayoutEditorPath, wallEventEditPath];
+
+/** What the service worker sends the wall display's pages when a post to one of `draftPosts` got no answer. */
+export const unansweredPostMessage = "openskyframe.unansweredPost";
 
 /**
  * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which

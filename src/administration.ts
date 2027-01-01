@@ -24,10 +24,11 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
+  draftPosts, onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
+import { passwordWaitLimit } from "./browser/wall-connection-timing.ts";
 import type { MealPlanReply } from "./browser/meal-plan-reply.ts";
 import { choreFormFields, listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -155,7 +156,7 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
-], Object.keys(onePressPosts));
+], Object.keys(onePressPosts), draftPosts);
 
 const headers = {
   "Cache-Control": "no-store",
@@ -274,8 +275,7 @@ const waitingChecksAllowed = { wallDisplay: 4, passwordChange: 2 } as const;
 // and six for three changes, one running and two waiting, each of which takes two when its current password is correct
 // but its session signs out during the check, so that it stores nothing. A change that is made ends the sessions of the
 // others, which then take none. Above about 1.1 seconds for each hash the last to wait can run out of time: it is told
-// to try again, with nothing checked and nothing counted.
-const passwordWaitLimit = 10_000;
+// to try again, with nothing checked and nothing counted. The limit is `passwordWaitLimit`, which the wall display waits for too.
 // The wait that whoever is told to try again is told, in seconds: about what the checks ahead of it take on a slow server.
 const busyRetrySeconds = 5;
 
@@ -2673,9 +2673,9 @@ export function openAdministration({
     if (!pin) return wallHtml(wallLayoutWithoutPinPage(), request.method === "GET" ? 200 : 403);
     const month = calendarDateFormat(timezone).format(now()).slice(0, 7);
     const stored = store.wallLayout.read();
-    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: PageError<typeof wallPinField> } = {}) =>
+    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: PageError<typeof wallPinField>; saveUnanswered?: boolean } = {}) =>
       layoutEditorPage(layout, revision, widgetTypes, {
-        notice: options.notice, error: options.error, wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes) },
+        notice: options.notice, error: options.error, wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes), saveUnanswered: options.saveUnanswered },
       });
     if (request.method === "GET") {
       const notice: EditorNotice | undefined = url.searchParams.get("layout") === "unchanged" ? "unchanged" : undefined;
@@ -2689,35 +2689,35 @@ export function openAdministration({
       ? { status: "refused", sentence: `The draft holds the field “${wallPinField}” more than once.` } as const
       : readPostedDraft(form, widgetTypes, stored);
     if (posted.status === "refused") return wallHtml(refusedDraftPage(posted.sentence, wallLayoutEditorPath), 400);
-    const { layout, revision, step, adding } = posted;
+    const { layout, revision, step, adding, saveUnanswered } = posted;
     if (step.kind !== "save") {
       const next = applyStep(layout, step, adding, widgetTypes);
-      return wallHtml(editor(next.layout, revision, { error: next.error ? { message: next.error } : undefined }), next.error ? 400 : 200);
+      return wallHtml(editor(next.layout, revision, { error: next.error ? { message: next.error } : undefined, saveUnanswered }), next.error ? 400 : 200);
     }
-    const paused = refusedWhilePaused({ wall: true, page: (message) => editor(layout, revision, { error: { message } }) });
+    const paused = refusedWhilePaused({ wall: true, page: (message) => editor(layout, revision, { error: { message }, saveUnanswered }) });
     if (paused) return paused;
     /** The answer to a Save that stores nothing whatever its PIN: the draft is unchanged, stale or does not fit. */
     const answer = (saved: Exclude<LayoutSave, { outcome: "saved" }>) => {
       if (saved.outcome === "unchanged") return redirect(`${wallLayoutEditorPath}?layout=unchanged`);
       if (saved.outcome === "stale") {
         return wallHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, {
-          notice: "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
+          notice: saveUnanswered ? "stale after an unanswered save" : "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
         }), 409);
       }
-      return wallHtml(editor(layout, revision), 400);
+      return wallHtml(editor(layout, revision, { saveUnanswered }), 400);
     };
     const foreseen = store.wallLayout.saveOutcome(layout, revision, widgetTypes);
     if (foreseen.outcome !== "saved") return answer(foreseen);
     const authorized = await authorizeWallPin(display, typed[0] ?? "", pin);
     if (authorized !== "authorized") {
-      return wallHtml(editor(layout, revision, { error: { message: authorized.refusal, field: wallPinField } }), authorized.status, authorized.headers);
+      return wallHtml(editor(layout, revision, { error: { message: authorized.refusal, field: wallPinField }, saveUnanswered }), authorized.status, authorized.headers);
     }
     const saved = store.saveWallLayoutAtWall(display, pin, layout, revision, widgetTypes);
     switch (saved.outcome) {
       case "saved": return redirect(wallCalendarPath);
       case "unpaired": return redirect(wallPairingPath);
       case "pin-changed": return store.wallPin.read()
-        ? wallHtml(editor(layout, revision, { error: { message: wallPinRefusals.changed.message, field: wallPinField } }), wallPinRefusals.changed.status)
+        ? wallHtml(editor(layout, revision, { error: { message: wallPinRefusals.changed.message, field: wallPinField }, saveUnanswered }), wallPinRefusals.changed.status)
         : wallHtml(wallLayoutWithoutPinPage(), 403);
       default: return answer(saved);
     }
