@@ -11,6 +11,14 @@ const moduleSyntax = /^[ \t]*(?:import|export)\b.*$/m;
 const topLevelDeclaration = /^(?:async function\b|function\b\*?|(?:const|let|var|class)\b)\s*([A-Za-z_$][\w$]*)?.*$/gm;
 const identifier = /^[A-Za-z_$][\w$]*$/;
 
+/**
+ * A script that keeps every name it declares to itself. A page has one scope for all its classic scripts, so each one
+ * beside the wall script is served like this: the browser refuses a script whole that declares a `const` the page has.
+ */
+export function inScopeOfItsOwn(script: string) {
+  return `(() => {\n${script}\n})();\n`;
+}
+
 type LinkedModule = { exports: Set<string> };
 
 function readBrowserSource(file: string) {

@@ -1,5 +1,5 @@
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
-import { linkBrowserScript } from "./browser-script.ts";
+import { inScopeOfItsOwn, linkBrowserScript } from "./browser-script.ts";
 import { pairingCodeWarning } from "./browser/pairing-approval.ts";
 import { wallConnectPath, wallNewPairingCodePath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
@@ -56,9 +56,9 @@ export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstar
 /**
  * What an event form's page runs besides, from before its form: it shows the form when the wall script did not get as
  * far as undertaking to (browser/form-fallback.ts). It is a script of its own, inline, so that it is there whatever
- * becomes of the wall script and of the rest of the page.
+ * becomes of the wall script and of the rest of the page, and in a scope of its own, since both declare the same names.
  */
-export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nshowFormWithoutWallScript(globalThis, ${JSON.stringify({
+export const formFallbackScript = inScopeOfItsOwn(linkBrowserScript("form-fallback.ts") + `\nshowFormWithoutWallScript(globalThis, ${JSON.stringify({
   fallback: hookSelector(wallHooks.formFallback),
   form: `form${hookSelector(wallHooks.eventMutation)}`,
   afterForm: hookSelector(wallHooks.calendarBehind),
@@ -66,20 +66,16 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
   longestDeparture,
-} satisfies FormFallbackPage)});\n`;
+} satisfies FormFallbackPage)});`);
 
 /**
  * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
  * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is,
  * and in a scope of its own, since the wall script declares the same names.
  */
-export const calendarFallbackScript = `(() => {
-${linkBrowserScript("calendar-fallback.ts")}
-sayCalendarNotShown(globalThis, ${JSON.stringify({
+export const calendarFallbackScript = inScopeOfItsOwn(linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
   fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, ...calendarRetryTimes,
-} satisfies CalendarFallbackPage)});
-})();
-`;
+} satisfies CalendarFallbackPage)});`);
 
 /**
  * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the
