@@ -9,11 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { defaultIdleSettings } from "../src/browser/idle-settings.ts";
 import { kioskIdleSettings, type KioskIdleSettings } from "../src/browser/kiosk-link.ts";
 import { idleLink } from "../src/client/idle-link.ts";
 import { idleLinkOf, linkState, rememberedSettings, watchNote, type LinkState } from "../src/client/idle-session.ts";
 import { kioskBackstop } from "../src/client/kiosk-idle.ts";
+import { guardInPlace, killedUnstarted, unstartedKillGuard } from "./unstarted-kill-guard.ts";
 
 const minutes = 60_000;
 const overnight = { from: "22:00", to: "06:30", timezone: "America/Chicago" };
@@ -590,6 +592,18 @@ function folder(t: TestContext) {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test("a session that ends while swayidle could not be started sends no stop signal, as there is no process to take it", (t) => {
+  const home = folder(t);
+  // With no PATH there is no swayidle, and no process has this ID, so the session is over at once.
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...unstartedKillGuard, fileURLToPath(new URL("../src/client/kiosk-idle.ts", import.meta.url))], {
+    env: { PATH: "/nowhere", HOME: home, XDG_RUNTIME_DIR: home, LABWC_PID: "999999999" }, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL",
+  });
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^kiosk-idle: until a wall page has sent its idle settings/m);
+  assert.ok(stderr.includes(guardInPlace), stderr);
+  assert.ok(!stderr.includes(killedUnstarted), stderr);
+});
 
 test("the settings the page sent are kept in the client's configuration directory from one session to the next, until they are forgotten; what is no idle settings is taken for nothing remembered", (t) => {
   const directory = join(folder(t), "configuration");
