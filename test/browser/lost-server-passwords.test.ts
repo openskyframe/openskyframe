@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, tabTo, testAdministratorPassword,
+  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo, testAdministratorPassword,
 } from "./support.ts";
 
 /** The series review at a wall display: a daily series of four, its third occurrence cancelled, edited to end after two. */
-async function seriesReview(t: TestContext) {
+async function seriesReview(t: TestContext, view: "month" | "week" = "month") {
   const household = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(household.wall, household.origin + "/wall/calendar?month=2027-06");
   const lessonOf = (date: string) => wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) })
@@ -26,7 +26,10 @@ async function seriesReview(t: TestContext) {
   await wall.getByRole("link", { name: "Delete this occurrence", exact: true }).click();
   await wall.getByRole("button", { name: "Delete occurrence" }).click();
   await wall.getByRole("status").filter({ hasText: "Occurrence cancelled." }).waitFor();
-  await lessonOf("2027-06-08").click();
+  if (view === "week") {
+    await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-08");
+    await wall.getByRole("link", { name: /Swim lesson/ }).first().click();
+  } else await lessonOf("2027-06-08").click();
   await wall.getByRole("link", { name: "Edit entire series", exact: true }).click();
   await wall.getByLabel("Title").fill("Swim practice");
   await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
@@ -38,8 +41,8 @@ async function seriesReview(t: TestContext) {
   return { ...household, wall };
 }
 
-test("on the series review, Cancel pressed after the server stopped leaves the review on screen, and once the server is back leads to the series form with the draft", { timeout: 90_000 }, async (t) => {
-  const { wall, stopServer, restartServer } = await seriesReview(t);
+for (const view of ["month", "week"] as const) test(`on the series review reached from the ${view} view, Cancel pressed after the server stopped leaves the review on screen, and once the server is back leads to the series form with the draft`, { timeout: 90_000 }, async (t) => {
+  const { wall, stopServer, restartServer } = await seriesReview(t, view);
   const cancel = wall.getByRole("button", { name: "Cancel", exact: true });
   const status = wall.getByRole("status").filter({ hasText: "Calendar connection lost. Saving is unavailable." });
   const passwordField = wall.getByLabel("Administrator password");
@@ -54,6 +57,8 @@ test("on the series review, Cancel pressed after the server stopped leaves the r
   await assertNoErrorPage(wall, "Cancel on the series review");
   await wall.getByRole("listitem").filter({ hasText: "this date is no longer part of the series" }).waitFor();
   assert.deepEqual(posts, ["/wall/events/edit"]);
+  assert.match(await status.innerText(), /^The server did not answer, so nothing was cancelled\. Press Cancel again\./);
+  assert.equal(await passwordField.inputValue(), "", "the password stays typed");
   // It cannot be pressed now, says so, and keeps the focus.
   assert.equal(await cancel.getAttribute("aria-disabled"), "true");
   assert.equal(await focusedName(wall), "Cancel");
@@ -73,6 +78,32 @@ test("on the series review, Cancel pressed after the server stopped leaves the r
   assert.equal(await wall.getByLabel("Title").inputValue(), "Swim practice");
   assert.equal(await wall.getByLabel("Number of occurrences", { exact: true }).inputValue(), "2");
   assert.equal(await passwordField.inputValue(), "");
+  assert.equal((await keptBy(wall)).includes(testAdministratorPassword), false);
+});
+
+test("a series review's Save that a working server takes 5 seconds to answer leads to the calendar that says so", { timeout: 90_000 }, async (t) => {
+  const slow = serverSlowToAnswer(t, "/wall/events/edit", 5_000);
+  const { wall } = await seriesReview(t);
+  slow.start();
+  await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+  await wall.getByRole("button", { name: "Save series and remove this change" }).click();
+  await wall.getByRole("status").filter({ hasText: "Series saved." }).waitFor({ timeout: 12_000 });
+});
+
+test("a series review's Save that the server stores and then answers nothing says that the change may not have been saved, empties the password, and does not blame another wall display", { timeout: 90_000 }, async (t) => {
+  const server = serverSilentAfterPress(t, "/wall/events/edit");
+  const { wall } = await seriesReview(t);
+  await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+  const withheld = server.fallSilentAtPress();
+  await wall.getByRole("button", { name: "Save series and remove this change" }).click();
+  assert.equal(await withheld, 303);
+  await wall.getByRole("status").filter({ hasText: "The change may not have been saved. Type the administrator password again to save." }).waitFor({ timeout: 20_000 });
+  assert.equal(await wall.getByLabel("Administrator password").inputValue(), "");
+
+  server.answerAgain();
+  await wall.getByRole("status").filter({ hasText: "This series has changed since you opened this form." }).waitFor({ timeout: 20_000 });
+  assert.equal(await wall.getByText("Another wall display").count(), 0);
+  assert.deepEqual(server.posts, ["/wall/events/edit"]);
   assert.equal((await keptBy(wall)).includes(testAdministratorPassword), false);
 });
 
@@ -126,7 +157,7 @@ test("a deletion that the server makes and then answers nothing leads to the dis
   const withheld = server.fallSilentAtPress();
   await wall.getByRole("button", { name: "Delete list" }).click();
   assert.equal(await withheld, 303);
-  await wall.getByText(mayNotBeSaved, { exact: true }).waitFor({ timeout: 15_000 });
+  await wall.getByText(mayNotBeSaved, { exact: true }).waitFor({ timeout: 20_000 });
 
   server.answerAgain();
   await wall.waitForURL((url) => url.pathname === "/wall/calendar" && !url.searchParams.has("disconnected"), { timeout: 25_000 });

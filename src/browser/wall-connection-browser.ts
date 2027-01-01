@@ -13,7 +13,7 @@ import { calendarRetryTimes } from "./wall-connection-timing.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   allDayHeightProperty, calendarNotShownParts, dayDateHeightProperty, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields,
-  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, navigationBarHeightProperty, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
+  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, navigationBarHeightProperty, timedRegion, wallFormFields, wallHooks, weekHeadingProperty, layoutSaveAction,
 } from "./wall-markup.ts";
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
@@ -52,7 +52,7 @@ export type PageElement = {
   replaceChildren(...nodes: unknown[]): void;
   removeAttribute(name: string): void;
   setAttribute(name: string, value: string): void;
-  addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
+  addEventListener(type: string, listener: (event: { preventDefault(): void; submitter?: { value: string } | null }) => void): void;
   firstElementChild: unknown;
   focus(): void;
 };
@@ -75,9 +75,21 @@ function tellPressable(buttons: Iterable<PageElement>, canBePressed: boolean) {
   }
 }
 
-/** Has the browser not send a form while `isRefused`, however that is asked for: a press, the Enter key in a field, or a script. */
-function refusePosts(form: PageElement, isRefused: () => boolean) {
-  form.addEventListener("submit", (event) => { if (isRefused()) event.preventDefault(); });
+/**
+ * Has the browser not send a form while `isRefused`, however that is asked for: a press, the Enter key in a field, or a
+ * script. `sent` is called when it does send it, with the value of the button pressed, if any.
+ */
+function refusePosts(form: PageElement, isRefused: () => boolean, sent: (button: string | undefined) => void) {
+  form.addEventListener("submit", (event) => {
+    if (isRefused()) event.preventDefault();
+    else sent(event.submitter?.value);
+  });
+}
+
+/** Empties the field a password or the wall PIN is typed into, without reading it. */
+function emptyPasswordField(form: PageElement) {
+  const field = form.querySelector("input[type=password]") as (PageElement & { value: string }) | null;
+  if (field) field.value = "";
 }
 
 /** The parts of a browser window the adapters use. A page passes its own global object. */
@@ -329,7 +341,8 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   // The Cancel of the series review, which sends a form of its own.
   const back = form.querySelector("button.cancel") as (PageElement & { form: PageElement | null }) | null;
   let awaitsServer = false;
-  if (back?.form) refusePosts(back.form, () => awaitsServer);
+  let cancelSent = (): void => undefined;
+  if (back?.form) refusePosts(back.form, () => awaitsServer, () => cancelSent());
   return {
     kind: "form",
     action,
@@ -401,6 +414,9 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         listener();
       });
     },
+    cancelPosts: Boolean(back?.form),
+    onCancelPost(listener) { cancelSent = listener; },
+    forgetPassword: () => emptyPasswordField(form),
     submitNatively() {
       sendingNatively = true;
       try {
@@ -416,7 +432,8 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
 function layoutEditorView(editor: PageElement): LayoutEditorView {
   const status = editor.querySelector(hookSelector(wallHooks.layoutEditorStatus));
   let isPaused = false;
-  refusePosts(editor, () => isPaused);
+  let postSent = (_post: "save" | "step"): void => undefined;
+  refusePosts(editor, () => isPaused, (button) => postSent(button === layoutSaveAction ? "save" : "step"));
   return {
     kind: "layout editor",
     month: editor.dataset[hookDataKey(wallHooks.wallLayoutEditor)] ?? "",
@@ -429,6 +446,9 @@ function layoutEditorView(editor: PageElement): LayoutEditorView {
       status.textContent = message;
       status.hidden = message === "";
     },
+    onPost(listener) { postSent = listener; },
+    forgetPin: () => emptyPasswordField(editor),
+    markSaveUnanswered() { editor.querySelector(hookSelector(wallHooks.layoutSaveUnanswered))?.setAttribute("value", "yes"); },
   };
 }
 

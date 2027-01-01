@@ -3,8 +3,8 @@
 import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
 import { kioskLinkOrigin } from "./browser/kiosk-link.ts";
-import { disconnectedCalendarMark, unansweredPostMessage, wallCalendarPath } from "./browser/wall-addresses.ts";
-import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
+import { disconnectedCalendarMark, unansweredPostMessage, wallCalendarPath, wallListDeletePath } from "./browser/wall-addresses.ts";
+import { passwordAnswerTimeout, serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
 import { stylesheet, stylesheetHash } from "./stylesheet.ts";
 
 // The disconnected calendar page runs on the connection module and the idle module, as the live wall pages do. Its script
@@ -40,6 +40,8 @@ export function wallSnapshotWorker(
     page: disconnectedPage,
     pageHeaders: disconnectedPageHeaders,
     networkTimeout: serverAnswerTimeout,
+    passwordPaths: [...draftPaths, wallListDeletePath],
+    passwordTimeout: passwordAnswerTimeout,
   };
   return `${snapshotWorkerSource}\ndeliverDisconnectedCalendar(self, ${JSON.stringify(delivery)});\n`;
 }

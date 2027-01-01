@@ -57,8 +57,7 @@ test("the navigation bar is a group of its own, and the regions, the layout edit
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/lists-widget.test.ts",
-    "test/browser/lost-server-drafts.test.ts", "test/browser/wall-regions.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/chores-widget.test.ts", "test/browser/layout-editor.test.ts", "test/browser/lists-widget.test.ts", "test/browser/wall-regions.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
@@ -83,10 +82,8 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
   // The content a page opens with (#466) is here because CI had the most room in this group, and so is the review of an
-  // event that another wall display changed (#469), and a series review or a list's deletion pressed as the server is lost
-  // (#472).
-  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts",
-    "test/browser/lost-server-passwords.test.ts", "test/browser/review-changed-event.test.ts"]);
+  // event that another wall display changed (#469).
+  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts", "test/browser/review-changed-event.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
@@ -94,6 +91,12 @@ test("the bars that float over the calendar, whose check walks every control of 
   const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
   assert.ok(bars);
   assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
+});
+
+test("a page with a draft or a password, pressed while the server is lost or slow, which takes longer than an answer may, is a group of its own (#472)", () => {
+  const lost = groups.find((group) => filesOf(group).includes("test/browser/lost-server-drafts.test.ts"));
+  assert.ok(lost);
+  assert.deepEqual(filesOf(lost), ["test/browser/lost-server-drafts.test.ts", "test/browser/lost-server-passwords.test.ts"]);
 });
 
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {

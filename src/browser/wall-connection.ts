@@ -232,6 +232,15 @@ export type FormView = {
   putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
+  /**
+   * Whether its Cancel sends a form, as the series review's does, which leaves for the series form with the draft. On
+   * every other form Cancel is a link.
+   */
+  cancelPosts: boolean;
+  /** Calls the listener when the browser sends the form of such a Cancel. */
+  onCancelPost(listener: () => void): void;
+  /** Empties the administrator password's field, unread. */
+  forgetPassword(): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
   submitNatively(): void;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
@@ -306,6 +315,12 @@ export type LayoutEditorView = {
   draftChanged: boolean;
   /** Shows the editor in this state. The draft's fields are never touched. */
   show(state: LayoutEditorState): void;
+  /** Calls the listener when the browser posts the draft: with Save, or for a step of it. */
+  onPost(listener: (post: "save" | "step") => void): void;
+  /** Empties the wall PIN's field, unread. */
+  forgetPin(): void;
+  /** Has the draft say, from now on and through every step, that a Save of it got no answer. */
+  markSaveUnanswered(): void;
 };
 
 /** What the layout editor shows about the connection, all of it decided by this module. */

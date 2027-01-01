@@ -71,7 +71,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lost-server", "lists-disconnected", "meals-and-chores"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -102,6 +102,7 @@ jobs:
           - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: lost-server, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
           - { node: pinned, group: meals-and-chores, runner: ubuntu-24.04-arm }
     steps:

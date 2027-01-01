@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import {
-  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, tabTo,
+  assertNoErrorPage, firstCheck, focusedName, keptBy, pairedEditingWall, postsOf, replaceWithNewPage, serverSilentAfterPress, serverSlowToAnswer, tabTo,
 } from "./support.ts";
 
 const pin = "86420975";
 const connectionLost = "Calendar connection lost. Saving is paused until the server answers. The draft is kept.";
+const stepNotMade = "The server did not answer, so the last step was not made.";
+const maySaved = "The server did not answer. The change may not have been saved. Type the wall PIN again to save.";
 
 /** The names of the widgets the editor lists in the right region, in the draft's order. */
 function draftOrder(wall: Page) {
@@ -76,7 +78,10 @@ for (const press of ["a drag", "a step"] as const) {
     const moveToday = wall.getByRole("button", { name: "Move earlier: Today in the right region" });
     const all = await pressable(wall);
     assert.ok(all.length > 20);
+    const pinField = wall.getByLabel("Wall PIN", { exact: true });
     await tabTo(wall, moveToday);
+    await pinField.fill(pin);
+    await moveToday.focus();
     const posts = postsOf(wall);
 
     await stopServer();
@@ -86,6 +91,8 @@ for (const press of ["a drag", "a step"] as const) {
     // Not only after its next check, which can be 15 seconds away.
     await status.waitFor({ timeout: 5_000 });
     await assertNoErrorPage(wall, press);
+    assert.equal(await status.innerText(), stepNotMade + " It can be made again. The wall PIN has to be typed again. " + connectionLost);
+    assert.equal(await pinField.inputValue(), "", "the wall PIN stays typed");
     assert.deepEqual(await draftOrder(wall), ["Clock", "Today"]);
     assert.deepEqual(posts, ["/wall/layout"]);
 
@@ -109,6 +116,7 @@ for (const press of ["a drag", "a step"] as const) {
 
     await restartServer();
     await status.waitFor({ state: "hidden", timeout: 15_000 });
+    await wall.getByRole("status").filter({ hasText: stepNotMade }).waitFor();
     assert.deepEqual(await pressable(wall), all);
     assert.equal(await focusedName(wall), "Move earlier: Today in the right region");
     // Nothing was sent by itself.
@@ -136,7 +144,8 @@ test("a Save with the wall PIN that the server stores and then answers nothing l
   const withheld = server.fallSilentAtPress();
   await wall.getByRole("button", { name: "Save wall layout" }).click();
   assert.equal(await withheld, 303);
-  await wall.getByRole("status").filter({ hasText: connectionLost }).waitFor({ timeout: 20_000 });
+  await wall.getByRole("status").filter({ hasText: maySaved }).waitFor({ timeout: 20_000 });
+  await wall.getByRole("status").filter({ hasText: connectionLost }).waitFor({ timeout: 10_000 });
   await assertNoErrorPage(wall, "a Save that got no answer");
   assert.deepEqual(await draftOrder(wall), ["Clock", "Today"]);
   assert.doesNotMatch(await wall.locator("main").innerText(), /nothing (was|has been) (changed|saved|stored)|not saved/i);
@@ -145,9 +154,35 @@ test("a Save with the wall PIN that the server stores and then answers nothing l
   server.answerAgain();
   await wall.getByRole("status").filter({ hasText: connectionLost }).waitFor({ state: "hidden", timeout: 20_000 });
   assert.deepEqual(server.posts, ["/wall/layout"]);
+  assert.equal(await wall.getByText(maySaved).isVisible(), true);
+  assert.equal(await wall.getByLabel("Wall PIN", { exact: true }).inputValue(), "");
+  // A step and a Save: the layout that changed is this display's own.
+  await wall.getByRole("button", { name: "Move earlier: Today in the right region" }).click();
+  await wall.getByRole("button", { name: "Move earlier: Clock in the right region" }).waitFor();
+  await wall.getByLabel("Wall PIN", { exact: true }).fill(pin);
+  await wall.getByRole("button", { name: "Save wall layout" }).click();
+  await wall.getByRole("alert").filter({ hasText: "The change may be the save that got no answer." }).waitFor();
+  assert.equal(await wall.getByText("elsewhere").count(), 0);
+  await wall.getByRole("button", { name: "Move later: Today in the right region" }).click();
+  await wall.getByRole("button", { name: "Move earlier: Today in the right region" }).waitFor();
   await wall.getByRole("button", { name: "Save wall layout" }).click();
   await wall.getByRole("status").filter({ hasText: "Nothing to save: the draft is the stored wall layout." }).waitFor();
   assert.equal((await keptBy(wall)).includes(pin), false);
+});
+
+test("a Save that a working server takes 5 seconds to answer leads where a quick one does: a wrong wall PIN to its refusal, and the right one to the calendar", { timeout: 120_000 }, async (t) => {
+  const slow = serverSlowToAnswer(t, "/wall/layout", 5_000);
+  const { wall } = await editorWithDraft(t);
+  slow.start();
+
+  await wall.getByLabel("Wall PIN", { exact: true }).fill("11112222");
+  await wall.getByRole("button", { name: "Save wall layout" }).click();
+  await wall.getByText("The wall PIN is incorrect").waitFor({ timeout: 12_000 });
+  assert.equal(await wall.getByText("did not answer").count(), 0);
+
+  await wall.getByLabel("Wall PIN", { exact: true }).fill(pin);
+  await wall.getByRole("button", { name: "Save wall layout" }).click();
+  await wall.locator("[data-paired-calendar]").waitFor({ timeout: 12_000 });
 });
 
 test("going back to a layout editor that refused a wrong wall PIN sends neither the draft nor the PIN a second time and leads to the calendar", { timeout: 90_000 }, async (t) => {

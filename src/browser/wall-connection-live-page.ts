@@ -75,6 +75,11 @@ export type LivePage = {
    */
   calendarMayNotBeShown?(): void;
   /**
+   * A form with a draft that a page of this display posted got no answer, and the browser stayed on that page. Called
+   * before the server is asked, on every page that is open.
+   */
+  afterUnansweredPost?(): void;
+  /**
    * The address that a page restored from the back-forward cache is opened anew at, on a page that can be the server's
    * answer to a form the browser posted: the browser loads such a page again by sending that form a second time. Left
    * out, the page is loaded again.
@@ -514,6 +519,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       network.onUnansweredPost(() => {
         pressArrivesUntil = undefined;
         askAgainSoon = asking;
+        live.afterUnansweredPost?.();
         refresh();
       });
       refresh();

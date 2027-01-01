@@ -39,10 +39,11 @@ test("a wall display edits an entire series and then deletes it using only the k
   });
   // What the server receives. Playwright does not report a post that the service worker passes on and the server answers
   // with a redirect, as it does the save of the series (#472).
-  let received = 0;
+  const received: (string | undefined)[] = [];
   const { emit } = Server.prototype;
   t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
-    if (event === "request" && (given[0] as IncomingMessage).method === "POST") received += 1;
+    const { method, headers } = event === "request" ? given[0] as IncomingMessage : { headers: {} as IncomingMessage["headers"] };
+    if (method === "POST") received.push(headers.accept);
     return Reflect.apply(emit, this, [event, ...given]);
   });
   // On every page this wall display opens from here on, the test is told each time a script reads a whole form,
@@ -219,7 +220,9 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await lessons.count(), 0);
 
   // Every post was the browser's own, and what the display keeps holds no password and no administrator session.
-  assert.equal(received, 8);
+  assert.equal(received.length, 8);
+  // The worker passes a post on with what the browser accepts in answer, which is a page; a script asks for anything or for JSON.
+  for (const accept of received) assert.match(accept ?? "", /^text\/html/);
   for (const post of posts) assert.equal(post.navigation, true);
   // No script read a whole form on the series form, the review or the series deletion confirmation, through their
   // snapshot requests and their eight posts: the password fields were never read.

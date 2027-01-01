@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
 import { stylesheet } from "../src/stylesheet.ts";
+import { passwordAnswerTimeout, passwordWaitLimit, serverAnswerTimeout } from "../src/browser/wall-connection-timing.ts";
 
 const origin = "https://192.168.50.20:8443";
 const wallPages = [
@@ -321,7 +322,7 @@ test("the service worker answers the posts of the one-press controls with the di
 
 for (const [lost, stop] of [
   ["cannot be reached", (worker) => { worker.network.answer = unreachable; }],
-  ["takes the post and answers nothing for 4 seconds", () => {}],
+  ["takes the post and answers nothing for 14 seconds", () => {}],
 ] as [string, (worker: Awaited<ReturnType<typeof installedWorker>>) => void][]) {
   test(`a post of a form with a draft while the server ${lost} leaves the browser on its page, is sent once, and is told to every open page without anything of what was posted (#472)`, async (t) => {
     for (const path of draftPosts) {
@@ -334,6 +335,7 @@ for (const [lost, stop] of [
       worker.timeouts.at(-1)?.expire();
 
       assert.equal((await answer)?.status, 204, path);
+      assert.deepEqual(worker.timeouts.map(({ after }) => after), [14_000]);
       await settled();
       assert.deepEqual(worker.pages.told, ["openskyframe.unansweredPost", "openskyframe.unansweredPost"]);
       assert.deepEqual(worker.network.requests.map(({ request }) => [request.url, request.method]), [[url, "POST"]]);
@@ -351,6 +353,20 @@ test("the browser stays on the page of a form with a draft that got no answer al
   // A page opened before the worker was there is not controlled by it, and is told too.
   assert.deepEqual({ ...asked as object }, { type: "window", includeUncontrolled: true });
   assert.deepEqual(worker.pages.told, []);
+});
+
+test("the server has as long to begin its answer to a post that can carry a password as it may let the check wait, and then what any answer has; another press has 4 seconds (#472)", async (t) => {
+  // The server's own limit, which it takes from the same place.
+  assert.equal(passwordAnswerTimeout, passwordWaitLimit + serverAnswerTimeout);
+  for (const [path, limit] of [...draftPosts.map((path) => [path, passwordAnswerTimeout] as const),
+    ["/wall/lists/delete", passwordAnswerTimeout], ["/wall/lists/items/check", serverAnswerTimeout]] as const) {
+    const worker = await installedWorker(t);
+    void worker.answerTo({ url: origin + path, method: "POST" });
+    assert.deepEqual(worker.timeouts.map(({ after }) => after), [limit], path);
+  }
+  const worker = await installedWorker(t);
+  void worker.answerTo({ url: origin + "/wall/layout" });
+  assert.deepEqual(worker.timeouts.map(({ after }) => after), [serverAnswerTimeout], "the page itself");
 });
 
 test("going back to a page that answered a post sends nothing again, neither a draft nor a password, and is answered with the disconnected calendar page (#472)", async (t) => {

@@ -8,6 +8,18 @@ import { longestReplacement } from "./last-touch.ts";
  */
 export const serverAnswerTimeout = 4000;
 
+/**
+ * How long the server lets a password check wait for its turn before it answers that another password is being checked.
+ * The server's own limit, named here because the wall display has to wait for at least as long.
+ */
+export const passwordWaitLimit = 10_000;
+
+/**
+ * How long the server has to begin its answer to a post that can carry a password or a wall PIN: the check may wait for
+ * its turn, and what follows has the time that any answer has.
+ */
+export const passwordAnswerTimeout = passwordWaitLimit + serverAnswerTimeout;
+
 /** How long after a snapshot request has its outcome a live wall page asks again. */
 export const refreshInterval = 15_000;
 

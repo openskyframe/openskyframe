@@ -398,3 +398,21 @@ export const firstCheck = (wall: Page) => wall.waitForResponse((response) => new
 
 /** What a screen reader calls the control with the focus. */
 export const focusedName = (wall: Page) => wall.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+
+/** Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once. */
+export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: number) {
+  let isSlow = false;
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    const [request, response] = given as [IncomingMessage, ServerResponse];
+    if (isSlow && event === "request" && request.method === "POST" && new URL(request.url ?? "", "https://wall.invalid").pathname === path) {
+      const held = response as unknown as Record<string, (...args: unknown[]) => unknown>;
+      for (const name of ["writeHead", "write", "end"]) {
+        const own = held[name].bind(response);
+        held[name] = (...args) => { setTimeout(() => own(...args), milliseconds); return name === "write" ? true : response; };
+      }
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  return { start() { isSlow = true; } };
+}

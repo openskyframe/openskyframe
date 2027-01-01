@@ -5,7 +5,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
-import { layoutEditorMessages } from "../src/browser/wall-connection-layout-editor.ts";
+import { layoutEditorMessages, unansweredLayoutPosts } from "../src/browser/wall-connection-layout-editor.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -122,7 +122,7 @@ test("a wall editor whose step got no answer asks the server at once, though the
   Object.assign(page.form.fields, { "right.1.size": "medium", pin });
 
   // The browser sends the step, and the service worker has it stay on the page.
-  page.startLeaving();
+  page.pressEditor("step");
   await settled();
   assert.equal(network.requests.length, 1);
   network.leavePostUnanswered();
@@ -131,17 +131,18 @@ test("a wall editor whose step got no answer asks the server at once, though the
   network.requests[1].fail();
   await settled();
 
-  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
-  assert.doesNotMatch(layoutEditorMessages.connectionLost, /nothing/i);
+  assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step + " " + layoutEditorMessages.connectionLost, canPost: false });
   assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to") || instruction === "reload" || instruction === "hide"), false);
-  assert.deepEqual(page.form.fields, { "right.1.size": "medium", pin });
+  // The wall PIN is gone from its field, and nothing else.
+  assert.deepEqual(page.form.fields, { "right.1.size": "medium" });
+  assert.equal(page.editor.saveUnanswered, false);
   assert.deepEqual(page.form.reads, []);
 
   display.clock.advance(3_000);
   await settled();
   network.requests[2].reply(200, snapshotReply(display.clock.now()));
   await settled();
-  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+  assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step, canPost: true });
   assert.equal(page.form.nativeSubmissions, 0);
   assert.deepEqual(network.requests.map(({ method }) => method), ["GET", "GET", "GET"]);
 });
@@ -151,29 +152,60 @@ test("a wall editor whose step got no answer while it was asking the server asks
   display.clock.advance(15_000);
   await settled();
 
-  page.startLeaving();
+  page.pressEditor("step");
   network.leavePostUnanswered();
   network.requests[1].cancel();
   await settled();
-  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+  // Said before the server is asked.
+  assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step, canPost: true });
   display.clock.advance(3_000);
   await settled();
   network.requests[2].fail();
   await settled();
 
-  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canPost: false });
+  assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step + " " + layoutEditorMessages.connectionLost, canPost: false });
 });
 
-test("a wall editor with no draft open whose step got no answer leaves for the disconnected calendar (#472)", async () => {
-  const { network, page } = await connectedEditor(false);
+test("a wall editor whose Save got no answer says that the change may not have been saved though the server answers its check, empties the wall PIN, marks the draft, and stops saying so at the next press (#472)", async () => {
+  // A Save can post what was chosen since the page came, on an editor that the server rendered with no draft open.
+  for (const draftChanged of [true, false]) {
+    const { display, network, page } = await connectedEditor(draftChanged);
+    page.form.fields.pin = pin;
 
-  page.startLeaving();
+    page.pressEditor("save");
+    network.leavePostUnanswered();
+    assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.save, canPost: true });
+    assert.match(unansweredLayoutPosts.save, /The change may not have been saved\. Type the wall PIN again/);
+    assert.deepEqual(page.form.fields, {});
+    assert.equal(page.editor.saveUnanswered, true);
+    await settled();
+    network.requests[1].reply(200, snapshotReply(display.clock.now()));
+    await settled();
+    assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.save, canPost: true });
+
+    page.pressEditor("step");
+    assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+    network.leavePostUnanswered();
+    assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step, canPost: true });
+    await settled();
+    network.requests[2].fail();
+    await settled();
+    assert.deepEqual(page.editor.shown, { message: unansweredLayoutPosts.step + " " + layoutEditorMessages.connectionLost, canPost: false });
+    assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+  }
+});
+
+test("a wall editor that posted nothing says nothing of a post that another page of the display left without an answer (#472)", async () => {
+  const { display, network, page } = await connectedEditor(true);
+  page.form.fields.pin = pin;
+
   network.leavePostUnanswered();
   await settled();
-  network.requests[1].fail();
+  network.requests[1].reply(200, snapshotReply(display.clock.now()));
   await settled();
 
-  assert.equal(page.instructions.at(-1), disconnectedJune);
+  assert.deepEqual(page.editor.shown, { message: "", canPost: true });
+  assert.deepEqual(page.form.fields, { pin });
 });
 
 test("a wall editor brought back from the back-forward cache is opened at its own address and never loaded again, which could send a step or a Save a second time (#472)", async () => {

@@ -27,12 +27,22 @@ export type DisconnectedCalendarDelivery = {
   pageHeaders: Record<string, string>;
   /** How long the server may send nothing, before it answers a navigation or within its answer, in milliseconds. */
   networkTimeout: number;
+  /** The paths whose posts can carry a password or a wall PIN, which the server may take its time to check. */
+  passwordPaths: string[];
+  /** How long the server has to begin its answer to such a post, in milliseconds. */
+  passwordTimeout: number;
 };
 
 export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, delivery: DisconnectedCalendarDelivery) {
   const wallDisplayPaths = new Set(delivery.wallDisplayPaths);
   const onePressPaths = new Set(delivery.onePressPaths);
   const draftPaths = new Set(delivery.draftPaths);
+  const passwordPaths = new Set(delivery.passwordPaths);
+
+  /** How long the server has to begin its answer. */
+  function answerLimit({ method, url }: Request) {
+    return method === "POST" && passwordPaths.has(new URL(url).pathname) ? delivery.passwordTimeout : delivery.networkTimeout;
+  }
 
   function disconnectedResponse() {
     return new Response(delivery.page, { headers: delivery.pageHeaders });
@@ -53,18 +63,18 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
   /**
    * The server's reply once all of it is there. The browser leaves the page before it on screen until then: given the
    * reply as it arrives, it would draw the frame while the calendar, which the page's script at its end shows, is still
-   * hidden. Rejects when the server cannot be reached, or has sent nothing for `networkTimeout`, before its reply or
-   * within it: a page that keeps arriving over a slow network is waited for, however long all of it takes.
+   * hidden. Rejects when the server cannot be reached, or has sent nothing for `networkTimeout` within its reply, or
+   * for `answerLimit` before it: a page that keeps arriving over a slow network is waited for, however long all of it takes.
    */
   async function wholeReply(request: Request) {
     const silence = new AbortController();
     let limit: number | undefined;
-    const heard = () => {
+    const heard = (mayBeSilentFor = delivery.networkTimeout) => {
       clearTimeout(limit);
-      limit = setTimeout(() => silence.abort(), delivery.networkTimeout);
+      limit = setTimeout(() => silence.abort(), mayBeSilentFor);
     };
     try {
-      heard();
+      heard(answerLimit(request));
       const reply = await fetch(request, { signal: silence.signal });
       // Handed over as they are: a redirect the browser is to follow itself, which has no body, and what may have none.
       if (reply.body === null || [204, 205, 304].includes(reply.status)) return reply;
@@ -86,11 +96,11 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
   /**
    * The server's reply to a form with a draft, passed on as it arrives, as the browser itself would show it: a page that
    * answers such a form is made to be shown before the end of it has come. Rejects when the server cannot be reached, or
-   * has not begun to answer within `networkTimeout`.
+   * has not begun to answer within `answerLimit`.
    */
   async function begunReply(request: Request) {
     const silence = new AbortController();
-    const limit = setTimeout(() => silence.abort(), delivery.networkTimeout);
+    const limit = setTimeout(() => silence.abort(), answerLimit(request));
     try {
       return await fetch(request, { signal: silence.signal });
     } finally {

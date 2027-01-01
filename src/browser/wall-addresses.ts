@@ -278,7 +278,8 @@ export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
 /** Where a button of the filter bar posts one change to the wall display's profile filter, and returns to the calendar view its form names. */
 export const wallProfileFilterPath = wallRootPath + "/profile-filter";
 
-const mayNotBeSaved = "The change may not have been saved.";
+/** What a wall page says of a change that was sent, when no answer to it came. */
+export const mayNotBeSaved = "The change may not have been saved.";
 /**
  * Every address a one-press control of a wall page posts to, with what the disconnected calendar says there when no
  * answer to the post arrived. It never says that nothing was saved: the server may have taken the press before it was
@@ -320,8 +321,10 @@ export function unansweredPressWords(path: string, query: string) {
 export const wallLayoutEditorPath = wallRootPath + "/layout";
 
 /**
- * Every address to which the browser itself posts a form that holds a draft: the layout editor's, whose every step
- * posts it, and the series form's, to which the series review posts its save and its Cancel. When no answer to such a
+ * The addresses of the layout editor's form, whose every step posts the draft, and of the series form, to which the
+ * series review posts its save and its Cancel. The other forms that the browser itself posts with something typed into
+ * them are not among them, and are left to the browser: the add form, those that create a list and add an item to one, and
+ * the confirmation that deletes a series. When no answer to such a
  * post arrives, the service worker has the browser stay on the page with the draft, and tells that page
  * (`unansweredPostMessage`). Nothing is queued or sent again.
  */

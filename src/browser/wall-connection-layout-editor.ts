@@ -6,7 +6,7 @@
 // never to the editor. The browser sends the editor's form, so the draft and the wall PIN are never read here, and
 // nothing of them is kept.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { disconnectedCalendarViewUrl, wallLayoutEditorPath } from "./wall-addresses.ts";
+import { disconnectedCalendarViewUrl, mayNotBeSaved, wallLayoutEditorPath } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -18,13 +18,31 @@ export const layoutEditorMessages = {
   serverUnavailable: "The calendar server is unavailable. Saving is paused until it answers. The draft is kept.",
 } as const;
 
+/** What it says of a post that got no answer, whether or not the server answers since. The wall PIN's field is emptied. */
+export const unansweredLayoutPosts = {
+  save: `The server did not answer. ${mayNotBeSaved} Type the wall PIN again to save.`,
+  step: "The server did not answer, so the last step was not made. It can be made again. The wall PIN has to be typed again.",
+} as const;
+
 export function connectLayoutEditorView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: LayoutEditorView) {
   // Until the first reply the buttons are as the server rendered them, which is pressable.
   let canPost = true;
+  // The post the browser is sending, and what is said of the last one when it got no answer.
+  let posted: keyof typeof unansweredLayoutPosts | undefined;
+  let unanswered = "";
+  let shown = "";
   function show(message: string) {
+    shown = message;
     canPost = message === "";
-    view.show({ message, canPost });
+    view.show({ message: [unanswered, message].filter(Boolean).join(" "), canPost });
   }
+  view.onPost((post) => {
+    posted = post;
+    // Said anew should this one get no answer either, which a screen reader then hears.
+    if (unanswered === "") return;
+    unanswered = "";
+    show(shown);
+  });
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ month: view.month }),
     // The editor shows the draft it was rendered with, whatever the stored layout has become since: a Save of a
@@ -34,9 +52,17 @@ export function connectLayoutEditorView(adapters: WallDisplayAdapters, snapshots
       return "stay";
     },
     afterConnectionLoss() {
-      if (!view.draftChanged) return { goTo: disconnectedCalendarViewUrl({ kind: "month", date: view.month + "-01" }) };
+      if (!view.draftChanged && unanswered === "") return { goTo: disconnectedCalendarViewUrl({ kind: "month", date: view.month + "-01" }) };
       show(layoutEditorMessages.connectionLost);
       return "stay";
+    },
+    afterUnansweredPost() {
+      if (posted === undefined) return;
+      unanswered = unansweredLayoutPosts[posted];
+      if (posted === "save") view.markSaveUnanswered();
+      posted = undefined;
+      view.forgetPin();
+      show(shown);
     },
     afterServerError: () => show(layoutEditorMessages.serverUnavailable),
     // The page can be the server's answer to a step or a refused Save, which loading it again would send again.

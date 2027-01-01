@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
 import type { ChangeReply } from "../src/browser/change-reply.ts";
 import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
+import { unansweredSeriesPosts } from "../src/browser/wall-connection-form.ts";
 import { connectWallDisplay, type FormState } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
@@ -1356,34 +1357,68 @@ test("a page about an entire series brought back from the back-forward cache is 
   }
 });
 
-test("a series review whose Cancel got no answer asks the server at once, stays as it was, and its Cancel cannot be pressed until the server answers (#472)", async () => {
+/** The series review, reached from the month view or from another, once its first check is answered. */
+async function openedReview(returnView?: { kind: "week"; date: string }) {
   const display = wallDisplay();
   const network = inMemoryNetwork(display.clock);
   const page = inMemoryPage({
-    kind: "form", action: "Saving", address: editAddress,
-    subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" },
+    kind: "form", action: "Saving", address: editAddress, cancelPosts: true,
+    subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series", ...(returnView && { returnView }) },
   });
+  page.form.fields.password = "typed at the wall display";
   connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
   await settled();
   network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
   await settled();
-  assert.equal(page.form.shown?.awaitsServer, false);
+  return { display, network, page };
+}
 
-  page.startLeaving();
+for (const returnView of [undefined, { kind: "week", date: "2027-06-17" }] as const) {
+  test(`a series review reached from the ${returnView?.kind ?? "month"} view whose Cancel got no answer says so, stays with an empty password field, and its Cancel cannot be pressed until the server answers (#472)`, async () => {
+    const { display, network, page } = await openedReview(returnView);
+    assert.equal(page.form.shown?.awaitsServer, false);
+
+    page.pressCancelPost();
+    network.leavePostUnanswered();
+    // Said before the server is asked.
+    assert.equal(page.form.shown?.message, unansweredSeriesPosts.cancel);
+    await settled();
+    network.requests[1].fail();
+    await settled();
+    assert.deepEqual(page.form.shown, { ...connectionLost, message: unansweredSeriesPosts.cancel + " " + connectionLost.message });
+    assert.equal(page.revealed(), true);
+    assert.equal(page.form.reads.includes("password"), false);
+    assert.deepEqual(page.form.fields, {});
+
+    display.clock.advance(3_000);
+    await settled();
+    network.requests[2].reply(200, snapshotReply({ eventState: "current" }));
+    await settled();
+    assert.deepEqual(page.form.shown, { ...savingAllowed, message: unansweredSeriesPosts.cancel });
+    assert.equal(page.form.nativeSubmissions, 0);
+    assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+  });
+}
+
+test("a series review whose Save got no answer says that the change may not have been saved, empties the password, and does not blame another wall display for a change that may be its own (#472)", async () => {
+  const { network, page } = await openedReview();
+  page.pressSubmit();
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(page.form.nativeSubmissions, 1);
+
   network.leavePostUnanswered();
+  assert.equal(page.form.shown?.message, unansweredSeriesPosts.save);
+  assert.match(unansweredSeriesPosts.save, /The change may not have been saved\. Type the administrator password again/);
+  assert.deepEqual(page.form.fields, {});
   await settled();
-  network.requests[1].fail();
+  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }));
   await settled();
-  assert.deepEqual(page.form.shown, connectionLost);
-  assert.equal(page.revealed(), true);
-  assert.equal(page.form.reads.includes("password"), false);
 
-  display.clock.advance(3_000);
-  await settled();
-  network.requests[2].reply(200, snapshotReply({ eventState: "current" }));
-  await settled();
-  assert.deepEqual(page.form.shown, savingAllowed);
-  assert.equal(page.form.nativeSubmissions, 0);
+  assert.equal(page.form.shown?.message, unansweredSeriesPosts.save + " This series has changed since you opened this form.");
+  assert.equal(page.form.shown?.buttonReads, "Review current series");
+  assert.equal(page.form.nativeSubmissions, 1);
 });
 
 test("the pages about an entire series send no change by fetch: the series form, the series review and the series deletion confirmation are each handed to the browser after a snapshot request, and the script reads their revision alone", async () => {
