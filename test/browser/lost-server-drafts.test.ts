@@ -58,18 +58,9 @@ async function editorWithDraft(t: TestContext) {
   await wall.getByRole("button", { name: "Remove Up next from the right region" }).click();
   await wall.getByRole("button", { name: "Add widget to the right region" }).waitFor();
   await (await checked).finished();
+  await wall.locator('[data-layout-widget="Today"] .layout-drag-handle').waitFor();
   assert.deepEqual(await draftOrder(wall), ["Clock", "Today"]);
   return { ...household, wall };
-}
-
-/**
- * Gives the editor its drag handles. At a wall display the editor's own script does not start: a page has one scope for
- * all its scripts, and the wall script before it has declared the same names. So it is run here in a scope of its own.
- */
-async function addDragHandles(wall: Page) {
-  const script = await wall.evaluate(async () => (await fetch("/layout-editor.js")).text());
-  if (await wall.locator(".layout-drag-handle").count() === 0) await wall.evaluate("(() => {" + script + "})()");
-  await wall.locator('[data-layout-widget="Today"] .layout-drag-handle').waitFor();
 }
 
 /** The names of the editor's buttons that can be pressed, as the browser tells a screen reader. */
@@ -81,11 +72,11 @@ function pressable(wall: Page) {
 for (const press of ["a drag", "a step"] as const) {
   test(`in the layout editor with a changed draft, ${press} made after the server stopped and before the editor says so leaves it on screen with its draft, then no button can be pressed and nothing dragged, and once the server is back a step and a Save with the wall PIN store that draft`, { timeout: 120_000 }, async (t) => {
     const { wall, stopServer, restartServer } = await editorWithDraft(t);
-    await addDragHandles(wall);
     const status = wall.getByRole("status").filter({ hasText: connectionLost });
     const moveToday = wall.getByRole("button", { name: "Move earlier: Today in the right region" });
     const all = await pressable(wall);
     assert.ok(all.length > 20);
+    assert.ok(all.includes("Drag Today in the right region"));
     const pinField = wall.getByLabel("Wall PIN", { exact: true });
     await tabTo(wall, moveToday);
     await pinField.fill(pin);
@@ -147,7 +138,6 @@ for (const press of ["a drag", "a step"] as const) {
 test("a Save with the wall PIN that the server stores and then answers nothing leaves the layout editor on screen, which does not say that nothing was changed, and once the server answers a second Save finds the draft stored", { timeout: 120_000 }, async (t) => {
   const server = serverSilentAfterPress(t, "/wall/layout");
   const { wall } = await editorWithDraft(t);
-  await addDragHandles(wall);
   const places = await dragPlaces(wall);
   await wall.getByLabel("Wall PIN", { exact: true }).fill(pin);
 

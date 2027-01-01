@@ -19,3 +19,9 @@ Two alternatives were rejected. Plain `.js` with JSDoc types needs no stripping,
 ## Amendment: the supported Node range (#227)
 
 The Node versions named above, "Node 22.18 or later, Node 24 in the container", are now bounded and pinned by ADR-0016. Supported installations run the one exact Node 24 version in `.node-version`. The server and every command refuse to run outside `>=22.18.0 <25`. Node 22.18 or later remains a development configuration, and CI still runs the tests on Node 22 and on the pinned Node 24.
+
+## Amendment: a page with more than one script (#558)
+
+"One script per page" above no longer holds for every page. An event form and a calendar view carry a small script of their own before the wall script, which must run whatever becomes of it, and the layout editor at a wall display loads the editor's script after the wall script. Classic scripts on one page share one scope, and a browser refuses a script whole when it declares a name that the page already has, unless both declare it with `function` or `var`. Each script holds its own copy of the modules it shares with the other, so the editor had no drag handles at a wall display from the day it came there.
+
+So each script that stands beside the wall script is served in a scope of its own (`inScopeOfItsOwn` in `src/browser-script.ts`). The linking step sees one script at a time and cannot check this. A fast test takes the scripts of every recorded wall page in order and fails when two of them declare the same name in the scope they share, two functions of one name included (`test/wall-contract.test.ts`).

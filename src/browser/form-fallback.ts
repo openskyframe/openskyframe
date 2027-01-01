@@ -1,8 +1,8 @@
 // Shows an event form whose wall script did not get as far as showing it (#417). Such a form is served hidden, for the
 // wall script to show, on a display that was disconnected once it has cleared what that left behind. The script may throw
 // before that, or not arrive whole.
-// Browser source (ADR-0013). A script of its own, in the page before the form: it shares one scope with the wall script,
-// and must run whatever became of that one. So what it imports declares functions alone.
+// Browser source (ADR-0013). A script of its own, in the page before the form, which must run whatever became of the wall
+// script. It is given a scope of its own (wall-view.ts), since the wall script declares the same names.
 import { whenPageRead, type PageReadWindow } from "./page-read.ts";
 
 type FallbackElement = { hidden: boolean; textContent: string | null };
