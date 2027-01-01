@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { Script } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { changeReplyStatus, readChangeReply } from "../src/browser/change-reply.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
-import { wallRenderings } from "./wall-renderings.ts";
+import { wallRenderings, type PageScript } from "./wall-renderings.ts";
 import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-recording.ts";
 
 const source = new URL("../src/", import.meta.url);
@@ -337,6 +338,82 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
     "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
+});
+
+/** Whether the browser would read this as a script. Nothing of it is run. */
+function isScript(text: string) {
+  try {
+    new Script(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Those of the names that a script declares in the scope it shares with the page's other scripts. The language has no
+ * script that declares a name there, in whichever way, and declares it again with `let`. So this needs nothing of how an
+ * engine keeps the names of a script that ran, which differs between versions of Node. Each half of the names is asked
+ * about only when the script declares one of the whole. A function inside a block is not found.
+ */
+function declaredAmong(names: string[], script: string): string[] {
+  if (names.length === 0 || isScript(`${script}\nlet ${names.join(", ")};`)) return [];
+  if (names.length === 1) return names;
+  const half = names.length / 2;
+  return [...declaredAmong(names.slice(0, half), script), ...declaredAmong(names.slice(half), script)];
+}
+
+/** The names that both scripts declare in the scope they share. */
+function declaredByBoth(earlier: string, later: string) {
+  for (const script of [earlier, later]) assert.ok(isScript(script), "Expected a script");
+  const words = (script: string) => new Set(script.match(/[A-Za-z_$][\w$]*/g));
+  const inLater = words(later);
+  // A word of the language is no name in the browser source, which is strict.
+  const names = [...words(earlier)].filter((word) => inLater.has(word) && isScript(`"use strict"; let ${word};`));
+  return declaredAmong(declaredAmong(names, later), earlier);
+}
+
+/** The names that two scripts of one page both declare in the scope they share, with the page and the two scripts. */
+function namesDeclaredTwice(pages: Record<string, PageScript[]>) {
+  const known = new Map<string, string[]>();
+  const bothDeclare = (earlier: string, later: string) => {
+    const pair = JSON.stringify([earlier, later]);
+    const names = known.get(pair) ?? declaredByBoth(earlier, later);
+    known.set(pair, names);
+    return names;
+  };
+  return Object.entries(pages).flatMap(([page, scripts]) => scripts.flatMap((later, index) => scripts.slice(0, index).flatMap((earlier) => {
+    const both = bothDeclare(earlier.text, later.text);
+    return both.length > 0 ? [`${page}: ${earlier.script} and ${later.script} both declare ${both.join(", ")}`] : [];
+  })));
+}
+
+test("no two scripts of a wall page declare the same name in the scope they share, where the browser may refuse the later one whole", async () => {
+  const { pages, scripts } = await rendered();
+  assert.deepEqual(Object.keys(scripts), Object.keys(pages));
+  assert.deepEqual(scripts["wall-layout-editor"].map(({ script }) => script), ["/wall/client.js", "/layout-editor.js"]);
+
+  assert.deepEqual(namesDeclaredTwice(scripts), []);
+});
+
+test("a name that two scripts of one page share is found whichever way each declares it, two functions of one name among them, and not one that a script keeps in a scope of its own", () => {
+  const declared = (first: string, second: string) => namesDeclaredTwice({ page: [{ script: "first", text: first }, { script: "second", text: second }] });
+  const found = ["page: first and second both declare shown"];
+
+  assert.deepEqual(declared("function shown() {}", "function shown() {}"), found);
+  assert.deepEqual(declared("const shown = 1;", "document.title; const shown = 2;"), found);
+  assert.deepEqual(declared("const { title: shown } = document;", "class shown {}"), found);
+  assert.deepEqual(declared("var shown = 1;", "async function shown() {}"), found);
+  assert.deepEqual(declared("let shown;", "(() => {\nconst shown = 1;\n})();"), []);
+  assert.deepEqual(declared("let shown;", "let hidden; shown = 1;"), []);
+  for (const declaration of [
+    "function shown() {}", "async function shown() {}", "function* shown() {}", "var shown = 1;", "let shown;", "const shown = 1;", "class shown {}",
+    "const { title: shown } = document;", "const [hidden, shown] = [1, 2];",
+  ]) {
+    assert.deepEqual(declared(declaration, "let shown;"), found, declaration);
+    assert.deepEqual(declared("let shown;", declaration), found, declaration);
+    assert.deepEqual(declared(declaration, "shown = 1; { let shown; } (() => { var shown; })();"), [], declaration);
+  }
 });
 
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {

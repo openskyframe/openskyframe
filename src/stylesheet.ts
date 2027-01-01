@@ -1368,8 +1368,9 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .layout-widgets .layout-widget-name { flex: 1 0 100%; font-weight: 600; }
 .layout-widgets label { flex: 1 1 200px; }
 /* Where the editor's script runs: a handle that drags a widget, the place it would be dropped, and why a drop changed nothing. */
-.layout-editor .layout-drag-handle { flex: none; width: var(--control); padding: 0; touch-action: none; user-select: none; cursor: grab; }
-.layout-widgets .layout-drag-handle + .layout-widget-name { flex-basis: calc(100% - var(--control) - var(--space-12)); align-self: center; }
+.layout-editor .layout-drag-handle { flex: none; min-width: var(--control); padding: 0 var(--space-8); touch-action: none; user-select: none; cursor: grab; }
+/* Beside the handle, which is as wide as its label: with large text in a narrow window the name takes the next row. */
+.layout-widgets .layout-drag-handle + .layout-widget-name { flex-basis: 60%; align-self: center; }
 .layout-widgets li.layout-dragging { opacity: 0.6; }
 .layout-editor > fieldset.layout-drop-region { outline: 2px dashed var(--color-accent); outline-offset: 2px; }
 .layout-widgets li.layout-drop-before { box-shadow: inset 0 4px 0 var(--color-accent); }

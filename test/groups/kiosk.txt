@@ -1,5 +1,6 @@
 test/display-backstop.test.ts
 test/firefox-watch.test.ts
+test/hang-night.test.ts
 test/kiosk-autostart.test.ts
 test/kiosk-client.test.ts
 test/kiosk-idle.test.ts

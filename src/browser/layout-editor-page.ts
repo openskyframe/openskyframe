@@ -73,7 +73,10 @@ export function startLayoutEditor(browser: LayoutEditorWindow) {
     const outcome = dropOutcome(widget, place.region.dataset[regionKey] ?? "", place.before);
     if (!outcome) return;
     if ("refusal" in outcome) {
+      // Said where the widget was dropped: the editor is taller than a screen, and its top may be out of view.
+      place.region.append(status);
       say(outcome.refusal);
+      status.scrollIntoView({ block: "nearest" });
       return;
     }
     const action = document.createElement("input");
