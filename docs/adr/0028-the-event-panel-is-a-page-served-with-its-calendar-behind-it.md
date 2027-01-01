@@ -66,6 +66,26 @@ Another window of the same display can lose the server while a page that is alre
 A page asks the server only once it has the lock, so one that is shown before that could stand there as current for days. Two cases end that:
 
 - **The browser refuses the lock.** A calendar view says at once that its calendar is not shown, as before. The calendar can be seen for the moment before that. Any other page shows the lost connection with its first check, as before.
-- **The lock is not granted for two minutes**, as when another page of the display never lets go of it. A calendar view then says that its calendar is not shown, and a picture that began over it ends. It opens the calendar again by itself within about a minute, once the server answers, so a display that was not disconnected and whose lock stays taken shows a calendar that the server has just sent, for two minutes at a time. Event details, the lists, the meals and the chores go to the disconnected calendar, and an open form says that the connection is lost and keeps what was typed: each does what it does when the server is lost, and goes on once the lock comes. A form on a display that was disconnected stays hidden.
+- **The lock is not granted for two minutes**, as when another page of the display never lets go of it. So it is for a later check of a page that waits for the lock to keep its answer (#556, below). A calendar view then says that its calendar is not shown, and a picture that began over it ends. It opens the calendar again by itself within about a minute, once the server answers, so a display that was not disconnected and whose lock stays taken shows a calendar that the server has just sent, for two minutes at a time. Event details, the lists, the meals and the chores go to the disconnected calendar, and an open form says that the connection is lost and keeps what was typed: each does what it does when the server is lost, and goes on once the lock comes. A form on a display that was disconnected stays hidden.
 
 Two minutes is twice as long as a page was seen to wait for a service worker that was being replaced (#538). They are counted as eight looks, 15 seconds apart, and not by a clock, so that the time a display sleeps does not count. Nothing is written to the kept snapshot without the lock in either case.
+
+## Amendment: a page whose checks have stopped does not stand there as current (#556)
+
+The wait above ended only that of a page as it opens. Two more things stopped the checks of a page for good, with its calendar on screen as if it were current.
+
+**A check waits for the lock.** Each check keeps the server's answer under the lock, and no other check begins meanwhile. When another page does not let go of the lock, the wait ends two minutes after the answer came, counted in the same way: not while the display sleeps, and not while a page that the household pressed for may still be arriving. A calendar view then says that its calendar is not shown, and a picture over it ends, also when the page was held under that picture to be replaced. Nothing else follows on such a page: it opens its calendar again by itself. Every other page does what it does when the server is lost, and checks again once it has the lock. An answer that waited for that long is neither shown nor kept, whenever the lock comes, since a newer one can be had.
+
+**The service worker is not ready.** The checks began only once the service worker was, because a page that loses the server goes to the disconnected calendar, which the service worker delivers. Where it was never ready, or the browser refused it, nothing was ever asked. Now the checks begin without it, at once when it is refused and after the same two minutes when it is not ready. If the server is lost while there is still none, the browser would put a page of its own in the place of the disconnected calendar, and nothing returns from there. So no page goes there then:
+
+- A calendar view says that its calendar is not shown, and opens it again as above.
+- Any other page that would leave takes its content off the screen and says that the connection is lost, in the words of the disconnected calendar page. It goes on asking every three seconds, and is opened anew once the server has answered. A page that can be the answer to a form is opened at its own address, so that the form is not sent again. A draft of an event is kept first, and is there when the form opens. Should the service worker be ready by the next check that fails, the page goes to the disconnected calendar after all.
+- A form that stays when the server is lost stays.
+- A picture that covers the page goes on, as it does over any lost server. What the page says is there after the touch that ends it.
+
+A browser that has no service workers at all is still left alone: its pages are the server's own, and never ask.
+
+Not chosen:
+
+- **Asking on without keeping the answer.** The page would be current, but what the display keeps for an outage would fall behind without anybody knowing, and another page that learned of a revoked pairing could not be told apart from one that is stuck.
+- **Taking the lock from the page that holds it.** Two pages could then write what is kept at the same time, one of them with what may no longer be shown.

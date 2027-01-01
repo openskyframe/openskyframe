@@ -845,6 +845,11 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       // A waking key has no layer over the page.
       if (!covered()) layer.turnClear();
     },
+    giveTouchesToPage() {
+      if (!toBeReplaced) return;
+      toBeReplaced = false;
+      if (!holdsPage()) layer.remove();
+    },
     end() {
       over = { taken: holdsPage() || toBeReplaced };
       stopWaiting?.();

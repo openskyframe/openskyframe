@@ -10,7 +10,7 @@ import { readChangeReply } from "./change-reply.ts";
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
   calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
-  mayNotBeSaved, occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
+  mayNotBeSaved, newWallEventUrl, occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
@@ -72,6 +72,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // is open on it whether or not it has been typed into since.
   const leavesWithoutDraft = page !== undefined
     || (view.subject.about === "stored" && view.subject.staysOnlyWithDraft === true && view.renderedError === "");
+  // Where the page is opened anew by itself: the page that is the server's answer to a form is at the address of that post.
+  const pageAddress = page === undefined ? undefined : page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
   const words = serverWordsOf(view);
   // The add form, a form about an entire series, which carries the administrator password, and the form of the
   // index or a list's page, which adds something new: the browser sends it as an ordinary form. Of such a form's
@@ -226,10 +228,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is. It is opened
         // by its own address and never loaded again: it can be the server's answer to a form, a refused one or a move
         // or a removal, and the browser loads such a page again by sending that form a second time.
-        if (page && !view.hasDraft() && (changed || replacedBy !== "")) {
-          const address = page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
-          return { goTo: address, keepsPlace: true };
-        }
+        if (pageAddress && !view.hasDraft() && (changed || replacedBy !== "")) return { goTo: pageAddress, keepsPlace: true };
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
         if (replacedBy !== "") void askForSubjectAfresh(lists);
         return "stay";
@@ -290,6 +289,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     // A page about an entire series can be the server's answer to a form the browser posted, the series review among them,
     // which loading it again would send again. The form's own address opens it, with the draft that was kept.
     restoredAt: event?.scope === changeScopes.series ? view.address : undefined,
+    opensAgainAt: pageAddress ?? (returnView && event?.event === undefined ? newWallEventUrl(returnView) : view.address),
     // A form that cannot be sent is waiting for the connection or the permission to come back.
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
   });

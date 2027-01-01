@@ -136,7 +136,7 @@ const wallOnlyReflowExemptions = new Set([
 ]);
 const reflowExemptionsUsed = new Set<string>();
 
-async function assertReflows(page: Page, screen: string) {
+export async function assertReflows(page: Page, screen: string) {
   const outside = await reflowFindings(page);
   if (wallOnlyReflowExemptions.has(screen) && outside.length) {
     reflowExemptionsUsed.add(screen);

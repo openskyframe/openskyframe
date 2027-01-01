@@ -1606,6 +1606,25 @@ test("nothing that is done to a display whose page is to be replaced reaches tha
   }
 });
 
+test("a page that was to be replaced and stays after all is touched as any other again, at once or once what covers it is gone", () => {
+  for (const covered of [idle, dark]) {
+    const wall = covered();
+    wall.idleness.keepTouchesFromPage();
+    wall.idleness.giveTouchesToPage();
+    assert.notEqual(wall.sees(), "calendar");
+    wall.inputs.press().lift();
+    wall.clock.advance(second);
+    assert.equal(wall.layer.over(), "nothing");
+    assert.equal(wall.inputs.press().reachedPage(), true);
+
+    wall.idleness.keepTouchesFromPage();
+    assert.equal(wall.layer.over(), "clear layer");
+    wall.idleness.giveTouchesToPage();
+    assert.equal(wall.layer.over(), "nothing");
+    assert.equal(wall.inputs.key("Tab"), true);
+  }
+});
+
 test("a page that is to be replaced while a waking key is held is covered by a clear layer from then on", () => {
   const wall = idle();
   wall.inputs.does({ kind: "key down", key: "Enter", repeats: false });

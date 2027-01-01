@@ -458,6 +458,11 @@ export type WallPage = {
    * the regions around it left on the page.
    */
   sayCalendarNotShown(): void;
+  /**
+   * On any other page than a calendar view: says that the connection is lost, with nothing left on the page of what it
+   * held. A form's fields can be read no more by then.
+   */
+  sayConnectionLost(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -518,6 +523,8 @@ export type WallIdleness = {
    * again and the touch that woke it is over.
    */
   keepTouchesFromPage(): void;
+  /** The page is not replaced after all, and says so: what is done to the display reaches it again. */
+  giveTouchesToPage(): void;
   /** Ends the picture or dark for good, without a touch. */
   end(): void;
 };
