@@ -8,6 +8,7 @@ test/browser/keyboard-only.test.ts
 test/browser/load-record.test.ts
 test/browser/navigation.test.ts
 test/browser/page-semantics.test.ts
+test/browser/pairing-code-expiry.test.ts
 test/browser/return-view.test.ts
 test/browser/waiting-display-limit.test.ts
 test/browser/week-view.test.ts

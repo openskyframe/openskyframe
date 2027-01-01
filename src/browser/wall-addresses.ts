@@ -23,6 +23,8 @@ export const clientHandoverMark = { parameter: "client", value: "packaged" } as 
 export function wallHandoverUrl(origin: string) {
   return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin, [clientHandoverMark.parameter]: clientHandoverMark.value });
 }
+/** Where a wall display that waits to be paired, or whose pairing code expired, asks for a new code in place of its own. */
+export const wallNewPairingCodePath = wallRootPath + "/pairing-code";
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
 export const wallPairingStatusPath = wallRootPath + "/pairing-status";
 export const wallCalendarPath = wallRootPath + "/calendar";

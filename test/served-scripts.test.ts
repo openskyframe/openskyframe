@@ -246,7 +246,7 @@ function openLiveWallPage(script: string, page: {
   const session = new Map<string, string>();
   const opened: string[] = [];
   const timers: { action: () => void; delay: number }[] = [];
-  const listeners: { type: string; listener: () => void }[] = [];
+  const listeners: { type: string; listener: (event: object) => void }[] = [];
   const browser: Record<string, unknown> = {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
@@ -266,7 +266,7 @@ function openLiveWallPage(script: string, page: {
       setItem: (key: string, value: string) => session.set(key, value),
       removeItem: (key: string) => session.delete(key),
     },
-    addEventListener: (type: string, listener: () => void) => { listeners.push({ type, listener }); },
+    addEventListener: (type: string, listener: (event: object) => void) => { listeners.push({ type, listener }); },
     setTimeout: (action: () => void, delay: number) => timers.push({ action, delay }),
     clearTimeout() {},
     AbortSignal, URLSearchParams,
@@ -275,7 +275,7 @@ function openLiveWallPage(script: string, page: {
   browser.window = browser;
   runInNewContext(script, browser);
   /** The browser tells the page that something of this type happened. */
-  const happens = (type: string) => { for (const each of listeners) if (each.type === type) each.listener(); };
+  const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener(event); };
   return { stored, session, opened, timers, happens };
 }
 
@@ -344,6 +344,49 @@ test("the wall script on the pairing code page installs the disconnected calenda
 
   assert.deepEqual(asked, ["/wall/pairing-status", "/wall/pairing-status"]);
   assert.deepEqual(opened, ["/wall/calendar"]);
+});
+
+test("the wall script on the pairing code page does not leave it while Show a new code is on its way, and does again once the browser restored the page (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const page = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {} }, fetch: () => Promise.resolve({ status: 410 }),
+  });
+  const checkAgain = async () => {
+    page.timers.findLast(({ delay }) => delay === 3000)?.action();
+    await settled();
+  };
+  page.happens("submit");
+  await settled();
+  // The browser shows a page as it first loads, too.
+  page.happens("pageshow", { persisted: false });
+  await checkAgain();
+  assert.deepEqual(page.opened, []);
+  page.happens("pageshow", { persisted: true });
+  await checkAgain();
+  assert.deepEqual(page.opened, ["/wall"]);
+});
+
+test("the wall script on the pairing code page puts the warning into the page's status message a minute before the code expires (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const status = { textContent: "", dataset: { pairingCodeWarning: "300000" } };
+  const page = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {}, "[data-pairing-code-warning]": status },
+    fetch: () => Promise.resolve({ status: 204 }),
+  });
+  await settled();
+
+  assert.equal(status.textContent, "");
+  assert.deepEqual(page.timers.map(({ delay }) => delay).sort(), [240_000, 3000]);
+});
+
+test("the wall script asks for a new pairing code by itself on the page of an expired one that the packaged client opened, and waits for a press in any other browser (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  for (const [hash, submits] of [["#" + new URLSearchParams({ connect: origin }), 1], ["", 0]] as const) {
+    let submitted = 0;
+    openLiveWallPage(wallScript, { elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code-expired]": { requestSubmit() { submitted++; } } }, hash });
+    await settled();
+    assert.equal(submitted, submits, hash);
+  }
 });
 
 test("the wall script on an event editor shows the time fields of the chosen event type, and again when the browser shows the page", async (t) => {

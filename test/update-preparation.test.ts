@@ -173,11 +173,13 @@ test("an application opened under the hold serves the month view and an event's 
   assert.match(page, /Bring the forms/);
 });
 
-test("under the hold, creating, changing and deleting an event, cancelling an occurrence, editing a series, changing calendar settings, approving and revoking a wall display and changing its appearance and its idle settings, requesting a pairing code and dismissing the restored notice are each refused with the update message, and the database is unchanged after each", async (t) => {
+test("under the hold, creating, changing and deleting an event, cancelling an occurrence, editing a series, changing calendar settings, approving and revoking a wall display and changing its appearance and its idle settings, requesting and replacing a pairing code and dismissing the restored notice are each refused with the update message, and the database is unchanged after each", async (t) => {
   // A wall display waits with a pairing code, asked for before the update.
   const { directory } = await stoppedHousehold(t);
   const before = opened(t, directory);
-  assert.equal((await before.post("/wall/connect", { serverUrl: origin + "/" })).status, 303);
+  const connected = await before.post("/wall/connect", { serverUrl: origin + "/" });
+  assert.equal(connected.status, 303);
+  const waitingWall = connected.headers.get("set-cookie")?.split(";")[0] ?? "";
   before.close();
   const pairingCode = withDatabase(directory, (database) => database.prepare("SELECT pairing_code FROM wall_display WHERE pairing_code IS NOT NULL").get()?.pairing_code);
   assert.equal(typeof pairingCode, "string", "Expected a pairing code waiting for approval");
@@ -205,6 +207,7 @@ test("under the hold, creating, changing and deleting an event, cancelling an oc
     ["changing a wall display's appearance", () => household.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, admin)],
     ["changing a wall display's idle settings", () => household.post("/admin/displays/idle", { displayId: "1", whenIdle: "dark", screensaverAfter: "10", darkAfter: "60" }, admin)],
     ["requesting a pairing code", () => household.post("/wall/connect", { serverUrl: origin + "/" })],
+    ["replacing a pairing code", () => household.post("/wall/pairing-code", {}, waitingWall)],
     ["dismissing the restored notice", () => household.post("/admin/restored/dismiss", {}, admin)],
   ];
   for (const [label, refused] of refusals) {

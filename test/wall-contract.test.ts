@@ -182,7 +182,7 @@ const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnec
 // administration tells a request sent by a page of another origin.
 const notTheBrowsers: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout", "clearTimeout"],
-  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout"],
+  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout", "clearTimeout"],
   "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
   "client/launcher.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // The names of the timers that a screensaver plugin is left.
@@ -213,11 +213,11 @@ test("browser storage, timers, network requests and connectivity events are used
 test("each page shown to a wall display without access carries the hook that clears the kept snapshot", async () => {
   const { pages } = await rendered();
 
-  for (const name of ["connect", "pairing-code", "display-access-required"]) {
+  for (const name of ["connect", "pairing-code", "pairing-code-expired", "display-access-required"]) {
     assert.equal(pages[name].split(wallHooks.clearCalendarSnapshot).length - 1, 1, name);
   }
   const others = Object.keys(pages).filter((name) => pages[name].includes(wallHooks.clearCalendarSnapshot));
-  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
+  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code", "pairing-code-expired"]);
 });
 
 test("no wall page has a style attribute", async () => {
@@ -308,6 +308,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "occurrence-form-after-stale-save": withFormFallback,
     "occurrence-form-with-profiles": withFormFallback,
     "pairing-code": wallScriptAtItsAddress,
+    "pairing-code-expired": wallScriptAtItsAddress,
     "remove-checked-confirmation": wallScriptAtItsAddress,
     "rename-list-form": wallScriptAtItsAddress,
     "rename-list-form-after-stale-save": wallScriptAtItsAddress,

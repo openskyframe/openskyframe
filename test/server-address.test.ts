@@ -81,10 +81,10 @@ type Session = ReturnType<typeof browserSession>["session"];
  * A wall page as the wall page's script sees it, opened at `path` with the fragment `fragment`, in a browser session:
  * the connect page unless it has no address field.
  */
-function connectPage(fragment: string, { origin = address, hasAddressField = true, path = "/wall", session = browserSession().session as Session } = {}) {
+function connectPage(fragment: string, { origin = address, hasAddressField = true, codeExpired = false, path = "/wall", session = browserSession().session as Session } = {}) {
   const addressField = hasAddressField ? { value: "" } : null;
   const submitted: string[] = [];
-  connectHandedOverAddress({ origin, path, fragment, addressField, submit: () => submitted.push(addressField?.value ?? ""), session });
+  connectHandedOverAddress({ origin, path, fragment, addressField, codeExpired, submit: () => submitted.push(addressField?.value ?? ""), session });
   return { addressField, submitted };
 }
 
@@ -194,4 +194,18 @@ test("in a browser that blocks session storage, the connect page connects with a
 
   assert.deepEqual(connectPage(handedOver(), { session }).submitted, [address]);
   assert.deepEqual(connectPage("", { session }).submitted, []);
+});
+
+test("the page of an expired pairing code asks for a new one by itself after an address was handed over, once in a row, and waits for a press in any other browser (#310)", () => {
+  const expiredCodePage = { hasAddressField: false, codeExpired: true };
+  assert.equal(connectPage("", expiredCodePage).submitted.length, 0);
+  assert.equal(connectPage(handedOver(), expiredCodePage).submitted.length, 1);
+
+  const { session } = browserSession();
+  connectPage(handedOver(), { session });
+  connectPage("", { hasAddressField: false, session });
+  assert.equal(connectPage("", { ...expiredCodePage, session }).submitted.length, 1);
+  assert.equal(connectPage("", { ...expiredCodePage, session }).submitted.length, 0);
+  // Refused a code while too many wait: that page is at the address of the request, and waits for the household.
+  assert.equal(connectPage("", { ...expiredCodePage, path: "/wall/pairing-code", session }).submitted.length, 0);
 });

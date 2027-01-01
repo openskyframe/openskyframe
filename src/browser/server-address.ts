@@ -46,7 +46,9 @@ export type HandoverPage = {
   fragment: string;
   /** The connect page's server address field. Other pages have none. */
   addressField: { value: string } | null;
-  /** Submits the connect page's form from the page itself. */
+  /** The page is the one of a wall display whose pairing code expired. Its form needs no address. */
+  codeExpired: boolean;
+  /** Submits the form of the connect page, or of the page of an expired code, from the page itself. */
   submit(): void;
   /** The storage of this browser session, which ends when the wall display's window closes. Throws in a browser that blocks storage. */
   session(): SessionStorage;
@@ -59,13 +61,13 @@ export type HandoverPage = {
  * it there (ADR-0011).
  *
  * Later in the same browser session, when a pairing code expired or the display pairing was revoked and the wall
- * display is back at its connect page, at the wall display's own address, that page connects with the remembered
- * address in the same way, so that a new pairing code is shown without the address being entered again, as long as it
+ * display is back at its connect page or at the page of an expired code, at the wall display's own address, that page
+ * asks for a new code in the same way, so that one is shown without a press or the address being entered again, as long as it
  * is still exactly the address the page was opened from. It does so once: a connect page shown again straight after
  * a form submitted by itself, as when the browser keeps no cookie, waits for the household. Any other connect page
  * waits for the address.
  */
-export function connectHandedOverAddress({ origin, path, fragment, addressField, submit, session }: HandoverPage) {
+export function connectHandedOverAddress({ origin, path, fragment, addressField, codeExpired, submit, session }: HandoverPage) {
   const handedOver = new URLSearchParams(fragment.slice(1)).get(connectHandoverParameter) === origin;
   let remembered = false;
   let submittedJustBefore = false;
@@ -78,13 +80,13 @@ export function connectHandedOverAddress({ origin, path, fragment, addressField,
   } catch {
     // A browser that blocks session storage connects with an address handed over to this page only.
   }
-  if (!addressField) return;
+  if (!addressField && !codeExpired) return;
   if (!handedOver && !(remembered && path === wallPairingPath && !submittedJustBefore)) return;
   try {
     session().setItem(connectSubmittedKey, "1");
   } catch {
     // Nothing is kept: no page connects by itself without an address handed over to it.
   }
-  addressField.value = origin;
+  if (addressField) addressField.value = origin;
   submit();
 }

@@ -304,7 +304,7 @@ test("a pairing code expires and the month view follows the household date acros
   const expired = await startPairing();
   t.mock.timers.tick(5 * 60 * 1000);
   assert.equal((await post("/admin/displays", { code: expired.code }, admin)).status, 400);
-  assert.match(await send("/wall", expired.cookie), /Server URL/);
+  assert.match(await send("/wall", expired.cookie), /Show a new code/);
   const { code, cookie } = await startPairing();
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 

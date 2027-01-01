@@ -196,7 +196,7 @@ test("every wall page rendered for a paired wall display states its appearance o
   const pages = recordedFiles(recorded, "wall-pages/");
   // The layout editor of household administration is recorded beside the wall pages, and is shown to the administrator.
   const notForAPairedDisplay = [
-    "connect", "display-access-required", "disconnected-calendar", "pairing-code", "layout-editor", "layout-editor-after-refused-save",
+    "connect", "display-access-required", "disconnected-calendar", "pairing-code", "pairing-code-expired", "layout-editor", "layout-editor-after-refused-save",
   ];
   assert.ok(Object.keys(pages).length > notForAPairedDisplay.length + 10);
   for (const [name, page] of Object.entries(pages)) {

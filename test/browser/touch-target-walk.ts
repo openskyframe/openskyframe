@@ -17,7 +17,7 @@ import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { explainLoadTimeouts } from "./load-record.ts";
 import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
-  allowWallEditing, holdAttribute, idleControls, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
+  allowWallEditing, holdAttribute, idleControls, pairingCodesLast, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
   testAdministratorPassword, unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
@@ -1713,6 +1713,20 @@ const entries: Entry[] = [
     assert.ok(unpaired);
     await unpaired.getByRole("button", { name: "Connect display" }).click();
     await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    return unpaired;
+  } },
+  // The same page in the code's last minute, which the server is told has begun, and the page once the code has expired.
+  { screen: "pairing code about to expire", async arrive({ unpaired, dataDirectory }) {
+    assert.ok(unpaired);
+    pairingCodesLast(dataDirectory, 59_000);
+    await unpaired.reload();
+    await unpaired.getByRole("status").filter({ hasText: /This code expires in less than/ }).waitFor();
+    return unpaired;
+  } },
+  { screen: "pairing code expired", async arrive({ unpaired, dataDirectory }) {
+    assert.ok(unpaired);
+    pairingCodesLast(dataDirectory, 0);
+    await unpaired.getByRole("heading", { name: "Pairing code expired" }).waitFor();
     return unpaired;
   } },
   // The connect page again for a wall display that is refused a code, as many as may wait from its address already.

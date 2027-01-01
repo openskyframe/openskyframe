@@ -564,6 +564,10 @@ export async function wallRenderings() {
     app.close();
     app = openAdministration({ directory, origin, screensaverPlugin: "export function start() {}" });
     await page("month-view-with-screensaver-plugin", send("/wall/calendar?month=2027-06", wall));
+    // Another display, whose pairing code expires: the household's clock moves for nothing else.
+    const unapproved = cookie(await post("/wall/connect", { serverUrl: origin + "/" }));
+    mock.timers.setTime(Date.now() + 5 * 60_000);
+    await page("pairing-code-expired", send("/wall", unapproved));
     return { pages, replies, changeReplies };
   } finally {
     app.close();

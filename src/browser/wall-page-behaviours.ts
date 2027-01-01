@@ -15,7 +15,7 @@ import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { kioskLink, openedByClient } from "./kiosk-link.ts";
 import { giveBrowserSignsOfLife } from "./signs-of-life-browser.ts";
 import { postToClient } from "./kiosk-link-browser.ts";
-import { awaitPairingApproval } from "./pairing-approval.ts";
+import { awaitPairingApproval, warnBeforeCodeExpires } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
@@ -148,12 +148,14 @@ export function startWallPage(browser: WallPageWindow) {
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
   });
+  const newCodeForm = find(hookSelector(wallHooks.pairingCodeExpired)) as { requestSubmit(): void } | null;
   connectHandedOverAddress({
     origin: browser.location.origin,
     path: browser.location.pathname,
     fragment: browser.location.hash,
     addressField,
-    submit: () => addressField?.form?.requestSubmit(),
+    codeExpired: newCodeForm !== null,
+    submit: () => (addressField?.form ?? newCodeForm)?.requestSubmit(),
     // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
     session: () => browser.sessionStorage,
   });
@@ -168,7 +170,18 @@ export function startWallPage(browser: WallPageWindow) {
       open: (address) => browser.location.replace(address),
       later: (action, delay) => { browser.setTimeout(action, delay); },
       session: () => browser.sessionStorage,
+      // Its one form asks for a new code.
+      whenSubmitted: (action) => browser.addEventListener("submit", action),
+      whenRestored: (action) => browser.addEventListener("pageshow", (event) => { if (event.persisted) action(); }),
     });
+    const warning = find(hookSelector(wallHooks.pairingCodeWarning));
+    if (warning) {
+      warnBeforeCodeExpires({
+        left: Number(warning.dataset[hookDataKey(wallHooks.pairingCodeWarning)]),
+        clock: browserClock(browser),
+        say: (text) => { warning.textContent = text; },
+      });
+    }
   }
 
   // The draft of an event form is put back before the fields' own behaviours start, which then show what belongs to it.
