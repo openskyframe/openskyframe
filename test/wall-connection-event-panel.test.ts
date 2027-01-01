@@ -6,7 +6,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { invalidationKey, snapshotKey, snapshotStore, type SnapshotStore } from "../src/browser/calendar-snapshot.ts";
 import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
-import { connectWallDisplay, type EventFormSubject } from "../src/browser/wall-connection.ts";
+import { connectWallDisplay, type EventFormSubject, type WallStorage } from "../src/browser/wall-connection.ts";
 import {
   inMemoryClock, inMemoryIdleness, inMemoryNetwork, inMemoryPage, inMemoryStorage, type RenderedView,
 } from "../src/browser/wall-connection-memory.ts";
@@ -348,6 +348,121 @@ test("a pairing that another window found revoked takes the calendar behind the 
     }
     storage.changedElsewhere(first);
     assert.equal(page.panel.calendar, undefined, `${first}, paired again: ${pairedAgain}`);
+  }
+});
+
+/**
+ * Pages of one display that share what it keeps and hear of each other's changes to it, as a browser tells them: each
+ * change of a value, to every page but the one that made it, a little later.
+ */
+function displayOfPages(clock: ReturnType<typeof inMemoryClock>) {
+  const shared = inMemoryStorage();
+  const pages: ((key: string | null, value: string | null) => void)[][] = [];
+  function openPage(): WallStorage {
+    const own: (typeof pages)[number] = [];
+    pages.push(own);
+    const changing = (key: string, change: () => void) => {
+      const before = shared.entries.get(key);
+      change();
+      const value = shared.entries.get(key) ?? null;
+      if ((before ?? null) === value) return;
+      clock.wait(1, () => { for (const page of pages) if (page !== own) for (const listener of page) listener(key, value); });
+    };
+    return {
+      ...shared,
+      setItem: (key, value) => changing(key, () => shared.setItem(key, value)),
+      removeItem: (key) => changing(key, () => shared.removeItem(key)),
+      onChange(listener) { own.push(listener); },
+    };
+  }
+  return {
+    openPage,
+    /** Everything is cleared for real, the time of the last clearing among it. */
+    clearEverything() {
+      shared.entries.clear();
+      clock.wait(1, () => { for (const page of pages) for (const listener of page) listener(null, null); });
+    },
+  };
+}
+
+const pagesThatStay: Record<string, { rendered: RenderedView; covered?: true }> = {
+  "a panel": {
+    rendered: { kind: "form", action: "Saving", address: "/wall/events/edit", calendarBehind: "calendar-1", subject: { about: "event", month: "2027-06", event: "event-7" } },
+  },
+  "an event's details under a picture": {
+    rendered: { kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, calendarBehind: "calendar-1" }, covered: true,
+  },
+  "a month under a picture": {
+    rendered: {
+      kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: "<table></table>", perimeterHtml: "", refreshedAt: noon, requestedAt: noon, revision: "calendar-1",
+    }, covered: true,
+  },
+  "the disconnected calendar": { rendered: { kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } } },
+};
+const names = Object.keys(pagesThatStay);
+for (const pair of names.flatMap((one, at) => names.slice(at).map((other) => [one, other]))) {
+  test(`${pair.join(" and ")}, without the server, do not have each other ask it again and again once a third window cleared what is kept and kept it again`, async () => {
+    // Kept again at once, a picture goes on. A moment later, it has ended and its page has left.
+    for (const [clearing, keptAfter] of [["as the server is back", 0], ["as the server is back", 100], ["everything", 0], ["everything", 100]] as const) {
+      const clock = inMemoryClock(noon);
+      const display = displayOfPages(clock);
+      let answers = true;
+      /** Lets time pass in steps of 10 ms, in each of which every request that is on its way is answered, or fails. */
+      const pass = async (duration: number) => {
+        for (let passed = 0; passed < duration; passed += 10) {
+          clock.advance(10);
+          await settled();
+          for (const { network, answered } of opened) {
+            for (; answered.count < network.requests.length; answered.count++) {
+              if (answers) network.requests[answered.count].reply(200, snapshotReply({ refreshedAt: clock.now() }));
+              else network.requests[answered.count].fail();
+            }
+          }
+          await settled();
+        }
+      };
+      const opened: { network: ReturnType<typeof inMemoryNetwork>; answered: { count: number } }[] = [];
+      const open = (name: string) => {
+        const { rendered, covered } = pagesThatStay[name];
+        const network = inMemoryNetwork(clock, {});
+        opened.push({ network, answered: { count: 0 } });
+        connectWallDisplay({ storage: display.openPage(), clock, network, page: inMemoryPage(rendered), ...(covered ? { idleness: inMemoryIdleness() } : {}) });
+      };
+      for (const name of pair) if (name !== "the disconnected calendar") open(name);
+      const third = display.openPage();
+      const snapshots = snapshotStore({ storage: third, lock: third.lock, now: clock.now });
+      await settled();
+      assert.equal(await snapshots.keep(snapshotReply({ refreshedAt: clock.now() }), clock.now(), true), true);
+      await pass(1_000);
+      answers = false;
+      await pass(16_000);
+      for (const name of pair) if (name === "the disconnected calendar") open(name);
+      await pass(1_000);
+      const before = opened.map(({ network }) => network.requests.length);
+      if (clearing === "everything") display.clearEverything();
+      else await snapshots.clearOnReconnect();
+      await pass(keptAfter);
+      await snapshots.keep(snapshotReply({ refreshedAt: clock.now() }), clock.now(), true);
+      await pass(10_000);
+      const asked = opened.map(({ network }, at) => network.requests.length - before[at]);
+      // Once at the clearing, and every three seconds.
+      assert.ok(asked.every((times) => times <= 5), `${clearing}, kept again after ${keptAfter} ms: ${asked} requests`);
+    }
+  });
+}
+
+test("everything that is kept is cleared for real, the time of the clearing among it, and a calendar is kept again before a panel or an event's details hear of it: the calendar leaves, and that of the next reply is drawn", async () => {
+  for (const open of [openPanel, openDetails]) {
+    const { page, clock, storage, snapshots, nextRequest } = await open();
+    clock.advance(100);
+    storage.entries.clear();
+    assert.equal(await snapshots.keep(snapshotReply({ refreshedAt: clock.now() }), clock.now(), true), true);
+    storage.changedElsewhere(null);
+    storage.changedElsewhere(snapshotKey);
+    assert.equal(page.panel.calendar, undefined);
+    (await nextRequest()).reply(200, snapshotReply({ refreshedAt: clock.now() }));
+    await settled();
+    assert.equal(page.panel.calendar, "June 2027");
   }
 });
 

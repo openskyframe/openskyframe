@@ -233,12 +233,14 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     showHeld();
     // Another page can have cleared what was kept and kept a calendar again before this one hears of either. So the time
     // of the clearing counts too: what this page shows goes unless the server confirmed it since.
-    const cleared = !snapshots.mayShowReplyOf(lastReply?.requestedAt ?? openedAt);
+    // With no key everything was cleared, the time of that too.
+    const cleared = key === null || !snapshots.mayShowReplyOf(lastReply?.requestedAt ?? openedAt);
     if (cleared) live.calendarMayNotBeShown?.();
     // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
     // server shows what was cleared: the server is asked now. If it does not answer, the picture ends, unless a calendar
-    // was kept again.
-    if (serverLost && cleared) void refresh();
+    // was kept again. That one is there does not tell of a clearing: each page without the server writes it anew at every
+    // request that fails, and two of them would have each other ask without end.
+    if (serverLost && cleared && (key !== snapshotKey || snapshots.read() === undefined)) void refresh();
   });
 
   idleness?.onRelease(() => {
