@@ -5,12 +5,12 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
-import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
+import { changeLasts, changePrepares, openingLasts } from "../src/browser/falling-pieces.ts";
 import { heightOfDate, monthSizes } from "../src/browser/month-layout.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreenSize } from "../src/browser/screensaver.ts";
 import { stillCalendarOn, stillPlace } from "../src/browser/still-calendar.ts";
 import type { Theme } from "../src/design-tokens.ts";
-import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
+import { assertFlashesLittle, assertFlashesLittleClosely, assertTimeInSight, fallingAtOnce, heapUp, inDetail, inFinerDetail, inRound, letOthersRun, linear, mostAllowed, mostFlashes, noon, start, wallScreen, wordsAlone, type Screen } from "./falling-screen.ts";
 import { entries, june, themeOf } from "./june-calendar.ts";
 import { onStandInScreen, type Words } from "./stand-in-canvas.ts";
 import { inWindow } from "./view-calendars.ts";
@@ -320,7 +320,7 @@ test("a new minute changes the time and nothing else", () => {
 });
 
 test("with no time and no date to tell, it draws neither, and the month as ever", () => {
-  const screen = onStandInScreen(fallingPieces, { size: wallScreen, data: june, now: { ...noon, time: "", date: "" }, theme: themeOf("light") });
+  const screen = onStandInScreen(fallingAtOnce(), { size: wallScreen, data: june, now: { ...noon, time: "", date: "" }, theme: themeOf("light") });
   for (const moment of [inRound(0, 1), inRound(0, heapUp)]) {
     while (screen.running.now().round < 0) screen.running.frame(screen.running.now().ends * 1000 + 1);
     screen.running.frame(screen.running.now().secondAt(moment - openingLasts) * 1000);
@@ -592,14 +592,18 @@ test("a calendar that goes on changing leaves nothing behind of those before, ho
   assert.ok(heap[2] - heap[1] < 1, `${heap.map((size) => size.toFixed(1)).join(", ")} MB`);
 });
 
-test("another theme, and another size, start nothing again: every piece is where it was", async () => {
+test("another theme starts nothing again: every piece is where it was. In another size the round begins again", async () => {
   await letOthersRun();
   const { place } = june;
   const small: ScreenSize = { width: 1280, height: 800, pixelRatio: 1 / 8 };
   const before = inRound(1, 10);
   const [resized, inDark] = [start(), start()];
   for (const screen of [resized, inDark]) screen.draw(before);
+  const at = resized.secondAt(before);
   resized.running.resize(small, place);
+  // As soon as its pieces have been looked at in that size.
+  resized.at(at + 10);
+  assert.equal(resized.momentAt(at + 10), inRound(1, 0));
   assertSamePicture(resized.draw(before), start({ size: small }).draw(before), "another size");
   inDark.running.theme(themeOf("dark"));
   const soon = inDark.draw(before);
@@ -826,7 +830,7 @@ const afterStillCalendar = (from: Theme): Screensaver => ({
     let running: RunningScreensaver | undefined;
     return {
       frame(time) {
-        if (time >= 1000) (running ??= fallingPieces.start(options)).frame(time - 1000);
+        if (time >= 1000) (running ??= fallingAtOnce().start(options)).frame(time - 1000);
         else if (drawn < (time < 700 ? 1 : 2)) still(drawn++);
       },
       stop() {},

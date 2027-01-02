@@ -4,14 +4,18 @@
 // and what is in sight there is all that falls. A piece is in the air, in the heap or in its own place, which is on its
 // date and, in the week and the day, at its hour. What is called the month here is the view, whichever it is.
 // When the calendar or the theme changes, the picture goes on, and what is new comes over it from the top down.
+// Where the pieces of a round are is reckoned away from the picture (falling-round.ts), while the one before it runs. One that is
+// late finds the calendar whole, which then stands until it is there.
 // Browser source (ADR-0013). Written to the contract of screensaver.ts: it draws what a moment looks like from the
 // moment and the calendars it was given, on the canvas it is given, and knows no page, no clock and no timer.
 import { brushOf, looseSize, pictureCanvas, writeLine } from "./calendar-painting.ts";
 import type { Piece } from "./calendar-painting.ts";
-import { dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, sizeAt, stillFrom } from "./falling-motion.ts";
+import { dealtFrom, eased, heapFrom, limited, poseAt, roundLasts, roundParts, seeded, sizeAt, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
-import { bin, cells, edgesOf, flashesOf, momentIn, mostInASecond, mostInOtherViews, paceWithin, secondIn } from "./falling-pace.ts";
-import type { Edges, GivesWay } from "./falling-pace.ts";
+import { bin, cells, edgesOf, momentIn, mostInASecond, mostInOtherViews, secondIn } from "./falling-pace.ts";
+import type { Edges } from "./falling-pace.ts";
+import { frontTakes, mostSteps, placeTakes } from "./falling-round.ts";
+import type { ReckonedRound, Reckoning, RoundReckoner } from "./falling-round.ts";
 import { paintWash } from "./glass-painting.ts";
 import { paintedMonth } from "./month-painting.ts";
 import { headingEnds, paintedView } from "./view-painting.ts";
@@ -23,18 +27,23 @@ export const openingLasts = 12;
 const arrivesIn = 0.9;
 
 /**
- * A changed calendar and another theme come across the screen from its top to its bottom: how many seconds the front of
- * the change takes for that, and how many a place that it has reached takes to change.
+ * How many seconds a changed calendar or another theme takes to come across the screen from its top to its bottom.
  *
  * WCAG 2.3.1 counts what gets lighter and darker in a second in a part of the screen, a part being a third as high as
  * it, and a flash takes a quarter of a part doing both. Nothing but the front changes a place, once and one way, so in
  * a second it changes 3 / 48 of a part, which is a quarter of a flash. That is added to what the falling pieces make.
  */
-const frontTakes = 48;
-const placeTakes = 6;
 export const changeLasts = frontTakes + placeTakes;
-/** How many seconds a change is worked out in, a little with each frame, before it begins. */
+/**
+ * How many seconds a change is reckoned in before it begins. One that takes longer is asked for again with twice as many,
+ * up to so many: it begins at a moment of the round under way, which has to be known beforehand.
+ */
 export const changePrepares = 2;
+const mostPrepares = 32;
+/** In how many seconds what is painted on the pieces is looked at, some of them with each frame: for the next round, and for a change. */
+const looksIn = { ahead: 6, change: 1.2 };
+/** How many seconds pass at most before a round is asked for again when there was none. */
+const mostPause = 60;
 /** The front is made of strips this high, in px, each with its own share of the two pictures. */
 const strip = 2;
 /** Room at both ends of the month's name and the time, in px of the page, for the shadow of their capsules. */
@@ -43,12 +52,10 @@ const titleRoom = 16;
 const deepens = 0.34;
 
 /** A part of the picture: the opening, which is the one before round 0, or a round. */
-type Part = {
+type Part = ReckonedRound & {
   round: number;
-  falls: Fall[];
-  /** What its pieces flash, and with that when each of its moments is (falling-pace.ts), in seconds from its start. */
-  counts: Float32Array;
-  seconds: Float64Array;
+  /** The round is still to be reckoned. Until then it does not begin, and the calendar stands whole. */
+  stands?: true;
 };
 
 /** The size of a piece on the screen once it is loose, and in its place where that is another. */
@@ -58,23 +65,12 @@ function sizesOf(piece: Piece) {
   return { width, height, ...!same && { inPlace: { width: piece.width, height: piece.height } } };
 }
 
-/** Work that is done a little at a time, or all that is left of it at once. */
-function inSteps<Result>(work: Generator<void, Result>) {
-  let result: IteratorResult<void, Result> | undefined;
-  const go = (steps: number) => { for (let step = 0; step < steps && !result?.done; step++) result = work.next(); };
-  return {
-    go,
-    finish(): Result {
-      go(Infinity);
-      if (!result?.done) throw new Error("The work is not done");
-      return result.value;
-    },
-  };
+/** The screensaver, with what its rounds are reckoned with. */
+export function fallingPieces(reckoner: RoundReckoner) {
+  return { start: (options: ScreensaverStart) => startFallingPieces(reckoner, options) } satisfies Screensaver;
 }
 
-export const fallingPieces = { start: startFallingPieces } satisfies Screensaver;
-
-function startFallingPieces({ canvas, size, data, now, theme, replaces }: ScreensaverStart) {
+function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, theme, replaces }: ScreensaverStart) {
   let brush = brushOf(canvas);
   /** The entries that are gone from the calendar and wait, as empty cards, for the change that takes them away. */
   let wordless: ReadonlySet<string> = new Set();
@@ -87,8 +83,8 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
   let part = theOpening();
   /** The second at which each part so far began, the opening first. */
   const began = [0];
-  /** The round after this one, which is worked out while this one goes on. */
-  let ahead: ReturnType<typeof inSteps<Part>> | undefined;
+  /** The round after this one, which is reckoned while this one goes on: how often there was none, and when it may be asked for again. */
+  let ahead: { failed: number; from: number; reckoning?: Reckoning } | undefined;
   /** The calendar and the theme that are to come next, always the last ones told, and whether anything is to change. */
   let latest = { data, theme };
   let waits = false;
@@ -97,8 +93,10 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
    * both. So a change is a change of places from one picture to the other and of nothing else.
    */
   let before: Picture & { veil: ReturnType<typeof pictureCanvas>; at: number } | undefined;
-  /** The picture that takes the place of this one next, at a second that is already known, and what is still to be worked out of it. */
-  let coming: Picture & { at: number; planning: ReturnType<typeof inSteps<Part>> } | undefined;
+  /** The picture that takes the place of this one next, and, once its round is asked for, when it does. */
+  let coming: Picture & { late: number; at?: number; reckoning?: Reckoning } | undefined;
+  /** How many seconds before it begins the round of a change is asked for. */
+  let prepares = changePrepares;
   type Picture = { data: CalendarData; theme: ScreensaverTheme; wordless: typeof wordless; scene: typeof scene; bigClock: typeof bigClock; part: Part };
 
   /** Everything painted once for a size, a calendar and a theme. The time is not among it. */
@@ -217,77 +215,134 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     return { round: -1, falls: [], counts: new Float32Array(bins * cells ** 2), seconds: Float64Array.from({ length: bins + 1 }, (_, at) => at * bin) };
   }
 
-  /**
-   * Works out a part of the picture a little at a time. With one under way it goes on from a bin of that, on the same paths
-   * and no faster, and takes its place as the front of a change goes.
-   */
-  function* planPart(round: number, underWay?: { part: Part; from: number }): Generator<void, Part> {
-    if (round < 0) return theOpening();
-    const { month, home, edges } = scene;
-    const givesWay: GivesWay | undefined = underWay && {
-      ...underWay.part, from: underWay.from,
-      shares: (row, after) => [1 - limited((after - placeTakes) * cells / frontTakes - row), limited(after * cells / frontTakes - row)],
-    };
-    const passed = grounds();
-    for (const piece of month.pieces) {
-      if (edges.has(piece)) continue;
-      edges.set(piece, edgesOf(month.pixels(piece, size.pixelRatio), passed, size.pixelRatio));
-      // Looking at a painted piece takes as long as so many of the other steps.
-      for (let step = 0; step < 8; step++) yield;
+  /** A round that is still to be reckoned. */
+  const standing = (round: number): Part => ({ round, falls: [], counts: new Float32Array(0), seconds: Float64Array.of(0, Infinity), stands: true });
+
+  /** Looks at what is painted on some of the pieces that it has not looked at, as many as their share of the time, and says whether it has seen all. */
+  function lookAtPieces(seconds: number, within: number) {
+    const { month: { pieces, pixels }, edges } = scene;
+    const next = pieces.filter((piece) => !edges.has(piece)).slice(0, Math.ceil(pieces.length * seconds / within));
+    if (next.length > 0) {
+      const passed = grounds();
+      for (const piece of next) edges.set(piece, edgesOf(pixels(piece, size.pixelRatio), passed, size.pixelRatio));
     }
-    // Of a piece that is smaller once loose, what is left of it has the same upper left corner.
-    const middle = (piece: Piece): Spot => {
-      const { width, height } = looseSize(piece);
-      return { x: home.x + piece.x + width / 2, y: home.y + piece.y + height / 2 };
-    };
-    const falling = month.pieces.map((piece) => {
-      const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
-      return {
-        id: piece.id, kind: piece.kind, dayIndex: piece.dayIndex, ...sizesOf(piece),
-        place: middle(piece), lane: lane < 0 ? undefined : lane,
-      };
+    return pieces.every((piece) => edges.has(piece));
+  }
+
+  /**
+   * Has a round reckoned, all of whose pieces it has looked at. With one under way it goes on from a bin of that, on the
+   * same paths and no faster, and takes its place as the front of a change goes. Each time that there was none the lots are others.
+   */
+  function reckon(round: number, failed: number, underWay?: ReckonedRound & { from: number; pieces: readonly Piece[] }) {
+    const { month: { pieces }, home, edges } = scene;
+    // What is written on the calendar is in the name of a piece, so what reckons gets a number for it: that of the round under way for one that is in it.
+    const numbers = new Map(underWay?.falls.map(({ id, index }) => [underWay.pieces[index].id, id]));
+    let free = Math.max(-1, ...numbers.values());
+    const { width, height } = size;
+    return reckoner.reckon({
+      round, seed: round + failed * 1009,
+      pieces: pieces.map((piece) => {
+        const sizes = sizesOf(piece);
+        const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
+        return {
+          id: numbers.get(piece.id) ?? ++free, kind: piece.kind, dayIndex: piece.dayIndex, ...sizes, lane: lane < 0 ? undefined : lane,
+          // Of a piece that is smaller once loose, what is left of it has the same upper left corner.
+          place: { x: home.x + piece.x + sizes.width / 2, y: home.y + piece.y + sizes.height / 2 },
+        };
+      }),
+      edges: pieces.map((piece) => edges.get(piece) ?? { along: 0, across: 0 }),
+      lanes: data.profiles.length, screen: { width, height }, time: timePlace(round),
+      // The more a month holds, the longer it stands whole, and lies in its heap.
+      least: limited(1.2 + data.days.reduce((sum, { events }) => sum + events.length, 0) / 14, 1.2, 2.4),
+      most: data.view === "month" ? mostInASecond : mostInOtherViews,
+      underWay: underWay && { falls: underWay.falls, counts: underWay.counts, seconds: underWay.seconds, from: underWay.from }, steps: mostSteps(pieces.length),
     });
-    const falls = yield* planRound(falling, {
-      round, lanes: data.profiles.length, screen: size, time: timePlace(round), underWay: underWay && { falls: underWay.part.falls, time: underWay.from * bin },
-    });
-    const counts = yield* flashesOf(falls, falling, month.pieces.map((piece) => edges.get(piece) ?? { along: 0, across: 0 }), size);
-    // The more a month holds, the longer it stands whole, and lies in its heap.
-    const least = limited(1.2 + data.days.reduce((sum, { events }) => sum + events.length, 0) / 14, 1.2, 2.4);
-    return { round, falls, counts, seconds: yield* paceWithin(counts, least, givesWay, data.view === "month" ? mostInASecond : mostInOtherViews) };
   }
 
   const partBegan = () => began[part.round + 1];
   const partEnds = () => partBegan() + part.seconds[part.seconds.length - 1];
 
-  /** Goes on to the part and to the change that a second is in. */
-  function goOn() {
+  function dropAhead() {
+    ahead?.reckoning?.stop();
+    ahead = undefined;
+  }
+  function dropComing() {
+    coming?.reckoning?.stop();
+    coming = undefined;
+  }
+
+  /** Goes on to the part and to the change that a second is in. `last` is the second of the frame before. */
+  function goOn(last: number) {
+    const passed = Math.abs(shownAt - last);
     if (shownAt < partBegan()) {
-      part = inSteps(planPart(began.findLastIndex((second) => second <= shownAt) - 1)).finish();
-      ahead = undefined;
+      const round = began.findLastIndex((second) => second <= shownAt) - 1;
+      part = round < 0 ? theOpening() : standing(round);
+      dropAhead();
     }
     while (true) {
-      if (coming && coming.at <= shownAt) change(coming);
-      else if (shownAt >= partEnds()) {
-        const ends = partEnds();
-        part = (ahead ?? inSteps(planPart(part.round + 1))).finish();
-        began[part.round + 1] = ends;
-        ahead = before = undefined;
+      if (coming?.at !== undefined && coming.at <= shownAt) change(coming);
+      else if (part.stands) {
+        // A change comes across a calendar that stands until it is over.
+        const reckoned = before ? undefined : reckonAhead(passed);
+        if (!reckoned) return;
+        // It begins at the end of the one before it, unless the calendar has been seen to wait for it.
+        if (partBegan() <= last && last <= shownAt) began[part.round + 1] = shownAt;
+        part = { round: part.round, ...reckoned };
+        ahead = undefined;
+      } else if (shownAt >= partEnds()) {
+        began[part.round + 2] = partEnds();
+        part = standing(part.round + 1);
+        before = undefined;
         // Its two pictures are not needed again.
         scene.opening = {};
       } else return;
     }
   }
 
+  /** Has the next round reckoned, and gives it once it is there. After one that could not be, it waits a little longer each time. */
+  function reckonAhead(seconds: number) {
+    ahead ??= { failed: 0, from: 0 };
+    if (!ahead.reckoning) {
+      if (shownAt < ahead.from || !lookAtPieces(seconds, looksIn.ahead)) return undefined;
+      ahead.reckoning = reckon(part.stands ? part.round : part.round + 1, ahead.failed);
+    }
+    const outcome = ahead.reckoning.outcome();
+    if (outcome !== "none") return outcome;
+    ahead = { failed: ahead.failed + 1, from: shownAt + Math.min(mostPause, 2 ** ahead.failed) };
+    return undefined;
+  }
+
+  /** Has the round of a change reckoned, which goes on from a moment of this one that is still to come. */
+  function reckonChange(next: NonNullable<typeof coming>, seconds: number) {
+    if (next.at !== undefined) return;
+    // Nothing moves that it would have to go on with.
+    if (part.stands) {
+      Object.assign(next, { part, at: shownAt });
+      return;
+    }
+    let seen = false;
+    inPicture(next, () => { seen = lookAtPieces(seconds, looksIn.change); });
+    if (!seen) return;
+    const { from, at } = changeBegins();
+    // It took so long that this part has no time left for it.
+    if (!(at + changeLasts < partEnds())) return dropComing();
+    const { round, ...underWay } = part;
+    const { pieces } = scene.month;
+    inPicture(next, () => { next.reckoning = reckon(round, next.late, { ...underWay, from, pieces }); });
+    next.at = at;
+  }
+
+  /** The first bin of this part that a change can begin with, and the second of that. */
+  function changeBegins() {
+    const from = Math.ceil(momentIn(part.seconds, shownAt + prepares - partBegan()) / bin);
+    return { from, at: partBegan() + part.seconds[from] };
+  }
+
   /** Works on what comes next, with each frame a little. */
   function workAhead(seconds: number) {
-    const all = 22 * scene.month.pieces.length + 200;
-    if (coming) {
-      const { planning } = coming;
-      inPicture(coming, () => planning.go(Math.ceil(all * seconds / changePrepares / 0.8)));
-    } else if (!before) {
-      ahead ??= inSteps(planPart(part.round + 1));
-      ahead.go(Math.ceil(all * seconds / 8));
-    }
+    if (coming) reckonChange(coming, seconds);
+    // For a calendar that stands that is done already, unless a change crosses it.
+    else if (part.stands ? before : !before) reckonAhead(seconds);
   }
 
   /** Does something for another picture, with all that is its own. */
@@ -318,7 +373,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       if (gone.length === 0) return;
       wordless = new Set([...wordless, ...gone.map(({ id }) => id)]);
       scene = setScene();
-      ahead = undefined;
+      dropAhead();
     });
   }
 
@@ -332,26 +387,32 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
    * with less left of that than a change takes, it waits for the next.
    */
   function prepareChange() {
-    const from = Math.ceil(momentIn(part.seconds, shownAt + changePrepares - partBegan()) / bin);
-    const at = partBegan() + part.seconds[from];
-    if (!(at + changeLasts < partEnds())) return;
-    const { round } = part;
-    const underWay = { part, from };
+    if (!part.stands && !(changeBegins().at + changeLasts < partEnds())) return;
+    // What is reckoned of the next round is not that of the calendar that comes. Until the change is over no other is asked for.
+    dropAhead();
     const next = { ...latest, wordless: new Set<string>(), scene, bigClock, part };
     inPicture(next, () => {
       scene = setScene();
       bigClock = paintBigClock();
     });
-    let planning: ReturnType<typeof inSteps<Part>> | undefined;
-    inPicture(next, () => { planning = inSteps(planPart(round, underWay)); });
-    if (planning) coming = { ...next, at, planning };
+    coming = { ...next, late: 0 };
   }
 
+  /** A change begins, or is asked for again if its round is not there in time. */
   function change(next: NonNullable<typeof coming>) {
-    inPicture(next, () => { part = next.planning.finish(); });
-    before = { data, theme, wordless, scene, bigClock, part, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: next.at };
+    if (!part.stands) {
+      const reckoned = next.reckoning?.outcome();
+      if (!reckoned || reckoned === "none") {
+        next.reckoning?.stop();
+        prepares = Math.min(mostPrepares, prepares * 2);
+        Object.assign(next, { late: next.late + 1, at: undefined, reckoning: undefined });
+        return;
+      }
+      next.part = { round: part.round, ...reckoned };
+    }
+    before = { data, theme, wordless, scene, bigClock, part, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: next.at ?? shownAt };
     ({ data, theme, wordless, scene, bigClock, part } = next);
-    coming = ahead = undefined;
+    coming = undefined;
     // What was told since the change was begun can have taken words away.
     takeWordsOff(latest.data);
     waits = toChange();
@@ -493,13 +554,13 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
 
   function drawRound(round: number, time: number) {
     const { month } = scene;
-    const { falls } = part;
+    const { falls, stands } = part;
     // The empty month fades, and is there again before the first date returns.
     if (time < dealtFrom - 6) drawGrid(1 - eased((time - roundParts.whole - 12) / 17));
     else drawGrid(eased((time - dealtFrom + 5) / 9));
     drawBigClock(round, time);
 
-    const inPlace = new Set<Piece>();
+    const inPlace = new Set<Piece>(stands ? month.pieces : []);
     const lying: Fall[] = [];
     const moving: [Fall, Pose][] = [];
     const flying: [Fall, Pose][] = [];
@@ -531,8 +592,9 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
     frame(time: number) {
       const last = shownAt;
       shownAt = time / 1000;
-      goOn();
+      // Before a round can begin that waited for it, which the next change would else come in front of.
       if (before && shownAt - before.at >= changeLasts) before = undefined;
+      goOn(last);
       if (waits && !before && !coming) prepareChange();
       workAhead(Math.max(0, shownAt - last));
       shown = momentIn(part.seconds, shownAt - partBegan());
@@ -551,7 +613,7 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       latest = { ...latest, data: changed };
       takeWordsOff(changed);
       waits = toChange();
-      if (!waits) coming = undefined;
+      if (!waits) dropComing();
     },
     clock(next: ScreensaverNow) {
       now = next;
@@ -569,21 +631,26 @@ function startFallingPieces({ canvas, size, data, now, theme, replaces }: Screen
       // On a screen of another size all is new, so what waits comes with it.
       latest = { ...latest, data: { ...latest.data, place } };
       ({ data, theme } = latest);
-      [before, coming, ahead, wordless, waits] = [undefined, undefined, undefined, new Set(), false];
+      dropAhead();
+      dropComing();
+      [before, wordless, waits] = [undefined, new Set(), false];
       scene = setScene();
       bigClock = paintBigClock();
-      // It goes on from the moment that it was at.
-      part = inSteps(planPart(part.round)).finish();
-      began[part.round + 1] = shownAt - secondIn(part.seconds, shown);
+      // A round begins again once it is reckoned for this size. Nothing moves in the opening, which goes on.
+      if (part.round < 0) return;
+      part = standing(part.round);
+      began[part.round + 1] = shownAt;
     },
     theme(next: ScreensaverTheme) {
       latest = { ...latest, theme: next };
       waits = toChange();
-      if (!waits) coming = undefined;
+      if (!waits) dropComing();
     },
     stop() {
       scene.loose.clear();
-      before = coming = ahead = undefined;
+      dropAhead();
+      dropComing();
+      before = undefined;
     },
     /** Where the picture is, for one who looks at a certain moment of it: its part, and when that is. */
     now: () => ({
