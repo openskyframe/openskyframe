@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
+import { inMemoryReckoner } from "../src/browser/idle-display-memory.ts";
 import type { CalendarData, RunningScreensaver, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
 import type { Theme } from "../src/design-tokens.ts";
 import { june, themeOf } from "./june-calendar.ts";
@@ -17,8 +18,11 @@ export const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1
  */
 export const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 }, every: Infinity };
 
+/** Falling pieces with a worker that answers as soon as it is asked, for what a picture shows at a moment whenever it is looked at. */
+export const fallingAtOnce = () => fallingPieces(inMemoryReckoner());
+
 export function start({ size = wallScreen, every, theme = "light", data = june, replaces }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData; replaces?: boolean } = {}) {
-  const screen = onStandInScreen(fallingPieces, { size, every, data, replaces, now: noon, theme: themeOf(theme) });
+  const screen = onStandInScreen(fallingAtOnce(), { size, every, data, replaces, now: noon, theme: themeOf(theme) });
   const { running } = screen;
   let second = 0;
   /** The second at which each part of the picture that has been on screen began, by its round, the opening being round -1. */

@@ -19,7 +19,7 @@ import {
   calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallNewPairingCodePath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScreensaverFramePath, wallScreensaverPluginPath, wallScriptPath,
-  wallSnapshotPath, wallSnapshotWorkerPath,
+  wallFallingWorkerPath, wallSnapshotPath, wallSnapshotWorkerPath,
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
@@ -68,7 +68,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { calendarFallbackScript, connectDisplayPage, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, fallingWorkerScript, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -2331,6 +2331,9 @@ export function openAdministration({
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+    }
+    if (request.method === "GET" && path === wallFallingWorkerPath) {
+      return new Response(fallingWorkerScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8", "Content-Security-Policy": "default-src 'none'" } });
     }
     if (request.method === "GET" && path === wallSnapshotWorkerPath) {
       return new Response(snapshotWorker, {

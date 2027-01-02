@@ -10,6 +10,7 @@ import { keepEventLength } from "./event-time.ts";
 import { showEventTimeControls } from "./event-time-control.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
+import { workerReckoner } from "./falling-reckoner-browser.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
@@ -21,7 +22,7 @@ import { awaitPairingApproval, warnBeforeCodeExpires } from "./pairing-approval.
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
-import { wallScreensaverPluginPath } from "./wall-addresses.ts";
+import { wallFallingWorkerPath, wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
 import { keepBarClear, keepEndRegionsInRoom, markRowEnds } from "./text-size-fit.ts";
 import {
@@ -36,6 +37,7 @@ import type { EventTimePage, TimeField } from "./event-time-control.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { PanelWindow } from "./event-panel-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
+import type { ReckoningWindow } from "./falling-reckoner-browser.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
@@ -288,7 +290,7 @@ export function startWallPage(browser: WallPageWindow) {
       pluginText: () => browser.fetch(wallScreensaverPluginPath, { cache: "no-store", signal: browser.AbortSignal.timeout(serverAnswerTimeout) })
         .then((reply) => reply.status === 200 ? reply.text() : undefined).catch(() => undefined),
     },
-  }, fallingPieces);
+  }, fallingPieces(workerReckoner(browser as unknown as ReckoningWindow, wallFallingWorkerPath)));
 
   connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
 }

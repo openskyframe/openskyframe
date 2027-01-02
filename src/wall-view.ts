@@ -53,6 +53,9 @@ export function pairingCodeExpiredPage(error?: PageError) {
 // source (ADR-0013), linked together with the line that hands them the page.
 export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstartWallPage(globalThis);\n";
 
+/** The worker that reckons the rounds of the built-in screensaver for a live wall page (ADR-0025). */
+export const fallingWorkerScript = linkBrowserScript("falling-round.worker.ts") + "\nreckonForPage(self);\n";
+
 /**
  * What an event form's page runs besides, from before its form: it shows the form when the wall script did not get as
  * far as undertaking to (browser/form-fallback.ts). It is a script of its own, inline, so that it is there whatever
