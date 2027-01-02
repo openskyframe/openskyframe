@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
-import { listFormFields, mealFormFields, monthRoomAttribute, wallFormFields, wallHooks, type MonthSpacing } from "../../src/browser/wall-markup.ts";
+import { listFormFields, mealFormFields, monthRoomAttribute, wallFormFields, wallHooks } from "../../src/browser/wall-markup.ts";
 import { listChangedMessage } from "../../src/lists-view.ts";
 import { largestEntryLength } from "../../src/meal-plan.ts";
 import { itemTextLength, listNameLength } from "../../src/shared-lists.ts";
@@ -244,11 +244,10 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
 // control's boundary, and the boundary of each entry, today, error and status message, against the colour behind it,
 // or, with `focused`, the focus outline of the control that has focus. Each finding names the element.
-// In a month whose weeks are lowest, as six of them are between widgets, the stylesheet draws the boundary of a date's
-// link round the number in it: there, and nowhere else, it is read at the number.
+// In the month the stylesheet draws the boundary of a date's link round the number in it, and that of an event and of
+// "+N more" round its link, or round its words where it has none: there, and nowhere else, it is read at what is inside.
 function forcedColoursFindings(page: Page, focused = false) {
-  const lowest: MonthSpacing[] = ["close", "numbers"];
-  return page.evaluate(({ focused, lowestWeeks }) => {
+  return page.evaluate(({ focused, moreOnDate }) => {
     const parse = (value: string) => {
       const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
       return [numbers[0], numbers[1], numbers[2], value.startsWith("rgba") ? numbers[3] : 1];
@@ -289,7 +288,9 @@ function forcedColoursFindings(page: Page, focused = false) {
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && !element.closest("[inert]") && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
-        const drawn = element.matches("td > a") && element.closest(lowestWeeks) && element.querySelector(":scope > .day-number") || element;
+        const inside = element.matches("td > a") ? [".day-number"] : !element.matches("td .events > li") ? []
+          : element.matches(moreOnDate) ? ["a", "span"] : ["strong > a", "strong"];
+        const drawn = inside.map((each) => element.querySelector(`:scope > ${each}`)).find((each) => each) ?? element;
         const style = getComputedStyle(drawn);
         const sides = ["top", "right", "bottom", "left"].map((side) => ({
           side, style: style.getPropertyValue(`border-${side}-style`), width: parseFloat(style.getPropertyValue(`border-${side}-width`)),
@@ -298,7 +299,7 @@ function forcedColoursFindings(page: Page, focused = false) {
         const weak = sides.filter(({ style, width, reached }) => ["none", "hidden"].includes(style) || width < 1 || reached < 3);
         return weak.length ? [`${describe(element)} has no boundary on its ${weak.map(({ side, reached }) => `${side} (${reached.toFixed(2)}:1)`).join(", ")}`] : [];
       });
-  }, { focused, lowestWeeks: lowest.map((spacing) => `.calendar[${monthRoomAttribute}="${spacing}"]`).join(", ") });
+  }, { focused, moreOnDate: `[${wallHooks.moreOnDate}]` });
 }
 
 // Each screen where focus is followed by keyboard through every control with forced colours emulated.
@@ -431,8 +432,9 @@ const eventActions = (wall: Page) => [
 const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
 // The months the walk looks at widgets and meals in, and the week it plans its dinner in, whatever the date today. They
 // are past, so the event in progress now is never in them: between two regions, or beside an event, "+N more" may take a
-// meal's or an event's place. The first has six weeks and no event. The second has five, and one event, which the walk
-// stores on another date of the week of the dinner, so that its views show a meal and an event.
+// meal's or an event's place. The first has six weeks, and two events on one date, which the walk stores so that the
+// date has a "+N more". The second has five, and one event, which the walk stores on another date of the week of the
+// dinner, so that its views show a meal and an event.
 const lowWeeksMonth = "/wall/calendar?month=2026-08";
 const plannedMonth = "/wall/calendar?month=2026-09";
 const plannedWeek = "/wall/meals?week=2026-09-06";
@@ -1546,9 +1548,9 @@ const entries: Entry[] = [
   } },
   // The meals widget (#180): the administrator places one in the left region, and the calendar page says that nothing
   // is planned today and leads to the meal plan; its other state is below, once a meal is planned. The month has six
-  // weeks, which are so low between two regions that a date's boundary moves from its link to its number with forced
-  // colours (forcedColoursFindings).
-  { screen: "month view with a meals widget and nothing planned", address: "/wall/calendar", async arrive({ admin, wall, origin }) {
+  // weeks, which are so low between two regions that the date with two events has room for one of them at the most: its
+  // "+N more" is measured there, with forced colours too (forcedColoursFindings).
+  { screen: "month view with a meals widget and nothing planned", address: "/wall/calendar", async arrive({ admin, wall, origin, dataDirectory }) {
     await admin.goto(origin + "/admin/layout");
     await admin.getByRole("button", { name: "Turn on the left region" }).click();
     await admin.getByLabel("Widget to add to the left region").selectOption({ label: "Meals today" });
@@ -1558,10 +1560,16 @@ const entries: Entry[] = [
     await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
     // The pointer is where it last pressed: moved off, so that no widget of the calendar page fades under it as it is read.
     await wall.mouse.move(0, 0);
+    withDatabase(dataDirectory, (database) => database.exec(`
+      INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('7a8b9c0d-0003-4f60-8a9b-1c2d3e4f5a6b', 'timed', '2026-08-12T15:00:00.000Z', '2026-08-12T16:00:00.000Z', 'Swimming', '', '', 'America/Chicago'),
+          ('7a8b9c0d-0004-4f60-8a9b-1c2d3e4f5a6b', 'timed', '2026-08-12T17:00:00.000Z', '2026-08-12T18:00:00.000Z', 'Optician', '', '', 'America/Chicago');
+    `));
     await wall.goto(origin + lowWeeksMonth);
     await wall.getByText("Nothing planned today.").waitFor();
     await wall.locator(`.calendar:is([${monthRoomAttribute}="close"], [${monthRoomAttribute}="numbers"])`).waitFor();
-    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })),
+      await target(wall.getByRole("link", { name: /^\+\d more: \d events?, Wednesday, August 12$/ })));
     return wall;
   } },
   // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.

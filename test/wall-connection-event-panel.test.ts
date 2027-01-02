@@ -167,6 +167,24 @@ test("a revoked pairing takes the panel and the calendar behind it off the scree
   assert.equal(restricted.page.panel.discarded, "every draft of the event");
 });
 
+test("a revoked pairing has every draft forgotten before the page waits for anything or leaves, and nothing done to the page after that keeps one", async () => {
+  const { page, storage, told, nextRequest } = await openPanel();
+  const asked = await nextRequest();
+  // Another page of the display has the lock on what the display keeps, which the page waits for before it leaves.
+  storage.holdLock();
+  asked.reply(403, "");
+  await settled();
+  assert.deepEqual(told(), ["hide"]);
+  assert.deepEqual([page.draftsForgotten(), page.panel.keptDraft], [true, undefined]);
+  page.dismiss("keeps the draft");
+  page.pressSubmit();
+  await settled();
+  storage.letGoOfLock();
+  await settled();
+  assert.deepEqual(told(), ["hide", "go to /wall"]);
+  assert.equal(page.panel.keptDraft, undefined);
+});
+
 test("an event that may not be shown any more takes the panel and the calendar behind it off the screen while the page the household pressed for is arriving, and the display goes to the calendar 30 seconds after a press that came to nothing", async () => {
   const { page, clock, network, told, nextRequest } = await openPanel();
   page.startLeaving();

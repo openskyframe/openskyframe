@@ -75,6 +75,35 @@ jobs:
         if: matrix.group == 'packaging'
         run: sh scripts/check.sh packaging kiosk
 
+  # The server's fast tests on the lowest Node that package.json allows, where the "22" of the checks job is the newest
+  # 22: a query that only the lowest version refuses would otherwise pass (#572, ADR-0016). One job runs the groups one
+  # after another, each under its own limit of 5 minutes, all but the packaging group and the kiosk group.
+  # test/node-runtime.test.ts holds the version to package.json, and test/check-groups.test.ts the groups.
+  lowest-node:
+    runs-on: ubuntu-24.04
+    # The five groups take about 10 minutes together, so this limit is reached only when something else hangs.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.18.0"
+      - name: Install Node dependencies
+        run: npm ci
+      # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
+      - name: Install a stock age tool
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends age
+      - name: Application tests of every group but packaging and kiosk, and the typecheck in one group
+        run: |
+          result=0
+          for group in server household wall falling-pieces falling-views; do
+            npm run "check:$group" || result=1
+          done
+          exit "$result"
+
   # The Firefox suite, one job for each group of its files and each Node of the checks job. Each group's command stops
   # itself after 10 minutes, so a group runs alone where the whole suite would come near that limit (#303).
   firefox:

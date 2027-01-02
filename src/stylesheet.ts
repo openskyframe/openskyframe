@@ -1187,6 +1187,8 @@ button, .cancel, .event-actions a, section > a, .actions a, .list-items a { disp
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
+/* A link whose page the server is asked for before this one is left: a dashed ring in it, in every colour scheme. */
+a[aria-busy="true"] { outline: 3px dashed currentColor; outline-offset: -6px; }
 button.delete-event, button.delete-profile { background: var(--color-error); }
 button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
 button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
@@ -1494,15 +1496,18 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .wall-calendar header > .error { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
-  td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
-  /* Where a week holds a number and no more, the number's edge is its own, inside its height. */
-  ${monthLaid("close", "numbers")} td > a { border: 0; }
-  ${monthLaid("close", "numbers")} td > a .day-number { border: 1px solid; }
-  ${monthLaid("close", "numbers")} .events > li${moreOnDate} { border: 0; }
-  ${monthLaid("close", "numbers")} .events > li${moreOnDate} > :is(a, span) { border: 1px solid; }
+  .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
+  /* In the month a boundary takes no room from a week, which holds as many events as with other colours: a number's, an
+     event's and that of "+N more" lie inside their height, an event's round its link, or round its words on the
+     disconnected calendar, which has no links. So does today's in the last week, whose foot is the calendar's edge. */
+  td .events > li { border: 0; }
+  td > a .day-number, td .events > li > strong:not(:has(> a)), .events > li${moreOnDate} > span { border: 1px solid; }
+  td .events > li > strong { border-radius: inherit; }
+  table:has(tr:last-child > td .day-number[aria-current]) { margin-bottom: -1px; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   /* The chosen half of the day, length or day of the month, whose filling is not drawn. */
   .event-time-control button[aria-pressed="true"] { border-width: 4px; }
+  .event-ends-early { border: 1px solid; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
   :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }

@@ -231,6 +231,8 @@ const replacedKey = "openskyframe.wall.replacedAt";
 function openLiveWallPage(script: string, page: {
   elements: Record<string, object>;
   stored?: Map<string, string>;
+  /** What the browser keeps for this window alone. */
+  session?: Map<string, string>;
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
@@ -243,7 +245,7 @@ function openLiveWallPage(script: string, page: {
 }) {
   const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
-  const session = new Map<string, string>();
+  const session = page.session ?? new Map<string, string>();
   const opened: string[] = [];
   const timers: { action: () => void; delay: number }[] = [];
   const listeners: { type: string; listener: (event: object) => void }[] = [];
@@ -280,7 +282,7 @@ function openLiveWallPage(script: string, page: {
   return { stored, session, opened, timers, happens };
 }
 
-test("the wall script on the connect page clears the kept snapshot and offers the server address the wall display last used", async (t) => {
+test("the wall script on the connect page clears the kept snapshot and every event draft, and offers the server address the wall display last used", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const addressField = { value: "" };
   const stored = new Map([
@@ -288,14 +290,16 @@ test("the wall script on the connect page clears the kept snapshot and offers th
     ["openskyframe.serverUrl", origin],
   ]);
 
+  const session = new Map([["openskyframe.wall.eventDrafts", JSON.stringify({ '["","",""]': { units: ["title"], entries: [["title", "Typed"]], typedStarts: [], keptAt: noon, sent: false } })]]);
   openLiveWallPage(wallScript, {
     elements: { "[data-clear-calendar-snapshot]": {}, 'input[name="serverUrl"]': addressField },
-    stored,
+    stored, session,
   });
   await settled();
 
   assert.equal(addressField.value, origin);
   assert.equal(stored.has(snapshotKey), false);
+  assert.equal(session.has("openskyframe.wall.eventDrafts"), false);
 });
 
 test("the wall script on the connect page opened with the address the packaged client's setup screen handed over submits it at once, and otherwise waits", async (t) => {

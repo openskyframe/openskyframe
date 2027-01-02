@@ -133,6 +133,9 @@ type Point = readonly [x: number, y: number];
  * in the window. Playwright itself offers only a tap (`touchscreen.tap`), which it makes of the same two messages to
  * Firefox: this sends them, and the two others there are, through the Playwright version package.json pins. A panel's own
  * gestures, such as the long press that opens something or a swipe that pans, are made below this and do not come of it.
+ *
+ * The first finger has the pointer id 0 here, which is the mouse's. A touch screen's fingers never have it: Firefox
+ * counts them from 1. It matters to a page that listens for a pointer that leaves: see `holdButton`.
  */
 export function fingersOn(page: Page) {
   type Session = { send(message: "Page.dispatchTouchEvent", touch: { type: string; modifiers: number; touchPoints: { x: number; y: number }[] }): Promise<unknown> };
@@ -141,6 +144,49 @@ export function fingersOn(page: Page) {
   const tells = (type: string) => (...fingers: Point[]) =>
     session.send("Page.dispatchTouchEvent", { type, modifiers: 0, touchPoints: fingers.map(([x, y]) => ({ x, y })) });
   return { press: tells("touchStart"), move: tells("touchMove"), lift: tells("touchEnd"), cancel: tells("touchCancel") };
+}
+
+/**
+ * A finger for a button that does something while it is held: `press` puts it on the button's middle, and `reaches` waits
+ * for what the page makes of that, which fails with what was under the finger and the last the page heard of any pointer.
+ *
+ * The mouse is put there first. Firefox goes on telling the page where the mouse is, at the place of the last tap, whenever
+ * the page has been drawn anew under it. With the finger's own id (`fingersOn`) that says the finger has left the button.
+ */
+export async function holdButton(page: Page, button: Locator) {
+  // All that a tap waits for, without the tap: the button stands still, in view, with nothing over it.
+  await button.tap({ trial: true });
+  const box = await button.boundingBox();
+  assert.ok(box);
+  const at: Point = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(...at);
+  await page.evaluate(() => {
+    const heard: string[] = [];
+    Object.assign(globalThis, { pointersHeard: heard });
+    for (const type of ["pointerdown", "pointerup", "pointercancel", "pointerout"]) addEventListener(type, (event) => {
+      const { pointerId, pointerType, clientX, clientY, target } = event as PointerEvent;
+      const on = target instanceof Element ? target.getAttribute("aria-label") ?? target.className : "the page";
+      heard.push(`${type} of ${pointerType} ${pointerId} at ${clientX},${clientY} on "${on}"`);
+    }, true);
+  });
+  const fingers = fingersOn(page);
+  return {
+    at,
+    press: () => fingers.press(at),
+    move: (to: Point) => fingers.move(to),
+    lift: (from: Point = at) => fingers.lift(from),
+    async reaches(what: string, isReached: () => Promise<unknown>) {
+      try {
+        await isReached();
+      } catch (error) {
+        const told = await page.evaluate(([x, y]) => {
+          const under = document.elementFromPoint(x, y);
+          return `under the finger: "${under?.getAttribute("aria-label") ?? under?.className}"; pointers heard: ${(globalThis as unknown as { pointersHeard?: string[] }).pointersHeard?.slice(-4).join("; ") || "none"}`;
+        }, [...at]);
+        throw new Error(`Held at ${at}, the button did not reach ${what}; ${told}`, { cause: error });
+      }
+    },
+  };
 }
 
 /** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */

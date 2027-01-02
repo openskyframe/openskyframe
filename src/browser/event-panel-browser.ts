@@ -3,6 +3,7 @@
 // Browser source (ADR-0013). The page behaviours start it before those of the form's fields, and hand it to the connection
 // module's browser adapter, since the module decides whether the panel closes. The Firefox suite is what proves it.
 import { draftIn, isChanged, putDraft, restoredMessages } from "./event-drafts.ts";
+import { showLinkTrying } from "./pressed-link.ts";
 import { changeScopes } from "./wall-addresses.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { DraftField, DraftSubject, eventDrafts } from "./event-drafts.ts";
@@ -19,6 +20,7 @@ type PanelElement = {
   hasAttribute(name: string): boolean;
   getBoundingClientRect(): { left: number; top: number; right: number; bottom: number };
   setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
   addEventListener(type: string, listener: (event: PanelEvent) => void): void;
   focus(options: { preventScroll: boolean; focusVisible: boolean }): void;
 };
@@ -33,7 +35,7 @@ const headingId = "panel-heading";
 const restoredId = "panel-draft-restored";
 
 /** What the connection module's browser adapter needs of the panel. */
-export type OpenedPanel = Pick<EventPanel, "draftAfterLostAnswer" | "keepDraft" | "discardDraft" | "onDismiss"> & {
+export type OpenedPanel = Pick<EventPanel, "draftAfterLostAnswer" | "keepDraft" | "discardDraft" | "onDismiss" | "showTrying"> & {
   /** Takes the panel, and what dims the calendar behind it, off the screen. */
   takeOff(): void;
   focusHeading(): void;
@@ -155,6 +157,7 @@ export function openEventPanel(browser: PanelWindow, drafts: ReturnType<typeof e
             listener("discards the draft");
           });
         },
+        showTrying(trying) { if (cancel) showLinkTrying(cancel, trying); },
         takeOff() { outside.hidden = true; },
         focusHeading() { heading.focus({ preventScroll: true, focusVisible: false }); },
         lastUsedKeys: () => usedKeys,
