@@ -68,7 +68,7 @@ async function open(view: RenderedView, { worker = "refused" }: { worker?: Worke
   if (worker === "ready" || worker === "refused") await answerChecks();
   let read = 0;
   return {
-    clock, network, page, answerChecks, pass,
+    storage, clock, network, page, answerChecks, pass,
     failChecks: () => settleChecks((check) => check.fail()),
     /** The requests for a pressed page. */
     tries: () => network.requests.filter((request) => !isCheck(request)),
@@ -312,6 +312,49 @@ test("an event panel that cannot be closed without the server, with Cancel, Esca
       await settled();
       assert.deepEqual([wall.page.panel.closed, wall.page.panel.keptDraft], [true, dismissal === "keeps the draft" ? typed : undefined]);
     }
+  }
+});
+
+test("a pairing revoked while the way out of an event panel is tried has every draft forgotten before the page waits for anything or leaves, and the try that fails after that keeps none", async () => {
+  for (const dismissal of dismissals) {
+    const wall = await open(editForm);
+    Object.assign(wall.page.form.fields, typed);
+    await wall.pass(13_000);
+    wall.told();
+    wall.page.dismiss(dismissal);
+    await wall.pass(2_000);
+    const check = wall.network.requests.at(-1)!;
+    assert.match(check.url, /^\/wall\/snapshot/);
+    // Another page of the display has the lock on what the display keeps, which the page waits for before it leaves.
+    wall.storage.holdLock();
+    check.reply(403);
+    await settled();
+    assert.deepEqual([wall.told(), wall.page.draftsForgotten(), wall.page.panel.keptDraft, wall.page.tried()], [["hide"], true, undefined, []], dismissal);
+    wall.tries()[0].fail();
+    await settled();
+    wall.page.dismiss(dismissal);
+    await settled();
+    wall.storage.letGoOfLock();
+    await settled();
+    assert.deepEqual([wall.told(), wall.tries().length, wall.page.panel.keptDraft], [[`go to ${wallPairingPath}`], 1, undefined], dismissal);
+  }
+});
+
+test("a pairing that turns out to be revoked after an event panel could not be closed takes the draft along that was kept of it, and a way out pressed after that keeps none", async () => {
+  for (const dismissal of dismissals) {
+    const wall = await open(editForm);
+    Object.assign(wall.page.form.fields, typed);
+    wall.page.dismiss(dismissal);
+    wall.tries()[0].fail();
+    await settled();
+    assert.deepEqual(wall.page.panel.keptDraft, typed);
+    wall.told();
+    await wall.pass(3_000);
+    wall.network.requests.at(-1)?.reply(403);
+    await settled();
+    wall.page.dismiss(dismissal);
+    await settled();
+    assert.deepEqual([wall.told(), wall.tries().length, wall.page.draftsForgotten(), wall.page.panel.keptDraft], [["hide", `go to ${wallPairingPath}`], 1, true, undefined], dismissal);
   }
 });
 

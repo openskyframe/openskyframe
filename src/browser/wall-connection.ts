@@ -498,6 +498,11 @@ export type WallPage = {
    * browser does not open the link then.
    */
   onLinkPress(listener: (pressed: PressedLink) => boolean): void;
+  /**
+   * Forgets every event draft this window keeps, and keeps none from now on: the pairing was revoked. The page does so
+   * itself before it leaves, since the script of the pairing page comes after that page is shown, or not at all.
+   */
+  forgetDrafts(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
 };
