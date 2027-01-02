@@ -24,7 +24,7 @@ async function wallWithDentist(t: TestContext) {
       .run(eventId, "2027-06-09T14:00:00.000Z", "2027-06-09T15:00:00.000Z");
   });
   const rename = (title: string) => withDatabase(dataDirectory, (database) => {
-    database.prepare("UPDATE native_calendar_events SET title = ? WHERE id = ?").run(title, eventId);
+    database.prepare("UPDATE native_calendar_events SET title = ?, revision = ? WHERE id = ?").run(title, `named ${title}`, eventId);
   });
   // A page of the display on which no wall script runs.
   const other = await display.newPage();
@@ -43,13 +43,13 @@ async function nextCheck(wall: Page) {
   await (await checked).finished();
 }
 
-/** Has the wall display's browser refuse the service worker from now on, and forget the one it has. */
-async function refuseServiceWorker(wall: Page, other: Page) {
+/** Has the wall display's browser refuse the service worker from now on, and forget the one it has: in this window, or in every one of `windows`. */
+async function refuseServiceWorker(wall: Page, other: Page, windows: Pick<Page, "addInitScript"> = wall) {
   await wall.goto("about:blank");
   await other.evaluate(async () => {
     for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
   });
-  await wall.addInitScript(() => {
+  await windows.addInitScript(() => {
     // The test's clock counts from before the page, and the page tells by this when it was asked for.
     const [now, opened] = [performance.now.bind(performance), performance.now()];
     performance.now = () => now() - opened;
@@ -279,4 +279,54 @@ test("with its service worker refused and the server stopped an event form opene
     await wall.getByRole("link", { name: "Cancel", exact: true }).tap();
     await wall.waitForURL(origin + week);
   }
+});
+
+test("with its service worker refused View calendar in another tab opens another tab, with the server there or stopped, and the form keeps what was typed; each press that gets no answer is told", { timeout: 120_000 }, async (t) => {
+  const { wall, other, display, origin, rename, stopServer } = await wallWithDentist(t);
+  await refuseServiceWorker(wall, other, display);
+  const checked = firstCheck(wall);
+  await wall.goto(origin + month);
+  await (await checked).finished();
+  await wall.locator("main").getByRole("link", { name: "Dentist" }).first().tap();
+  const formChecked = firstCheck(wall);
+  await wall.getByRole("link", { name: "Edit", exact: true }).tap();
+  await (await formChecked).finished();
+  await wall.waitForLoadState("networkidle");
+  const title = wall.getByLabel("Title");
+  await title.fill("Typed");
+  const form = wall.url();
+  rename("Dentist, 4 pm");
+  await nextCheck(wall);
+  await wall.getByText("Another wall display changed this event.", { exact: true }).waitFor();
+  const stays = async (when: string) => assert.deepEqual([wall.url(), await title.inputValue(), await title.isVisible(), await wall.locator("a[aria-busy]").count()],
+    [form, "Typed", true, 0], when);
+  const openOther = async () => {
+    const opened = display.waitForEvent("page");
+    await wall.getByRole("link", { name: "View calendar in another tab", exact: true }).tap();
+    return opened;
+  };
+
+  const calendar = await openOther();
+  await calendar.waitForURL(origin + month);
+  await event(calendar, "Dentist, 4 pm").waitFor();
+  await stays("with the server there");
+  await calendar.close();
+
+  await stopServer();
+  await (await openOther()).close();
+  await stays("with the server stopped");
+
+  // The line has the same words after each try, and is put there anew for a screen reader.
+  await wall.evaluate(() => {
+    const told: string[] = [];
+    Object.assign(globalThis, { told });
+    const status = document.querySelector("main [role=status]")!;
+    new MutationObserver(() => told.push(status.querySelector("span")!.textContent!)).observe(status, { childList: true, characterData: true, subtree: true });
+  });
+  for (let tries = 1; tries <= 2; tries++) {
+    await wall.keyboard.press("Escape");
+    await wall.waitForFunction((count) => (globalThis as unknown as { told: string[] }).told.length === count, tries);
+    await stays(`after try ${tries}`);
+  }
+  assert.deepEqual(await wall.evaluate(() => (globalThis as unknown as { told: string[] }).told), Array(2).fill("Calendar connection lost. Saving is unavailable."));
 });
