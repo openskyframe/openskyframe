@@ -31,6 +31,12 @@ test("each group runs the files of its own list and stops itself after 10 minute
   assert.deepEqual(readdirSync(new URL("groups/browser/", import.meta.url)).sort(), groups.map((group) => `${group}.txt`).sort());
 });
 
+test("the README names the command of every group, and no other", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const named = Array.from(readme.matchAll(/`npm run test:browser:([a-z-]+)`/g), ([, group]) => group);
+  assert.deepEqual([...new Set(named)].sort(), [...groups].sort());
+});
+
 test("every file of the Firefox suite is in exactly one group", () => {
   assert.ok(groups.length > 1, "Expected the Firefox suite in more than one group");
   const grouped = groups.flatMap(filesOf);
