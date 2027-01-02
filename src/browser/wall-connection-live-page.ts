@@ -15,7 +15,7 @@ import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
 import type { MealPlanReply } from "./meal-plan-reply.ts";
 import type { SnapshotReply } from "./snapshot-reply.ts";
-import type { WallDisplayAdapters } from "./wall-connection.ts";
+import type { EventPanel, PressedLink, WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
 export type PageOutcome = "stay" | "reload" | { goTo: string; keepsPlace?: true };
@@ -147,11 +147,16 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // Whether there is a disconnected calendar page to go to, and the wait for the service worker that has it.
   let canGoDisconnected = false;
   let stopWaitingForWorker = (): void => undefined;
+  let giveUpOnWorker = (): void => undefined;
   // Whether the checks have begun.
   let checking = false;
   // The server was lost with no such page to go to: nothing of the page is left on the screen, which says so. It asks on, and
   // is opened anew once the server answers.
   let saysConnectionLost = false;
+  // The page says that what it shows is not shown. It opens that again by itself, and here it does no more than see to presses.
+  let saysNotShown = false;
+  // The press whose page the server is being asked for before this one is left for it: the latest.
+  let trying: PressedLink | undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
   function startLeaving(takeOffScreen = () => page.hide()) {
@@ -194,6 +199,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
    * for a page of which something may stay on screen until then.
    */
   function leave(url?: string, keepsPlace?: true, takeOffScreen?: () => void) {
+    endTry();
     startLeaving(takeOffScreen);
     // Nothing of a page that was held while the display was idle can be used. Should the browser not leave it after
     // all, the page asks again, and the answer replaces it.
@@ -233,6 +239,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
 
   /** Has the page say that what it shows is not shown. Nothing that was to become of it is followed after that. */
   function sayNotShown(say: () => void) {
+    saysNotShown = true;
     held = undefined;
     startLeaving(() => undefined);
     idleness?.giveTouchesToPage();
@@ -375,6 +382,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
    * That does not wait for a touch: the picture shows the calendar too.
    */
   async function returnToPairing() {
+    endTry();
     lastReply = undefined;
     if (idleness?.holdsPage()) hideHeld();
     startLeaving();
@@ -534,6 +542,59 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     return true;
   }
 
+  /** The browser is about to leave the page, for what the household pressed. */
+  function pressBegins() {
+    timesAboutToLeave++;
+    // A page that leaves by itself asks no more.
+    if (!leaving) pressArrivesUntil ??= clock.monotonic() + longestDeparture;
+  }
+
+  /**
+   * Whether a pressed page is asked for before this one is left for it. With no service worker ready the browser would show
+   * a page of its own in place of one that does not come, and nothing returns from there. A page that leaves already is
+   * leaving for something the server has just sent.
+   */
+  const triesPresses = () => canWorkDisconnected && !canGoDisconnected && (!leaving || saysNotShown);
+
+  function endTry() {
+    trying?.showTrying(false);
+    trying = undefined;
+  }
+
+  /**
+   * Opens a pressed page once the server has answered a request for it. Until then the press counts as one whose page is
+   * arriving: no check replaces the page. If the server does not answer, it is lost, as it is when a check fails, and
+   * `unanswered` is called before the page says so. A later press takes the place of this one.
+   */
+  async function tryPress(pressed: PressedLink, unanswered?: () => void) {
+    if (trying?.url === pressed.url) return;
+    endTry();
+    trying = pressed;
+    pressed.showTrying(true);
+    pressBegins();
+    let answered = true;
+    try {
+      await (await network.request({ url: pressed.url, timeout: serverAnswerTimeout })).text();
+    } catch {
+      answered = false;
+    }
+    if (trying !== pressed) return;
+    endTry();
+    // The service worker that got ready meanwhile answers for the server.
+    if (answered || canGoDisconnected) {
+      pressed.open();
+      return;
+    }
+    pressArrivesUntil = undefined;
+    if (!leaving) {
+      unanswered?.();
+      loseConnection();
+      giveUpOnWorker();
+      if (checking && !leaving && !asking) waitForNextRequest();
+    }
+    page.sayServerUnreachable();
+  }
+
   /** Calls `isLate` once the page has waited, awake, for longer than what it waits for ever takes. Returns what calls that off. */
   function waitTooLong(isLate: () => void) {
     let looks = 0;
@@ -578,6 +639,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
         stopWaitingForWorker();
         resolve();
       };
+      giveUpOnWorker = settle;
       ready.then(() => {
         canGoDisconnected = true;
         settle();
@@ -618,16 +680,21 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
 
   page.listen((happened) => {
     if (happened === "about to leave") {
-      timesAboutToLeave++;
-      // A page that leaves by itself asks no more.
-      if (!leaving) pressArrivesUntil ??= clock.monotonic() + longestDeparture;
+      endTry();
+      pressBegins();
     } else if (happened === "put away") {
+      endTry();
       if (held) hideHeld();
       else page.hide();
     } else if (happened === "restored") leave(live.restoredAt);
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
+  page.onLinkPress((pressed) => {
+    if (!triesPresses()) return false;
+    void tryPress(pressed);
+    return true;
+  });
   const opened = live.open && canWorkDisconnected ? live.open() : openAndReveal();
   // Without the disconnected calendar page the live page is the server's own: it is shown and never asks.
   if (disconnectedPageReady !== undefined) {
@@ -652,6 +719,13 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
       return askServer();
     },
     leave,
+    /** Closes an event panel, over the calendar view at `url` that it leads back to. One that cannot be closed keeps its draft. */
+    close(url: string, panel: EventPanel) {
+      // A change that was sent meanwhile is not closed over.
+      const open = () => { if (!live.isSendingChange?.()) leave(url, true, panel.close); };
+      if (triesPresses()) void tryPress({ url, open, showTrying: panel.showTrying }, () => panel.keepDraft());
+      else open();
+    },
     sendingRequest: () => sendingRequest(),
   };
 }

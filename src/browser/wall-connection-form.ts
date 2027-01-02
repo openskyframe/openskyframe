@@ -402,7 +402,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     if (saving || sentNatively || post.onItsWay() !== undefined || live.isLeaving() || returnView === undefined) return;
     if (dismissal === "keeps the draft") panel.keepDraft();
     else panel.discardDraft();
-    live.leave(calendarViewUrl(returnView), true, panel.close);
+    live.close(calendarViewUrl(returnView), panel);
   });
 
   // Without the disconnected calendar page the form is the server's own: the browser sends it.

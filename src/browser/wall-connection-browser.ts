@@ -25,6 +25,7 @@ import type {
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
+import { linkFollowed, showLinkTrying } from "./pressed-link.ts";
 import { controlToFocus, forgetFocusLeft, leaveFocusOn, rememberEntry } from "./focus-return.ts";
 import type { eventDrafts } from "./event-drafts.ts";
 import type { OpenedPanel } from "./event-panel-browser.ts";
@@ -108,6 +109,7 @@ export type BrowserWindow = {
   URLSearchParams: new (fields: unknown) => { toString(): string };
   location: {
     replace(url: string): void;
+    assign(url: string): void;
     reload(): void;
     pathname: string;
     search: string;
@@ -1216,6 +1218,8 @@ function addressOf({ location }: BrowserWindow) {
   return location.pathname + location.search;
 }
 
+const serverUnreachable = "The local server is unreachable.";
+
 /** What the module needs of the event drafts. */
 type WindowDrafts = Pick<ReturnType<typeof eventDrafts>, "forgetAll">;
 
@@ -1390,9 +1394,12 @@ function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: 
         leaveFocus();
       },
       onDismiss: opened.onDismiss,
+      showTrying: opened.showTrying,
     };
     view.panel = panel;
   }
+  /** On a page that says that the connection is lost, or that its calendar is not shown: the line under its heading. */
+  let lossLine: PageElement | null = null;
   /** Has the root element state this under this name, or nothing under it. */
   function stateOnRoot(hook: string, value: string | undefined) {
     const root = browser.document.documentElement;
@@ -1418,7 +1425,10 @@ function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: 
       for (const [hook, value] of idleSettingsAttributes(settings)) stateOnRoot(hook, value);
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
-    sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },
+    sayCalendarNotShown() {
+      putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes });
+      lossLine = browser.document.querySelector("main .connection");
+    },
     sayConnectionLost() {
       hideEverything();
       const centre = formPage ?? hidden;
@@ -1434,7 +1444,7 @@ function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: 
       message.className = "connection";
       message.setAttribute(wallHooks.connectionMessage, "");
       message.setAttribute("role", "status");
-      message.textContent = "The local server is unreachable.";
+      message.textContent = serverUnreachable;
       if (sheet) {
         for (const beside of Array.from(centre.querySelectorAll(":scope > :not(.brand)"))) if (beside !== sheet) beside.remove();
         sheet.replaceChildren(heading, message);
@@ -1446,6 +1456,20 @@ function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: 
       }
       document.title = "Connection lost \u00b7 OpenSkyframe";
       centre.hidden = false;
+      lossLine = message;
+    },
+    // Put there anew, the same words are told again.
+    sayServerUnreachable() { if (lossLine) lossLine.textContent = serverUnreachable; },
+    onLinkPress(listener) {
+      browser.document.addEventListener("click", (event) => {
+        const followed = linkFollowed(event as unknown as Parameters<typeof linkFollowed>[0]);
+        if (!followed) return;
+        const { link, url } = followed;
+        // One that was opened by the page before it is not told of as it opens, and is from now on.
+        lossLine?.setAttribute("role", "status");
+        const taken = listener({ url, open: () => browser.location.assign(url), showTrying: (trying) => showLinkTrying(link, trying) });
+        if (taken) (event as unknown as { preventDefault(): void }).preventDefault();
+      });
     },
     reveal() {
       if (form) {

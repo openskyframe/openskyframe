@@ -1173,6 +1173,8 @@ button, .cancel, .event-actions a, section > a, .actions a, .list-items a { disp
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
+/* A link whose page the server is asked for before this one is left: a dashed ring in it, in every colour scheme. */
+a[aria-busy="true"] { outline: 3px dashed currentColor; outline-offset: -6px; }
 button.delete-event, button.delete-profile { background: var(--color-error); }
 button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
 button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
