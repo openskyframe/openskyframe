@@ -68,6 +68,7 @@ export const unwalkedPages: readonly Exception[] = [
   { address: "/admin/wall-pin", reason: `Answers with a redirect to Household administration with the wall PIN set, which the walk opens; ${administrationRefusal}.` },
   { address: "/admin/wall-pin/remove", reason: "Answers with a redirect to Household administration, which the walk opens, and has no refusal of its own." },
   { address: "/sign-out", reason: "Always answers with a redirect to the sign-in page, which the walk opens." },
+  { address: "/wall/pairing-code", reason: "Answers with a redirect to the pairing page with the new code, which the walk opens; refused, as too many wall displays wait or an update pauses writes, it answers with the page it was sent from, the code's or the expired code's, which the walk opens too, with an error line as the walk opens it on the connect page when too many wait." },
   { address: "/wall/meals/overlay", reason: `Answers with a redirect to the calendar view it was sent from, which the walk opens with meals shown; refused, it answers with "Meals not shown or hidden" in the page shell, as the walk's refusal entries are drawn, with a link back to that calendar view.` },
 ];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();

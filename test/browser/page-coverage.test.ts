@@ -6,7 +6,7 @@ import { prepareSharedLists } from "../../src/shared-lists.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { auditedBeyondTheWalk } from "./accessibility-audit.ts";
 import { assertEveryPageIsOpened, browserVisitor, servedPages, type PageAddress, type Visitor } from "./page-coverage.ts";
-import { allowWallEditing, claimHousehold, pairWall, unclaimedHousehold } from "./support.ts";
+import { allowWallEditing, approveShownPairingCode, claimHousehold, unclaimedHousehold } from "./support.ts";
 import { unwalkedPages, walkedPages } from "./touch-target-walk.ts";
 
 /** A fixture application: a page for each address, each a body of links and forms; an address it does not have is answered as plain text. */
@@ -65,7 +65,7 @@ test("the check fails on an exception without its reason, and on one for a page 
  */
 const unauditedPages = unwalkedPages.filter(({ address }) => !auditedBeyondTheWalk.has(address));
 
-test("every page the application serves, to an unclaimed installation, a browser that is not signed in or paired, the administrator and a paired wall display, is opened by the touch-target walk and by the automated audit, or has its written reason not to be", { timeout: 120_000 }, async (t) => {
+test("every page the application serves, to an unclaimed installation, a browser that is not signed in or paired, a wall display waiting for approval, the administrator and a paired wall display, is opened by the touch-target walk and by the automated audit, or has its written reason not to be", { timeout: 120_000 }, async (t) => {
   const { admin, wall, origin, setupCode, dataDirectory, now } = await unclaimedHousehold(t);
   assert.ok(setupCode);
   const as = (name: string, page: Page) => browserVisitor(name, page.context(), origin);
@@ -77,7 +77,12 @@ test("every page the application serves, to an unclaimed installation, a browser
   await crawl([{ visitor: as("an unclaimed installation", admin), startAt: ["/", "/wall"] }]);
   await claimHousehold(admin, origin, setupCode);
   await crawl([{ visitor: as("a browser not signed in or paired", wall), startAt: ["/", "/wall"] }]);
-  await pairWall(admin, wall, origin);
+  await wall.goto(origin + "/wall");
+  await wall.getByLabel("Server URL").fill(origin);
+  await wall.getByRole("button", { name: "Connect display" }).click();
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  await crawl([{ visitor: as("a wall display waiting for approval", wall), startAt: ["/", "/wall"] }]);
+  await approveShownPairingCode(admin, wall);
   await allowWallEditing(admin);
   // A wall PIN, so that the navigation bar offers Edit layout; and a household with something of each kind, so that
   // each page that shows one links to that one's own pages: two profiles, a list with items checked and unchecked, a
