@@ -60,6 +60,8 @@ It needs no browser and no certificate setup: it accepts exactly the certificate
 
 The version is recorded in one place, `src/application-version.ts`. Run from the source directory, the server is a development build: it reports the package manifest's version with `-dev` appended. A release is assembled once into a release tree, from which the runtime image is built: `node packaging/release-tree.ts <destination> [--version-tag vX.Y.Z] [--commit <commit>]` copies the sources, the licence and a notices file, stamps the tag's version into the version file, and stamps the commit, or else the one checked out, as the build identity. Without a version tag the tree is a development build. A version never contains `+`.
 
+A build of `main` for a household's own machine takes a number of its own, one more than the build before it, so that the installed one can be told from the others: `node packaging/packages.ts <output directory> --architecture amd64 --version-tag v0.1.0-dev.10` builds version `0.1.0-dev.10`, whose packages are `0.1.0~dev.10`, above `0.1.0~dev` and below `0.1.0`. The number is given to the build alone: push no git tag for it, because a pushed `v*` tag publishes a release.
+
 The health reply carries the build identity, and the diagnostics report shows it, or says that none was supplied. A release tree carries its own. Run from the source directory, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit, for the server and for its commands alike.
 
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
