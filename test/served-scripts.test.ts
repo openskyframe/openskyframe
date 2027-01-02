@@ -253,6 +253,7 @@ function openLiveWallPage(script: string, page: {
     document: {
       documentElement: { dataset: page.root ?? {} }, hidden: page.hidden ?? false,
       querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {},
+      createElement: () => ({ classList: { add() {} }, setAttribute() {}, textContent: "" }),
     },
     location: { pathname: "/wall/calendar", search: "", hash: page.hash ?? "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
@@ -389,12 +390,17 @@ test("the wall script asks for a new pairing code by itself on the page of an ex
   }
 });
 
+// What the event form's own control for a day and a time asks of the editor. The fields here are in no label, so it
+// stands in for none of them: that is the Firefox suite's to show (test/browser/event-time.test.ts).
+const heardOfControls = { append() {}, addEventListener() {} };
+
 test("the wall script on an event editor shows the time fields of the chosen event type, and again when the browser shows the page", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const timed = { hidden: false, disabled: false, dataset: { eventKind: "timed" } };
   const allDay = { hidden: false, disabled: false, dataset: { eventKind: "all-day" } };
   const eventType = { value: "all-day", addEventListener() {} };
   const editor = {
+    ...heardOfControls,
     querySelector: (selector: string) => selector === 'select[name="kind"]' ? eventType : null,
     querySelectorAll: (selector: string) => selector === "[data-event-kind]" ? [timed, allDay] : [],
   };
@@ -412,7 +418,7 @@ test("the wall script on the add form shows the recurrence controls that the cho
   const { wallScript } = await servedToWallDisplay(t);
   const listeners: Record<string, (() => void)[]> = {};
   const field = (name: string, value: string) => ({
-    value, addEventListener(_type: string, listener: () => void) { (listeners[name] ??= []).push(listener); },
+    value, closest: () => null, addEventListener(_type: string, listener: () => void) { (listeners[name] ??= []).push(listener); },
   });
   const fields: Record<string, ReturnType<typeof field>> = {
     kind: field("kind", "timed"), startsAt: field("startsAt", "2027-05-31T09:00"), date: field("date", "2027-05-12"),
@@ -430,6 +436,7 @@ test("the wall script on the add form shows the recurrence controls that the cho
   const end = group([{ disabled: false }], "", [endDate, count]);
   const message = { hidden: false, textContent: "" };
   const editor = {
+    ...heardOfControls,
     querySelector(selector: string) {
       const named = selector.match(/^(?:select)?\[name="(\w+)"\]$/)?.[1];
       if (named) return fields[named] ?? null;
@@ -476,10 +483,11 @@ test("the wall script contains the behaviour that keeps an all-day event's lengt
 
   const heard: Record<string, (() => void)[]> = {};
   const field = (name: string, value: string) => ({
-    value, addEventListener(_type: string, listener: () => void) { (heard[name] ??= []).push(listener); },
+    value, closest: () => null, addEventListener(_type: string, listener: () => void) { (heard[name] ??= []).push(listener); },
   });
   const fields: Record<string, ReturnType<typeof field>> = { date: field("date", "2027-06-18"), lastDate: field("lastDate", "2027-06-20") };
   const editor = {
+    ...heardOfControls,
     querySelector: (selector: string) => fields[selector.match(/^\[name="(\w+)"\]$/)?.[1] ?? ""] ?? null,
     querySelectorAll: () => [],
   };

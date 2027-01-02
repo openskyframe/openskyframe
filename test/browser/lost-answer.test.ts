@@ -2,9 +2,9 @@
 // connection that dropped, a page that was left and a post that the browser sent itself. In a file apart from
 // review-changed-event.test.ts, so that the group of the disconnected calendar stays well under its limit.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { pairedEditingWall, replaceWithNewPage, testAdministratorPassword } from "./support.ts";
+import { pairedEditingWall, replaceWithNewPage, serverSilentAfterPress, testAdministratorPassword } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
 
@@ -44,6 +44,19 @@ async function loseNextAnswer(display: BrowserContext, answeredInstead?: number)
     else await route.fulfill({ status: answeredInstead, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
   });
   return () => stored;
+}
+
+/**
+ * Saves the series form, which the server stores and then answers nothing until the form says so. The service worker
+ * sends this post (#472), where a route of the browser's context does not see it, so its answer is lost at the server.
+ */
+async function saveSeriesAndLoseAnswer(t: TestContext, wall: Page) {
+  const server = serverSilentAfterPress(t, "/wall/events/edit");
+  const withheld = server.fallSilentAtPress();
+  await wall.getByRole("button", { name: "Save series" }).click();
+  assert.equal(await withheld, 303);
+  await wall.getByRole("status").filter({ hasText: "The change may not have been saved." }).waitFor({ timeout: 20_000 });
+  server.answerAgain();
 }
 
 const saysAnotherDisplay = async (wall: Page) => (await wall.locator("body").innerText()).includes("Another wall display");
@@ -90,12 +103,7 @@ test("a form that is opened again with the draft of a save whose answer was lost
   await openFormAbout(wall, "Piano lesson", "Edit entire series");
   await wall.getByLabel("Title").fill("Cello lesson");
   await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
-  const seriesStoredWith = await loseNextAnswer(display);
-  await wall.getByRole("button", { name: "Save series" }).click();
-  // The browser has no page to show, or the disconnected calendar in its place.
-  for (let waited = 0; seriesStoredWith() === undefined && waited < 50; waited++) await wall.waitForTimeout(100);
-  assert.equal(seriesStoredWith(), 303);
-  await wall.waitForTimeout(500);
+  await saveSeriesAndLoseAnswer(t, wall);
   await wall.goto(origin + june);
   await openForm(wall, "Cello lesson", "Edit entire series");
   await wall.getByText("This series has changed since you opened this form.", { exact: true }).waitFor();
@@ -126,11 +134,7 @@ test("a save answered 502 after it was stored does not read as refused, and neit
   await openForm(wall, "Dentist, moved", "Make this repeat");
   await wall.getByRole("combobox", { name: "Repeats", exact: true }).selectOption({ label: "Weekly" });
   await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
-  const seriesStoredWith = await loseNextAnswer(display);
-  await wall.getByRole("button", { name: "Save series" }).click();
-  for (let waited = 0; seriesStoredWith() === undefined && waited < 50; waited++) await wall.waitForTimeout(100);
-  assert.equal(seriesStoredWith(), 303);
-  await wall.waitForTimeout(500);
+  await saveSeriesAndLoseAnswer(t, wall);
   await wall.goto(origin + june);
   await openForm(wall, "Dentist, moved", "Edit entire series");
   await wall.getByText("This series has changed since you opened this form.", { exact: true }).waitFor();

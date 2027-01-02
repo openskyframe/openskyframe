@@ -119,7 +119,7 @@ test("with its service worker refused a month view shows an event that was chang
     assert.deepEqual(await wall.evaluate(() => [...document.querySelector("main")!.children].filter((part) => !part.matches(".brand")).map((part) => part.localName)),
       [frame ? "header" : "section"], address);
     const screen = `${address} with the connection lost`;
-    await assertAuditedInEveryAppearance(wall, screen);
+    await assertAuditedInEveryAppearance(wall, "a page with the connection lost");
     await assertPageStructure(wall, screen);
     await assertReflows(wall, screen);
     if (frame) {

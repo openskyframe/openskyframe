@@ -68,6 +68,8 @@ You can add events while the navigation bar says **Calendar editing permitted**.
 6. Add a **Location** or **Notes** if you like.
 7. Tap **Save event**. The calendar then says **Event saved.**
 
+To set a day, tap the arrows beside it, or the day itself to choose from its month. Minus and plus change a time, and go on while you hold them. For **End**, tap how long the event lasts, or **Other** for a day and a time of its own.
+
 **Cancel** closes the form and discards what you typed. A tap outside the form also closes it, but keeps what you typed for up to 24 hours: open the same form again and it is back.
 
 ## Change or delete an event

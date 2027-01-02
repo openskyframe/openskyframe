@@ -449,7 +449,7 @@ export function pressInPage(page: Page, name: string) {
 
 /**
  * What the page shows while a post is on its way, once its status line says the given words, with the buttons that are not
- * behind a panel. Read in the page itself: Playwright's locators can wait for the navigation to end.
+ * behind a panel. Those that set an event's day and time are left out: they are fields of the form, which a post does not hold. Read in the page itself: Playwright's locators can wait for the navigation to end.
  */
 export async function whileWaiting(page: Page, words: string) {
   const limit = Date.now() + 6_000;
@@ -458,7 +458,7 @@ export async function whileWaiting(page: Page, words: string) {
       const isShown = (element: Element) => element.getClientRects().length > 0;
       return {
         status: [...document.querySelectorAll('[role="status"]')].filter(isShown).map((element) => element.textContent?.trim()).join(" "),
-        buttons: [...document.querySelectorAll<HTMLButtonElement>("main button")].filter((button) => isShown(button) && !button.closest("[inert]")).map((button) => ({
+        buttons: [...document.querySelectorAll<HTMLButtonElement>("main button")].filter((button) => isShown(button) && !button.closest("[inert], .event-time-control")).map((button) => ({
           name: button.getAttribute("aria-label") ?? button.textContent?.trim(),
           told: button.getAttribute("aria-disabled"),
           border: getComputedStyle(button).borderTopStyle,

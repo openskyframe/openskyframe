@@ -413,9 +413,10 @@ export const wallFormFields = {
   scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
   kind: "kind",
-  // The start of a timed event and the date of an all-day event, from which the add form's script reads the
-  // start date that a series repeats from.
+  // The start and the end of a timed event and the date of an all-day event. The add form's script reads the start
+  // date that a series repeats from the start or the date.
   startsAt: "startsAt",
+  endsAt: "endsAt",
   date: "date",
   // The last day of an all-day event on the add form: the last calendar date the event occupies, where `date` is
   // its first day. A form posted without it holds an event on one day.

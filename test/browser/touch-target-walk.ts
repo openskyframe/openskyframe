@@ -409,6 +409,8 @@ const refusesTeen = ({ name }: { name: string }) => name === "Teen" ? "Teen has 
 // The controls of the forms and pages the walk passes through, found again on whichever wall page is current.
 const repeats = (wall: Page) => wall.getByRole("combobox", { name: "Repeats", exact: true });
 const ends = (wall: Page) => wall.getByRole("combobox", { name: "Ends", exact: true });
+/** The button of the form's own control that shows a field's day and opens its month. */
+const dayShown = (wall: Page, field: string) => wall.getByRole("button", { name: new RegExp(`^${field}, \\w{3}, `) });
 const firstDay = (wall: Page) => wall.getByLabel("First day", { exact: true });
 const lastDay = (wall: Page) => wall.getByLabel("Last day", { exact: true });
 const notes = (wall: Page) => wall.getByText("Bring a blanket", { exact: true });
@@ -963,7 +965,15 @@ const entries: Entry[] = [
     await wall.getByLabel("Title").waitFor();
     return wall;
   } },
+  // The form's own control for a day and a time with everything of it shown: a month, and a day and a time for the end.
+  { screen: "add form with a month and another end open", address: "/wall/events/new", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "End, Other", exact: true }).click();
+    await dayShown(wall, "Start").click();
+    return wall;
+  } },
   { screen: "add form with its status line", address: "/wall/events/new", async arrive(walk) {
+    await dayShown(walk.wall, "Start").click();
+    await walk.wall.getByRole("button", { name: "End, Other", exact: true }).click();
     walk.hideStatus = await revealStatus(walk.wall);
     return walk.wall;
   } },
@@ -991,7 +1001,7 @@ const entries: Entry[] = [
     await wall.getByLabel("Title").fill("Picnic");
     await wall.getByLabel("Event type").selectOption("all-day");
     await lastDay(wall).waitFor();
-    assertTouchSized(await target(firstDay(wall)), await target(lastDay(wall)));
+    assertTouchSized(await target(dayShown(wall, "First day")), await target(dayShown(wall, "Last day")));
     return wall;
   } },
   { screen: "month view", address: "/wall/calendar", sizes: monthSizes, async arrive({ wall }) {
