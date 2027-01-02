@@ -21,7 +21,7 @@ export async function kioskWindowList(run: KioskProgram): Promise<{ windows: str
 }
 
 /** Whether squeekboard runs, and whether it says it shows its keyboard, which it answers on the session's bus. */
-async function keyboardState(run: KioskProgram) {
+export async function keyboardState(run: KioskProgram) {
   if (!await run(["pgrep", "--exact", "squeekboard"]).then(() => true, () => false)) return "squeekboard does not run";
   const visible = await run(["busctl", "--user", "get-property", "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "Visible"])
     .then((said) => String(said).trim(), (error) => `not known (${failure(error)})`);

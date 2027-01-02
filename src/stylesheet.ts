@@ -1096,6 +1096,55 @@ fieldset .help { margin-top: calc(-1 * var(--space-8)); }
 /* Start and end side by side, or one above the other when larger text leaves no room for both. */
 .event-time { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); }
 .event-time > label:nth-of-type(n+3), .event-time > .help { grid-column: 1 / -1; }
+/* The form's own control for a day and a time (event-time-control.ts), which the browser's fields have no way to be set
+   by touch for. What it holds is drawn in the title's size and so are the signs of its steps, and everything else that is
+   pressed or that answers a press in a button's, whatever it says. */
+.event-time-control { display: grid; gap: var(--space-12); min-width: 0; }
+.event-time > .event-time-control { grid-column: 1 / -1; }
+.event-time-name { font-size: var(--type-label); font-weight: 600; }
+.event-time-control button { min-width: var(--touch); padding: 0 var(--space-8); border-color: var(--color-text-secondary); border-radius: var(--radius-compact);
+  background: var(--color-surface-calendar); color: var(--color-text-primary); touch-action: manipulation; user-select: none; }
+.event-time-control button:hover { background: var(--fill-accent); }
+.event-time-control button:active { background: var(--fill-accent-pressed); }
+.event-time-control button[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar); }
+.event-time-control button[aria-pressed="true"]:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.event-time-control button[aria-pressed="true"]:active { border-color: var(--accent-pressed); background: var(--accent-pressed); }
+.event-time-control button[aria-expanded="true"]:not([aria-pressed="true"]) { border-color: var(--color-accent); box-shadow: inset 0 0 0 2px var(--color-accent); }
+.event-time-control :is(.time-step, .day-chosen), .time-control strong { font-size: var(--type-title); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.event-time-control .time-step { min-width: var(--control); }
+.previous-sign::before { content: "‹" / ""; }
+.next-sign::before { content: "›" / ""; }
+.minus-sign::before { content: "−" / ""; }
+.plus-sign::before { content: "+" / ""; }
+.day-control, .event-own-end { display: grid; gap: var(--space-12); min-width: 0; }
+.day-control, .time-control, .event-own-end, .event-ends { scroll-margin: var(--space-16); }
+.day-row, .month-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; gap: var(--space-8); }
+.time-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-8); }
+.time-stepped { display: flex; align-items: center; gap: var(--space-8); }
+.time-stepped strong { min-width: 1.5em; text-align: center; }
+.time-halves { display: flex; gap: var(--space-8); margin-left: var(--space-8); }
+.time-halves button { min-width: 72px; }
+.event-lengths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr)); gap: var(--space-8); }
+.event-ends { font-size: var(--type-body); font-weight: 600; }
+.event-ends-early { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24); border-radius: var(--radius-compact);
+  background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); }
+.month-choice { display: grid; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card); background: var(--fill-weekend); scroll-margin: var(--space-16); }
+.month-choice[hidden], .event-own-end[hidden] { display: none; }
+.month-head { align-items: center; text-align: center; }
+.month-head strong { font-size: var(--type-body); font-weight: 600; }
+.month-weekdays, .month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-4); text-align: center; }
+.month-weekdays { font-size: var(--type-label); font-weight: 600; }
+.month-days button { min-height: var(--touch); padding: 0; }
+${[1, 2, 3, 4, 5, 6].map((weekday) => `.from-weekday-${weekday} { grid-column-start: ${weekday + 1}; }`).join("\n")}
+/* Where seven days of the least size do not fit side by side, they follow one another in as many columns as do. */
+.day-control { container: month / inline-size; }
+@container month (width < ${7 * sizes.touch + 6 * 4 + 2 * 12}px) {
+  .month-weekdays { display: none; }
+  .month-days { grid-template-columns: repeat(auto-fill, minmax(var(--touch), 1fr)); }
+  .month-days button { grid-column-start: auto; }
+}
+/* Too narrow for the day between its two buttons: one below the other. */
+@container month (width < 17em) { .day-row { grid-template-columns: minmax(0, 1fr); } }
 label.checkbox { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="checkbox"] { appearance: none; display: grid; place-content: center; flex: none; width: var(--touch); height: var(--touch); min-height: var(--touch);
   margin: 0; padding: 0; cursor: pointer; }
@@ -1437,6 +1486,8 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   ${monthLaid("close", "numbers")} .events > li${moreOnDate} { border: 0; }
   ${monthLaid("close", "numbers")} .events > li${moreOnDate} > :is(a, span) { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
+  /* The chosen half of the day, length or day of the month, whose filling is not drawn. */
+  .event-time-control button[aria-pressed="true"] { border-width: 4px; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
   :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }

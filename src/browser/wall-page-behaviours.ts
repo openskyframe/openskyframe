@@ -6,6 +6,8 @@
 import { keepAllDayLength } from "./all-day-length.ts";
 import { eventDrafts } from "./event-drafts.ts";
 import { openEventPanel } from "./event-panel-browser.ts";
+import { keepEventLength } from "./event-time.ts";
+import { showEventTimeControls } from "./event-time-control.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
@@ -30,6 +32,7 @@ import {
 import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
+import type { EventTimePage, TimeField } from "./event-time-control.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { PanelWindow } from "./event-panel-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
@@ -46,7 +49,8 @@ export type WallPageWindow = BrowserWindow & {
   sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
-  document: { activeElement: unknown };
+  document: { activeElement: unknown; createElement(tag: string): unknown };
+  Event: new (type: string, options: { bubbles: true }) => unknown;
   innerHeight: number;
   getComputedStyle(element: unknown): { fontSize: string; getPropertyValue(name: string): string };
 };
@@ -209,6 +213,15 @@ export function startWallPage(browser: WallPageWindow) {
     keepAllDayLength({ firstDay, lastDay, whenPageShown: (listener) => browser.addEventListener("pageshow", listener) });
   }
 
+  // An event that holds both kinds of time starts by the one its event type shows.
+  const startDate = () => (firstDay && (!startsAt || eventType?.value === "all-day") ? firstDay.value : startsAt?.value.slice(0, 10)) ?? "";
+
+  const startsAt = fieldNamed(wallFormFields.startsAt);
+  const endsAt = fieldNamed(wallFormFields.endsAt);
+  if (startsAt && endsAt) {
+    keepEventLength({ startsAt, endsAt, whenPageShown: (listener) => browser.addEventListener("pageshow", listener) });
+  }
+
   // Only the add form and the series form have recurrence controls.
   const repeats = fieldNamed(wallFormFields.repeats);
   const ends = fieldNamed(wallFormFields.ends);
@@ -218,19 +231,33 @@ export function startWallPage(browser: WallPageWindow) {
   if (eventEditor && eventType && repeats && ends && weekdays && end && message) {
     const controlsOf = (group: PageElement) => group.querySelectorAll("input, select") as Iterable<Checkbox>;
     const grouped = (group: PageElement) => Object.assign(group, { controls: controlsOf(group) });
-    const startsAt = fieldNamed(wallFormFields.startsAt);
-    const date = fieldNamed(wallFormFields.date);
     showRecurrenceFields({
       repeats, ends, message,
       weekdays: grouped(weekdays),
       end: grouped(end),
       endFields: Array.from(end.querySelectorAll(hookSelector(wallHooks.recurrenceEnd)), grouped),
-      startDate: () => (eventType.value === "all-day" ? date?.value : startsAt?.value.slice(0, 10)) ?? "",
+      startDate,
       whenStartChanges(listener) {
-        for (const field of [eventType as ChangingField, startsAt, date]) {
+        for (const field of [eventType as ChangingField, startsAt, firstDay]) {
           for (const change of ["change", "input"] as const) field?.addEventListener(change, listener);
         }
       },
+      whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
+    });
+  }
+
+  // After the behaviours above, so that the control shows what they made of a change.
+  if (eventEditor) {
+    const timeField = (field: ChangingField | null | undefined) => field as unknown as TimeField | null | undefined;
+    showEventTimeControls({
+      createElement: (tag) => browser.document.createElement(tag),
+      changeEvent: (type) => new browser.Event(type, { bubbles: true }),
+      form: eventEditor as unknown as EventTimePage["form"],
+      startsAt: timeField(startsAt), endsAt: timeField(endsAt),
+      dates: [firstDay, lastDay, fieldNamed(wallFormFields.endDate)].map(timeField),
+      startDate,
+      later: (action, delay) => browser.setTimeout(action, delay),
+      cancel: (waiting) => browser.clearTimeout(waiting),
       whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
     });
   }
