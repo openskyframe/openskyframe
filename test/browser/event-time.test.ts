@@ -279,6 +279,40 @@ test("an event at 10:07 keeps its minutes until they are changed, a changed time
   assert.deepEqual([await shownTimes(wall), await times(wall)], [["2:30 AM"], ["2027-03-14T02:30", "2027-03-14T03:30"]]);
 });
 
+test("a draft with no start says that a day has to be chosen for it, also when it is saved, and one press on the start gives the event its hour", { timeout: 60_000 }, async (t) => {
+  const { wall, origin } = await pairedEditingWall(t, { ...touchScreen, viewport: { width: 1280, height: 720 } });
+  await openNewEvent(wall, origin);
+  await wall.getByLabel("Title").fill("Recital");
+  // Emptied in the browser's field, as a draft of an older version holds it.
+  await wall.getByLabel("Start", { exact: true }).fill("");
+  await wall.keyboard.press("Escape");
+  await wall.waitForURL(/\/wall\/calendar/);
+  await wall.goto(origin + addressOfNewEvent);
+  await wall.getByText("What you typed before is back.").waitFor();
+  const line = wall.locator(".event-ends");
+  const day = wall.getByRole("button", { name: "Start, Choose a day", exact: true });
+  assert.deepEqual([await held(wall, "startsAt"), await line.innerText()], ["", "Choose a day for the start."]);
+
+  await wall.getByRole("button", { name: "Save event", exact: true }).tap();
+  await wall.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Start, Choose a day");
+  const shown = await wall.evaluate(() => {
+    const [fields, day, line] = [".panel-fields", ".day-chosen", ".event-ends"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    return { day: day.top >= fields.top, line: line.bottom <= fields.bottom, said: document.querySelector("form .visually-hidden[aria-live]")!.textContent };
+  });
+  assert.deepEqual(shown, { day: true, line: true, said: "Choose a day for the start." });
+  // Where the browser draws its own colours, the line has an edge as a warning has.
+  await wall.emulateMedia({ forcedColors: "active" });
+  assert.equal(await line.evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
+  await wall.emulateMedia({ forcedColors: null });
+
+  await press(wall, "Start, an hour later");
+  assert.equal(await day.count(), 0);
+  const [starts, ends] = await times(wall);
+  assert.equal(Date.parse(ends) - Date.parse(starts), 60 * 60 * 1000);
+  assert.match(await line.innerText(), /^Ends \d/);
+  await save(wall, "Save event", "Event saved.");
+});
+
 test("with a keyboard alone a day and a time are set, the arrow keys move in the month, and Escape closes the month and not the panel", { timeout: 60_000 }, async (t) => {
   const { wall, origin } = await pairedEditingWall(t);
   await wall.goto(origin + addressOfNewEvent);

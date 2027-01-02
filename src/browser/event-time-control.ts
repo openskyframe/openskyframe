@@ -285,12 +285,12 @@ export function showEventTimeControls(page: EventTimePage) {
   }
 
   /** Puts what stands in for a field in its place: the field is out of sight and out of reach, and is still sent. */
-  function standInFor(field: TimeField, build: (name: string) => { parts: ControlElement[]; day: ControlElement }) {
+  function standInFor(field: TimeField, build: (name: string) => { parts: ControlElement[]; day: ControlElement; outcome?: Outcome }) {
     const label = field.closest("label");
     if (!label) return;
     const name = (label.firstChild?.textContent ?? "").trim();
     const box = make("div", "event-time-control");
-    const { parts, day } = build(name);
+    const { parts, day, outcome } = build(name);
     box.append(make("span", "event-time-name", name), ...parts);
     label.classList.add("visually-hidden");
     label.setAttribute("inert", "");
@@ -299,6 +299,9 @@ export function showEventTimeControls(page: EventTimePage) {
     field.addEventListener("invalid", (event) => {
       event.preventDefault();
       day.focus();
+      if (!outcome) return;
+      said.textContent = outcome.says();
+      bringIntoView([outcome.line, day]);
     });
   }
 
@@ -311,15 +314,19 @@ export function showEventTimeControls(page: EventTimePage) {
     });
     const endsAfterStart = () => (minutesBetween(startsAt.value, endsAt.value) ?? 0) > 0;
     const ending = () => {
+      if (!isLocalTime(startsAt.value)) return "Choose a day for the start.";
+      if (!isLocalTime(endsAt.value)) return "Choose a day for the end.";
       if (!endsAfterStart()) return "The end is not after the start.";
       const [starts, ends] = [startsAt.value.slice(0, 10), endsAt.value.slice(0, 10)];
       return `Ends ${saidTime(endsAt.value, householdClock)}${starts === ends ? "" : ` on ${saidDay(ends)}`}`;
     };
 
+    const outcome = { says: ending, line: make("div", "event-ends") };
+
     standInFor(startsAt, (name) => {
       const { part, day } = dayControl(name, dayOfField(startsAt));
       const says = () => `${name}, ${saidTime(clockOf(startsAt), householdClock)}. ${ending()}`;
-      return { parts: [part, timeControl(name, { read: () => clockOf(startsAt), choose: (value) => write(startsAt, value), says })], day };
+      return { parts: [part, timeControl(name, { read: () => clockOf(startsAt), choose: (value) => write(startsAt, value), says })], day, outcome };
     });
 
     standInFor(endsAt, (name) => {
@@ -339,25 +346,28 @@ export function showEventTimeControls(page: EventTimePage) {
       });
       const other = makeButton("", "Other", `${name}, Other`);
       const own = make("div", "event-own-end");
-      const ends = make("div", "event-ends");
+      const ends = outcome.line;
       other.addEventListener("click", () => {
         asked = !asked;
         draw();
         if (!own.hidden) bringIntoView([ends, own]);
       });
       row.append(...lengths.map(({ button }) => button), other);
-      const { part, day } = dayControl(name, dayOfField(endsAt), { says: ending, line: ends });
+      const { part, day } = dayControl(name, dayOfField(endsAt), outcome);
       own.append(part, timeControl(name, { read: () => clockOf(endsAt), choose: (value) => write(endsAt, value), says: () => `${name}, ${saidTime(clockOf(endsAt), householdClock)}. ${ending()}`, line: ends }));
       draws.push(() => {
         const fitting = fits();
+        // Without a start no end is chosen either: the start, once it is, brings one.
+        const ofItsOwn = !fitting && isLocalTime(startsAt.value);
+        const open = asked || ofItsOwn;
         for (const { length, button } of lengths) button.setAttribute("aria-pressed", String(length === fitting));
-        other.setAttribute("aria-pressed", String(!fitting));
-        other.setAttribute("aria-expanded", String(asked || !fitting));
-        own.hidden = !asked && fitting !== undefined;
+        other.setAttribute("aria-pressed", String(ofItsOwn));
+        other.setAttribute("aria-expanded", String(open));
+        own.hidden = !open;
         ends.textContent = ending();
         ends.classList.toggle("event-ends-early", !endsAfterStart());
       });
-      return { parts: [row, own, ends], day };
+      return { parts: [row, own, ends], day, outcome };
     });
   }
 

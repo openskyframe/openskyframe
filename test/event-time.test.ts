@@ -55,6 +55,15 @@ test("a start that is no time moves nothing, and the next one that is moves the 
   assert.equal(editor.changeStart("2027-06-08T12:00"), "2027-06-08T13:00");
 });
 
+test("a form that opens with no start, as an old draft can hold, gives the event the usual hour once a start is chosen, whatever its end was", () => {
+  for (const ends of ["2027-06-08T10:00", "2027-06-08T09:00", "2027-06-20T18:00", ""]) {
+    const editor = timedEditor("", ends);
+    assert.equal(editor.changeStart(""), ends);
+    assert.equal(editor.changeStart("2027-06-08T10:00"), "2027-06-08T11:00", ends);
+    assert.equal(editor.changeStart("2027-06-08T23:30"), "2027-06-09T00:30", ends);
+  }
+});
+
 test("a page shown again with other times filled in keeps the length they have", () => {
   const editor = timedEditor("2027-06-08T09:00", "2027-06-08T10:00");
   editor.restoreWith("2027-06-09T14:00", "2027-06-09T16:00");
