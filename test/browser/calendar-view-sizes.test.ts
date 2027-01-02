@@ -66,9 +66,9 @@ test("at the calendar's least size, 1,120 by 620, two columns in a day of the we
 });
 
 test("a busy-only block differs from a full-detail one in its text, and the current date and the selected view each carry a mark that is there with colours removed, in the week, day and agenda views", { timeout: 60_000 }, async (t) => {
-  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const { admin, wall: paired, origin, dataDirectory, now } = await pairedEditingWall(t);
   // One event in the next day or so, which gives the agenda a date besides today.
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const tomorrow = new Date(now() + 24 * 60 * 60 * 1000).toISOString();
   storeTimedEvents(dataDirectory, [["Optician", tomorrow, new Date(Date.parse(tomorrow) + 60 * 60 * 1000).toISOString()],
     ["Swimming", "2027-06-23T14:00:00.000Z", "2027-06-23T16:00:00.000Z"]]);
   const wall = await replaceWithNewPage(paired);

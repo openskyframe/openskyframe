@@ -26,10 +26,10 @@ export function removeAllDay(dataDirectory: string, from: number) {
 export const settled = (page: Page) => page.evaluate(async () => { for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame); });
 
 export async function household(t: TestContext, viewport: { width: number; height: number }) {
-  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide });
+  const { wall: paired, origin, dataDirectory, setTime } = await pairedEditingWall(t, { viewport: wide });
   const wall = await replaceWithNewPage(paired);
   await wall.setViewportSize(viewport);
-  return { wall, origin, dataDirectory, open: async (address: string) => { await wall.goto(origin + address); await shown(wall); } };
+  return { wall, origin, dataDirectory, setTime, open: async (address: string) => { await wall.goto(origin + address); await shown(wall); } };
 }
 
 export async function shown(wall: Page) {
