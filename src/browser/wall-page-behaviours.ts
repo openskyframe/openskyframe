@@ -44,7 +44,7 @@ import type { IdleWindow } from "./idle-display-browser.ts";
 type Field = PageElement & { value: string; disabled: boolean };
 type Checkbox = Field & { checked: boolean };
 type Change = "change" | "input";
-type ChangingField = Field & { addEventListener(type: Change, listener: () => void): void };
+type ChangingField = Field & { defaultValue: string; addEventListener(type: Change, listener: () => void): void };
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
@@ -295,5 +295,5 @@ export function startWallPage(browser: WallPageWindow, fallingWorkerAddress: str
     },
   }, fallingPieces(workerOrPage(workerReckoner(reckoning, fallingWorkerAddress), slicedReckoner(reckoning), browserClock(browser))));
 
-  connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
+  connectBrowserWallDisplay(browser, drafts, idleness, fitRegions, panel?.start());
 }

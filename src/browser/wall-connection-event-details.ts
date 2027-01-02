@@ -37,6 +37,6 @@ export function connectEventDetailsView(adapters: WallDisplayAdapters, snapshots
   });
   // Nothing is typed into the details: however they are closed, a draft of a form of the event stays as it is.
   panel?.onDismiss(() => {
-    if (!live.isLeaving()) live.leave(calendarViewUrl(returnView), true, panel.close);
+    if (!live.isLeaving()) live.close(calendarViewUrl(returnView), panel);
   });
 }

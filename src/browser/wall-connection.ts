@@ -250,6 +250,16 @@ export type FormView = {
   panel?: EventPanel;
 };
 
+/** A link to another wall page that the household pressed, or what closes an event panel, which leads to one as well. */
+export type PressedLink = {
+  /** The address it leads to. */
+  url: string;
+  /** Opens that page, as the browser does for a link. */
+  open(): void;
+  /** Says of the link whether the server is being asked for its page, before this one is left for it. */
+  showTrying(trying: boolean): void;
+};
+
 /** How the household closes an event panel: Cancel discards what was typed, anything else keeps it. */
 export type PanelDismissal = "keeps the draft" | "discards the draft";
 
@@ -274,6 +284,8 @@ export type EventPanel = {
   close(): void;
   /** Calls the listener when the household asks to close the panel. */
   onDismiss(listener: (dismissal: PanelDismissal) => void): void;
+  /** Says of the panel's Cancel, or Back, what a pressed link says of itself (`PressedLink`). */
+  showTrying(trying: boolean): void;
 };
 
 /** What a form shows about the connection and the event, all of it decided by this module. */
@@ -463,6 +475,11 @@ export type WallPage = {
    * held. A form's fields can be read no more by then.
    */
   sayConnectionLost(): void;
+  /**
+   * On a page that says either of these: says, and has a screen reader say, that the server is unreachable, also when the
+   * page says so already. Any other page has words of its own for it.
+   */
+  sayServerUnreachable(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -476,6 +493,16 @@ export type WallPage = {
   /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
   goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
+  /**
+   * Calls the listener when the household presses a link to another wall page. It returns whether it sees to the press: the
+   * browser does not open the link then.
+   */
+  onLinkPress(listener: (pressed: PressedLink) => boolean): void;
+  /**
+   * Forgets every event draft this window keeps, and keeps none from now on: the pairing was revoked. The page does so
+   * itself before it leaves, since the script of the pairing page comes after that page is shown, or not at all.
+   */
+  forgetDrafts(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
 };

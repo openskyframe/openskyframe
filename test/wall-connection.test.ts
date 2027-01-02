@@ -1498,12 +1498,13 @@ for (const [answer, status] of [
 ] as const) {
   test(`when the server answers ${answer}, the snapshot of the agenda is cleared and the display goes to pairing`, async () => {
     const display = await displayWithAgenda();
-    const { moments, network } = display.openDisconnectedPage(agendaShown);
+    const { moments, network, page } = display.openDisconnectedPage(agendaShown);
     await settled();
 
     network.requests[0].reply(status);
     await settled();
 
+    assert.equal(page.draftsForgotten(), true);
     assert.deepEqual(moments.map((each) => each.told), [showAgenda, showReconnecting, "go to /wall"]);
     assert.equal(moments[2].kept, undefined);
     assert.equal(display.storage.entries.has(snapshotKey), false);

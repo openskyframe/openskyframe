@@ -1173,6 +1173,8 @@ button, .cancel, .event-actions a, section > a, .actions a, .list-items a { disp
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
+/* A link whose page the server is asked for before this one is left: a dashed ring in it, in every colour scheme. */
+a[aria-busy="true"] { outline: 3px dashed currentColor; outline-offset: -6px; }
 button.delete-event, button.delete-profile { background: var(--color-error); }
 button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
 button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
@@ -1488,6 +1490,7 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   /* The chosen half of the day, length or day of the month, whose filling is not drawn. */
   .event-time-control button[aria-pressed="true"] { border-width: 4px; }
+  .event-ends-early { border: 1px solid; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
   :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }

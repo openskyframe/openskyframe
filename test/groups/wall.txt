@@ -43,6 +43,7 @@ test/wall-connection-lists.test.ts
 test/wall-connection-meal-overlay.test.ts
 test/wall-connection-meals.test.ts
 test/wall-connection-one-press.test.ts
+test/wall-connection-pressed-link.test.ts
 test/wall-connection-pressed-view.test.ts
 test/wall-connection-stopped-checks.test.ts
 test/wall-connection.test.ts
