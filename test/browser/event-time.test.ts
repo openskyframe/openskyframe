@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { fingersOn, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { fingersOn, holdAttribute, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
 
 const touchScreen = { hasTouch: true, viewport: { width: 1920, height: 1080 } };
 const addressOfNewEvent = "/wall/events/new?month=2027-06";
@@ -311,7 +312,7 @@ test("with a keyboard alone a day and a time are set, the arrow keys move in the
   assert.deepEqual(await shownTimes(wall), ["10:55 AM"]);
 });
 
-test("what belongs together in the control has one text size, every button of it is touch sized, and the whole time is in view as it is changed, in both themes and on low and narrow screens", { timeout: 90_000 }, async (t) => {
+test("what belongs together in the control has one text size, every button of it is touch sized, and the whole time is in view as it is changed, in both themes and on low and narrow screens", { timeout: 120_000 }, async (t) => {
   const { wall, origin } = await pairedEditingWall(t, touchScreen);
   const looks = (selector: string) => wall.locator(selector).filter({ visible: true }).evaluateAll((parts) =>
     [...new Set(parts.map((part) => `${getComputedStyle(part).fontSize} ${getComputedStyle(part).fontWeight}`))]);
@@ -321,39 +322,46 @@ test("what belongs together in the control has one text size, every button of it
   await wall.emulateMedia({ forcedColors: "active" });
   assert.notEqual(await edge("AM"), await edge("PM"));
   await wall.emulateMedia({ forcedColors: null });
-  for (const [width, height] of [[1920, 1080], [1280, 720], [480, 800], [320, 640]]) {
-    await wall.setViewportSize({ width, height });
-    await openNewEvent(wall, origin);
-    await press(wall, "End, Other");
-    await wall.getByRole("button", { name: /^Start, \w{3}, / }).tap();
-    const main = await looks(".time-control strong, .day-chosen");
-    const choices = await looks(".time-halves button, .event-lengths button, .month-days button, .event-ends, .month-head strong");
-    const signs = await looks(".time-step");
-    const labels = await looks(".event-time-name, .month-weekdays span, .event-time select[name=timezone]");
-    assert.deepEqual([main.length, choices.length, signs.length], [1, 1, 1], `${width} x ${height}: ${JSON.stringify({ main, choices, signs, labels })}`);
-    assert.deepEqual([main, signs, choices], [["36px 600"], ["36px 600"], ["20.25px 600"]]);
-    for (const open of ["with its month open", "with its month closed"]) {
-      const found = await wall.evaluate(() => {
-        const fields = document.querySelector(".panel-fields")!;
-        const buttons = [...document.querySelectorAll<HTMLElement>(".event-time-control button")].filter((button) => button.checkVisibility());
-        return {
-          small: buttons.filter((button) => { const { width, height } = button.getBoundingClientRect(); return width < 48 || height < 48; }).map((button) => button.getAttribute("aria-label") ?? button.textContent),
-          cut: buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent), sideways: fields.scrollWidth - fields.clientWidth,
-        };
+  const surfaces = new Set<string>();
+  for (const theme of ["light", "dark"] as const) {
+    for (const [width, height] of [[1920, 1080], [1280, 720], [480, 800], [320, 640]]) {
+      await wall.setViewportSize({ width, height });
+      await openNewEvent(wall, origin);
+      // As a wall display's appearance states it.
+      await holdAttribute(wall.locator(":root"), wallHooks.appearanceTheme, theme);
+      surfaces.add(await wall.locator(".month-choice").first().evaluate((month) => getComputedStyle(month).backgroundColor));
+      await press(wall, "End, Other");
+      await wall.getByRole("button", { name: /^Start, \w{3}, / }).tap();
+      const main = await looks(".time-control strong, .day-chosen");
+      const choices = await looks(".time-halves button, .event-lengths button, .month-days button, .event-ends, .month-head strong");
+      const signs = await looks(".time-step");
+      const labels = await looks(".event-time-name, .month-weekdays span, .event-time select[name=timezone]");
+      assert.deepEqual([main.length, choices.length, signs.length], [1, 1, 1], `${theme}, ${width} x ${height}: ${JSON.stringify({ main, choices, signs, labels })}`);
+      assert.deepEqual([main, signs, choices], [["36px 600"], ["36px 600"], ["20.25px 600"]]);
+      for (const open of ["with its month open", "with its month closed"]) {
+        const found = await wall.evaluate(() => {
+          const fields = document.querySelector(".panel-fields")!;
+          const buttons = [...document.querySelectorAll<HTMLElement>(".event-time-control button")].filter((button) => button.checkVisibility());
+          return {
+            small: buttons.filter((button) => { const { width, height } = button.getBoundingClientRect(); return width < 48 || height < 48; }).map((button) => button.getAttribute("aria-label") ?? button.textContent),
+            cut: buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent), sideways: fields.scrollWidth - fields.clientWidth,
+          };
+        });
+        assert.deepEqual(found, { small: [], cut: [], sideways: 0 }, `${theme}, ${width} x ${height}, ${open}`);
+        if (open === "with its month open") await wall.keyboard.press("Escape");
+      }
+      // A time half out of view is whole once a step is over, with the buttons that step it.
+      await wall.evaluate(() => {
+        const fields = document.querySelector(".panel-fields")!, time = document.querySelector(".time-control")!;
+        fields.scrollTop += time.getBoundingClientRect().top - fields.getBoundingClientRect().bottom + 52;
       });
-      assert.deepEqual(found, { small: [], cut: [], sideways: 0 }, `${width} x ${height}, ${open}`);
-      if (open === "with its month open") await wall.keyboard.press("Escape");
+      await wall.getByRole("button", { name: "Start, an hour later", exact: true }).evaluate((button: HTMLElement) => button.click());
+      const place = await wall.evaluate(() => {
+        const [fields, time] = [".panel-fields", ".time-control"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+        return { above: fields.top - time.top, below: time.bottom - fields.bottom };
+      });
+      assert.ok(place.above <= 0 && place.below <= 0, `${theme}, ${width} x ${height}: expected the whole time in view, got ${JSON.stringify(place)}`);
     }
-    // A time half out of view is whole once a step is over, with the buttons that step it.
-    await wall.evaluate(() => {
-      const fields = document.querySelector(".panel-fields")!, time = document.querySelector(".time-control")!;
-      fields.scrollTop += time.getBoundingClientRect().top - fields.getBoundingClientRect().bottom + 52;
-    });
-    await wall.getByRole("button", { name: "Start, an hour later", exact: true }).evaluate((button: HTMLElement) => button.click());
-    const place = await wall.evaluate(() => {
-      const [fields, time] = [".panel-fields", ".time-control"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
-      return { above: fields.top - time.top, below: time.bottom - fields.bottom };
-    });
-    assert.ok(place.above <= 0 && place.below <= 0, `${width} x ${height}: expected the whole time in view, got ${JSON.stringify(place)}`);
   }
+  assert.equal(surfaces.size, 2, "Expected the control drawn in two themes");
 });

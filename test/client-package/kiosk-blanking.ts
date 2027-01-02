@@ -55,7 +55,7 @@ import { firefox, type BrowserContext, type Locator, type Page } from "playwrigh
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
 import { approvedInTheDark } from "./kiosk-approval.ts";
 import { everyKindOfFieldAnswersATap } from "./kiosk-fields.ts";
-import { sessionProcessesScript } from "./kiosk-state.ts";
+import { keyboardState, sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
 import { launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
 
@@ -263,6 +263,8 @@ let attached = 0;
  * restart, given the time it began, the wait also needs the restarted session's Firefox to have said it listens for
  * WebDriver BiDi since then, so that nothing of the last session's can end it; restartSession has already waited for
  * the last session to end, so the windows labwc lists are the restarted session's.
+ * The page keeps the size of its window. Playwright would otherwise hold it at 1280x720 whatever the window is, and the
+ * on-screen keyboard, which shrinks the window, would change nothing that the page can tell (#570).
  */
 async function attachKiosk(directory: string, restartedSince?: number) {
   await until("the kiosk's own window loading a page of OpenSkyframe's", 120, async () => {
@@ -275,7 +277,7 @@ async function attachKiosk(directory: string, restartedSince?: number) {
   });
   attached += 1;
   return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
-    channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+    channel: "moz-firefox", executablePath: launcher, headless: true, viewport: null, ignoreHTTPSErrors: false, timeout: 180_000,
   });
 }
 
@@ -740,7 +742,8 @@ try {
   report("Passed: the touch that wakes the display leaves the control under it unactivated, and a second touch activates it.");
 
   // The form that touch opened, tapped field by field (#570). The keyboard takes its height from the page.
-  const wholeHeight = await inPage<number>(wall, "reading the page's height", "innerHeight");
+  const pageHeight = () => inPage<number>(wall, "reading the page's height", "innerHeight");
+  const wholeHeight = await pageHeight();
   const tapped = await everyKindOfFieldAnswersATap({
     wall,
     async tap(control) {
@@ -749,9 +752,19 @@ try {
     },
     async keyboardIs(shown) {
       for (const deadline = Date.now() + 15_000; Date.now() < deadline; await pause(300)) {
-        if ((await inPage<number>(wall, "reading the page's height", "innerHeight") < wholeHeight) === shown) return true;
+        if ((await pageHeight() < wholeHeight) === shown) return true;
       }
       return false;
+    },
+    async silence(since) {
+      const readings = {
+        "the focus is on": inPage<string>(wall, "reading what has the focus", `document.activeElement?.outerHTML.slice(0, 120) + (document.hasFocus() ? "" : ", in a window without the focus")`),
+        "the page's height, whole and now": pageHeight().then((height) => `${wholeHeight} and ${height}`),
+        "the keyboard": keyboardState(async (args) => Buffer.from(await inSession(args))),
+        "squeekboard's own lines since the tap": inContainer(["journalctl", "_COMM=squeekboard", "--output", "short-precise", "--no-pager", "--since", `@${Math.floor(since / 1_000)}`]).then((lines) => `\n${lines.trim()}`),
+      };
+      return (await Promise.all(Object.entries(readings).map(([name, reading]) => within(30, `reading ${name}`, reading)
+        .then((read) => `${name}: ${read}`, (error) => `${name}: not known, as ${commandFailure("reading it", error)}`)))).join("\n  ");
     },
   });
   report(`Passed: a tap on each kind of field of the event form is answered: ${tapped.join("; ")}.`);

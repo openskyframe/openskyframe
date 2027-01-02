@@ -11,11 +11,13 @@ export type FieldCheck = {
   tap(control: Locator): Promise<void>;
   /** Resolves with whether the on-screen keyboard came up, or went away, within the time it is given. */
   keyboardIs(shown: boolean): Promise<boolean>;
+  /** What the kiosk shows of a tap, made at the time given, that brought up no keyboard: for the failure message. */
+  silence(since: number): Promise<string>;
 };
 
 /** Rejects naming the fields that a tap does nothing for. Returns the kinds of field and of control it tapped. */
-export async function everyKindOfFieldAnswersATap({ wall, tap, keyboardIs }: FieldCheck) {
-  const answered: string[] = [], silent: string[] = [];
+export async function everyKindOfFieldAnswersATap({ wall, tap, keyboardIs, silence }: FieldCheck) {
+  const answered: string[] = [], silent: string[] = [], found: string[] = [];
   // Every field there is: a series that ends after a number of occurrences has one of its own.
   await wall.getByRole("combobox", { name: "Repeats", exact: true }).selectOption("weekly");
   await wall.getByRole("combobox", { name: "Ends", exact: true }).selectOption("after-count");
@@ -28,9 +30,13 @@ export async function everyKindOfFieldAnswersATap({ wall, tap, keyboardIs }: Fie
     if (seen.has(kind)) continue;
     seen.add(kind);
     await field.scrollIntoViewIfNeeded();
+    const tappedAt = Date.now();
     await tap(field);
     if (await keyboardIs(true)) answered.push(`${name} (${kind}): the on-screen keyboard`);
-    else silent.push(`${name} (${kind})`);
+    else {
+      silent.push(`${name} (${kind})`);
+      found.push(`After the tap on ${name}:\n  ${await silence(tappedAt)}`);
+    }
     await field.blur();
     if (!await keyboardIs(false)) throw new Error(`the on-screen keyboard stayed after the field ${name} was left`);
   }
@@ -51,6 +57,6 @@ export async function everyKindOfFieldAnswersATap({ wall, tap, keyboardIs }: Fie
     if (await shown() === before) silent.push(what);
     else answered.push(`${what}: the form's own control`);
   }
-  if (silent.length) throw new Error(`a tap on ${silent.join(", ")} brought up neither the on-screen keyboard nor a control of the form's own`);
+  if (silent.length) throw new Error(`a tap on ${silent.join(", ")} brought up neither the on-screen keyboard nor a control of the form's own${found.map((each) => `\n${each}`).join("")}`);
   return answered;
 }
