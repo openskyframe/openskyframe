@@ -137,12 +137,37 @@ export class InstallCheckFailure extends Error {
   }
 }
 
+/** How Playwright begins the message of a Firefox that did not launch. */
+const launching = "browserType.launchPersistentContext: ";
+
 /** Why a step failed, in one line: which of its waits it was too, which Playwright says in the log under its message. */
 export function failureReason(error: unknown) {
   // Playwright writes its log in the colours of a terminal.
   const [reason, ...log] = stripVTControlCharacters(error instanceof Error ? error.message : String(error)).split("\n");
-  const wait = log.map((line) => /waiting for .*/.exec(line)?.[0]).find((line) => line !== undefined);
+  // What a Firefox that did not launch wrote is no wait of the check's (firefoxOutput).
+  const wait = reason.startsWith(launching) ? undefined : log.map((line) => /waiting for .*/.exec(line)?.[0]).find((line) => line !== undefined);
   return wait ? `${reason} (${wait})` : reason;
+}
+
+/** How many of the lines that a Firefox wrote before it failed to launch are reported, and how much of each. */
+const reportedLines = 30;
+const reportedLength = 300;
+
+/**
+ * What a Firefox that did not launch wrote, its last lines, each on a line of its own, and nothing for any other failure:
+ * those can repeat the household's words. Playwright keeps them in the message, under its browser logs when Firefox
+ * ended, or else in its call log, beside lines of its own. An address is cut before its query and its fragment, where a
+ * code could be.
+ */
+export function firefoxOutput(error: unknown) {
+  const message = stripVTControlCharacters(error instanceof Error ? error.message : "");
+  if (!message.startsWith(launching)) return "";
+  const [beforeCallLog, callLog = ""] = message.split("\nCall log:\n");
+  const written = [...(beforeCallLog.includes("\nBrowser logs:\n") ? beforeCallLog : callLog)
+    .matchAll(/^(?: {2}- )?\[pid=\d+\] ?(\[(?:out|err)\] .*|<process did exit: .*)$/gm)].map(([, line]) => line)
+    .slice(-reportedLines)
+    .map((line) => `  ${line.replace(/(\w+:\/\/[^\s?#]*)[?#]\S*/g, "$1").replace(/\p{Cc}/gu, "").slice(0, reportedLength)}`);
+  return written.length > 0 ? `\nThe last of what Firefox wrote:\n${written.join("\n")}` : "\nFirefox wrote nothing.";
 }
 
 /** Runs a step. `seen` says, for the failure's message, what there was to see as the step failed. */
@@ -151,7 +176,7 @@ async function step<T>(name: string, action: () => Promise<T>, seen?: () => Prom
     return await action();
   } catch (error) {
     if (error instanceof InstallCheckFailure) throw error;
-    throw new InstallCheckFailure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" "));
+    throw new InstallCheckFailure(name, [failureReason(error), ...seen ? [await seen()] : []].join(" ") + firefoxOutput(error));
   }
 }
 

@@ -1,13 +1,13 @@
 // What the install check says when a flow fails on the wall display (test/install-check.ts). It is in the packaged
 // client's group, which has the time for it.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { startAdministrationServer } from "../../../src/server.ts";
-import { failureReason, InstallCheckFailure, installCheckFlows, runInstallCheck, wallPageDescribed } from "../../install-check.ts";
+import { failureReason, InstallCheckFailure, installCheckFlows, packagedClientWallDisplay, runInstallCheck, wallPageDescribed } from "../../install-check.ts";
 import { launchTrustedFirefox, testCertificates } from "../support.ts";
 
 /** A running installation that is not claimed yet. */
@@ -54,6 +54,23 @@ test("a flow that fails on the wall display says what its page shows, without re
       assert.doesNotMatch(error.message, /Install check appointment/);
       return true;
     },
+  );
+});
+
+test("a packaged client whose Firefox does not launch is reported with the step and what it wrote", { timeout: 60_000 }, async (t) => {
+  const { origin, caPath } = await installation(t);
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-launcher-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const launcher = join(directory, "launcher");
+  writeFileSync(launcher, "#!/bin/sh\necho 'the client has no profile' >&2\nexit 1\n", { mode: 0o755 });
+  const unreached = async () => assert.fail("the check goes no further");
+  await assert.rejects(
+    runInstallCheck({
+      address: origin, certificateAuthority: caPath, report: () => undefined, wallDisplay: packagedClientWallDisplay(launcher),
+      adapter: { setupCode: unreached, restart: unreached, stop: unreached, start: unreached },
+    }),
+    (error) => error instanceof InstallCheckFailure && error.step === installCheckFlows[0]
+      && /Failed to launch the browser process\.\nThe last of what Firefox wrote:\n {2}\[err\] the client has no profile\n/.test(error.message),
   );
 });
 

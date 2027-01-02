@@ -5,10 +5,10 @@ import { eventLengths, fittingLength, keepEventLength, localTimeAfter, minutesBe
 type Listener = () => void;
 
 /** Stand-ins for the "Start" and "End" fields of a timed event's form, as its page first arrives. */
-function timedEditor(starts: string, ends: string) {
+function timedEditor(starts: string, ends: string, rendered: [starts: string, ends: string] = [starts, ends]) {
   const heard: Listener[] = [], shown: Listener[] = [];
-  const startsAt = { value: starts, addEventListener: (_type: "change" | "input", listener: Listener) => { heard.push(listener); } };
-  const endsAt = { value: ends };
+  const startsAt = { value: starts, defaultValue: rendered[0], addEventListener: (_type: "change" | "input", listener: Listener) => { heard.push(listener); } };
+  const endsAt = { value: ends, defaultValue: rendered[1] };
   keepEventLength({ startsAt, endsAt, whenPageShown: (listener) => { shown.push(listener); } });
   return {
     startsAt, endsAt,
@@ -53,6 +53,26 @@ test("a start that is no time moves nothing, and the next one that is moves the 
   const editor = timedEditor("2027-06-08T09:00", "2027-06-08T10:00");
   assert.equal(editor.changeStart(""), "2027-06-08T10:00");
   assert.equal(editor.changeStart("2027-06-08T12:00"), "2027-06-08T13:00");
+});
+
+test("a form that opens with no start, as an old draft can hold, gives the event the usual hour once a start is chosen, whatever its end was", () => {
+  for (const ends of ["2027-06-08T10:00", "2027-06-08T09:00", "2027-06-20T18:00", ""]) {
+    const editor = timedEditor("", ends);
+    assert.equal(editor.changeStart(""), ends);
+    assert.equal(editor.changeStart("2027-06-08T10:00"), "2027-06-08T11:00", ends);
+    assert.equal(editor.changeStart("2027-06-08T23:30"), "2027-06-09T00:30", ends);
+  }
+});
+
+test("a start chosen on a form that holds none gives the event the length the server rendered, and the usual hour only where that is none", () => {
+  for (const [rendered, expected] of [
+    [["2027-06-08T09:00", "2027-06-08T09:45"], "2027-06-09T10:45"],
+    [["2027-06-08T09:00", "2027-06-10T08:00"], "2027-06-11T09:00"],
+    [["2027-06-08T09:00", "2027-06-08T09:00"], "2027-06-09T11:00"],
+    [["2027-06-08T09:00", ""], "2027-06-09T11:00"],
+  ] as const) {
+    assert.equal(timedEditor("", "2027-06-08T12:00", [...rendered]).changeStart("2027-06-09T10:00"), expected, rendered.join(" to "));
+  }
 });
 
 test("a page shown again with other times filled in keeps the length they have", () => {

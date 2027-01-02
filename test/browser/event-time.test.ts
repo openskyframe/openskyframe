@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
-import { fingersOn, holdAttribute, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
+import { holdAttribute, holdButton, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
 
 const touchScreen = { hasTouch: true, viewport: { width: 1920, height: 1080 } };
+const month = "/wall/calendar?month=2027-06";
 const addressOfNewEvent = "/wall/events/new?month=2027-06";
 
 const press = (wall: Page, name: string) => wall.getByRole("button", { name, exact: true }).tap();
@@ -138,12 +139,6 @@ test("by taps alone the days of an all-day event, of one occurrence of it and th
 test("a button held steps on until the finger lifts, slides off or the panel closes, and the new time is said once it is over", { timeout: 90_000 }, async (t) => {
   const { wall, origin } = await pairedEditingWall(t, touchScreen);
   await openNewEvent(wall, origin);
-  const fingers = fingersOn(wall);
-  const middle = async (button: Locator): Promise<[number, number]> => {
-    const box = await button.boundingBox();
-    assert.ok(box);
-    return [box.x + box.width / 2, box.y + box.height / 2];
-  };
   const later = wall.getByRole("button", { name: "Start, 5 minutes later", exact: true });
   // What a screen reader is told from now on.
   await wall.evaluate(() => {
@@ -160,15 +155,15 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
     assert.equal(await startsNow(), now, `Expected no step after ${what}`);
     return now;
   };
-  const stepped = (from: string) => wall.waitForFunction((from) => document.querySelector<HTMLInputElement>("[name=startsAt]")!.value >= from, from);
-
-  const at = await middle(later);
   // A mouse that rests on the button leaves it as the finger comes, which does not end the finger's press.
-  await wall.mouse.move(...at);
-  await fingers.press(at);
+  const finger = await holdButton(wall, later);
+  const stepped = (from: string) => finger.reaches(from, () =>
+    wall.waitForFunction((from) => document.querySelector<HTMLInputElement>("[name=startsAt]")!.value >= from, from));
+
+  await finger.press();
   await stepped("2027-06-08T09:20");
   assert.deepEqual(await heard(), [], "Expected nothing said while the button is held");
-  await fingers.lift(at);
+  await finger.lift();
   const lifted = await settled("the finger lifted");
   const [hour, minutes] = lifted.slice(11).split(":").map(Number);
   const said = await heard();
@@ -176,21 +171,22 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
   assert.ok(said[0].startsWith(`Start, ${hour}:${String(minutes).padStart(2, "0")} AM. Ends ${hour + 1}:`), said[0]);
 
   // Sideways, so that the finger does not scroll the fields.
-  await fingers.press(at);
+  await finger.press();
   await stepped(`2027-06-08T${String(hour + (minutes >= 45 ? 1 : 0)).padStart(2, "0")}:${String((minutes + 15) % 60).padStart(2, "0")}`);
-  await fingers.move([at[0] + 20, at[1]]);
-  await fingers.move([at[0] + 200, at[1]]);
+  const [x, y] = finger.at;
+  await finger.move([x + 20, y]);
+  await finger.move([x + 200, y]);
   await settled("the finger slid off the button");
-  await fingers.lift([at[0] + 200, at[1]]);
+  await finger.lift([x + 200, y]);
 
   // The panel closed with the keyboard while a finger holds the button: what it keeps is what the form held then.
-  await fingers.press(at);
+  await finger.press();
   await wall.waitForTimeout(900);
   const keptOn = wall.waitForURL(/\/wall\/calendar/);
   await wall.keyboard.press("Escape");
   await wall.waitForFunction(() => document.querySelector("[data-event-panel]")?.closest<HTMLElement>(".sheet")?.hidden !== false);
   await keptOn;
-  await fingers.lift(at).catch(() => undefined);
+  await finger.lift().catch(() => undefined);
   await wall.goto(origin + addressOfNewEvent);
   await wall.getByText("What you typed before is back.").waitFor();
   const back = await settled("the form opened again");
@@ -231,6 +227,78 @@ test("the end is a length after the start, over midnight too, or a day and a tim
   await press(wall, "End after 2 hours");
   assert.deepEqual([await times(wall), await chosen(), await ends(), (await shownTimes(wall)).length],
     [["2027-06-08T22:45", "2027-06-09T00:45"], ["2 hours"], "Ends 12:45 AM on Wed, Jun 9, 2027", 1]);
+});
+
+test("the end's own day and time stay open while they are changed, past every length, by taps, held and with the keyboard, until a length is chosen", { timeout: 120_000 }, async (t) => {
+  const { wall, origin } = await pairedEditingWall(t, touchScreen);
+  await openNewEvent(wall, origin);
+  await wall.getByLabel("Title").fill("Workshop");
+  await press(wall, "End, Other");
+  for (let hour = 10; hour < 13; hour++) await press(wall, "End, an hour later");
+  await save(wall, "Save event", "Event saved.");
+  const openForm = async () => {
+    await openDetails(wall, "Workshop", "2027-06-08");
+    await follow(wall, "Edit", "Edit event");
+  };
+  const ends = () => held(wall, "endsAt");
+  const chosen = () => wall.locator(".event-lengths [aria-pressed=true]").allInnerTexts();
+  const isOpen = async () => [await wall.locator(".event-own-end").isVisible(), await wall.getByRole("button", { name: "End, Other", exact: true }).getAttribute("aria-expanded")];
+  const focused = () => wall.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  const open = [true, "true"], closed = [false, "false"];
+
+  // From four hours to past three, each by one tap.
+  await openForm();
+  assert.deepEqual([await ends(), await chosen(), await isOpen()], ["2027-06-08T13:00", ["Other"], open]);
+  for (const [at, length] of [["12:00", "3 hours"], ["11:00", "2 hours"]]) {
+    await press(wall, "End, an hour earlier");
+    assert.deepEqual([await ends(), await chosen(), await isOpen(), await focused()], [`2027-06-08T${at}`, [length], open, "End, an hour earlier"]);
+  }
+  await press(wall, "End after 2 hours");
+  assert.deepEqual([await ends(), await chosen(), await isOpen()], ["2027-06-08T11:00", ["2 hours"], closed]);
+
+  // Held, through several lengths.
+  await wall.goto(origin + month);
+  await openForm();
+  const earlier = wall.getByRole("button", { name: "End, an hour earlier", exact: true });
+  const finger = await holdButton(wall, earlier);
+  await finger.press();
+  await finger.reaches("10:00", () => wall.waitForFunction(() => document.querySelector<HTMLInputElement>("[name=endsAt]")!.value <= "2027-06-08T10:00"));
+  await finger.lift();
+  assert.deepEqual(await isOpen(), open);
+
+  // With the keyboard.
+  await wall.goto(origin + month);
+  await openForm();
+  await tabTo(wall, earlier);
+  for (const at of ["12:00", "11:00", "10:00"]) {
+    await wall.keyboard.press("Enter");
+    assert.deepEqual([await ends(), await isOpen(), await focused()], [`2027-06-08T${at}`, open, "End, an hour earlier"]);
+  }
+
+  // By the month of the end: three hours on the day it is chosen for.
+  await press(wall, "End, 5 minutes later");
+  await press(wall, "End, 5 minutes earlier");
+  await press(wall, "End, the day after");
+  await wall.getByRole("button", { name: /^End, \w{3}, / }).tap();
+  await press(wall, "Tuesday, June 8, 2027");
+  assert.deepEqual([await ends(), await chosen(), await isOpen(), await focused()], ["2027-06-08T10:00", ["1 hour"], open, "End, Tue, Jun 8, 2027"]);
+
+  // By the start, from an end that is not after it.
+  await press(wall, "End, an hour earlier");
+  await press(wall, "Start, an hour earlier");
+  assert.deepEqual([await times(wall), await chosen(), await isOpen()], [["2027-06-08T08:00", "2027-06-08T09:00"], ["1 hour"], open]);
+  await press(wall, "End after 1 hour");
+  assert.deepEqual(await isOpen(), closed);
+
+  // An emptied end, as an old draft can hold one.
+  await wall.getByLabel("End", { exact: true }).fill("");
+  const line = wall.locator(".event-ends");
+  assert.equal(await line.innerText(), "Choose a day for the end.");
+  await wall.getByRole("button", { name: "Save event", exact: true }).tap();
+  await wall.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "End, Choose a day");
+  assert.equal(await wall.evaluate(() => document.querySelector("form .visually-hidden[aria-live]")!.textContent), "Choose a day for the end.");
+  await press(wall, "End after 45 min");
+  assert.deepEqual([await ends(), await line.innerText()], ["2027-06-08T08:45", "Ends 8:45 AM"]);
 });
 
 test("an event at 10:07 keeps its minutes until they are changed, a changed time is kept in the draft, and a time the clock change skips is kept in the form that was refused, in a browser of another timezone", { timeout: 90_000 }, async (t) => {
@@ -277,6 +345,40 @@ test("an event at 10:07 keeps its minutes until they are changed, a changed time
   await wall.getByRole("button", { name: "Save event", exact: true }).tap();
   await wall.getByRole("alert").filter({ hasText: "Choose a valid start and end" }).waitFor();
   assert.deepEqual([await shownTimes(wall), await times(wall)], [["2:30 AM"], ["2027-03-14T02:30", "2027-03-14T03:30"]]);
+});
+
+test("a draft with no start says that a day has to be chosen for it, also when it is saved, and one press on the start gives the event its hour", { timeout: 60_000 }, async (t) => {
+  const { wall, origin } = await pairedEditingWall(t, { ...touchScreen, viewport: { width: 1280, height: 720 } });
+  await openNewEvent(wall, origin);
+  await wall.getByLabel("Title").fill("Recital");
+  // Emptied in the browser's field, as a draft of an older version holds it.
+  await wall.getByLabel("Start", { exact: true }).fill("");
+  await wall.keyboard.press("Escape");
+  await wall.waitForURL(/\/wall\/calendar/);
+  await wall.goto(origin + addressOfNewEvent);
+  await wall.getByText("What you typed before is back.").waitFor();
+  const line = wall.locator(".event-ends");
+  const day = wall.getByRole("button", { name: "Start, Choose a day", exact: true });
+  assert.deepEqual([await held(wall, "startsAt"), await line.innerText()], ["", "Choose a day for the start."]);
+
+  await wall.getByRole("button", { name: "Save event", exact: true }).tap();
+  await wall.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Start, Choose a day");
+  const shown = await wall.evaluate(() => {
+    const [fields, day, line] = [".panel-fields", ".day-chosen", ".event-ends"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    return { day: day.top >= fields.top, line: line.bottom <= fields.bottom, said: document.querySelector("form .visually-hidden[aria-live]")!.textContent };
+  });
+  assert.deepEqual(shown, { day: true, line: true, said: "Choose a day for the start." });
+  // Where the browser draws its own colours, the line has an edge as a warning has.
+  await wall.emulateMedia({ forcedColors: "active" });
+  assert.equal(await line.evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
+  await wall.emulateMedia({ forcedColors: null });
+
+  await press(wall, "Start, an hour later");
+  assert.equal(await day.count(), 0);
+  const [starts, ends] = await times(wall);
+  assert.equal(Date.parse(ends) - Date.parse(starts), 60 * 60 * 1000);
+  assert.match(await line.innerText(), /^Ends \d/);
+  await save(wall, "Save event", "Event saved.");
 });
 
 test("with a keyboard alone a day and a time are set, the arrow keys move in the month, and Escape closes the month and not the panel", { timeout: 60_000 }, async (t) => {
