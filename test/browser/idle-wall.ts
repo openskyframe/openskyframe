@@ -95,7 +95,7 @@ export async function run(wall: Page, time: number) {
 export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
   runHouseholdClock();
   const time = options.now ?? householdNow;
-  const household = await pairedEditingWall(t, { ...options, now: time, viewport: { width: 1920, height: 1080 } });
+  const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, ...options, now: time });
   const now = time();
   // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
   // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one

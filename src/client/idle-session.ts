@@ -2,7 +2,7 @@
 // kiosk account, share: the idle settings the wall page sent last, kept with the client's configuration, and what the
 // page said last in this session, kept in its runtime directory, which is in memory and is gone with the session.
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import type { KioskIdleSettings } from "../browser/kiosk-link.ts";
 import { writeWholeSync } from "../part-written-file.ts";
 import { clientDirectories } from "./client-configuration.ts";
+import type { SilentRestart } from "./firefox-watch.ts";
 import { readIdleSettings, type IdleLinkAdapters } from "./idle-link.ts";
 
 const settingsFile = "idle-settings.json";
@@ -38,8 +39,34 @@ export function rememberedSettings(configuration: string): IdleLinkAdapters["rem
   };
 }
 
-/** When the page was last heard, had the screen powered off, and was awake with no input or its client started. */
-export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number };
+/** When the page was last heard, had the screen powered off, and was awake with no input or its client started, and when a client started behind a screen that stays off. */
+export type LinkState = { heardAt?: number; darkAt?: number; awakeAt?: number; darkStartAt?: number };
+
+const restartsFile = "silent-restarts.json";
+/** kiosk-client leaves this once labwc lists a window of the client that it started. */
+const windowShownFile = "window-shown";
+
+/** The last time a client of this session ended a Firefox that hung (firefox-watch.ts), in the runtime directory given. */
+export function silentRestarts(runtime: string) {
+  const directory = join(runtime, "openskyframe-client");
+  function read(): SilentRestart | undefined {
+    const kept = readJson(join(directory, restartsFile)) as Partial<SilentRestart> | null | undefined;
+    return typeof kept?.at === "number" && typeof kept.inRow === "number" ? { at: kept.at, inRow: kept.inRow } : undefined;
+  }
+  return {
+    read,
+    save(restart: SilentRestart) {
+      // In this order: a restart that cannot be noted is not made, and the next start is then an ordinary one.
+      writeJson(directory, restartsFile, restart);
+      rmSync(join(directory, windowShownFile), { force: true });
+    },
+    /**
+     * Whether no client has shown a window since one ended its Firefox for that. A client that starts only reads this:
+     * it has to start whatever the directory takes.
+     */
+    afterHang: () => read() !== undefined && !existsSync(join(directory, windowShownFile)),
+  };
+}
 
 const watchedFile = "input-watched.json";
 /** How long the backstop's word that the input is watched holds. It gives it anew at each look, every 5 seconds. */
@@ -84,10 +111,10 @@ export function linkState(runtime: string, now: () => number): Omit<IdleLinkAdap
   const directory = join(runtime, "openskyframe-client");
   function read(): LinkState {
     const kept = (readJson(join(directory, stateFile)) ?? {}) as Record<keyof LinkState, unknown>;
-    return Object.fromEntries((["heardAt", "darkAt", "awakeAt"] as const).filter((name) => typeof kept[name] === "number").map((name) => [name, kept[name]]));
+    return Object.fromEntries((["heardAt", "darkAt", "awakeAt", "darkStartAt"] as const).filter((name) => typeof kept[name] === "number").map((name) => [name, kept[name]]));
   }
   const note = (what: LinkState) => writeJson(directory, stateFile, { ...read(), ...what });
-  return { read, heard: () => note({ heardAt: now() }), dark: () => note({ darkAt: now() }), restart: () => note({ awakeAt: now() }) };
+  return { read, heard: () => note({ heardAt: now() }), dark: () => note({ darkAt: now() }), restart: () => note({ awakeAt: now() }), darkStart: () => note({ darkStartAt: now() }) };
 }
 
 /**
@@ -108,7 +135,7 @@ const journal = { out: (text: string) => { process.stdout.write(text); }, err: (
  * Runs the session's display-power, which bounds each of its own waits. Its lines are passed on when it fails too: they
  * say why, and the failure itself is reported by its kind alone.
  */
-export async function runDisplayPower(command: "off" | "on" | "show", program = displayPowerProgram, { out, err } = journal) {
+export async function runDisplayPower(command: Parameters<IdleLinkAdapters["displayPower"]>[0], program = displayPowerProgram, { out, err } = journal) {
   const passOn = ({ stdout = "", stderr = "" }: { stdout?: string; stderr?: string }) => {
     out(stdout);
     err(stderr);
@@ -130,7 +157,7 @@ export function idleLinkOf(environment: Readonly<Record<string, string | undefin
   const clock = { now: machineUptime, wait: (milliseconds: number, ended?: AbortSignal) => setTimeout(milliseconds, undefined, { signal: ended }).catch(() => undefined) };
   const runtime = environment.XDG_RUNTIME_DIR;
   if (environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION !== "1" || !runtime) {
-    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, watched: () => true, wokenSince: () => false } };
+    return { remembered, clock, displayPower: async () => undefined, backstop: { heard() {}, dark() {}, restart() {}, darkStart() {}, watched: () => true, wokenSince: () => false } };
   }
   const { watched, wokenSince } = watchNote(runtime, machineUptime);
   return { remembered, clock, displayPower, backstop: { ...linkState(runtime, machineUptime), watched, wokenSince }, report: (line) => console.log(`openskyframe-client: ${line}`) };

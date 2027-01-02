@@ -1,7 +1,7 @@
 // How many entries each date of a painted month draws, against what #399 measured on the page itself in Firefox.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { monthLayout, monthSizes, moreBesideNumberFrom, type MonthRoom } from "../src/browser/month-layout.ts";
+import { besideFigures, entriesFrom, monthLayout, monthSizes, moreBesideNumberFrom, numberHeight, type MonthRoom } from "../src/browser/month-layout.ts";
 import { sizes } from "../src/design-tokens.ts";
 
 test("the sizes are those of the design tokens, which a browser's script does not carry", () => {
@@ -31,6 +31,13 @@ test("each week has the same share of the room, and a date that its week holds d
   assert.equal(month?.week, 300.4);
   // Four entries are 268 px tall with the number, and three with "+N more" as tall; five are 320 px.
   assert.deepEqual(month?.dates, [{ entries: 0, more: 0 }, { entries: 3, more: 0 }, { entries: 4, more: 0 }, { entries: 3, more: 2 }]);
+});
+
+test("a date's number is a touch area tall until its figures' line outgrows that, and then has more room beside them and its first line lower", () => {
+  for (const rem of [18, 27]) assert.deepEqual([numberHeight(rem), entriesFrom({ rem })], [48, 60]);
+  assert.deepEqual([besideFigures(18), besideFigures(36)], [8, 13.5]);
+  assert.equal(numberHeight(36), sizes.type.numeral * 36);
+  assert.deepEqual([numberHeight(36), entriesFrom({ rem: 36 })], [63, 75]);
 });
 
 test("a date that counted some already counts those that it cannot draw with them", () => {

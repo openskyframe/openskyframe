@@ -1571,7 +1571,7 @@ test("a pairing revoked while the page is dark powers the screen up first, and t
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);
   const names = Object.keys(inMemoryAdapters);
-  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryScreen", "inMemoryScreensaver"]);
+  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryReckoner", "inMemoryScreen", "inMemoryScreensaver"]);
   assert.deepEqual(names.filter((name) => wallScript.includes(name)), []);
   assert.doesNotThrow(() => linkBrowserScript("idle-display.ts"));
 });
@@ -1603,6 +1603,25 @@ test("nothing that is done to a display whose page is to be replaced reaches tha
         assert.equal(wall.layer.over(), "clear layer");
       }
     }
+  }
+});
+
+test("a page that was to be replaced and stays after all is touched as any other again, at once or once what covers it is gone", () => {
+  for (const covered of [idle, dark]) {
+    const wall = covered();
+    wall.idleness.keepTouchesFromPage();
+    wall.idleness.giveTouchesToPage();
+    assert.notEqual(wall.sees(), "calendar");
+    wall.inputs.press().lift();
+    wall.clock.advance(second);
+    assert.equal(wall.layer.over(), "nothing");
+    assert.equal(wall.inputs.press().reachedPage(), true);
+
+    wall.idleness.keepTouchesFromPage();
+    assert.equal(wall.layer.over(), "clear layer");
+    wall.idleness.giveTouchesToPage();
+    assert.equal(wall.layer.over(), "nothing");
+    assert.equal(wall.inputs.key("Tab"), true);
   }
 });
 

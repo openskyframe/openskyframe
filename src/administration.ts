@@ -18,17 +18,18 @@ import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
   calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
-  wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
+  wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallNewPairingCodePath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScreensaverFramePath, wallScreensaverPluginPath, wallScriptPath,
-  wallSnapshotPath, wallSnapshotWorkerPath,
+  wallFallingWorkerPath, wallSnapshotPath, wallSnapshotWorkerPath,
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
+  draftPosts, onePressPosts, wallProfileFilterPath, wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
+import { passwordWaitLimit } from "./browser/wall-connection-timing.ts";
 import type { MealPlanReply } from "./browser/meal-plan-reply.ts";
 import { choreFormFields, listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -68,7 +69,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { calendarFallbackScript, connectDisplayPage, formFallbackScript, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, fallingWorkerScript, fallingWorkerVersion, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -159,7 +160,7 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listPagesOpenedBy(["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
-], Object.keys(onePressPosts));
+], Object.keys(onePressPosts), draftPosts);
 
 const headers = {
   "Cache-Control": "no-store",
@@ -278,8 +279,7 @@ const waitingChecksAllowed = { wallDisplay: 4, passwordChange: 2 } as const;
 // and six for three changes, one running and two waiting, each of which takes two when its current password is correct
 // but its session signs out during the check, so that it stores nothing. A change that is made ends the sessions of the
 // others, which then take none. Above about 1.1 seconds for each hash the last to wait can run out of time: it is told
-// to try again, with nothing checked and nothing counted.
-const passwordWaitLimit = 10_000;
+// to try again, with nothing checked and nothing counted. The limit is `passwordWaitLimit`, which the wall display waits for too.
 // The wait that whoever is told to try again is told, in seconds: about what the checks ahead of it take on a slow server.
 const busyRetrySeconds = 5;
 
@@ -2335,10 +2335,28 @@ export function openAdministration({
     return new Response(screensaverPlugin, { headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
 
+  const tooManyWaiting = { message: "Too many wall displays are waiting to pair. Try again in a few minutes." };
+
+  /** The page of a wall display that is not paired: its code, that its code expired, or the connect page when it has none. */
+  function pairingPage(display: string | undefined, error?: PageError) {
+    const shown = display === undefined ? undefined : store.displays.unpairedCode(display);
+    if (!shown) return connectDisplayPage(error);
+    return shown.left > 0 ? waitingForDisplayApprovalPage(shown, error) : pairingCodeExpiredPage(error);
+  }
+
+  /** The cookie that a display with a new code already has, for its full time again: it may be long since it first asked. */
+  function renewedDisplayCookie(request: Request) {
+    return cookie(displayCookie, cookieValue(request, displayCookie) ?? "", displayCookieDuration);
+  }
+
   async function handleWall(request: Request, url: URL, address: string | null) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+    }
+    if (request.method === "GET" && path === wallFallingWorkerPath) {
+      if (url.searchParams.get("version") !== fallingWorkerVersion) return new Response(null, { status: 404, headers });
+      return new Response(fallingWorkerScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8", "Content-Security-Policy": "default-src 'none'" } });
     }
     if (request.method === "GET" && path === wallSnapshotWorkerPath) {
       return new Response(snapshotWorker, {
@@ -2406,8 +2424,15 @@ export function openAdministration({
     }
     if (request.method === "GET" && path === wallPairingPath) {
       if (paired) return redirect(wallCalendarPath);
-      const code = display && store.displays.pendingCode(display);
-      return wallHtml(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
+      return wallHtml(pairingPage(display));
+    }
+    if (request.method === "POST" && path === wallNewPairingCodePath) {
+      // Approved just before, or with nothing to replace: the start of pairing shows what is so now.
+      if (paired || !display || !store.displays.unpairedCode(display)) return redirect(wallPairingPath);
+      const paused = refusedWhilePaused({ wall: true, page: (message) => pairingPage(display, { message }) });
+      if (paused) return paused;
+      if (store.displays.replaceCode(display, address) === "refused") return wallHtml(pairingPage(display, tooManyWaiting), 429);
+      return redirect(wallPairingPath, renewedDisplayCookie(request));
     }
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
@@ -2417,9 +2442,13 @@ export function openAdministration({
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
+      // A display whose code expired gets the new one on the credential it has, as by Show a new code, so that the two
+      // pressed at once leave it with one.
+      const replaced = display ? store.displays.replaceCode(display, address) : "nothing";
+      if (replaced === "replaced") return redirect(wallPairingPath, renewedDisplayCookie(request));
       const token = randomBytes(32).toString("base64url");
-      if (!store.displays.request(digest(token).toString("hex"), address)) {
-        return wallHtml(connectDisplayPage({ message: "Too many wall displays are waiting to pair. Try again in a few minutes." }, origin), 429);
+      if (replaced === "refused" || !store.displays.request(digest(token).toString("hex"), address)) {
+        return wallHtml(connectDisplayPage(tooManyWaiting, origin), 429);
       }
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
@@ -2439,7 +2468,7 @@ export function openAdministration({
         const approved = namesOne ? store.displays.approve(chosen) : undefined;
         if (approved === undefined) {
           return administrationPage(household, {
-            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired." },
+            error: { message: "This request approved nothing. That wall display may already be approved, or its code expired or was replaced by a new one." },
           }, 400);
         }
         return redirect(`/admin?${approvedParameter}=${approved}`);
@@ -2672,9 +2701,9 @@ export function openAdministration({
     if (!pin) return wallHtml(wallLayoutWithoutPinPage(), request.method === "GET" ? 200 : 403);
     const month = calendarDateFormat(timezone).format(now()).slice(0, 7);
     const stored = store.wallLayout.read();
-    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: PageError<typeof wallPinField> } = {}) =>
+    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: PageError<typeof wallPinField>; saveUnanswered?: boolean } = {}) =>
       layoutEditorPage(layout, revision, widgetTypes, {
-        notice: options.notice, error: options.error, wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes) },
+        notice: options.notice, error: options.error, wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes), saveUnanswered: options.saveUnanswered },
       });
     if (request.method === "GET") {
       const notice: EditorNotice | undefined = url.searchParams.get("layout") === "unchanged" ? "unchanged" : undefined;
@@ -2688,35 +2717,35 @@ export function openAdministration({
       ? { status: "refused", sentence: `The draft holds the field “${wallPinField}” more than once.` } as const
       : readPostedDraft(form, widgetTypes, stored);
     if (posted.status === "refused") return wallHtml(refusedDraftPage(posted.sentence, wallLayoutEditorPath), 400);
-    const { layout, revision, step, adding } = posted;
+    const { layout, revision, step, adding, saveUnanswered } = posted;
     if (step.kind !== "save") {
       const next = applyStep(layout, step, adding, widgetTypes);
-      return wallHtml(editor(next.layout, revision, { error: next.error ? { message: next.error } : undefined }), next.error ? 400 : 200);
+      return wallHtml(editor(next.layout, revision, { error: next.error ? { message: next.error } : undefined, saveUnanswered }), next.error ? 400 : 200);
     }
-    const paused = refusedWhilePaused({ wall: true, page: (message) => editor(layout, revision, { error: { message } }) });
+    const paused = refusedWhilePaused({ wall: true, page: (message) => editor(layout, revision, { error: { message }, saveUnanswered }) });
     if (paused) return paused;
     /** The answer to a Save that stores nothing whatever its PIN: the draft is unchanged, stale or does not fit. */
     const answer = (saved: Exclude<LayoutSave, { outcome: "saved" }>) => {
       if (saved.outcome === "unchanged") return redirect(`${wallLayoutEditorPath}?layout=unchanged`);
       if (saved.outcome === "stale") {
         return wallHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, {
-          notice: "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
+          notice: saveUnanswered ? "stale after an unanswered save" : "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
         }), 409);
       }
-      return wallHtml(editor(layout, revision), 400);
+      return wallHtml(editor(layout, revision, { saveUnanswered }), 400);
     };
     const foreseen = store.wallLayout.saveOutcome(layout, revision, widgetTypes);
     if (foreseen.outcome !== "saved") return answer(foreseen);
     const authorized = await authorizeWallPin(display, typed[0] ?? "", pin);
     if (authorized !== "authorized") {
-      return wallHtml(editor(layout, revision, { error: { message: authorized.refusal, field: wallPinField } }), authorized.status, authorized.headers);
+      return wallHtml(editor(layout, revision, { error: { message: authorized.refusal, field: wallPinField }, saveUnanswered }), authorized.status, authorized.headers);
     }
     const saved = store.saveWallLayoutAtWall(display, pin, layout, revision, widgetTypes);
     switch (saved.outcome) {
       case "saved": return redirect(wallCalendarPath);
       case "unpaired": return redirect(wallPairingPath);
       case "pin-changed": return store.wallPin.read()
-        ? wallHtml(editor(layout, revision, { error: { message: wallPinRefusals.changed.message, field: wallPinField } }), wallPinRefusals.changed.status)
+        ? wallHtml(editor(layout, revision, { error: { message: wallPinRefusals.changed.message, field: wallPinField }, saveUnanswered }), wallPinRefusals.changed.status)
         : wallHtml(wallLayoutWithoutPinPage(), 403);
       default: return answer(saved);
     }

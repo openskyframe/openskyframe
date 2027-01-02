@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type BrowserContextOptions, type LaunchOptions, type Locator, type Page } from "playwright-core";
 import type { Appearance } from "../../src/browser/appearance.ts";
@@ -10,6 +13,7 @@ import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 
 export { testCertificates };
 
@@ -130,6 +134,9 @@ type Point = readonly [x: number, y: number];
  * in the window. Playwright itself offers only a tap (`touchscreen.tap`), which it makes of the same two messages to
  * Firefox: this sends them, and the two others there are, through the Playwright version package.json pins. A panel's own
  * gestures, such as the long press that opens something or a swipe that pans, are made below this and do not come of it.
+ *
+ * The first finger has the pointer id 0 here, which is the mouse's. A touch screen's fingers never have it: Firefox
+ * counts them from 1. It matters to a page that listens for a pointer that leaves: see `holdButton`.
  */
 export function fingersOn(page: Page) {
   type Session = { send(message: "Page.dispatchTouchEvent", touch: { type: string; modifiers: number; touchPoints: { x: number; y: number }[] }): Promise<unknown> };
@@ -138,6 +145,49 @@ export function fingersOn(page: Page) {
   const tells = (type: string) => (...fingers: Point[]) =>
     session.send("Page.dispatchTouchEvent", { type, modifiers: 0, touchPoints: fingers.map(([x, y]) => ({ x, y })) });
   return { press: tells("touchStart"), move: tells("touchMove"), lift: tells("touchEnd"), cancel: tells("touchCancel") };
+}
+
+/**
+ * A finger for a button that does something while it is held: `press` puts it on the button's middle, and `reaches` waits
+ * for what the page makes of that, which fails with what was under the finger and the last the page heard of any pointer.
+ *
+ * The mouse is put there first. Firefox goes on telling the page where the mouse is, at the place of the last tap, whenever
+ * the page has been drawn anew under it. With the finger's own id (`fingersOn`) that says the finger has left the button.
+ */
+export async function holdButton(page: Page, button: Locator) {
+  // All that a tap waits for, without the tap: the button stands still, in view, with nothing over it.
+  await button.tap({ trial: true });
+  const box = await button.boundingBox();
+  assert.ok(box);
+  const at: Point = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(...at);
+  await page.evaluate(() => {
+    const heard: string[] = [];
+    Object.assign(globalThis, { pointersHeard: heard });
+    for (const type of ["pointerdown", "pointerup", "pointercancel", "pointerout"]) addEventListener(type, (event) => {
+      const { pointerId, pointerType, clientX, clientY, target } = event as PointerEvent;
+      const on = target instanceof Element ? target.getAttribute("aria-label") ?? target.className : "the page";
+      heard.push(`${type} of ${pointerType} ${pointerId} at ${clientX},${clientY} on "${on}"`);
+    }, true);
+  });
+  const fingers = fingersOn(page);
+  return {
+    at,
+    press: () => fingers.press(at),
+    move: (to: Point) => fingers.move(to),
+    lift: (from: Point = at) => fingers.lift(from),
+    async reaches(what: string, isReached: () => Promise<unknown>) {
+      try {
+        await isReached();
+      } catch (error) {
+        const told = await page.evaluate(([x, y]) => {
+          const under = document.elementFromPoint(x, y);
+          return `under the finger: "${under?.getAttribute("aria-label") ?? under?.className}"; pointers heard: ${(globalThis as unknown as { pointersHeard?: string[] }).pointersHeard?.slice(-4).join("; ") || "none"}`;
+        }, [...at]);
+        throw new Error(`Held at ${at}, the button did not reach ${what}; ${told}`, { cause: error });
+      }
+    },
+  };
 }
 
 /** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */
@@ -184,6 +234,16 @@ export async function takeEveryWaitingPlace(page: Page, origin: string) {
   assert.deepEqual(answers.filter((status) => status !== 0), [429], "Expected codes until every place was taken, and then a refusal");
 }
 
+/** Has the pairing codes that wait for approval last so much longer from the household's time `now`, as the server of this data directory keeps them. */
+export function pairingCodesLast(dataDirectory: string, milliseconds: number, now: number) {
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    database.prepare("UPDATE wall_display SET pairing_expires_at = ? WHERE pairing_code IS NOT NULL").run(now + milliseconds);
+  } finally {
+    database.close();
+  }
+}
+
 /**
  * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
  * the code in administration and waits for the calendar.
@@ -213,7 +273,7 @@ export async function approvePairingUnlessKept(admin: Page, wall: Page, { timeou
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
  * household profile is deleted, the text of the screensaver plugin the wall displays run, the clock that the server has and
- * that the wall displays' browsers start at, in place of the real one, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * that Playwright's, installed in the wall displays' browsers, starts at, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
 export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
@@ -222,12 +282,16 @@ export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof start
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
+ * Unless `options` brings a clock, it is about noon on January 14, 2027 for the server and for the browsers (household-clock.ts).
  */
 export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, slow = 0, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now };
+  const ordinary = ordinaryClock();
+  const time = now ?? ordinary.now;
+  const showTime = (context: BrowserContext) => now ? context.clock.install({ time: now() - slow }) : giveTime(context, time);
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now: time };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -243,18 +307,23 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
   // Before any page of it opens: a wall page keeps when it was last touched.
-  if (now) await contexts[1].clock.install({ time: now() - slow });
+  await showTime(contexts[1]);
+  if (!now) await showTime(contexts[0]);
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
     admin, wall, origin, setupCode, certificates, display: contexts[1], wallProfile: join(directory, "wall"),
     /** The running server's data directory, for a test that stores something directly in the household database. */
     dataDirectory: configuration.directory,
+    /** The household's time, as the server has it. */
+    now: time,
+    /** Sets the time of a household that was given no clock, for the server alone. It runs on from there. */
+    setTime: ordinary.setTime,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
-      if (now) await context.clock.install({ time: now() - slow });
+      await showTime(context);
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
@@ -277,7 +346,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async restartWallBrowser() {
       await contexts[1].close();
       contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
-      if (now) await contexts[1].clock.install({ time: now() - slow });
+      await showTime(contexts[1]);
       return contexts[1].newPage();
     },
     async restartServer() {
@@ -350,4 +419,134 @@ export async function pairedEditingWall(t: TestContext, options: HouseholdOption
   await allowWallEditing(admin);
   if (options.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
   return household;
+}
+
+/**
+ * A server that takes a press and falls silent. Once `fallSilentAtPress` is called, the next post to `path` is handled
+ * whole, so that what it changes is stored, and neither it nor any later request is answered, on connections that stay
+ * open, until `answerAgain`. `posts` holds the path of every post the server received from the press on.
+ */
+export function serverSilentAfterPress(t: TestContext, path: string) {
+  let is: "answering" | "awaiting the press" | "silent" = "answering";
+  const posts: string[] = [];
+  let taken = (_status: number): void => undefined;
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    if (event !== "request" || is === "answering" && posts.length === 0) return Reflect.apply(emit, this, [event, ...given]);
+    const [request, response] = given as [IncomingMessage, ServerResponse];
+    const { pathname } = new URL(request.url ?? "", "https://wall.invalid");
+    const isPress = is === "awaiting the press" && request.method === "POST" && pathname === path;
+    if (request.method === "POST") posts.push(pathname);
+    if (isPress) {
+      is = "silent";
+      // The handler has done its work by the time it sends its reply, which goes nowhere.
+      response.writeHead = ((status: number) => { taken(status); return response; }) as typeof response.writeHead;
+      response.write = () => true;
+      response.end = () => response;
+    } else if (is === "silent") {
+      return true;
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  return {
+    posts,
+    /** Resolves to the status of the answer that was withheld, once the press is handled. */
+    fallSilentAtPress() {
+      is = "awaiting the press";
+      return new Promise<number>((resolve) => { taken = resolve; });
+    },
+    answerAgain() { is = "answering"; },
+  };
+}
+
+/** Everything the wall display's browser keeps for its pages, and the address and the history state of the page. */
+export function keptBy(wall: Page) {
+  return wall.evaluate(async () => {
+    const cached: string[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) cached.push(request.url, await (await cache.match(request))?.text() ?? "");
+    }
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, cached, location.href, history.state]);
+  });
+}
+
+/** Fails when the browser has left the page for its own error page, naming that page. */
+export async function assertNoErrorPage(wall: Page, after: string) {
+  // The press has had the time that the browser needs to open its error page.
+  await wall.waitForTimeout(1_500);
+  assert.doesNotMatch(await wall.title(), /Problem loading page/, `after ${after}`);
+}
+
+/** Every post the wall display's browser sends from now on, by its path. */
+export function postsOf(wall: Page) {
+  const posts: string[] = [];
+  wall.context().on("request", (request) => { if (request.method() === "POST") posts.push(new URL(request.url()).pathname); });
+  return posts;
+}
+
+/** The first answer the wall display's page gets when it asks the server whether anything changed. */
+export const firstCheck = (wall: Page) => wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
+
+/** What a screen reader calls the control with the focus. */
+export const focusedName = (wall: Page) => wall.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+
+/**
+ * Presses a button in the page itself, by its name: Playwright holds its own presses back while the page is being left, as
+ * a finger is not.
+ */
+export function pressInPage(page: Page, name: string) {
+  return page.evaluate((sought) => {
+    const button = [...document.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === sought);
+    if (!button) throw new Error("No button " + sought);
+    setTimeout(() => button.click());
+  }, name);
+}
+
+/**
+ * What the page shows while a post is on its way, once its status line says the given words, with the buttons that are not
+ * behind a panel. Those that set an event's day and time are left out: they are fields of the form, which a post does not hold. Read in the page itself: Playwright's locators can wait for the navigation to end.
+ */
+export async function whileWaiting(page: Page, words: string) {
+  const limit = Date.now() + 6_000;
+  for (;;) {
+    const seen = await page.evaluate(() => {
+      const isShown = (element: Element) => element.getClientRects().length > 0;
+      return {
+        status: [...document.querySelectorAll('[role="status"]')].filter(isShown).map((element) => element.textContent?.trim()).join(" "),
+        buttons: [...document.querySelectorAll<HTMLButtonElement>("main button")].filter((button) => isShown(button) && !button.closest("[inert], .event-time-control")).map((button) => ({
+          name: button.getAttribute("aria-label") ?? button.textContent?.trim(),
+          told: button.getAttribute("aria-disabled"),
+          border: getComputedStyle(button).borderTopStyle,
+        })),
+        focused: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim(),
+      };
+    });
+    if (seen.status.includes(words)) return seen;
+    if (Date.now() > limit) throw new Error(`The status line never said "${words}": ${JSON.stringify(seen)}`);
+    await page.waitForTimeout(100);
+  }
+}
+
+/**
+ * Has the server hold back its whole answer to each post to this path for so long, once started. The post is handled at once.
+ * `posts` are those it received since.
+ */
+export function serverSlowToAnswer(t: TestContext, path: string, milliseconds: number) {
+  let isSlow = false;
+  const posts: string[] = [];
+  const { emit } = Server.prototype;
+  t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
+    const [request, response] = given as [IncomingMessage, ServerResponse];
+    if (isSlow && event === "request" && request.method === "POST" && new URL(request.url ?? "", "https://wall.invalid").pathname === path) {
+      posts.push(path);
+      const held = response as unknown as Record<string, (...args: unknown[]) => unknown>;
+      for (const name of ["writeHead", "write", "end"]) {
+        const own = held[name].bind(response);
+        held[name] = (...args) => { setTimeout(() => own(...args), milliseconds); return name === "write" ? true : response; };
+      }
+    }
+    return Reflect.apply(emit, this, [event, ...given]);
+  });
+  return { posts, start() { isSlow = true; } };
 }

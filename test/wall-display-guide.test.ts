@@ -382,7 +382,7 @@ test("the wall display guide says truly what a wall display with night hours doe
   assert.match(passage("The administrator sets [these times]"), /A new one has no night hours\./);
 });
 
-test("the wall display guide's steps connect a wall display again that has no access or whose pairing code has expired", async (t) => {
+test("the wall display guide's steps connect a wall display again that has no access, and one whose pairing code has expired shows a new one as it says", async (t) => {
   const home = await householdWith(t);
   const steps = guide.split("\n### Connect the wall display again\n")[1].split("\n").filter((line) => /^\d\. /.test(line)).map(inBold);
   const [[refused, link], [connect, url], [button, pairing]] = steps;
@@ -402,9 +402,13 @@ test("the wall display guide's steps connect a wall display again that has no ac
   assert.ok(shownText(await opened(home, "/wall", waiting)).includes(pairing));
   home.pass(pairingDurationMinutes * minute);
   const expired = await opened(home, "/wall", waiting);
-  assert.ok(shownText(expired).includes(connect));
-  assert.ok(shownText(await opened(home, "/wall", await ask(expired, waiting))).includes(pairing));
-  assert.match(guide, /^This wall display is not connected to your household, or no longer is, or its code expired before it was approved\.$/m);
+  const [expiredHeading, newCode] = inBold(guide.split("\n").find((line) => line.startsWith("| **Pairing code expired**")) ?? "");
+  assert.ok(shownText(expired).includes(expiredHeading));
+  assert.ok(expired.includes(`>${newCode}</button>`));
+  const { path, fields } = postedBy(expired);
+  assert.equal((await home.post(path, fields, waiting)).status, 303);
+  assert.ok(shownText(await opened(home, "/wall", waiting)).includes(pairing));
+  assert.match(guide, /^This wall display is not connected to your household, or no longer is\.$/m);
 });
 
 test("the wall display guide says truly that Connection lost over a picture means only that the server cannot be reached now", () => {

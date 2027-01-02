@@ -53,7 +53,7 @@ type KeptDraft = Draft & { keptAt: number; sent: boolean; answerLost?: boolean }
 
 const timingUnit = "timing";
 const unitOfField = new Map<string, string>([
-  ...[wallFormFields.kind, wallFormFields.startsAt, "endsAt", wallFormFields.date, wallFormFields.lastDate, "timezone"]
+  ...[wallFormFields.kind, wallFormFields.startsAt, wallFormFields.endsAt, wallFormFields.date, wallFormFields.lastDate, "timezone"]
     .map((name) => [name, timingUnit] as const),
   ...[wallFormFields.repeats, wallFormFields.weekdays, wallFormFields.ends, wallFormFields.endDate, wallFormFields.count]
     .map((name) => [name, "recurrence"] as const),
@@ -86,7 +86,7 @@ export function isChanged(field: DraftField) {
 const dayPart = (value: string) => value.slice(0, 10);
 
 /** An event's two pairs of times, of which its kind says which one it has. */
-const timings = [[wallFormFields.startsAt, "endsAt"], [wallFormFields.date, wallFormFields.lastDate]] as const;
+const timings = [[wallFormFields.startsAt, wallFormFields.endsAt], [wallFormFields.date, wallFormFields.lastDate]] as const;
 
 /** Whether a form adds an event. It alone is opened for a date: any other has the dates of its event. */
 const addsEvent = (fields: DraftField[]) => fields.some(({ name }) => name === "requestId");
@@ -229,6 +229,8 @@ function isDraft(value: unknown): value is KeptDraft {
 }
 
 export function eventDrafts({ clock, session }: DraftKeeping) {
+  let keepsNone = false;
+
   /** The occurrence a series form was reached from does not tell its draft from another of that series. */
   const keyOf = ({ event = "", occurrence = "", scope = "" }: DraftSubject) =>
     JSON.stringify([event, scope === "series" ? "" : occurrence, scope]);
@@ -267,6 +269,7 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
      * of the draft was sent, that one or an earlier one, whose answer has not come.
      */
     keep(subject: DraftSubject, draft: Draft, sent = false, answerLost = false) {
+      if (keepsNone) return;
       write(read().set(keyOf(subject), { ...draft, keptAt: clock.now(), sent, answerLost }));
     },
     /**
@@ -305,6 +308,10 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     forgetSent() {
       write(new Map([...read()].filter(([, { sent }]) => !sent)));
     },
-    forgetAll() { write(new Map()); },
+    /** The display has no access any more: every draft is forgotten, and this page keeps none from now on, whatever its form is told yet. */
+    forgetAll() {
+      keepsNone = true;
+      write(new Map());
+    },
   };
 }

@@ -6,15 +6,20 @@
 import { keepAllDayLength } from "./all-day-length.ts";
 import { eventDrafts } from "./event-drafts.ts";
 import { openEventPanel } from "./event-panel-browser.ts";
+import { keepEventLength } from "./event-time.ts";
+import { showEventTimeControls } from "./event-time-control.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
+import { workerOrPage } from "./falling-reckoner.ts";
+import { slicedReckoner, workerReckoner } from "./falling-reckoner-browser.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
-import { kioskLink } from "./kiosk-link.ts";
+import { kioskLink, openedByClient } from "./kiosk-link.ts";
+import { giveBrowserSignsOfLife } from "./signs-of-life-browser.ts";
 import { postToClient } from "./kiosk-link-browser.ts";
-import { awaitPairingApproval } from "./pairing-approval.ts";
+import { awaitPairingApproval, warnBeforeCodeExpires } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
@@ -29,15 +34,17 @@ import {
 import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
+import type { EventTimePage, TimeField } from "./event-time-control.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { PanelWindow } from "./event-panel-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
+import type { ReckoningWindow } from "./falling-reckoner-browser.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
 type Checkbox = Field & { checked: boolean };
 type Change = "change" | "input";
-type ChangingField = Field & { addEventListener(type: Change, listener: () => void): void };
+type ChangingField = Field & { defaultValue: string; addEventListener(type: Change, listener: () => void): void };
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
@@ -45,7 +52,8 @@ export type WallPageWindow = BrowserWindow & {
   sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
-  document: { activeElement: unknown };
+  document: { activeElement: unknown; createElement(tag: string): unknown };
+  Event: new (type: string, options: { bubbles: true }) => unknown;
   innerHeight: number;
   getComputedStyle(element: unknown): { fontSize: string; getPropertyValue(name: string): string };
 };
@@ -57,7 +65,8 @@ type SizedElement = PageElement & {
 
 type FilterRow = PageElement & Parameters<typeof markRowEnds>[0]["row"] & { addEventListener(type: "scroll", listener: () => void): void };
 
-export function startWallPage(browser: WallPageWindow) {
+/** Starts the page's script. The page passes its own global object, and the address of the worker that is of the same version as the script. */
+export function startWallPage(browser: WallPageWindow, fallingWorkerAddress: string) {
   const find = (selector: string) => browser.document.querySelector(selector);
   // The display's clock when the script began, which is taken for its clock at the page's refresh.
   const displayTimeAtRefresh = browser.Date.now();
@@ -147,12 +156,14 @@ export function startWallPage(browser: WallPageWindow) {
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
   });
+  const newCodeForm = find(hookSelector(wallHooks.pairingCodeExpired)) as { requestSubmit(): void } | null;
   connectHandedOverAddress({
     origin: browser.location.origin,
     path: browser.location.pathname,
     fragment: browser.location.hash,
     addressField,
-    submit: () => addressField?.form?.requestSubmit(),
+    codeExpired: newCodeForm !== null,
+    submit: () => (addressField?.form ?? newCodeForm)?.requestSubmit(),
     // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
     session: () => browser.sessionStorage,
   });
@@ -166,7 +177,19 @@ export function startWallPage(browser: WallPageWindow) {
       request: (path) => browser.fetch(path),
       open: (address) => browser.location.replace(address),
       later: (action, delay) => { browser.setTimeout(action, delay); },
+      session: () => browser.sessionStorage,
+      // Its one form asks for a new code.
+      whenSubmitted: (action) => browser.addEventListener("submit", action),
+      whenRestored: (action) => browser.addEventListener("pageshow", (event) => { if (event.persisted) action(); }),
     });
+    const warning = find(hookSelector(wallHooks.pairingCodeWarning));
+    if (warning) {
+      warnBeforeCodeExpires({
+        left: Number(warning.dataset[hookDataKey(wallHooks.pairingCodeWarning)]),
+        clock: browserClock(browser),
+        say: (text) => { warning.textContent = text; },
+      });
+    }
   }
 
   // The draft of an event form is put back before the fields' own behaviours start, which then show what belongs to it.
@@ -194,6 +217,15 @@ export function startWallPage(browser: WallPageWindow) {
     keepAllDayLength({ firstDay, lastDay, whenPageShown: (listener) => browser.addEventListener("pageshow", listener) });
   }
 
+  // An event that holds both kinds of time starts by the one its event type shows.
+  const startDate = () => (firstDay && (!startsAt || eventType?.value === "all-day") ? firstDay.value : startsAt?.value.slice(0, 10)) ?? "";
+
+  const startsAt = fieldNamed(wallFormFields.startsAt);
+  const endsAt = fieldNamed(wallFormFields.endsAt);
+  if (startsAt && endsAt) {
+    keepEventLength({ startsAt, endsAt, whenPageShown: (listener) => browser.addEventListener("pageshow", listener) });
+  }
+
   // Only the add form and the series form have recurrence controls.
   const repeats = fieldNamed(wallFormFields.repeats);
   const ends = fieldNamed(wallFormFields.ends);
@@ -203,16 +235,14 @@ export function startWallPage(browser: WallPageWindow) {
   if (eventEditor && eventType && repeats && ends && weekdays && end && message) {
     const controlsOf = (group: PageElement) => group.querySelectorAll("input, select") as Iterable<Checkbox>;
     const grouped = (group: PageElement) => Object.assign(group, { controls: controlsOf(group) });
-    const startsAt = fieldNamed(wallFormFields.startsAt);
-    const date = fieldNamed(wallFormFields.date);
     showRecurrenceFields({
       repeats, ends, message,
       weekdays: grouped(weekdays),
       end: grouped(end),
       endFields: Array.from(end.querySelectorAll(hookSelector(wallHooks.recurrenceEnd)), grouped),
-      startDate: () => (eventType.value === "all-day" ? date?.value : startsAt?.value.slice(0, 10)) ?? "",
+      startDate,
       whenStartChanges(listener) {
-        for (const field of [eventType as ChangingField, startsAt, date]) {
+        for (const field of [eventType as ChangingField, startsAt, firstDay]) {
           for (const change of ["change", "input"] as const) field?.addEventListener(change, listener);
         }
       },
@@ -220,8 +250,28 @@ export function startWallPage(browser: WallPageWindow) {
     });
   }
 
+  // After the behaviours above, so that the control shows what they made of a change.
+  if (eventEditor) {
+    const timeField = (field: ChangingField | null | undefined) => field as unknown as TimeField | null | undefined;
+    showEventTimeControls({
+      createElement: (tag) => browser.document.createElement(tag),
+      changeEvent: (type) => new browser.Event(type, { bubbles: true }),
+      form: eventEditor as unknown as EventTimePage["form"],
+      startsAt: timeField(startsAt), endsAt: timeField(endsAt),
+      dates: [firstDay, lastDay, fieldNamed(wallFormFields.endDate)].map(timeField),
+      startDate,
+      later: (action, delay) => browser.setTimeout(action, delay),
+      cancel: (waiting) => browser.clearTimeout(waiting),
+      whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
+    });
+  }
+
+  const paired = find(hookSelector(wallHooks.clearCalendarSnapshot)) === null;
+  if (paired && openedByClient({ fragment: browser.location.hash, storage: browserStorage(browser) })) giveBrowserSignsOfLife(browser);
+
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
   // month view starts it. The disconnected calendar page, which this does not run on, has its own (disconnected-page.ts).
+  const reckoning = browser as unknown as ReckoningWindow;
   const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
     clock: browserClock(browser),
     storage: browserStorage(browser),
@@ -232,7 +282,7 @@ export function startWallPage(browser: WallPageWindow) {
       storage: browserStorage(browser),
       session: browserSession(browser),
       clock: browserClock(browser),
-      paired: find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
+      paired,
       idleSettings: () => statedIdleSettings(page) ?? defaultIdleSettings,
       post: (message) => postToClient(browser as unknown as Parameters<typeof postToClient>[0], message),
     }),
@@ -243,7 +293,7 @@ export function startWallPage(browser: WallPageWindow) {
       pluginText: () => browser.fetch(wallScreensaverPluginPath, { cache: "no-store", signal: browser.AbortSignal.timeout(serverAnswerTimeout) })
         .then((reply) => reply.status === 200 ? reply.text() : undefined).catch(() => undefined),
     },
-  }, fallingPieces);
+  }, fallingPieces(workerOrPage(workerReckoner(reckoning, fallingWorkerAddress), slicedReckoner(reckoning), browserClock(browser))));
 
-  connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
+  connectBrowserWallDisplay(browser, drafts, idleness, fitRegions, panel?.start());
 }

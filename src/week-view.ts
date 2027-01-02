@@ -152,7 +152,9 @@ export function wallWeek(
     // The heading shows the date's weekday and date in full, which the link's name (its date with the year) holds
     // (WCAG 2.5.3), where its column has room for it, and its short form, "Wed 9", where the column is narrower: at the
     // calendar's least size and at large text. The stylesheet shows one of the two by the heading's width.
-    const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
+    // Of its weekday the narrowest columns show two letters, "We".
+    const weekday = shortWeekday.format(new Date(date));
+    const shortDate = `<span class="short-weekday">${weekday.slice(0, 2)}<span class="third-letter">${weekday.slice(2)}</span></span> ${Number(date.slice(8))}`;
     const shown = `<time datetime="${date}"${current}><span class="full-date">${shownDate}</span><span class="short-date">${shortDate}</span></time>`;
     return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}">${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
           ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}${meals ? mealOverlayLines(meals, date, linksBackTo) : ""}

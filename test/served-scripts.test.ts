@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext, runInNewContext, Script } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
+import { mostSteps, reckonRound, type GivenRound } from "../src/browser/falling-round.ts";
 import * as inMemoryAdapters from "../src/browser/wall-connection-memory.ts";
 
 const origin = "https://192.168.50.20:8443";
@@ -38,6 +39,11 @@ async function servedToWallDisplay(t: TestContext) {
   const monthPage = await send("/wall/calendar", wall);
   assert.equal(monthPage.status, 200);
   const worker = await (await send("/wall/snapshot-worker.js")).text();
+  const wallScript = await (await send("/wall/client.js")).text();
+  // The address is in the script that asks for it.
+  const fallingWorkerAddress = /"(\/wall\/falling-worker\.js\?version=\w+)"/.exec(wallScript)?.[1] ?? "";
+  const fallingWorker = await send(fallingWorkerAddress);
+  const otherFallingWorkers = await Promise.all(["/wall/falling-worker.js", "/wall/falling-worker.js?version=0123456789abcdef"].map(async (address) => (await send(address)).status));
   const editorPage = await send("/admin/layout", admin);
   return {
     layoutEditor: {
@@ -45,9 +51,10 @@ async function servedToWallDisplay(t: TestContext) {
       page: await editorPage.text(),
       policy: editorPage.headers.get("content-security-policy") ?? "",
     },
-    wallScript: await (await send("/wall/client.js")).text(),
+    wallScript,
     monthPage: await monthPage.text(),
     worker,
+    fallingWorker: { others: otherFallingWorkers, script: await fallingWorker.text(), type: fallingWorker.headers.get("content-type"), policy: fallingWorker.headers.get("content-security-policy") },
     disconnectedPage: await pageDeliveredWhileUnreachable(worker),
   };
 }
@@ -92,6 +99,7 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
 
   assertJavaScript(served.wallScript, "The wall script route");
   assertJavaScript(served.worker, "The service worker");
+  assertJavaScript(served.fallingWorker.script, "The worker of Falling pieces");
   assertJavaScript(served.layoutEditor.script, "The layout editor's script");
   for (const script of inlineScripts(served.monthPage)) assertJavaScript(script, "The month view's script");
   for (const script of inlineScripts(served.disconnectedPage)) assertJavaScript(script, "The disconnected calendar page's script");
@@ -108,12 +116,37 @@ test("no script sent to a wall display's browser contains the in-memory adapters
   // The service worker's text holds the whole disconnected calendar page, script included.
   const scripts = {
     "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker,
-    "the layout editor's script": served.layoutEditor.script,
+    "the layout editor's script": served.layoutEditor.script, "the worker of Falling pieces": served.fallingWorker.script,
   };
   const found = Object.entries(scripts).flatMap(([where, text]) =>
     names.filter((name) => text.includes(name)).map((name) => `${name} in ${where}`));
 
   assert.deepEqual(found, []);
+});
+
+test("the worker of Falling pieces, as it is served, reckons the same round as anywhere else, and may load nothing, and a page of another version gets none", async (t) => {
+  const { fallingWorker } = await servedToWallDisplay(t);
+  assert.deepEqual([fallingWorker.type, fallingWorker.policy], ["text/javascript; charset=utf-8", "default-src 'none'"]);
+  assert.deepEqual(fallingWorker.others, [404, 404]);
+  let hears: ((event: { data: GivenRound }) => void) | undefined;
+  const said: unknown[] = [];
+  runInNewContext(fallingWorker.script, { self: {
+    addEventListener(type: string, listener: typeof hears) { if (type === "message") hears = listener; },
+    postMessage(outcome: unknown) { said.push(structuredClone(outcome)); },
+  } });
+  const given: GivenRound = {
+    round: 1, seed: 1, lanes: 1, screen: { width: 1920, height: 1080 }, time: { left: 700, right: 1200, date: 500, bottom: 560 }, least: 1.2, most: 1.75, steps: mostSteps(2),
+    pieces: [0, 1].map((at) => ({ id: at, kind: "entry", dayIndex: at, width: 200, height: 48, place: { x: 400 + 300 * at, y: 400 }, lane: 0 })),
+    edges: [0, 1].map(() => ({ along: 300, across: 300 })),
+  };
+  hears?.({ data: given });
+  const work = reckonRound(given);
+  let step = work.next();
+  while (!step.done) step = work.next();
+  assert.notEqual(step.value, "none");
+  assert.deepEqual(said, [step.value]);
+  hears?.({ data: { ...given, steps: 3 } });
+  assert.equal(said[1], "none");
 });
 
 test("the layout editor's page loads its script from its address, which contains the drag behaviour and does nothing on a page without the editor's regions", async (t) => {
@@ -122,7 +155,7 @@ test("the layout editor's page loads its script from its address, which contains
   assert.match(layoutEditor.policy, /(?:^|; )script-src 'self'(?:;|$)/);
   assert.match(layoutEditor.script, /^function dropOutcome\(/m);
   assert.match(layoutEditor.script, /^function startLayoutEditor\(/m);
-  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n$/);
+  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n\}\)\(\);\n$/);
 
   const asked: string[] = [];
   runInNewContext(layoutEditor.script, { document: { querySelectorAll: (selector: string) => (asked.push(selector), []) } });
@@ -231,6 +264,8 @@ const replacedKey = "openskyframe.wall.replacedAt";
 function openLiveWallPage(script: string, page: {
   elements: Record<string, object>;
   stored?: Map<string, string>;
+  /** What the browser keeps for this window alone. */
+  session?: Map<string, string>;
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
@@ -243,16 +278,17 @@ function openLiveWallPage(script: string, page: {
 }) {
   const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
-  const session = new Map<string, string>();
+  const session = page.session ?? new Map<string, string>();
   const opened: string[] = [];
   const timers: { action: () => void; delay: number }[] = [];
-  const listeners: { type: string; listener: () => void }[] = [];
+  const listeners: { type: string; listener: (event: object) => void }[] = [];
   const browser: Record<string, unknown> = {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
     document: {
       documentElement: { dataset: page.root ?? {} }, hidden: page.hidden ?? false,
       querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {},
+      createElement: () => ({ classList: { add() {} }, setAttribute() {}, textContent: "" }),
     },
     location: { pathname: "/wall/calendar", search: "", hash: page.hash ?? "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
@@ -266,7 +302,7 @@ function openLiveWallPage(script: string, page: {
       setItem: (key: string, value: string) => session.set(key, value),
       removeItem: (key: string) => session.delete(key),
     },
-    addEventListener: (type: string, listener: () => void) => { listeners.push({ type, listener }); },
+    addEventListener: (type: string, listener: (event: object) => void) => { listeners.push({ type, listener }); },
     setTimeout: (action: () => void, delay: number) => timers.push({ action, delay }),
     clearTimeout() {},
     AbortSignal, URLSearchParams,
@@ -275,11 +311,11 @@ function openLiveWallPage(script: string, page: {
   browser.window = browser;
   runInNewContext(script, browser);
   /** The browser tells the page that something of this type happened. */
-  const happens = (type: string) => { for (const each of listeners) if (each.type === type) each.listener(); };
+  const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener(event); };
   return { stored, session, opened, timers, happens };
 }
 
-test("the wall script on the connect page clears the kept snapshot and offers the server address the wall display last used", async (t) => {
+test("the wall script on the connect page clears the kept snapshot and every event draft, and offers the server address the wall display last used", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const addressField = { value: "" };
   const stored = new Map([
@@ -287,14 +323,16 @@ test("the wall script on the connect page clears the kept snapshot and offers th
     ["openskyframe.serverUrl", origin],
   ]);
 
+  const session = new Map([["openskyframe.wall.eventDrafts", JSON.stringify({ '["","",""]': { units: ["title"], entries: [["title", "Typed"]], typedStarts: [], keptAt: noon, sent: false } })]]);
   openLiveWallPage(wallScript, {
     elements: { "[data-clear-calendar-snapshot]": {}, 'input[name="serverUrl"]': addressField },
-    stored,
+    stored, session,
   });
   await settled();
 
   assert.equal(addressField.value, origin);
   assert.equal(stored.has(snapshotKey), false);
+  assert.equal(session.has("openskyframe.wall.eventDrafts"), false);
 });
 
 test("the wall script on the connect page opened with the address the packaged client's setup screen handed over submits it at once, and otherwise waits", async (t) => {
@@ -346,12 +384,60 @@ test("the wall script on the pairing code page installs the disconnected calenda
   assert.deepEqual(opened, ["/wall/calendar"]);
 });
 
+test("the wall script on the pairing code page does not leave it while Show a new code is on its way, and does again once the browser restored the page (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const page = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {} }, fetch: () => Promise.resolve({ status: 410 }),
+  });
+  const checkAgain = async () => {
+    page.timers.findLast(({ delay }) => delay === 3000)?.action();
+    await settled();
+  };
+  page.happens("submit");
+  await settled();
+  // The browser shows a page as it first loads, too.
+  page.happens("pageshow", { persisted: false });
+  await checkAgain();
+  assert.deepEqual(page.opened, []);
+  page.happens("pageshow", { persisted: true });
+  await checkAgain();
+  assert.deepEqual(page.opened, ["/wall"]);
+});
+
+test("the wall script on the pairing code page puts the warning into the page's status message a minute before the code expires (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const status = { textContent: "", dataset: { pairingCodeWarning: "300000" } };
+  const page = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {}, "[data-pairing-code-warning]": status },
+    fetch: () => Promise.resolve({ status: 204 }),
+  });
+  await settled();
+
+  assert.equal(status.textContent, "");
+  assert.deepEqual(page.timers.map(({ delay }) => delay).sort(), [240_000, 3000]);
+});
+
+test("the wall script asks for a new pairing code by itself on the page of an expired one that the packaged client opened, and waits for a press in any other browser (#310)", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  for (const [hash, submits] of [["#" + new URLSearchParams({ connect: origin }), 1], ["", 0]] as const) {
+    let submitted = 0;
+    openLiveWallPage(wallScript, { elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code-expired]": { requestSubmit() { submitted++; } } }, hash });
+    await settled();
+    assert.equal(submitted, submits, hash);
+  }
+});
+
+// What the event form's own control for a day and a time asks of the editor. The fields here are in no label, so it
+// stands in for none of them: that is the Firefox suite's to show (test/browser/event-time.test.ts).
+const heardOfControls = { append() {}, addEventListener() {} };
+
 test("the wall script on an event editor shows the time fields of the chosen event type, and again when the browser shows the page", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const timed = { hidden: false, disabled: false, dataset: { eventKind: "timed" } };
   const allDay = { hidden: false, disabled: false, dataset: { eventKind: "all-day" } };
   const eventType = { value: "all-day", addEventListener() {} };
   const editor = {
+    ...heardOfControls,
     querySelector: (selector: string) => selector === 'select[name="kind"]' ? eventType : null,
     querySelectorAll: (selector: string) => selector === "[data-event-kind]" ? [timed, allDay] : [],
   };
@@ -369,7 +455,7 @@ test("the wall script on the add form shows the recurrence controls that the cho
   const { wallScript } = await servedToWallDisplay(t);
   const listeners: Record<string, (() => void)[]> = {};
   const field = (name: string, value: string) => ({
-    value, addEventListener(_type: string, listener: () => void) { (listeners[name] ??= []).push(listener); },
+    value, closest: () => null, addEventListener(_type: string, listener: () => void) { (listeners[name] ??= []).push(listener); },
   });
   const fields: Record<string, ReturnType<typeof field>> = {
     kind: field("kind", "timed"), startsAt: field("startsAt", "2027-05-31T09:00"), date: field("date", "2027-05-12"),
@@ -387,6 +473,7 @@ test("the wall script on the add form shows the recurrence controls that the cho
   const end = group([{ disabled: false }], "", [endDate, count]);
   const message = { hidden: false, textContent: "" };
   const editor = {
+    ...heardOfControls,
     querySelector(selector: string) {
       const named = selector.match(/^(?:select)?\[name="(\w+)"\]$/)?.[1];
       if (named) return fields[named] ?? null;
@@ -433,10 +520,11 @@ test("the wall script contains the behaviour that keeps an all-day event's lengt
 
   const heard: Record<string, (() => void)[]> = {};
   const field = (name: string, value: string) => ({
-    value, addEventListener(_type: string, listener: () => void) { (heard[name] ??= []).push(listener); },
+    value, closest: () => null, addEventListener(_type: string, listener: () => void) { (heard[name] ??= []).push(listener); },
   });
   const fields: Record<string, ReturnType<typeof field>> = { date: field("date", "2027-06-18"), lastDate: field("lastDate", "2027-06-20") };
   const editor = {
+    ...heardOfControls,
     querySelector: (selector: string) => fields[selector.match(/^\[name="(\w+)"\]$/)?.[1] ?? ""] ?? null,
     querySelectorAll: () => [],
   };
@@ -477,7 +565,7 @@ test("the script served with the month view keeps the calendar that page shows, 
 
   const monthView = openLiveWallPage(monthViewScript, {
     elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
-    navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+    navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve(), addEventListener() {} } },
     clock,
     root: { theme: "dark", effects: "reduced", whenIdle: "dark", screensaverAfter: "5", darkAfter: "60" },
   });
@@ -583,7 +671,7 @@ test("a live page that leaves by itself marks that in the browser's session, and
     // The server does not answer, so the page goes to the disconnected calendar page.
     const { opened, session } = openLiveWallPage(script, {
       elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
-      navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+      navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve(), addEventListener() {} } },
       clock: { now: noon }, hidden,
     });
     await settled();
@@ -741,15 +829,15 @@ test("on a page with the agenda, the wall script shows today's entries the serve
   }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
 });
 
-test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that nothing was saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
+test("the disconnected calendar page's script reads from its address whether it answers a one-press post: it says that the change may not have been saved where one was posted, and not in place of the opened confirmation that removes the checked items, whose address names the list (#413)", async (t) => {
   const { disconnectedPage } = await servedToWallDisplay(t);
   const [script] = inlineScripts(disconnectedPage);
   const unreachable = "The local server is unreachable.";
   for (const [pathname, search, message] of [
-    ["/wall/lists/items/check", "", unreachable + " Nothing was saved."],
-    ["/wall/chores/completion", "", unreachable + " Nothing was recorded."],
-    ["/wall/lists/remove-checked", "", unreachable + " Nothing was saved."],
-    ["/wall/lists/remove-checked", "?view=week", unreachable + " Nothing was saved."],
+    ["/wall/lists/items/check", "", unreachable + " The change may not have been saved."],
+    ["/wall/chores/completion", "", unreachable + " The change may not have been saved."],
+    ["/wall/lists/remove-checked", "", unreachable + " The change may not have been saved."],
+    ["/wall/lists/remove-checked", "?view=week", unreachable + " The change may not have been saved."],
     ["/wall/lists/remove-checked", "?list=groceries", unreachable],
     ["/wall/calendar", "?disconnected=1", unreachable],
   ]) {

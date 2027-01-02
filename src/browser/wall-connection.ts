@@ -66,6 +66,11 @@ export type WallNetwork = {
   request(request: { url: string; timeout: number; form?: string; asksForJson?: boolean }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
   onConnectivity(listener: (online: boolean) => void): void;
+  /**
+   * Calls the listener when a form with a draft that the browser posted got no answer from the server, and the browser
+   * stays on the page that sent it. The server may have received it.
+   */
+  onUnansweredPost(listener: () => void): void;
 };
 
 /** A live calendar view as the server rendered it, of whichever kind. */
@@ -238,12 +243,35 @@ export type FormView = {
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /**
+   * Whether its Cancel sends a form, as the series review's does, which leaves for the series form with the draft. On
+   * every other form Cancel is a link.
+   */
+  cancelPosts: boolean;
+  /**
+   * Calls the listener when the browser sends the form of such a Cancel. It returns whether the answer to an earlier save
+   * never came, which that form then tells the server.
+   */
+  onCancelPost(listener: () => boolean): void;
+  /** Empties the administrator password's field, unread. */
+  forgetPassword(): void;
+  /**
    * Has the browser send the form its own way, as if the button had been pressed. That replaces the page. `answerLost`: the
    * answer to an earlier save of the form never came, which a form about an entire series tells the server.
+   * Returns whether it does send it: it sends none that holds an empty required field.
    */
-  submitNatively(answerLost: boolean): void;
+  submitNatively(answerLost: boolean): boolean;
   /** On a form about an event: the panel the form is in, over the calendar view it leads back to. */
   panel?: EventPanel;
+};
+
+/** A link to another wall page that the household pressed, or what closes an event panel, which leads to one as well. */
+export type PressedLink = {
+  /** The address it leads to. */
+  url: string;
+  /** Opens that page, as the browser does for a link. */
+  open(): void;
+  /** Says of the link whether the server is being asked for its page, before this one is left for it. */
+  showTrying(trying: boolean): void;
 };
 
 /** How the household closes an event panel: Cancel discards what was typed, anything else keeps it. */
@@ -272,6 +300,8 @@ export type EventPanel = {
   close(): void;
   /** Calls the listener when the household asks to close the panel. */
   onDismiss(listener: (dismissal: PanelDismissal) => void): void;
+  /** Says of the panel's Cancel, or Back, what a pressed link says of itself (`PressedLink`). */
+  showTrying(trying: boolean): void;
 };
 
 /** What a form shows about the connection and the event, all of it decided by this module. */
@@ -280,6 +310,16 @@ export type FormState = {
   message: string;
   /** Whether the form's button can be pressed. */
   canSubmit: boolean;
+  /**
+   * Whether the server does not answer as it should. While it does not, the Cancel of the series review, which asks the
+   * server for the series form, cannot be pressed either. The Cancel of every other form is a link, and stays one.
+   */
+  awaitsServer: boolean;
+  /**
+   * Whether the browser is sending a form of a page about an entire series. Until its answer comes no other can be sent:
+   * neither button can be pressed, and the one with the focus keeps it.
+   */
+  isSending: boolean;
   /** What the button reads in place of the form's own words. */
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
@@ -316,14 +356,23 @@ export type LayoutEditorView = {
   draftChanged: boolean;
   /** Shows the editor in this state. The draft's fields are never touched. */
   show(state: LayoutEditorState): void;
+  /** Calls the listener when the browser posts the draft: with Save, or for a step of it. */
+  onPost(listener: (post: "save" | "step") => void): void;
+  /** Empties the wall PIN's field, unread. */
+  forgetPin(): void;
+  /** Has the draft say, from now on and through every step, that a Save of it got no answer. */
+  markSaveUnanswered(): void;
 };
 
 /** What the layout editor shows about the connection, all of it decided by this module. */
 export type LayoutEditorState = {
   /** The status line. Empty shows none. */
   message: string;
-  /** Whether Save can be pressed. */
-  canSave: boolean;
+  /**
+   * Whether the draft can be posted: with Save, or for a step of it, by a button or by dragging a widget. While it cannot,
+   * no button of the editor's form can be pressed and nothing can be dragged.
+   */
+  canPost: boolean;
 };
 
 /**
@@ -350,12 +399,12 @@ export type DisconnectedView = {
    */
   shows: CarriedCalendarView | undefined;
   /**
-   * What the page says when it is the answer to a one-press post that could not reach the server, so that nothing was
-   * saved, as its address tells (`nothingSavedWords`): the service worker answers such a post with this page, and
-   * sends it no further. Such a page never loads itself again, which would send the post. Undefined on a page that
-   * answers none.
+   * What the page says when it stands in for the server's answer to a one-press post, which never arrived, so that the
+   * change may or may not be saved, as its address tells (`unansweredPressWords`): the service worker answers such a
+   * post with this page, and never sends it again. Such a page never loads itself again, which would send the post.
+   * Undefined on a page that answers none.
    */
-  nothingSaved?: string;
+  unansweredPress?: string;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -388,6 +437,8 @@ export type DisconnectedScreen = {
  */
 export type ListsConfirmationView = {
   kind: "lists confirmation";
+  /** The address the confirmation is opened at, whichever address the page is at: it can be the answer to its own refused post. */
+  address?: string;
   /** The calendar view the page's address carries, as a lists form's subject has it. */
   returnView?: CarriedCalendarView;
 };
@@ -451,6 +502,16 @@ export type WallPage = {
    * the regions around it left on the page.
    */
   sayCalendarNotShown(): void;
+  /**
+   * On any other page than a calendar view: says that the connection is lost, with nothing left on the page of what it
+   * held. A form's fields can be read no more by then.
+   */
+  sayConnectionLost(): void;
+  /**
+   * On a page that says either of these: says, and has a screen reader say, that the server is unreachable, also when the
+   * page says so already. Any other page has words of its own for it.
+   */
+  sayServerUnreachable(): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -461,11 +522,19 @@ export type WallPage = {
    * where the page was. Nothing of the page's own calendar and regions is left on it, and none of its controls can be used.
    */
   showReadOnly(calendar: ReadOnlyCalendar): void;
-  /** Whether this page comes in place of one that showed its calendar for reading only until now. */
-  followsReadOnly(): boolean;
   /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
   goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
+  /**
+   * Calls the listener when the household presses a link to another wall page. It returns whether it sees to the press: the
+   * browser does not open the link then.
+   */
+  onLinkPress(listener: (pressed: PressedLink) => boolean): void;
+  /**
+   * Forgets every event draft this window keeps, and keeps none from now on: the pairing was revoked. The page does so
+   * itself before it leaves, since the script of the pairing page comes after that page is shown, or not at all.
+   */
+  forgetDrafts(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
 };
@@ -513,6 +582,8 @@ export type WallIdleness = {
    * again and the touch that woke it is over.
    */
   keepTouchesFromPage(): void;
+  /** The page is not replaced after all, and says so: what is done to the display reaches it again. */
+  giveTouchesToPage(): void;
   /** Ends the picture or dark for good, without a touch. */
   end(): void;
 };
@@ -527,7 +598,8 @@ export function connectWallDisplay(display: WallDisplayAdapters) {
   if (view === undefined) return;
   // Firefox freezes a page that it keeps in its back-forward cache, right after telling it that it was put away and then
   // that its visibility changed. A lock that the page asks for in between is given to it and stays taken, and the next
-  // live page waits for that lock before it is shown. What was asked for before is no danger: Firefox does not keep a
+  // live page waits for that lock before it asks the server anything, and on a display that was disconnected before it is
+  // shown. What was asked for before is no danger: Firefox does not keep a
   // page that waits for a lock.
   let putAway = false;
   const page: WallPage = {

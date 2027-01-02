@@ -75,6 +75,35 @@ jobs:
         if: matrix.group == 'packaging'
         run: sh scripts/check.sh packaging kiosk
 
+  # The server's fast tests on the lowest Node that package.json allows, where the "22" of the checks job is the newest
+  # 22: a query that only the lowest version refuses would otherwise pass (#572, ADR-0016). One job runs the groups one
+  # after another, each under its own limit of 5 minutes, all but the packaging group and the kiosk group.
+  # test/node-runtime.test.ts holds the version to package.json, and test/check-groups.test.ts the groups.
+  lowest-node:
+    runs-on: ubuntu-24.04
+    # The five groups take about 10 minutes together, so this limit is reached only when something else hangs.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.18.0"
+      - name: Install Node dependencies
+        run: npm ci
+      # The server group follows the documented stock-tool procedure, which opens a backup archive with age (#104).
+      - name: Install a stock age tool
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends age
+      - name: Application tests of every group but packaging and kiosk, and the typecheck in one group
+        run: |
+          result=0
+          for group in server household wall falling-pieces falling-views; do
+            npm run "check:$group" || result=1
+          done
+          exit "$result"
+
   # The Firefox suite, one job for each group of its files and each Node of the checks job. Each group's command stops
   # itself after 10 minutes, so a group runs alone where the whole suite would come near that limit (#303).
   firefox:
@@ -92,7 +121,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing", "measurement"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-time", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "idle-reckoning", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lost-server", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing", "measurement"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -103,6 +132,7 @@ jobs:
           - { node: pinned, group: month-fit, runner: ubuntu-24.04-arm }
           - { node: pinned, group: appearance-and-view-sizes, runner: ubuntu-24.04-arm }
           - { node: pinned, group: events, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: event-time, runner: ubuntu-24.04-arm }
           - { node: pinned, group: event-panel, runner: ubuntu-24.04-arm }
           - { node: pinned, group: event-panel-drafts, runner: ubuntu-24.04-arm }
           - { node: pinned, group: event-details-panel, runner: ubuntu-24.04-arm }
@@ -120,9 +150,11 @@ jobs:
           - { node: pinned, group: idle-picture, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-views, runner: ubuntu-24.04-arm }
           - { node: pinned, group: idle-changed, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: idle-reckoning, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: lost-server, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
           - { node: pinned, group: meals-and-chores, runner: ubuntu-24.04-arm }
           - { node: pinned, group: soak, runner: ubuntu-24.04-arm }
@@ -787,8 +819,9 @@ jobs:
   # session's own client, against a Compose server, and the kiosk session powers its display down when the wall page goes
   # dark, or by itself when the page is silent, and wakes it on a touch (#237, #405). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
   # session on a console.
+  # A second job for each architecture has the session's Firefox hang (#512), and takes about as long.
   kiosk-autostart:
-    name: kiosk autostart (${{ matrix.architecture }})
+    name: kiosk ${{ matrix.check || 'autostart' }} (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     strategy:
@@ -797,11 +830,14 @@ jobs:
         include:
           - { architecture: amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, runner: ubuntu-24.04-arm }
+          - { architecture: amd64, runner: ubuntu-24.04, check: hang }
+          - { architecture: arm64, runner: ubuntu-24.04-arm, check: hang }
     env:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       COMPOSE_PROJECT_NAME: openskyframe-kiosk-autostart
       IMAGE: openskyframe-kiosk-autostart-openskyframe
       ARCHITECTURE: ${{ matrix.architecture }}
+      KIOSK_CHECK: ${{ matrix.check }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

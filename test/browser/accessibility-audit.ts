@@ -69,14 +69,20 @@ export async function assertNoWcagViolations(page: Page, screen: string) {
 export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, readonly string[]> = new Map([
   ["/wall/events/edit", ["edit form with the current event", "an event form that arrived only in part"]],
   ["/wall/calendar", ["a calendar view whose script failed"]],
+  ["/wall/events/view", ["a page with the connection lost"]],
+  ["/wall/lists", ["a page with the connection lost"]],
+  ["/wall/chores", ["a page with the connection lost"]],
+  ["/wall/meals", ["a page with the connection lost"]],
+  ["/wall/layout", ["a page with the connection lost"]],
 ]);
 
 /**
  * For a state the walk does not reach, which a test of its own opens: the audit, rendered contrast and named controls
  * as the page is drawn, then in the dark theme, stated on the root element as a wall display's appearance states it,
- * and in reduced-effects mode, asked for with the reduced-motion preference. What the page stated is put back.
+ * and in reduced-effects mode, asked for with the reduced-motion preference. What the page stated is put back. `named`
+ * is what a finding calls the page, where several addresses share the screen's name.
  */
-export async function assertAuditedInEveryAppearance(page: Page, screen: string) {
+export async function assertAuditedInEveryAppearance(page: Page, screen: string, named = screen) {
   const address = new URL(page.url()).pathname as PageAddress;
   assert.ok(auditedBeyondTheWalk.get(address)?.includes(screen), `Expected ${screen} at ${address} among the pages the audit opens beyond the walk`);
   const check = async (shown: string) => {
@@ -84,13 +90,13 @@ export async function assertAuditedInEveryAppearance(page: Page, screen: string)
     assert.deepEqual(describeShortContrast(shown, (await measureContrast(page)).short), [], `${shown}: expected WCAG 2.2 AA contrast as the browser drew it`);
     await assertControlsAreNamed(page, shown);
   };
-  await check(screen);
+  await check(named);
   const release = await holdAttribute(page.locator(":root"), wallHooks.appearanceTheme, "dark");
-  await check(`${screen} in the dark theme`);
+  await check(`${named} in the dark theme`);
   await release();
   // The caller's reduced-motion setting is put back afterwards, whichever it was.
   const reducedBefore = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await check(`${screen} in reduced-effects mode`);
+  await check(`${named} in reduced-effects mode`);
   await page.emulateMedia({ reducedMotion: reducedBefore ? "reduce" : "no-preference" });
 }

@@ -6,26 +6,28 @@ import { isAppearance } from "./appearance.ts";
 import { idleSettingsAttributes, statedIdleSettings } from "./stated-idle-settings.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, nothingSavedWords,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, carryingCalendarView, changeScopes, listParameter, disconnectedPageReturnView, unansweredPostMessage, unansweredPressWords,
   wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { calendarRetryTimes } from "./wall-connection-timing.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
   allDayHeightProperty, calendarNotShownParts, dayDateHeightProperty, displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields,
-  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, navigationBarHeightProperty, seriesFormFields, timedRegion, wallFormFields, wallHooks, weekHeadingProperty,
+  mealFormFields, monthNeverScrollsIn, monthTextAttribute, monthWeekProperty, moreOnDateName, navigationBarHeightProperty, seriesFormFields, timedRegion, wallFormFields, wallHooks, weekHeadingProperty, layoutSaveAction,
 } from "./wall-markup.ts";
 import { allDayScrollsAway, householdHour, openingPlace, type AllDayRoom } from "./all-day-room.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormSubject, FormView, LayoutEditorView, ListsConfirmationView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
+import { linkFollowed, showLinkTrying } from "./pressed-link.ts";
 import { controlToFocus, forgetFocusLeft, leaveFocusOn, rememberEntry } from "./focus-return.ts";
+import type { eventDrafts } from "./event-drafts.ts";
 import type { OpenedPanel } from "./event-panel-browser.ts";
 
 export type PageElement = {
@@ -52,7 +54,7 @@ export type PageElement = {
   replaceChildren(...nodes: unknown[]): void;
   removeAttribute(name: string): void;
   setAttribute(name: string, value: string): void;
-  addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
+  addEventListener(type: string, listener: (event: { preventDefault(): void; submitter?: { value: string } | null }) => void): void;
   firstElementChild: unknown;
   focus(): void;
 };
@@ -64,6 +66,34 @@ type FormElement = PageElement & {
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
+
+/**
+ * Says of buttons whether they can be pressed for now, to a screen reader too. They keep the focus, which a disabled
+ * button loses: the household comes back to where it was. What such a press would do is up to `refusePosts`.
+ */
+function tellPressable(buttons: Iterable<PageElement>, canBePressed: boolean) {
+  for (const button of buttons) {
+    if (canBePressed) button.removeAttribute("aria-disabled");
+    else button.setAttribute("aria-disabled", "true");
+  }
+}
+
+/**
+ * Has the browser not send a form while `isRefused`, however that is asked for: a press, the Enter key in a field, or a
+ * script. `sent` is called when it does send it, with the value of the button pressed, if any.
+ */
+function refusePosts(form: PageElement, isRefused: () => boolean, sent: (button: string | undefined) => void) {
+  form.addEventListener("submit", (event) => {
+    if (isRefused()) event.preventDefault();
+    else sent(event.submitter?.value);
+  });
+}
+
+/** Empties the field a password or the wall PIN is typed into, without reading it. */
+function emptyPasswordField(form: PageElement) {
+  const field = form.querySelector("input[type=password]") as (PageElement & { value: string }) | null;
+  if (field) field.value = "";
+}
 
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
@@ -80,12 +110,17 @@ export type BrowserWindow = {
   URLSearchParams: new (fields: unknown) => { toString(): string };
   location: {
     replace(url: string): void;
+    assign(url: string): void;
     reload(): void;
     pathname: string;
     search: string;
   };
   navigator: {
-    serviceWorker?: { register(path: string, options: { scope: string }): Promise<unknown>; ready: Promise<unknown> };
+    serviceWorker?: {
+      register(path: string, options: { scope: string }): Promise<unknown>;
+      ready: Promise<unknown>;
+      addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+    };
     locks?: { request<T>(name: string, action: () => T): Promise<T> };
   };
   localStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
@@ -174,6 +209,10 @@ function browserNetwork(browser: BrowserWindow): WallNetwork {
     onConnectivity(listener) {
       browser.addEventListener("offline", () => listener(false));
       browser.addEventListener("online", () => listener(true));
+    },
+    onUnansweredPost(listener) {
+      const { serviceWorker } = browser.navigator;
+      serviceWorker?.addEventListener("message", ({ data }) => { if (data === unansweredPostMessage) listener(); });
     },
   };
 }
@@ -274,6 +313,14 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   });
 }
 
+/** A confirmation about a shared list. It is opened at the address it is posted to, with its list named there too. */
+function listsConfirmationView(browser: BrowserWindow, form: FormElement): ListsConfirmationView {
+  const { pathname, search } = browser.location;
+  const [returnView, list] = [carriedCalendarView(search), form.elements[listFormFields.list]?.value];
+  const address = list === undefined ? undefined : carryingCalendarView(pathname + "?" + new URLSearchParams({ [listParameter]: list }), returnView);
+  return { kind: "lists confirmation", returnView, address };
+}
+
 /** The meal plan for one week: the week its address names, and the revision of the week it shows. */
 function mealPlanView(browser: BrowserWindow, plan: PageElement): MealPlanView {
   return {
@@ -305,6 +352,23 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
   let sendingNatively = false;
+  // Whether that had the browser send it, which it does not with a required field empty.
+  let sent = false;
+  // The Cancel of the series review, which sends a form of its own.
+  const back = form.querySelector("button.cancel") as (PageElement & { form: PageElement | null }) | null;
+  const keepsFocus = subject.about === "event" && subject.scope === changeScopes.series;
+  let cancelHeld = false;
+  let cancelSent = (): boolean => false;
+  // What is added to a form as it is being sent goes with it.
+  const backForm = back?.form;
+  if (backForm) refusePosts(backForm, () => cancelHeld, () => { if (cancelSent()) sayAnswerLost(backForm); });
+  /** Has a form that is about to be sent tell the server that the answer to an earlier save never came. */
+  function sayAnswerLost(sent: PageElement) {
+    if (sent.querySelector(`[name="${seriesFormFields.answerLost}"]`) !== null) return;
+    const field = browser.document.createElement("input");
+    for (const [name, value] of [["type", "hidden"], ["name", seriesFormFields.answerLost], ["value", "yes"]]) field.setAttribute(name, value);
+    sent.append(field);
+  }
   return {
     kind: "form",
     action,
@@ -324,7 +388,12 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
         if (contents.length) browser.document.title = state.subjectReplacedBy + " \u00b7 OpenSkyframe";
       }
       if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !panelHolds;
-      button.disabled = !state.canSubmit;
+      // The buttons of a page about an entire series keep the focus while they cannot be pressed. The module refuses a press
+      // of them.
+      button.disabled = !keepsFocus && !state.canSubmit;
+      if (keepsFocus) tellPressable([button], state.canSubmit && !state.isSending);
+      cancelHeld = state.awaitsServer || state.isSending;
+      if (back) tellPressable([back], !cancelHeld);
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
       if (error) {
@@ -381,23 +450,27 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {
-        if (sendingNatively) return;
+        if (sendingNatively) {
+          sent = true;
+          return;
+        }
         event.preventDefault();
         listener();
       });
     },
+    cancelPosts: Boolean(backForm),
+    onCancelPost(listener) { cancelSent = listener; },
+    forgetPassword: () => emptyPasswordField(form),
     submitNatively(answerLost) {
-      if (answerLost && form.elements[seriesFormFields.answerLost] === undefined) {
-        const field = browser.document.createElement("input");
-        for (const [name, value] of [["type", "hidden"], ["name", seriesFormFields.answerLost], ["value", "yes"]]) field.setAttribute(name, value);
-        form.append(field);
-      }
+      if (answerLost) sayAnswerLost(form);
       sendingNatively = true;
+      sent = false;
       try {
         form.requestSubmit(button);
       } finally {
         sendingNatively = false;
       }
+      return sent;
     },
   };
 }
@@ -405,17 +478,24 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
 /** The layout editor at the wall display as the server rendered it, with the DOM work of what the connection module shows on it. */
 function layoutEditorView(editor: PageElement): LayoutEditorView {
   const status = editor.querySelector(hookSelector(wallHooks.layoutEditorStatus));
-  const save = editor.querySelector(hookSelector(wallHooks.layoutSave)) as SubmitButton | null;
+  let isPaused = false;
+  let postSent = (_post: "save" | "step"): void => undefined;
+  refusePosts(editor, () => isPaused, (button) => postSent(button === layoutSaveAction ? "save" : "step"));
   return {
     kind: "layout editor",
     month: editor.dataset[hookDataKey(wallHooks.wallLayoutEditor)] ?? "",
     draftChanged: editor.dataset[hookDataKey(wallHooks.layoutDraftChanged)] === "true",
-    show({ message, canSave }) {
-      if (save) save.disabled = !canSave;
+    show({ message, canPost }) {
+      isPaused = !canPost;
+      // The drag handles, which the editor's own script adds, are buttons of the form too.
+      tellPressable(editor.querySelectorAll("button"), canPost);
       if (!status) return;
       status.textContent = message;
       status.hidden = message === "";
     },
+    onPost(listener) { postSent = listener; },
+    forgetPin: () => emptyPasswordField(editor),
+    markSaveUnanswered() { editor.querySelector(hookSelector(wallHooks.layoutSaveUnanswered))?.setAttribute("value", "yes"); },
   };
 }
 
@@ -967,8 +1047,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
-    // The service worker answers a one-press post that cannot reach the server with this page, at the address posted to.
-    nothingSaved: nothingSavedWords(browser.location.pathname, browser.location.search),
+    // The service worker answers a one-press post that got no answer from the server with this page, at the address posted to.
+    unansweredPress: unansweredPressWords(browser.location.pathname, browser.location.search),
     show(screen) {
       // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
       const place = placeOf(browser);
@@ -1171,7 +1251,12 @@ function addressOf({ location }: BrowserWindow) {
   return location.pathname + location.search;
 }
 
-function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: OpenedPanel): WallPage {
+const serverUnreachable = "The local server is unreachable.";
+
+/** What the module needs of the event drafts. */
+type WindowDrafts = Pick<ReturnType<typeof eventDrafts>, "forgetAll">;
+
+function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: () => void, opened?: OpenedPanel): WallPage {
   const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
   const calendar = find(wallHooks.pairedCalendar);
   const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
@@ -1202,7 +1287,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
-  else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
+  else if (listsConfirmation) view = listsConfirmationView(browser, listsConfirmation as FormElement);
   else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
   else if (about) view = { kind: "about", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view is served hidden as a whole. Of the disconnected calendar page only the calendar is hidden.
@@ -1273,6 +1358,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
     shown.hidden = true;
     if (behind) behind.hidden = true;
   };
+  const hideEverything = () => {
+    hide();
+    for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
+  };
   /** Whether the page has shown a day or a week, whose place the page that replaces it takes over. */
   const showedHours = () => calendar !== null && place.date !== undefined;
   const leaveCalendarPlace = () => {
@@ -1342,9 +1431,12 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
         leaveFocus();
       },
       onDismiss: opened.onDismiss,
+      showTrying: opened.showTrying,
     };
     view.panel = panel;
   }
+  /** On a page that says that the connection is lost, or that its calendar is not shown: the line under its heading. */
+  let lossLine: PageElement | null = null;
   /** Has the root element state this under this name, or nothing under it. */
   function stateOnRoot(hook: string, value: string | undefined) {
     const root = browser.document.documentElement;
@@ -1370,7 +1462,52 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       for (const [hook, value] of idleSettingsAttributes(settings)) stateOnRoot(hook, value);
     },
     undertakeReveal() { (find(wallHooks.formFallback) ?? find(wallHooks.calendarFallback))?.remove(); },
-    sayCalendarNotShown() { putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes }); },
+    sayCalendarNotShown() {
+      putCalendarNotShown(browser as unknown as CalendarFallbackWindow, { ...calendarNotShownParts, ...calendarRetryTimes });
+      lossLine = browser.document.querySelector("main .connection");
+    },
+    sayConnectionLost() {
+      hideEverything();
+      const centre = formPage ?? hidden;
+      if (!centre) return;
+      const { document } = browser;
+      // An event panel or another sheet holds its heading and content in a section. A page of the frame holds its heading in a
+      // header, as the disconnected calendar page does, and can have sections beside that.
+      const sheet = centre.querySelector(":scope > header") ? null : centre.querySelector(":scope > section");
+      // The heading that is there is what the panel is named by.
+      const heading = sheet?.querySelector("h1") ?? document.createElement("h1");
+      heading.textContent = "Connection lost";
+      const message = document.createElement("p");
+      message.className = "connection";
+      message.setAttribute(wallHooks.connectionMessage, "");
+      message.setAttribute("role", "status");
+      message.textContent = serverUnreachable;
+      if (sheet) {
+        for (const beside of Array.from(centre.querySelectorAll(":scope > :not(.brand)"))) if (beside !== sheet) beside.remove();
+        sheet.replaceChildren(heading, message);
+      } else {
+        const [header, words] = [document.createElement("header"), document.createElement("div")];
+        words.append(heading, message);
+        header.append(words);
+        centre.replaceChildren(header);
+      }
+      document.title = "Connection lost \u00b7 OpenSkyframe";
+      centre.hidden = false;
+      lossLine = message;
+    },
+    // Put there anew, the same words are told again.
+    sayServerUnreachable() { if (lossLine) lossLine.textContent = serverUnreachable; },
+    onLinkPress(listener) {
+      browser.document.addEventListener("click", (event) => {
+        const followed = linkFollowed(event as unknown as Parameters<typeof linkFollowed>[0]);
+        if (!followed) return;
+        const { link, url } = followed;
+        // One that was opened by the page before it is not told of as it opens, and is from now on.
+        lossLine?.setAttribute("role", "status");
+        const taken = listener({ url, open: () => browser.location.assign(url), showTrying: (trying) => showLinkTrying(link, trying) });
+        if (taken) (event as unknown as { preventDefault(): void }).preventDefault();
+      });
+    },
     reveal() {
       if (form) {
         form.hidden = false;
@@ -1399,11 +1536,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       }
     },
     hide,
-    hideEverything() {
-      hide();
-      for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
-    },
-    followsReadOnly: () => left?.readOnly === true,
+    hideEverything,
     showReadOnly(shown) {
       const centre = calendar?.closest("main");
       if (!calendar || !centre) return;
@@ -1428,6 +1561,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       if (readOnlyDrawings > 0 || showedHours()) leavePlaceFor(addressOf(browser));
       browser.location.reload();
     },
+    forgetDrafts: drafts.forgetAll,
     listen(listener) {
       // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
       browser.addEventListener("beforeunload", () => listener("about to leave"));
@@ -1446,11 +1580,12 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
 
 /**
  * Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it
- * has one. `fitRegions` is called when the page has been given other regions, which may not fit the window. `opened` is
- * the event panel, on the page of one.
+ * has one. `drafts` are the event drafts of this window, the same ones that the panel is opened with. `fitRegions` is
+ * called when the page has been given other regions, which may not fit the window. `opened` is the event panel, on the
+ * page of one.
  */
-export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness, fitRegions?: () => void, opened?: OpenedPanel) {
+export function connectBrowserWallDisplay(browser: BrowserWindow, drafts: WindowDrafts, idleness?: WallIdleness, fitRegions?: () => void, opened?: OpenedPanel) {
   const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
-  const page = markReplacements(browserPage(browser, fitRegions, opened), () => browser.document.hidden, { clock, session });
+  const page = markReplacements(browserPage(browser, drafts, fitRegions, opened), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
 }

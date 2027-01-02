@@ -177,9 +177,17 @@ test("a calendar that is changed to busy only takes its titles from behind an op
   assert.equal(await wall.getByLabel("Title").inputValue(), "Typed");
 
   assert.match(await storedDrafts(wall) ?? "", /Typed before/);
+  // Nor do the drafts wait for the pairing page's own script, which is asked for after the page is shown and can stay away.
+  let scriptsRefused = 0;
+  await wall.route("**/*", async (route) => {
+    if (route.request().resourceType() !== "script") return route.continue();
+    scriptsRefused++;
+    await route.abort();
+  });
   await admin.getByRole("button", { name: /^Revoke/ }).first().click();
   await wall.getByRole("heading", { name: "Display access required" }).or(wall.getByRole("heading", { name: "Connect this wall display" })).waitFor({ timeout: 20_000 });
-  assert.equal(await wall.evaluate(() => sessionStorage.getItem("openskyframe.wall.eventDrafts")), null);
+  assert.equal(await storedDrafts(wall), null);
+  assert.ok(scriptsRefused > 0, "the pairing page ran without its script");
 });
 
 test("as the calendar behind an open panel is drawn again, only controls have motion, and the panel keeps its title, its focus and what was typed", { timeout: 90_000 }, async (t) => {

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
 
 test("separate trusted browser profiles pair, enforce calendar visibility and permissions, and reopen the calendar", { timeout: 60_000 }, async (t) => {
@@ -22,14 +23,16 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
 
   const certificates = testCertificates(directory);
   const dataDirectory = join(directory, "data");
+  const { now } = ordinaryClock();
   server = await startAdministrationServer({
-    directory: dataDirectory, host: "127.0.0.1", port: 0, ...certificates,
+    directory: dataDirectory, host: "127.0.0.1", port: 0, ...certificates, now,
   });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   const wallProfile = join(directory, "wall-firefox");
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
+  await giveTime(display, now);
   const admin = await administrator.newPage();
   // From pairing on, the test never navigates a live wall page itself: it replaces it with a new page (see replaceWithNewPage).
   let wall = await display.newPage();
@@ -136,6 +139,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await display.close();
   display = undefined;
   display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
+  await giveTime(display, now);
   let restartedWall = await display.newPage();
   await restartedWall.goto(origin);
   await restartedWall.getByRole("heading", { name: currentMonth }).waitFor();

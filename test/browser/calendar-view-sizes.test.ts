@@ -130,9 +130,9 @@ test("at the calendar's least size the navigation bar is one row, each control a
 });
 
 test("a busy-only block differs from a full-detail one in its text, and the current date and the selected view each carry a mark that is there with colours removed, in the week, day and agenda views", { timeout: 60_000 }, async (t) => {
-  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const { admin, wall: paired, origin, dataDirectory, now } = await pairedEditingWall(t);
   // One event in the next day or so, which gives the agenda a date besides today.
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const tomorrow = new Date(now() + 24 * 60 * 60 * 1000).toISOString();
   storeTimedEvents(dataDirectory, [["Optician", tomorrow, new Date(Date.parse(tomorrow) + 60 * 60 * 1000).toISOString()],
     ["Swimming", "2027-06-23T14:00:00.000Z", "2027-06-23T16:00:00.000Z"]]);
   const wall = await replaceWithNewPage(paired);
@@ -552,9 +552,14 @@ for (const textSize of [100, 200]) {
           const headings = [...week.querySelectorAll<HTMLElement>(".week h2")].map((heading) => {
             const time = heading.querySelector("time")!;
             const shown = [...time.querySelectorAll<HTMLElement>("span")].find((form) => form.checkVisibility())!;
-            const range = document.createRange();
-            range.selectNodeContents(shown);
-            const lines = [...range.getClientRects()].filter(({ width }) => width > 1);
+            // The room of its words, and not of the box that a weekday over its number has.
+            const texts = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+            const lines: DOMRect[] = [];
+            while (texts.nextNode()) {
+              const range = document.createRange();
+              range.selectNodeContents(texts.currentNode);
+              lines.push(...[...range.getClientRects()].filter(({ width }) => width > 1));
+            }
             const pill = time.getBoundingClientRect();
             const lineHeight = parseFloat(getComputedStyle(time).lineHeight);
             const tops = [...new Set(lines.map(({ top }) => Math.round(top)))];

@@ -17,6 +17,9 @@
 # fails or does not answer, nothing is known of the window: those seconds are not counted, and the client is left running.
 # A wlrctl whose connection drops once it is made exits as if there were no window, so such an answer counts as none.
 #
+# Each window shown leaves the file window-shown in the session's runtime directory, which a client removes as it ends a
+# Firefox that hung (#512): until it is there again, a client that starts does not light a display without power.
+#
 # The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
 # starts. labwc starts this loop in a process session of its own, and the kiosk session's programs run in its login
 # session, not in openskyframe-client-kiosk.service, so neither labwc's end nor the unit's stop ends the loop. Without
@@ -68,6 +71,10 @@ while alive; do
       [ "$missing" -eq 0 ] || echo "kiosk-client: the client shows a window again (starts without a window before it: $missing)."
       missing=0
       given=$first
+      # A directory that takes nothing is no reason to end the loop: the display then stays dark until a touch or morning.
+      if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        (umask 077; mkdir -p "$XDG_RUNTIME_DIR/openskyframe-client"; : >"$XDG_RUNTIME_DIR/openskyframe-client/window-shown") 2>/dev/null || true
+      fi
       ;;
     2)
       missing=$((missing + 1))

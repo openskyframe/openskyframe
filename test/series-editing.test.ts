@@ -667,6 +667,9 @@ test("Cancel on a series review that is out of date returns to the series form w
   assert.match(page, /<h1>Edit entire series<\/h1>/);
   assert.match(page, /Another wall display changed this series\. Review the current series before saving your changes\./);
   assert.match(page, /<h2>Current series<\/h2>/);
+  // After a save on the review whose answer was lost the change may be that save's own (#456).
+  const afterLostAnswer = await (await post(cancel.path, withFields(cancel.fields, { answerLost: "yes" }), wall)).text();
+  assert.match(afterLostAnswer, /data-mutation-error>This series has changed since you opened this form\. Review the current series before saving your changes\.<\/p>/);
   const shown = postedBy(page);
   assert.deepEqual(draftOf(shown.fields).filter(([name]) => name !== "revision"), draftOf(draft).filter(([name]) => name !== "revision"));
   assert.notDeepEqual(fieldValues(shown.fields, "revision"), fieldValues(fields, "revision"));

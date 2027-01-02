@@ -1703,8 +1703,8 @@ function choreModule() {
       return { today, dateAt: (instant) => householdDate.format(instant) };
     },
     dates(definition?: string) {
-      return database.prepare("SELECT due_date FROM chore_occurrences WHERE ?1 IS NULL OR definition_id = ?1 ORDER BY due_date")
-        .all(definition ?? null).map(({ due_date }) => due_date);
+      return database.prepare("SELECT due_date FROM chore_occurrences WHERE :definition IS NULL OR definition_id = :definition ORDER BY due_date")
+        .all({ definition: definition ?? null }).map(({ due_date }) => due_date);
     },
   };
 }

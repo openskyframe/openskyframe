@@ -42,7 +42,7 @@ export function connectDisconnectedView(
   // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
   let screenWhenIdle: Screen | undefined;
   // Said after each of the page's own messages for as long as it is on screen.
-  const afterMessage = view.nothingSaved === undefined ? "" : " " + view.nothingSaved;
+  const afterMessage = view.unansweredPress === undefined ? "" : " " + view.unansweredPress;
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
@@ -178,6 +178,7 @@ export function connectDisconnectedView(
       // A picture shows the calendar too, and a revoked pairing does not wait for a touch.
       if (idleness?.holdsPage()) idleness.end();
       // The live page that returns keeps its own calendar as it opens, also when its start reads as this millisecond or earlier.
+      if (!paired) page.forgetDrafts();
       if (paired) await snapshots.clearOnReconnect();
       else await snapshots.clearDisconnected(true);
       if (putAway) return;
@@ -252,7 +253,7 @@ export function connectDisconnectedView(
     } else if (happened === "restored") {
       // The page that answers a one-press post is at the address posted to, where loading it again sends the post: it
       // opens the disconnected page of the view it carries in its place.
-      if (view.nothingSaved !== undefined) page.goTo(disconnectedCalendarViewUrl(view.shows));
+      if (view.unansweredPress !== undefined) page.goTo(disconnectedCalendarViewUrl(view.shows));
       else page.reload();
     } else if (happened === "put away") {
       page.hide();

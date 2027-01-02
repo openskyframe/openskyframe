@@ -67,6 +67,18 @@ test("CI runs each group once on every Node of the checks job and of the newer-n
   }
 });
 
+test("CI's one job on the lowest Node runs every group but those of the packaging and of the kiosk session, one after another, to the end of each, and fails when any of them fails (#572)", () => {
+  const text = workflow.match(/^  lowest-node:\n((?: {4}.*\n|\n)*)/m)?.[1];
+  assert.ok(text, "Expected a lowest-node job in the CI workflow");
+  const run = groups.filter((group) => !["packaging", "kiosk"].includes(group)).join(" ");
+  assert.ok(text.includes([
+    "        run: |", "          result=0", `          for group in ${run}; do`,
+    '            npm run "check:$group" || result=1', "          done", '          exit "$result"', "",
+  ].join("\n")), `Expected the lowest-node job to run the checks of ${run}`);
+  assert.doesNotMatch(text, /^ {4}strategy:/m, "Expected one job");
+  assert.match(text, /^ {8}run: sudo apt-get install -y --no-install-recommends age$/m, "Expected the job to install age, which the server group opens a backup archive with");
+});
+
 test("what installs and updates the server, and the development tools, run in a group of their own, apart from the server that runs and from the kiosk session, so that each stays well under the limit (#457)", () => {
   for (const file of ["administration", "sign-in-password-limit", "schema-version", "backups", "restore", "https-listener"]) assert.ok(listedFiles("server").includes(`test/${file}.test.ts`), `Expected ${file} in the group server`);
   for (const file of ["certificate-setup", "install-check", "update-command", "release-tree", "pre-commit-hook", "check"]) assert.ok(listedFiles("packaging").includes(`test/${file}.test.ts`), `Expected ${file} in the group packaging`);

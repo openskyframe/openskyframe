@@ -16,6 +16,8 @@
 //     minute saved on the setup screen leaves the running session as it was, and the next session start takes it;
 //   - while the wall display is not paired, the display is reported powered down after that minute without input and not
 //     before, and a touch powers it up;
+//   - approved while its screen has no power, from the list of waiting displays or by its typed code, the wall display is
+//     powered up with its calendar shown, with no touch, and is not powered down by the time before (#513, kiosk-approval.ts);
 //   - once paired, the wall page's idle settings reach the client's page server, under the page's own policy and with
 //     nobody asked, as does a request with a preflight (#405);
 //   - when the page goes dark, 360 minutes after a last touch set back that far, the display is reported powered down
@@ -28,6 +30,8 @@
 //     told from a touch by what it recorded (page-record.ts);
 //   - an event created while the display was blank is shown with no touch beyond the waking one, and a second touch over
 //     the control activates it;
+//   - in the event form that touch opens, a tap on each kind of field brings up the on-screen keyboard or is answered by a
+//     control of the form's own (#570, kiosk-fields.ts);
 //   - when the administrator changes the wall display to Screensaver only while its screen is off, the page says that it
 //     is awake, and with no input the display is on, the window shown and the page visible; the changed settings reach the
 //     client (#366, #405);
@@ -49,13 +53,15 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
+import { approvedInTheDark } from "./kiosk-approval.ts";
 import {
   commandFailure, displayAwake, displayPower, kioskAccount as account, kioskFile, kioskSessionUnit as session, kioskWindowLoaded, kioskWindows,
   listedWindows, oneKioskWindow, pause, pointAt, rememberedIdleSettings, until, windowMinimized, within, wlopm, type KioskShell,
 } from "./kiosk-display.ts";
-import { sessionProcessesScript } from "./kiosk-state.ts";
+import { everyKindOfFieldAnswersATap } from "./kiosk-fields.ts";
+import { keyboardState, sessionProcessesScript } from "./kiosk-state.ts";
 import { reachedByTouch, recordPage, toldRecord, type PageRecord } from "./page-record.ts";
-import { approveShownPairingCode, launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
+import { launchTrustedFirefox, pairWall, setWallIdleSettings, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
 const idleLabel = "Blank the display after this many idle minutes";
@@ -160,6 +166,8 @@ let attached = 0;
  * session's Firefox to have said it listens for WebDriver BiDi since then, so that nothing of the last session's can end
  * it; restartSession has already waited for the last session to end, so the windows labwc lists are the restarted
  * session's.
+ * The page keeps the size of its window. Playwright would otherwise hold it at 1280x720 whatever the window is, and the
+ * on-screen keyboard, which shrinks the window, would change nothing that the page can tell (#570).
  */
 async function attachKiosk(directory: string, restartedSince?: number) {
   await kioskWindowLoaded(shell, 120, async () => {
@@ -169,7 +177,7 @@ async function attachKiosk(directory: string, restartedSince?: number) {
   });
   attached += 1;
   return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
-    channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+    channel: "moz-firefox", executablePath: launcher, headless: true, viewport: null, ignoreHTTPSErrors: false, timeout: 180_000,
   });
 }
 
@@ -258,6 +266,16 @@ async function postFromPage(wall: Page, message: unknown, { preflight = false } 
         resolve(outcome + (refused.length ? "; the page's policy refused " + refused.join(", ") : ""));
       }, 100));
   })`);
+}
+
+/**
+ * Has the client no longer watch this page for a hang (#512), so that it does not end the Firefox that a check of the
+ * backstop stops for minutes: the client takes a request for its start page for the end of the page before it. The page is
+ * told nothing of the answer, which allows no other origin. That a hung Firefox is ended is checked in kiosk-hang.ts.
+ */
+async function leaveUnwatched(wall: Page) {
+  await inPage(wall, "asking for the client's start page", `fetch("http://127.0.0.1:${clientPort}${clientPages.start}", { signal: AbortSignal.timeout(10000) })
+    .then(() => "answered", (error) => { if (error.name === "TimeoutError") throw error; return "refused"; })`);
 }
 
 /** Sets the last touch that the wall page keeps back by so many milliseconds, and replaces the page as it replaces itself, which is no touch. */
@@ -401,9 +419,12 @@ try {
   // opens the saved server's wall page with the address handed over, so the wall page shows the pairing code without the
   // address being entered on it (#305), and is told by it that the packaged client opened it.
   // The setup screen's minute holds until the paired page has sent its settings, so it is started again on the way.
-  await displayAwake(shell);
-  await wall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`);
-  await approveShownPairingCode(admin, wall);
+  await approvedInTheDark({
+    admin, wall, until, report,
+    displayAwake: () => displayAwake(shell), displayPower: () => displayPower(shell), windowMinimized: () => windowMinimized(shell),
+    startPairing: async () => { await wall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`); },
+    poweredDown: () => poweredDownAfter(Date.now(), 0, 120),
+  });
   await displayAwake(shell);
   await admin.goto(origin + "/admin");
   const displays = await admin.locator(".display-name").allTextContents();
@@ -516,6 +537,34 @@ try {
   await wall.getByLabel("Title").waitFor({ timeout: 15_000 });
   report("Passed: the touch that wakes the display leaves the control under it unactivated, and a second touch activates it.");
 
+  // The form that touch opened, tapped field by field (#570). The keyboard takes its height from the page.
+  const pageHeight = () => inPage<number>(wall, "reading the page's height", "innerHeight");
+  const wholeHeight = await pageHeight();
+  const tapped = await everyKindOfFieldAnswersATap({
+    wall,
+    async tap(control) {
+      await pointAt(shell, wall, control);
+      await inSession(["wlrctl", "pointer", "click"]);
+    },
+    async keyboardIs(shown) {
+      for (const deadline = Date.now() + 15_000; Date.now() < deadline; await pause(300)) {
+        if ((await pageHeight() < wholeHeight) === shown) return true;
+      }
+      return false;
+    },
+    async silence(since) {
+      const readings = {
+        "the focus is on": inPage<string>(wall, "reading what has the focus", `document.activeElement?.outerHTML.slice(0, 120) + (document.hasFocus() ? "" : ", in a window without the focus")`),
+        "the page's height, whole and now": pageHeight().then((height) => `${wholeHeight} and ${height}`),
+        "the keyboard": keyboardState(async (args) => Buffer.from(await inSession(args))),
+        "squeekboard's own lines since the tap": inContainer(["journalctl", "_COMM=squeekboard", "--output", "short-precise", "--no-pager", "--since", `@${Math.floor(since / 1_000)}`]).then((lines) => `\n${lines.trim()}`),
+      };
+      return (await Promise.all(Object.entries(readings).map(([name, reading]) => within(30, `reading ${name}`, reading)
+        .then((read) => `${name}: ${read}`, (error) => `${name}: not known, as ${commandFailure("reading it", error)}`)))).join("\n  ");
+    },
+  });
+  report(`Passed: a tap on each kind of field of the event form is answered: ${tapped.join("; ")}.`);
+
   // Awake with no input: the administrator changes the wall display to Screensaver only while its screen is off, and the
   // hidden page learns of it at its next check with the server.
   await openMonth(wall);
@@ -568,6 +617,7 @@ try {
   if (nightPost !== "answered 204") throw new Error(`the idle settings with night hours: ${nightPost}`);
   await until("the settings with night hours being remembered", 10, async () => (await rememberedSettings()) === JSON.stringify(night) ? true : undefined);
   const stopped = await kioskFirefox();
+  await leaveUnwatched(wall);
   await inContainer(["pkill", "--signal", "STOP", "--uid", account, "--exact", "firefox-esr"]);
   const silentAfter = await poweredDownAfter(morningAt, 225, 300);
   const said = await byTheBackstop(morningSince);
@@ -588,13 +638,14 @@ try {
     (await displayPower(shell)) === "off" && await windowMinimized(shell) ? true : undefined);
   await until("the hung night's hours being remembered by the client", 75, async () =>
     (await rememberedSettings()) === JSON.stringify({ darkAfterMinutes: null, nightHours: { from: hung.from, to: hung.to, timezone } }) ? true : undefined);
+  await leaveUnwatched(wall);
   await everyFirefox("STOP");
   const hungSince = Math.floor(Date.now() / 1_000) - 1;
   if (await displayPower(shell) !== "off") throw new Error("the display was powered up as Firefox was stopped in the night hours");
   const endedLate = await poweredUpAsNightEnds(hung.ends);
   if (!(await sessionJournal(hungSince)).includes("the night hours are over")) throw new Error("with Firefox stopped, the display was powered up as the night hours ended, and the backstop did not say that it did it");
   report(`Passed: with Firefox stopped after the page went dark, the backstop powered the display up ${endedLate.toFixed(0)} seconds after the night hours ended, with no input.`);
-  // A finding, not a check: what a household then sees of a Firefox that hangs, which nothing starts again.
+  // A finding, not a check: what a household then sees of a Firefox that hangs, until the client ends it (#512).
   await pause(5_000);
   const seen = await inSession(["sh", "-c", "grim -t ppm - | tail -c +18 | od -An -v -tx1 -w3 | sort | uniq -c | sort -rn | head -3"])
     .then((lines) => lines.trim().split("\n").map((line) => line.trim()).join("; "), (error: unknown) => `not known (${error instanceof Error ? error.message : error})`);

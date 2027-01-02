@@ -116,6 +116,15 @@ test("the package manifest's supported range is the one the runtime check holds"
   assert.equal(supportedNodeRange, manifest.engines.node);
 });
 
+// The other Node 22 jobs run the newest 22, which hid a query that only the lowest version refuses (#572).
+test("CI's lowest-node job runs exactly the lowest Node version that the manifest allows, and its failure fails CI", () => {
+  const lowest = job(workflow("ci"), "lowest-node");
+  const versions = [...lowest.matchAll(/^ {10}node-version.*$/gm)].map(([line]) => line.trim());
+
+  assert.deepEqual(versions, [`node-version: "${/^>=(\S+) /.exec(manifest.engines.node)?.[1]}"`]);
+  assert.doesNotMatch(lowest, /continue-on-error/);
+});
+
 test("the pinned Node version recorded in the repository is one exact Node 24 version inside the manifest's supported range", () => {
   assert.match(pinned, /^24\.\d+\.\d+$/);
   assert.equal(nodeVersionRefusal(pinned), undefined);

@@ -10,6 +10,7 @@ import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { wallCalendarPath, wallSnapshotWorkerPath } from "../../src/browser/wall-addresses.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { answered, idleWall, jump } from "./idle-wall.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const storageKey = "openskyframe.disconnectedCalendar";
@@ -46,7 +47,8 @@ test("a paired display keeps its month view without links, shows it when the ser
 
   const dataDirectory = join(directory, "data");
   const certificates = testCertificates(directory);
-  server = await startAdministrationServer({ directory: dataDirectory, host: "127.0.0.1", port: 0, ...certificates });
+  const { now } = ordinaryClock();
+  server = await startAdministrationServer({ directory: dataDirectory, host: "127.0.0.1", port: 0, ...certificates, now });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   const wallProfile = join(directory, "wall-firefox");
@@ -54,7 +56,7 @@ test("a paired display keeps its month view without links, shows it when the ser
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
   const admin = await administrator.newPage();
   let wall = await display.newPage();
-  const displayClock = () => new Date(Date.now() - 60 * 60 * 1000);
+  const displayClock = () => new Date(now() - 60 * 60 * 1000);
   await wall.clock.install({ time: displayClock() });
   await claimAndPairWall(admin, wall, origin, setupCode);
 
@@ -133,13 +135,15 @@ test("a paired display showing the agenda keeps it without links, shows it when 
 
   const dataDirectory = join(directory, "data");
   const certificates = testCertificates(directory);
-  const configuration = { directory: dataDirectory, host: "127.0.0.1", ...certificates };
+  const { now } = ordinaryClock();
+  const configuration = { directory: dataDirectory, host: "127.0.0.1", ...certificates, now };
   server = await startAdministrationServer({ ...configuration, port: 0 });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   const wallProfile = join(directory, "wall-firefox");
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
+  await giveTime(display, now);
   const admin = await administrator.newPage();
   let wall = await display.newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
@@ -177,6 +181,7 @@ test("a paired display showing the agenda keeps it without links, shows it when 
   await display.close();
   display = undefined;
   display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
+  await giveTime(display, now);
   const restartedWall = await display.newPage();
   await restartedWall.goto(origin);
   await restartedWall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
@@ -356,9 +361,9 @@ function serveWorker(t: TestContext, served: () => ServedWorker) {
  * stands still from before it opens, so that it never comes to another check: when the server stops, it cannot notice, and
  * it leaves only as the test has it leave.
  */
-async function openToStay(wall: Page, open: () => Promise<unknown>) {
+async function openToStay(wall: Page, now: () => number, open: () => Promise<unknown>) {
   await wall.clock.install();
-  await wall.clock.pauseAt(Date.now() + 1000);
+  await wall.clock.pauseAt(now() + 1000);
   const openingCheck = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
   await open();
   await (await openingCheck).finished();
@@ -380,9 +385,9 @@ test("a display that has just been paired, on the page that brings its first ser
   let served: ServedWorker = "none";
   serveWorker(t, () => served);
   // The pairing page asks for the worker too, and gets none.
-  const { wall, stopServer } = await pairedEditingWall(t);
+  const { wall, stopServer, now } = await pairedEditingWall(t);
   served = "unchanged";
-  await openToStay(wall, () => wall.reload());
+  await openToStay(wall, now, () => wall.reload());
   assert.equal(await wall.evaluate(() => navigator.serviceWorker.controller), null);
 
   await stopServer();
@@ -392,9 +397,9 @@ test("a display that has just been paired, on the page that brings its first ser
 test("a service worker that changed on the server while a wall page is open answers the next page that is opened", { timeout: 60_000 }, async (t) => {
   let served: ServedWorker = "unchanged";
   serveWorker(t, () => served);
-  const { wall: paired, origin, stopServer } = await pairedEditingWall(t);
+  const { wall: paired, origin, stopServer, now } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
-  await openToStay(wall, () => wall.goto(origin + wallCalendarPath));
+  await openToStay(wall, now, () => wall.goto(origin + wallCalendarPath));
 
   served = "changed";
   // The page stays open while the browser looks for a changed worker and puts it in place of the one before.

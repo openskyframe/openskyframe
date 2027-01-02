@@ -3,7 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { addAllDay, addMeals, date, drawnIn, household, isDrawnIn, narrow, settled } from "./all-day-view.ts";
+import { addAllDay, addMeals, date, drawnIn, household, isDrawnIn, settled } from "./all-day-view.ts";
+
+// So narrow that the meal is higher than the least height of the hours, and the lanes stay in place over it: a week in a
+// window of 600 px gives each date a wider column, and the meal fewer lines.
+const narrow = { width: 500, height: 1000 };
 
 /** Scrolls what scrolls, the hours or all of the view, to its start or its end. */
 const scrolledTo = async (page: Page, to: 0 | "end") => {
@@ -21,7 +25,7 @@ const seenOf = (page: Page, says: string) => page.evaluate((says) => {
   const over = view.querySelector("h2")!.getBoundingClientRect().top + parseFloat(getComputedStyle(view, "::before").height);
   const bar = document.querySelector("nav.navigation-bar")!.getBoundingClientRect().top;
   const { top, bottom, height } = entry.getBoundingClientRect();
-  return { height, room: bar - over, underDates: Math.round(over - top), underBar: Math.round(bottom - bar) };
+  return { height, room: bar - over, underDates: Math.round(10 * (over - top)) / 10, underBar: Math.round(10 * (bottom - bar)) / 10 };
 }, says);
 
 // With a link's focus outline, 3 px and as much between, it takes 12 px more than its height.
@@ -59,7 +63,8 @@ for (const font of ["Liberation Sans", "DejaVu Sans"]) {
           assert.ok(Math.abs(seen.room - height - spare) <= 1, `the window leaves ${seen.room} px for a meal of ${height}`);
           const finding = `${scrolls}, ${spare} px to spare, ${how} from ${from === 0 ? "above" : "below"}: ${JSON.stringify(seen)}`;
           t.diagnostic(finding);
-          if (seen.underDates > 0 || seen.underBar > 0) findings.push(finding);
+          // The window's height is a whole number of px and the meal's is not, which takes up to half a px of the room.
+          if (seen.underDates > 0.5 || seen.underBar > 0.5) findings.push(finding);
         }
       }
     }

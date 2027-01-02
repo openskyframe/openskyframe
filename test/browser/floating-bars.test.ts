@@ -157,8 +157,8 @@ function storeHousehold(dataDirectory: string, today: string) {
 
 for (const textSize of [100, 200]) {
   test(`with text at ${textSize}%, on the meal plan, the lists, a list and the chores, every control that Tab or Shift+Tab gives focus to is clear of the glass header and the navigation bar, on the wall display's screen and at the calendar's least size`, { timeout: 180_000 }, async (t) => {
-    const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize });
-    const list = storeHousehold(dataDirectory, new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+    const { wall: paired, origin, dataDirectory, now } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize });
+    const list = storeHousehold(dataDirectory, new Date(now() - 86_400_000).toISOString().slice(0, 10));
     const failures: string[] = [];
     const rows: string[] = [];
     let wall = paired;

@@ -19,9 +19,9 @@ function form(path: string, fields: Record<string, string>, formOrigin = origin,
   });
 }
 
-function householdFixture(t: TestContext) {
+function householdFixture(t: TestContext, now?: () => number) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
-  let app = openAdministration({ directory, origin });
+  let app = openAdministration({ directory, origin, now });
   t.after(() => {
     app.close();
     rmSync(directory, { recursive: true, force: true });
@@ -31,7 +31,7 @@ function householdFixture(t: TestContext) {
     directory,
     restart() {
       app.close();
-      app = openAdministration({ directory, origin });
+      app = openAdministration({ directory, origin, now });
       return app;
     },
   };
@@ -304,7 +304,7 @@ test("a pairing code expires and the month view follows the household date acros
   const expired = await startPairing();
   t.mock.timers.tick(5 * 60 * 1000);
   assert.equal((await post("/admin/displays", { code: expired.code }, admin)).status, 400);
-  assert.match(await send("/wall", expired.cookie), /Server URL/);
+  assert.match(await send("/wall", expired.cookie), /Show a new code/);
   const { code, cookie } = await startPairing();
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
@@ -369,8 +369,12 @@ test("the administrator signs in with the saved password after the server restar
   assert.equal((await workspace()).headers.get("location"), "/sign-in");
 });
 
+/**
+ * A household with one event, whose date is always January 14, 2027: months before the events of these tests, so that the
+ * widgets beside a calendar view never show one that the view does not, or one that it shows too (#567).
+ */
 async function nativeEventFixture(t: TestContext) {
-  const fixture = householdFixture(t);
+  const fixture = householdFixture(t, () => Date.parse("2027-01-14T18:00:00Z"));
   const send = (path: string, cookie = "") =>
     fixture.app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
   const post = (path: string, fields: Record<string, string>, cookie = "", formOrigin = origin) =>

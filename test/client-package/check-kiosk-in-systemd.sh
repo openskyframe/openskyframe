@@ -22,6 +22,9 @@
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
+# With KIOSK_CHECK=hang in its environment, parts 1 and 2 are followed by a Firefox that hangs, in place of the rest
+# (#512, kiosk-hang.ts). It waits for minutes at a time, so CI runs it as a job of its own.
+#
 # With --soak it checks instead the soak test's kiosk adapter (#400): installed, turned on with the idle time 1 minute
 # saved and booted, the kiosk session is the wall display of a short soak run, which has its wall display go dark after
 # 1 minute (the setup screen's idle time counts only until the display is paired, #366) and blanks it through the
@@ -307,6 +310,13 @@ npm run install-check -- "$origin" --certificate-authority "$ca" --adapter conta
 # Part 3 types into that page, so it waits for it rather than for the connect page that submits itself.
 kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
+if [ "${KIOSK_CHECK-}" = hang ]; then
+  log "a Firefox that hangs is ended and started again, and one that is silent and well is not"
+  timeout --signal=TERM --kill-after=10s 2100s node test/client-package/kiosk-hang.ts "$bidi" "$origin" "$ca" "$name" "$project"
+  log "PASS"
+  exit 0
+fi
+
 log "3. on a 1920x1080 screen, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
 in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
 # The headless output starts at 1280x720, where Firefox maximizes a window it has no saved size for by itself; at
@@ -350,6 +360,9 @@ inside systemctl show --property NRestarts "$session"
 
 log "4, continued. a client whose Firefox runs with no window: the session ends it and starts it again, and the wall display has its window"
 kiosk window "$bidi" 120 "$in_session"
+# That client may have come after one without a window that this check did not cause (#421). kiosk-client, which looks every
+# 2 seconds, gives the next one 60 seconds again only once it has seen this window.
+sleep 5
 # What makes Firefox start without its window is not known, so the check has it start so by its own means, once: a
 # firefox-esr found before Debian's, which runs Debian's with --headless when a file asks for it. That Firefox
 # runs, answers WebDriver BiDi and loads its page, and labwc lists no window, which is how the failures are read.
@@ -390,7 +403,7 @@ echo "Passed: the client without a window was ended and started again, and the w
 log "5. blank after idle and wake on touch"
 # The display is the headless output's, and labwc reports its power through the protocol a real display's goes through.
 # The touches are wlrctl's virtual pointer: the headless output has no touchscreen.
-timeout --signal=TERM --kill-after=10s 1700s node test/client-package/kiosk-blanking.ts "$bidi" "$RUNNER_TEMP/kiosk-firefox" "$origin" "$ca" "$name"
+timeout --signal=TERM --kill-after=10s 2100s node test/client-package/kiosk-blanking.ts "$bidi" "$RUNNER_TEMP/kiosk-firefox" "$origin" "$ca" "$name"
 
 log "6. while the kiosk runs, the machine switches to a console"
 # The documented action is Ctrl+Alt+F2, which labwc turns into a switch to the second console on a machine with a

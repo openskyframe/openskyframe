@@ -285,7 +285,7 @@ test("what the client's page server reports of a display that takes no power and
   const full = () => { throw Object.assign(new Error("ENOSPC: MARKER"), { code: "ENOSPC" }); };
   let tries = 0;
   const link = idleLink({
-    remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, watched: () => true, wokenSince: () => false },
+    remembered: { read: () => undefined, save: full, forget: full }, backstop: { heard: full, dark: full, restart: full, darkStart: full, watched: () => true, wokenSince: () => false },
     // The screen has power at the seventh try, as it is tried until it has.
     displayPower: async (command) => { if (command !== "on" || ++tries !== 7) throw Object.assign(new Error("Command failed: MARKER"), { code: 124, signal: null }); },
     clock: { now: () => 0, wait: async () => undefined }, report: (line) => lines.push(line),

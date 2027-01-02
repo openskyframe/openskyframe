@@ -106,6 +106,9 @@ async function followGuide(t: TestContext) {
   const chosenCode = waiting.match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
   seen(pairing, waiting, await page("/admin"), await shown("/admin/displays", { code: "0000-0000-0000" }), await shown("/admin/displays", { chosenCode }),
     await shown("/admin/displays", { chosenCode }));
+  const late = cookieOf(await home.post("/wall/connect", { serverUrl: origin }));
+  home.pass(pairingDurationMinutes * minute);
+  seen(pairing, await page("/wall", late));
   for (let count = 0; count <= waitingDisplaysPerAddress; count++) seen(pairing, await (await home.post("/wall/connect", { serverUrl: origin })).text());
 
   const series = "The administrator password at a wall display";
@@ -371,7 +374,7 @@ test("a restore undoes what the guide says it undoes, and brings back the admini
   await before.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, admin);
   await before.post("/admin/displays/idle", { displayId: "1", whenIdle: "dark", screensaverAfter: "20", darkAfter: "30", nightFrom: "22:00", nightTo: "06:00" }, admin);
   assert.notDeepEqual(await settings(before, admin), asPaired);
-  const filter = async (household: Household, cookie: string) => (await (await household.send("/wall/calendar?month=2027-06", cookie)).text()).match(/<form[^>]*action="\/wall\/profile-filter"[\s\S]*?<\/form>/)?.[0];
+  const filter = async (household: Household, cookie: string) => (await (await household.send("/wall/calendar?month=2027-06", cookie)).text()).match(/<form[^>]*action="\/wall\/profile-filter[?"][\s\S]*?<\/form>/)?.[0];
   const showingAll = await filter(before, display);
   assert.ok(showingAll, "Expected a profile filter");
   const hide = showingAll.match(/<button[^>]*name="(hide)" value="([^"]+)"/);
@@ -420,7 +423,7 @@ test("a refused code leaves the wall showing what the guide says to look for, an
   await household.post("/setup", { setupCode: household.app.setupCode ?? "", password, timezone: "America/Chicago" });
   const admin = await household.signIn();
   const display = cookieOf(await household.post("/wall/connect", { serverUrl: origin }));
-  const wall = async () => textOf(await (await household.send("/wall", display)).text());
+  const wall = async (cookie = display) => textOf(await (await household.send("/wall", cookie)).text());
   const heading = "Pair a wall display";
 
   const waiting = await wall();
@@ -428,7 +431,12 @@ test("a refused code leaves the wall showing what the guide says to look for, an
   assert.equal(await wall(), waiting, "Expected a wrong code to leave the wall's own code as it was");
   says(heading, "If it shows a code, compare it and approve that one.");
   time += pairingDurationMinutes * minute;
-  assert.match(await wall(), /Connect this wall display/);
+  assert.match(await wall(), /Pairing code expired.*Show a new code/s);
+  says(heading, "If it shows Pairing code expired, choose Show a new code there and approve that one.");
+  assert.equal((await household.post("/wall/pairing-code", {}, display)).status, 303);
+  assert.match(await wall(), /Pair this wall display/);
+  assert.notEqual(await wall(), waiting, "Expected another code");
+  assert.match(await wall(""), /Connect this wall display/);
   says(heading, "If it shows Connect this wall display, enter the Server URL again and choose Connect display there for a new code.");
 
   says(heading, "Approve no display whose code the wall does not show");

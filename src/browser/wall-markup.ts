@@ -193,8 +193,8 @@ export const wallHooks = {
   wallLayoutEditor: "data-wall-layout-editor",
   layoutDraftChanged: "data-layout-draft-changed",
   layoutEditorStatus: "data-layout-editor-status",
-  // Its Save button, which the script disables while saving is paused.
-  layoutSave: "data-layout-save",
+  // Its hidden field that says, with "yes", that a Save of this draft got no answer.
+  layoutSaveUnanswered: "data-layout-save-unanswered",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -213,6 +213,11 @@ export const wallHooks = {
   clearCalendarSnapshot: "data-clear-calendar-snapshot",
   // Pairing code page: approval is awaited.
   pairingCode: "data-pairing-code",
+  // The status message that says how long the code still lasts, in its last minute. Its value is how many milliseconds
+  // the code had left as the page was rendered.
+  pairingCodeWarning: "data-pairing-code-warning",
+  // The page of a wall display whose code expired: the form that asks for a new one.
+  pairingCodeExpired: "data-pairing-code-expired",
 
   // Disconnected calendar page.
   connectionMessage: "data-connection-message",
@@ -408,9 +413,10 @@ export const wallFormFields = {
   scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
   kind: "kind",
-  // The start of a timed event and the date of an all-day event, from which the add form's script reads the
-  // start date that a series repeats from.
+  // The start and the end of a timed event and the date of an all-day event. The add form's script reads the start
+  // date that a series repeats from the start or the date.
   startsAt: "startsAt",
+  endsAt: "endsAt",
   date: "date",
   // The last day of an all-day event on the add form: the last calendar date the event occupies, where `date` is
   // its first day. A form posted without it holds an event on one day.
@@ -431,6 +437,9 @@ export const wallFormFields = {
   // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
   layoutAction: "action",
 } as const;
+
+/** What the layout editor's Save posts as its action. Every other button of the editor, and a drag, posts a step. */
+export const layoutSaveAction = "save";
 
 /**
  * The form fields of the pages about an entire series that only the server reads: the series form, the review of

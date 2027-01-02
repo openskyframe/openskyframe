@@ -191,12 +191,16 @@ test("a calendar view whose script arrives late, or waits for its turn to keep t
   const { wall, other, origin } = await wallWithDentist(t);
   await removeServiceWorker(other);
   /** Holds the lock under which a page keeps its calendar. */
-  await other.evaluate((key) => new Promise<void>((held) => {
+  const holdLock = () => other.evaluate((key) => new Promise<void>((held) => {
     void navigator.locks.request(key, () => {
       held();
       return new Promise<void>((release) => { Object.assign(globalThis, { release }); });
     });
   }), snapshotKey);
+  const letGoOfLock = () => other.evaluate(() => (globalThis as unknown as { release(): void }).release());
+  await holdLock();
+  // Only a page of a display that was disconnected waits for the lock before its calendar is shown (#466).
+  await setMark(other, `${snapshotKey}.disconnected`, true);
   const nothingYet = async (when: string) => assert.deepEqual(
     [await wall.locator("main").isVisible(), await everSaidNotShown(wall)], [false, false], when);
 
@@ -211,8 +215,14 @@ test("a calendar view whose script arrives late, or waits for its turn to keep t
   await wall.waitForFunction(() => document.readyState === "complete");
   await wall.waitForTimeout(1_000);
   await nothingYet("while the script waits to keep the calendar");
-  await other.evaluate(() => (globalThis as unknown as { release(): void }).release());
+  await letGoOfLock();
   await dentist(wall).waitFor();
+
+  await holdLock();
+  await wall.goto(origin + views.month);
+  await wall.waitForTimeout(1_000);
+  assert.deepEqual([await dentist(wall).isVisible(), await everSaidNotShown(wall)], [true, false], "on screen while the script waits to keep the calendar");
+  await letGoOfLock();
 
   const thrown = wall.waitForEvent("pageerror");
   await wall.evaluate(() => { setTimeout(() => { throw new Error("made to throw"); }); });
@@ -265,10 +275,13 @@ test("a calendar view that is left or loaded again while it is still arriving, o
 test("a calendar view whose browser refuses the lock to keep the calendar says that the calendar is not shown, also when the calendar was on screen already, and asks for nothing by itself", { timeout: 90_000 }, async (t) => {
   const { wall, other, origin } = await wallWithDentist(t);
   await setMark(other, refusesLockKey, true);
+  // On a display that was disconnected the calendar waits for the lock; on any other it is shown from the start (#466).
+  await setMark(other, `${snapshotKey}.disconnected`, true);
   await wall.goto(origin + views.month);
   await assertCalendarNotShown(wall, "hidden until then");
+  await setMark(other, `${snapshotKey}.disconnected`, false);
 
-  // The page comes in place of one that showed this calendar for reading only, and shows it from the start.
+  // This page, too, comes in place of one that showed the calendar for reading only.
   await wall.evaluate((url) => sessionStorage.setItem("openskyframe.wall.place", JSON.stringify({ url, top: 0, readOnly: true })), views.month);
   const asked: string[] = [];
   wall.on("request", (request) => { if (new URL(request.url()).pathname === "/wall/snapshot") asked.push(request.url()); });

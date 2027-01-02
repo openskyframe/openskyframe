@@ -6,7 +6,7 @@
 import { drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
 import type { EntryLook, Piece, Sight } from "./calendar-painting.ts";
 import { paintGlass } from "./glass-painting.ts";
-import { entriesFrom, heightOfDate, headingsHeight, layoutInPlace, monthLine, monthSizes, moreStandsBesideNumber } from "./month-layout.ts";
+import { besideFigures, entriesFrom, heightOfDate, headingsHeight, layoutInPlace, monthLine, monthSizes, moreStandsBesideNumber, numberHeight } from "./month-layout.ts";
 import type { Brush, CalendarData, CalendarDay, CalendarEntry, ScreensaverTheme } from "./screensaver.ts";
 
 /**
@@ -24,6 +24,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   const column = (width - 2) / 7;
   const entryWidth = Math.max(1, column - 17);
   const lineHeight = monthLine(rem);
+  const numberTall = numberHeight(rem);
   const colourOf = profileColours(data, theme);
   const letters = lettering();
   const { widthOf, fitted, onLines } = letters;
@@ -79,12 +80,12 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       const dayIndex = week * 7 + index;
       const { entries, more } = drawn[dayIndex];
       const place = { dayIndex, x: 1 + index * column + 8.5 };
-      const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
+      const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 2 * besideFigures(rem) + (day.today ? 4 : 0));
       // A page short of room says where the number is, and "+N more" beside it.
       const row = onPage && calendar.oneRow?.[dayIndex];
       const beside = row !== undefined || wideEnough;
       const left = 1 + index * column;
-      const number = row?.number ?? { x: 8.5, y: calendar.number ?? padding, width: taken, height: touch };
+      const number = row?.number ?? { x: 8.5, y: calendar.number ?? padding, width: taken, height: numberTall };
       pieces.push({
         ...place, id: day.date, kind: "date", x: left + number.x, y: top + number.y, width: number.width, height: number.height,
         draw: (brush, _look, loose) => drawDate(brush, day, number, loose),

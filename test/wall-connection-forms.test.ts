@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
 import type { ChangeReply } from "../src/browser/change-reply.ts";
 import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
+import { unansweredSeriesPosts } from "../src/browser/wall-connection-form.ts";
+import { waitingForAnswer } from "../src/browser/wall-connection-post.ts";
 import { connectWallDisplay, type FormState } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
@@ -98,6 +100,9 @@ async function connectedForm(which: "edit" | "add" = "edit") {
   return opened;
 }
 
+/** What the page was last told to do, but for showing its form, which also tells that a post is on its way (#472). */
+const lastDone = (page: { instructions: string[] }) => page.instructions.filter((instruction) => instruction !== "show form").at(-1);
+
 const told = (moments: Moment[]) => moments.map((each) => each.told);
 
 test("a form opened after a disconnection is revealed only once the old snapshot and the disconnected mark are gone", async () => {
@@ -117,8 +122,99 @@ test("a form opened after a disconnection is revealed only once the old snapshot
   assert.equal(moments.filter((each) => each.told === "reveal").length, 1);
 });
 
+test("an add form and an edit form that open on a display that was not disconnected are shown at once, while another page still holds the lock, and once only", async () => {
+  for (const which of ["add", "edit"] as const) {
+    const display = wallDisplay();
+    display.storage.holdLock();
+    await settled();
+    const { moments, page, network } = openForm(display, which);
+    assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, true], which);
+    await settled();
+    // The server is asked once the lock was granted, as before.
+    assert.deepEqual([told(moments), network.requests.length], [["reveal"], 0], which);
+    display.storage.letGoOfLock();
+    await settled();
+    assert.deepEqual([told(moments), network.requests.length], [["reveal"], 1], which);
+  }
+});
+
+test("a form that opens on a display that was disconnected stays hidden while another page holds the lock under which what was left behind is cleared", async () => {
+  for (const which of ["add", "edit"] as const) {
+    const display = wallDisplay(noon - 60_000);
+    await display.snapshots.keep({ ...snapshotReply(), calendarHtml: privateJune }, noon - 60_000);
+    display.snapshots.markDisconnected();
+    display.clock.advance(60_000);
+    display.storage.holdLock();
+    await settled();
+    const { moments, page } = openForm(display, which);
+    await settled();
+    assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false], which);
+    display.storage.letGoOfLock();
+    await settled();
+    assert.deepEqual([told(moments), moments[0].kept, moments[0].markedDisconnected], [["reveal"], undefined, false], which);
+  }
+});
+
+test("a form whose lock another page holds for two minutes shows the connection as lost, as it does when the browser refuses the lock, keeps what was typed, and can be saved again once the lock came and the server answered", async () => {
+  const display = wallDisplay();
+  display.storage.holdLock();
+  await settled();
+  const { page, form, network } = openForm(display);
+  const asOpened = form.shown;
+  display.clock.advance(119_999);
+  await settled();
+  assert.deepEqual([page.revealed(), form.shown], [true, asOpened]);
+  display.clock.advance(1);
+  await settled();
+  assert.deepEqual([page.revealed(), network.requests.length], [true, 0]);
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(form.fields.title, "Dentist, moved to 3 pm");
+  assert.equal(display.snapshots.lastKept(), undefined, "only the lock's holder writes the snapshot");
+
+  display.clock.advance(1_000);
+  display.storage.letGoOfLock();
+  await settled();
+  network.requests[0].reply(200, snapshotReply({ eventState: "current" }, display.clock.now()));
+  await settled();
+  assert.deepEqual([form.shown.canSubmit, form.fields.title, display.snapshots.wasDisconnected()], [true, "Dentist, moved to 3 pm", false]);
+});
+
+test("a form on a display that was disconnected stays hidden for as long as another page holds the lock, and says there that the connection is lost", async () => {
+  const display = wallDisplay();
+  display.snapshots.markDisconnected();
+  display.clock.advance(1_000);
+  display.storage.holdLock();
+  await settled();
+  const { page, form } = openForm(display);
+  display.clock.advance(600_000);
+  await settled();
+  assert.deepEqual([page.revealed(), form.shown], [false, connectionLost]);
+});
+
+test("a form that opens just as another page of the display loses the server stays, and leaves the calendar that page kept for the disconnected calendar", async () => {
+  const display = wallDisplay(noon - 60_000);
+  await display.snapshots.keep(snapshotReply({}, noon - 60_000), noon - 60_000);
+  display.clock.advance(60_000);
+  display.storage.holdLock();
+  await settled();
+  const { moments, page, network } = openForm(display);
+  display.snapshots.markDisconnected();
+  display.storage.letGoOfLock();
+  await settled();
+  assert.deepEqual([told(moments), page.revealed()], [["reveal"], true]);
+  assert.deepEqual([display.snapshots.lastKept()?.calendarHtml, display.snapshots.wasDisconnected()], [june, true]);
+  // It finds out for itself, as any page that is open does.
+  network.requests[0].fail();
+  await settled();
+  assert.match(page.form.shown?.message ?? "", /Calendar connection lost/);
+  assert.equal(display.snapshots.read()?.calendarHtml, june);
+});
+
 test("a form's page is told that it will be revealed as soon as the module has asked to clear the snapshot, and never when the module throws before that", async () => {
-  const { page } = openForm();
+  const disconnected = wallDisplay(noon - 60_000);
+  disconnected.snapshots.markDisconnected();
+  disconnected.clock.advance(60_000);
+  const { page } = openForm(disconnected);
   assert.deepEqual([page.revealUndertaken(), page.revealed()], [true, false]);
   await settled();
   assert.equal(page.revealed(), true);
@@ -141,11 +237,11 @@ test("a form's page is not told that it will be revealed when the browser refuse
 
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
-  message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+  message: "", canSubmit: true, awaitsServer: false, isSending: false, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
   showsDraft: true, showsCurrentEvent: true, error: "", fieldInError: undefined, subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
-  ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
+  ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
 };
 
 test("an edit form asks about the event and the revision it holds, on opening and 15 seconds after each reply", async () => {
@@ -280,7 +376,7 @@ test("a server error reply pauses saving with the draft as typed, without markin
   await settled();
 
   assert.deepEqual(form.shown, {
-    ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+    ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
   });
   assert.deepEqual(form.fields, typed);
   assert.equal(moments[2].markedDisconnected, false);
@@ -294,7 +390,7 @@ test("a server error reply pauses saving with the draft as typed, without markin
 
 const unreadable = "<html>not a snapshot</html>";
 const savingPaused: FormState = {
-  ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+  ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
 };
 
 test("a snapshot reply that cannot be read as JSON pauses saving as a server error does, and the form asks again 3 seconds later", async () => {
@@ -1225,7 +1321,7 @@ test("a current-event reply that is not the declared change reply is shown as a 
   const page = await askingForCurrentEvent();
   page.currentEventRequest.reply(200, "<!doctype html><title>Edit event</title>");
   await settled();
-  assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false });
+  assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false });
   assert.deepEqual(page.form.fields, typed);
   assert.equal(page.network.requests.length, 3);
 });
@@ -1257,6 +1353,145 @@ test("pressing \"Review current occurrence\" on an occurrence form asks its own 
   assert.deepEqual(changeRequests().map((request) => request.form), [occurrenceBody("revision-2")]);
 });
 
+test("a page about an entire series brought back from the back-forward cache is opened at its form's address and never loaded again, which could send its form and the password a second time (#472)", async () => {
+  const about = { kind: "form", subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } } as const;
+  for (const [action, address] of [["Saving", editAddress], ["Deleting", "/wall/events/delete"]] as const) {
+    const display = wallDisplay();
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({ ...about, action, address });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    await settled();
+
+    page.putAway();
+    page.restore();
+
+    assert.equal(page.instructions.includes("reload"), false, action);
+    assert.equal(page.instructions.at(-1), "go to " + address);
+  }
+});
+
+/** The series review, reached from the month view or from another, once its first check is answered. */
+async function openedReview(returnView?: { kind: "week"; date: string }) {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({
+    kind: "form", action: "Saving", address: editAddress, cancelPosts: true,
+    subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series", ...(returnView && { returnView }) },
+  });
+  page.form.fields.password = "typed at the wall display";
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  return { display, network, page };
+}
+
+for (const returnView of [undefined, { kind: "week", date: "2027-06-17" }] as const) {
+  test(`a series review reached from the ${returnView?.kind ?? "month"} view whose Cancel got no answer says so, stays with an empty password field, and its Cancel cannot be pressed until the server answers (#472)`, async () => {
+    const { display, network, page } = await openedReview(returnView);
+    assert.equal(page.form.shown?.awaitsServer, false);
+
+    page.pressCancelPost();
+    network.leavePostUnanswered();
+    // Said before the server is asked.
+    assert.equal(page.form.shown?.message, unansweredSeriesPosts.cancel);
+    await settled();
+    network.requests[1].fail();
+    await settled();
+    assert.deepEqual(page.form.shown, { ...connectionLost, message: unansweredSeriesPosts.cancel + " " + connectionLost.message });
+    assert.equal(page.revealed(), true);
+    assert.equal(page.form.reads.includes("password"), false);
+    assert.deepEqual(page.form.fields, {});
+
+    display.clock.advance(3_000);
+    await settled();
+    network.requests[2].reply(200, snapshotReply({ eventState: "current" }));
+    await settled();
+    assert.deepEqual(page.form.shown, { ...savingAllowed, message: unansweredSeriesPosts.cancel });
+    assert.equal(page.form.nativeSubmissions, 0);
+    assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+  });
+}
+
+test("from the Save of a series review until its answer neither its Save nor its Cancel can be pressed, and it says after a second that it waits; no answer is the Save's, whatever was pressed meanwhile (#472)", async () => {
+  const { display, network, page } = await openedReview();
+  page.pressSubmit();
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.deepEqual(page.form.shown, { ...savingAllowed, isSending: true });
+
+  display.clock.advance(1_000);
+  assert.deepEqual(page.form.shown, { ...savingAllowed, isSending: true, message: waitingForAnswer });
+  page.pressCancelPost();
+  page.pressSubmit();
+  await settled();
+  assert.equal(page.form.nativeSubmissions, 1);
+
+  network.leavePostUnanswered();
+  assert.deepEqual(page.form.shown, { ...savingAllowed, message: unansweredSeriesPosts.save });
+});
+
+test("the Save of a series review is not sent when Cancel was pressed while the server was asked (#472)", async () => {
+  const { network, page } = await openedReview();
+  page.pressSubmit();
+  await settled();
+  page.pressCancelPost();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+
+  assert.equal(page.form.nativeSubmissions, 0);
+  network.leavePostUnanswered();
+  assert.equal(page.form.shown?.message, unansweredSeriesPosts.cancel);
+  assert.equal(page.form.cancelledAfterLostAnswer, false);
+});
+
+test("after a Save of the series review that got no answer, its Cancel and its next Save tell the server so, as the page that answers would otherwise blame another wall display for a change that may be its own (#456, #472)", async () => {
+  for (const then of ["cancel", "save"] as const) {
+    const { network, page } = await openedReview();
+    page.pressSubmit();
+    await settled();
+    network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+    await settled();
+    assert.equal(page.form.submittedAfterLostAnswer, false);
+    network.leavePostUnanswered();
+    await settled();
+    network.requests[2].reply(200, snapshotReply({ eventState: "changed" }));
+    await settled();
+
+    if (then === "cancel") page.pressCancelPost();
+    else page.pressSubmit();
+    await settled();
+    if (then === "save") {
+      network.requests[3].reply(200, snapshotReply({ eventState: "changed" }));
+      await settled();
+      assert.equal(page.form.nativeSubmissions, 2);
+    }
+    assert.deepEqual([page.form.cancelledAfterLostAnswer, page.form.submittedAfterLostAnswer], [then === "cancel", then === "save"], then);
+  }
+});
+
+test("a series review whose Save got no answer says that the change may not have been saved, empties the password, and does not blame another wall display for a change that may be its own (#472)", async () => {
+  const { network, page } = await openedReview();
+  page.pressSubmit();
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(page.form.nativeSubmissions, 1);
+
+  network.leavePostUnanswered();
+  assert.equal(page.form.shown?.message, unansweredSeriesPosts.save);
+  assert.match(unansweredSeriesPosts.save, /The change may not have been saved\. Type the administrator password again/);
+  assert.deepEqual(page.form.fields, {});
+  await settled();
+  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+
+  assert.equal(page.form.shown?.message, unansweredSeriesPosts.save + " This series has changed since you opened this form.");
+  assert.equal(page.form.shown?.buttonReads, "Review current series");
+  assert.equal(page.form.nativeSubmissions, 1);
+});
+
 test("the pages about an entire series send no change by fetch: the series form, the series review and the series deletion confirmation are each handed to the browser after a snapshot request, and the script reads their revision alone", async () => {
   const about = { kind: "form", subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } } as const;
   for (const [name, view] of [
@@ -1281,7 +1516,7 @@ test("the pages about an entire series send no change by fetch: the series form,
     await settled();
 
     assert.equal(page.form.nativeSubmissions, 1, name);
-    assert.equal(page.instructions.at(-1), "submit natively", name);
+    assert.equal(lastDone(page), "submit natively", name);
     // Every request the page made is a snapshot request: none posts a form.
     assert.equal(network.requests.length, 2, name);
     for (const request of network.requests) {
@@ -1581,6 +1816,14 @@ async function nextReply(opened: OpenedForm, eventState: SnapshotEventState) {
   await settled();
 }
 
+/** The browser's post of the form gets no answer, which has the page ask the server at once, and this is what it says. */
+async function postUnanswered(opened: OpenedForm, eventState: SnapshotEventState) {
+  opened.network.leavePostUnanswered();
+  await settled();
+  lastRequest(opened).reply(200, snapshotReply({ eventState }, opened.display.clock.now()));
+  await settled();
+}
+
 /** Presses the review button, and has the request for the current event answered at this revision. */
 async function review(opened: OpenedForm, form: EditForm, revision: string) {
   assert.equal(opened.form.shown?.buttonReads, form.review);
@@ -1707,9 +1950,9 @@ test("the form that makes a single event repeat, whose save the browser sent and
   lastRequest(opened).reply(200, snapshotReply({ eventState: "current" }));
   await settled();
   assert.equal(opened.form.nativeSubmissions, 1);
-  await nextReply(opened, "changed");
+  await postUnanswered(opened, "changed");
   // The save, had it been stored, has made the event a series.
-  assert.equal(opened.form.shown?.message, "This series has changed since you opened this form.");
+  assert.equal(opened.form.shown?.message, unansweredSeriesPosts.save + " This series has changed since you opened this form.");
 });
 
 for (const each of editForms) {
@@ -1786,8 +2029,11 @@ test("a form about an entire series says that the series has changed since it wa
   saved.network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
   await settled();
   assert.deepEqual([saved.form.nativeSubmissions, saved.form.submittedAfterLostAnswer], [1, false]);
+  // While its answer may still come, and once it is known that none came.
   await nextReply(saved, "changed");
-  assert.equal(saved.form.shown?.message, "This series has changed since you opened this form.");
+  assert.equal(saved.form.shown?.message, waitingForAnswer + " This series has changed since you opened this form.");
+  await postUnanswered(saved, "changed");
+  assert.equal(saved.form.shown?.message, unansweredSeriesPosts.save + " This series has changed since you opened this form.");
   assert.equal(saved.form.shown.buttonReads, "Review current series");
   saved.page.pressSubmit();
   await settled();
@@ -1802,8 +2048,8 @@ test("a form about an entire series says that the series has changed since it wa
   lastRequest(reviewed).reply(200, snapshotReply({ eventState: "changed" }, reviewed.display.clock.now()));
   await settled();
   assert.deepEqual([reviewed.form.nativeSubmissions, reviewed.form.submittedAfterLostAnswer], [1, false]);
-  await nextReply(reviewed, "changed");
-  assert.equal(reviewed.form.shown?.message, "Another wall display changed this series.");
+  await postUnanswered(reviewed, "changed");
+  assert.equal(reviewed.form.shown?.message, unansweredSeriesPosts.review + " Another wall display changed this series.");
 });
 
 // #46: the reply to a change is the server's answer about that change, and is acted on whenever it arrives.
@@ -1870,7 +2116,7 @@ test("a change refused as stale after the offline signal shows the current event
   await settled();
 
   assert.deepEqual(form.shown, {
-    message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+    message: "", canSubmit: true, awaitsServer: false, isSending: false, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
     showsDraft: true, showsCurrentEvent: true,
     error: "Another wall display changed this event. Review it, then save again.", fieldInError: undefined, subjectReplacedBy: "",
   });
@@ -2167,7 +2413,7 @@ test("a form whose scope is the entire series is sent by the browser as an ordin
 
   assert.equal(form.nativeSubmissions, 1);
   assert.deepEqual(changeRequests(), []);
-  assert.equal(told(moments).at(-1), "submit natively");
+  assert.equal(told(moments).filter((instruction) => instruction !== "show form").at(-1), "submit natively");
   // Nothing the display sent, and nothing it keeps, carries what was typed into the password field.
   for (const request of network.requests) assert.doesNotMatch(request.url + String(request.form), /password|typed at the wall display/);
   assert.doesNotMatch(JSON.stringify([display.snapshots.lastKept(), ...display.storage.entries]), /typed at the wall display/);
@@ -2295,7 +2541,7 @@ test("the review page is sent by the browser as an ordinary form: through its sn
 
   // The browser posts the page where the display may still make the change, and nothing is posted where it may not.
   assert.deepEqual(all.map(({ form }) => form.nativeSubmissions), [1, 1, 0, 0]);
-  assert.equal(told(saved.moments).at(-1), "submit natively");
+  assert.equal(told(saved.moments).filter((instruction) => instruction !== "show form").at(-1), "submit natively");
   for (const { network, form, changeRequests, snapshotRequests, display } of all) {
     // Every request the script made is a snapshot request about the series: it sent no change, and no field of the page.
     assert.deepEqual(changeRequests(), []);
@@ -2370,7 +2616,7 @@ async function connectedStoredForm() {
 
 const storedSavingAllowed: FormState = { ...savingAllowed };
 const storedSavingPaused: FormState = {
-  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false,
+  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false, awaitsServer: true, isSending: false,
   subjectReplacedBy: "Unavailable while disconnected",
 };
 
@@ -2476,7 +2722,7 @@ test("a form that names no event and no month says the server, not the calendar 
   network.requests[1].reply(500, "Internal error");
   await settled();
   assert.deepEqual(form.shown, {
-    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
   });
 
   display.clock.advance(3_000);

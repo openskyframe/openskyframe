@@ -37,10 +37,10 @@ export function addMeals(dataDirectory: string) {
 export const settled = (page: Page) => page.evaluate(async () => { for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame); });
 
 export async function household(t: TestContext, viewport: { width: number; height: number }) {
-  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: wide });
+  const { wall: paired, origin, dataDirectory, setTime } = await pairedEditingWall(t, { viewport: wide });
   const wall = await replaceWithNewPage(paired);
   await wall.setViewportSize(viewport);
-  return { wall, origin, dataDirectory, open: async (address: string) => { await wall.goto(origin + address); await shown(wall); } };
+  return { wall, origin, dataDirectory, setTime, open: async (address: string) => { await wall.goto(origin + address); await shown(wall); } };
 }
 
 export async function shown(wall: Page) {
@@ -83,9 +83,9 @@ export async function drawnIn(page: Page, font: string) {
   }, font);
 }
 
-/** Whether the machine has the font, and the dates are drawn in it: as wide whichever font stands behind it. */
-export const isDrawnIn = (page: Page, font: string) => page.evaluate((font) => {
+/** Whether the machine has the font, and the dates, or what is named instead, are drawn in it: as wide whichever font stands behind it. */
+export const isDrawnIn = (page: Page, font: string, drawn = ".calendar") => page.evaluate(([font, drawn]) => {
   const brush = document.createElement("canvas").getContext("2d")!;
   const width = (family: string) => { brush.font = `600 18px ${family}`; return brush.measureText("Wednesday, September 30").width; };
-  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(".calendar h2")!).fontFamily.includes(font);
-}, font);
+  return width(`"${font}", monospace`) === width(`"${font}", serif`) && getComputedStyle(document.querySelector(drawn)!).fontFamily.includes(font);
+}, [font, drawn]);

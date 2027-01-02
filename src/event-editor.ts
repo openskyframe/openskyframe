@@ -58,7 +58,7 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
     // A post without a last day holds an all-day event on one day: its last day is its first.
     lastDate: form.get(wallFormFields.lastDate) ?? date,
     startsAt: form.get(wallFormFields.startsAt) ?? "",
-    endsAt: form.get("endsAt") ?? "",
+    endsAt: form.get(wallFormFields.endsAt) ?? "",
     /** The identities of the profiles ticked, as they were posted: one may be of a profile the household no longer has. */
     profiles: form.getAll(profilesField),
     recurrence: doesNotRepeat(),
@@ -482,7 +482,7 @@ function seriesDraft(fields: EventFields): [name: string, value: string][] {
   return [
     [wallFormFields.kind, fields.kind], ["title", fields.title], ["location", fields.location], ["notes", fields.notes],
     ["timezone", fields.timezone], [wallFormFields.date, fields.date], [wallFormFields.lastDate, fields.lastDate],
-    [wallFormFields.startsAt, fields.startsAt], ["endsAt", fields.endsAt], [wallFormFields.repeats, recurrence.repeats],
+    [wallFormFields.startsAt, fields.startsAt], [wallFormFields.endsAt, fields.endsAt], [wallFormFields.repeats, recurrence.repeats],
     ...recurrence.weekdays.map((weekday): [string, string] => [wallFormFields.weekdays, weekday]),
     [wallFormFields.ends, recurrence.ends], [wallFormFields.endDate, recurrence.endDate], [wallFormFields.count, recurrence.count],
     ...fields.profiles.map((profile): [string, string] => [profilesField, profile]),
@@ -592,7 +592,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
     : `<fieldset class="event-time">
         <legend>Occurrence time</legend>
         <label>Start<input type="datetime-local" name="${wallFormFields.startsAt}" required value="${escapeHtml(fields.startsAt)}"></label>
-        <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
+        <label>End<input type="datetime-local" name="${wallFormFields.endsAt}" required value="${escapeHtml(fields.endsAt)}"></label>
         <div class="help">Times are in the series' event timezone, ${escapeHtml(fields.timezone)}.</div>
       </fieldset>`;
   return eventPanelPage("Edit this occurrence", returnView, {
@@ -743,7 +743,7 @@ function eventEditorPage(
       <fieldset class="event-time" ${wallHooks.eventKind}="timed"${allDay ? " hidden disabled" : ""}>
         <legend>Event time</legend>
         <label>Start<input type="datetime-local" name="${wallFormFields.startsAt}" required value="${escapeHtml(fields.startsAt)}"></label>
-        <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
+        <label>End<input type="datetime-local" name="${wallFormFields.endsAt}" required value="${escapeHtml(fields.endsAt)}"></label>
         <label>Event timezone<select name="timezone" required>
           ${timezoneChoiceOption(fields.timezone, timezones, editing !== undefined)}${timezones.map((timezone) =>
             `<option${timezone === fields.timezone ? " selected" : ""}>${escapeHtml(timezone)}</option>`).join("")}

@@ -15,9 +15,11 @@ test/event-drafts.test.ts
 test/event-edit-repeated-hour.test.ts
 test/event-panel.test.ts
 test/event-profiles.test.ts
+test/event-time.test.ts
 test/event-timing.test.ts
 test/event-type-fields.test.ts
 test/focus-return.test.ts
+test/hold-to-repeat.test.ts
 test/household-profiles.test.ts
 test/list-deletion.test.ts
 test/lists-reply.test.ts

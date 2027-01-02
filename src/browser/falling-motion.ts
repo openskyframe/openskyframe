@@ -28,8 +28,8 @@ export type Spot = { x: number; y: number };
 
 /** What the motion needs to know of a piece: its size, and its place in the calendar. */
 export type FallingPiece = {
-  /** The same for a piece that has not changed. */
-  id: string;
+  /** The same for a piece that has not changed, and a number, since what is written on a piece is nothing to the motion. */
+  id: number;
   kind: "date" | "entry" | "more";
   dayIndex: number;
   /** Its size once it is loose. */
@@ -326,7 +326,7 @@ function traffic(screen: { width: number; height: number }) {
 
 /** What a piece does in one round. It comes back to where it came from, unless the calendar has changed meanwhile. */
 export type Fall = {
-  id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
+  id: number; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
   leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; foldsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
   dealtAt: number; fliesFor: number;
   /** When it would have come loose in its turn. The pieces of a round are in this order, each in the heap over those before it. */
@@ -383,13 +383,13 @@ const packings = 6;
  * and takes the one where the heap stays lowest and least is left empty. Beside the time the heap may rise, and over it
  * hardly: the time is what the picture is for. Pieces that have a rest already keep it.
  */
-function* packTightly(pieces: readonly { piece: FallingPiece; rest?: Fall["rest"] }[], { round, screen, time, aimOf, inside }: {
-  round: number; screen: RoundOptions["screen"]; time: TimePlace; aimOf(piece: FallingPiece, next: () => number): number; inside(x: number, width: number): number;
+function* packTightly(pieces: readonly { piece: FallingPiece; rest?: Fall["rest"] }[], { seed, screen, time, aimOf, inside }: {
+  seed: number; screen: RoundOptions["screen"]; time: TimePlace; aimOf(piece: FallingPiece, next: () => number): number; inside(x: number, width: number): number;
 }): Generator<void, ReadonlyMap<FallingPiece, Fall["rest"]>> {
   let best = new Map<FallingPiece, Fall["rest"]>();
   let least = Infinity;
   for (let packing = 0; packing < packings && least > 0; packing++) {
-    const next = seeded(round * 101 + 17 + packing * 7919);
+    const next = seeded(seed * 101 + 17 + packing * 7919);
     const heap = growingHeap(screen);
     const rests = new Map<FallingPiece, Fall["rest"]>();
     /** How much of the time is covered, and of the pieces past the top of the screen, in px². The date under it counts for less. */
@@ -434,6 +434,8 @@ function shared(from: number, to: number, start: number, end: number) {
 
 type RoundOptions = {
   round: number;
+  /** What its pieces draw by lot from, the number of the round unless another is given. */
+  seed?: number;
   /** How many profiles there are, each with a heap of its own when the round sorts them. */
   lanes: number;
   screen: { width: number; height: number };
@@ -446,9 +448,9 @@ type RoundOptions = {
  * in the order in which they come loose, each with its `index` in what was given. In a round that is under way, a piece
  * that was in it goes on as planned, and one that is new is where it would be had it been in it from the start.
  */
-export function* planRound(pieces: readonly FallingPiece[], { round, lanes, screen, time, underWay }: RoundOptions): Generator<void, Fall[]> {
+export function* planRound(pieces: readonly FallingPiece[], { round, seed = round, lanes, screen, time, underWay }: RoundOptions): Generator<void, Fall[]> {
   if (pieces.length === 0) return [];
-  const next = seeded(round * 101 + 17);
+  const next = seeded(seed * 101 + 17);
   const manner = manners[round % manners.length];
   const heap = growingHeap(screen);
   const top = Math.min(...pieces.map(({ place }) => place.y));
@@ -482,9 +484,10 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
   }
   const area = pieces.reduce((sum, { width, height }) => sum + width * height, 0);
   const packed = area < roomy * screen.width * (screen.height - time.bottom) ? undefined : yield* packTightly(
-    releases.map(({ piece }) => ({ piece, rest: going.get(piece.id)?.rest })), { round, screen, time, aimOf, inside });
+    releases.map(({ piece }) => ({ piece, rest: going.get(piece.id)?.rest })), { seed, screen, time, aimOf, inside });
   const news: Fall[] = [];
-  const falls = releases.map(({ piece, index, at }): Fall => {
+  /** How a piece falls, over those before it. */
+  function fallOf({ piece, index, at }: (typeof releases)[number]): Fall {
     const goes = going.get(piece.id);
     if (goes) {
       if (!packed) heap.lay(goes.rest.x, piece.width, piece.height, goes.rest.angle);
@@ -544,7 +547,12 @@ export function* planRound(pieces: readonly FallingPiece[], { round, lanes, scre
     };
     news.push(fall);
     return fall;
-  });
+  }
+  const falls: Fall[] = [];
+  for (const release of releases) {
+    falls.push(fallOf(release));
+    yield;
+  }
   // Dealt back in date order, each date before what is on it.
   const dealing = [...falls].sort((one, other) => one.dayIndex - other.dayIndex || one.to.y - other.to.y);
   dealing.forEach((fall, turn) => {

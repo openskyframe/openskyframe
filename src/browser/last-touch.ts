@@ -52,7 +52,7 @@ export function cameByItself({ clock, session }: ReplacementMark) {
 
 const darkSaidKey = "openskyframe.wall.darkSaid";
 
-/** Kept for the window while the packaged client has not taken a word of awake (kiosk-link.ts): a page can be replaced meanwhile. */
+/** Kept for the window while the packaged client has not taken a word of awake (kiosk-link.ts): a page can be replaced meanwhile. An approved pairing leaves it to the calendar. */
 export const awakeUntakenKey = "openskyframe.wall.awakeUntaken";
 
 /** What was so as the page went dark, or as the screen behind a hidden one was told of dark. */
