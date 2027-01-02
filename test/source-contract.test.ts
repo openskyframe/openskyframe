@@ -389,6 +389,13 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
   "benchmark-household.ts": { why: "the generator's own name for a group of events, in a tool no household runs", values: ["new Error (${group})"] },
   "browser-script.ts": { why: "a file of the source and what is wrong with it, told to whoever changes the source", values: ["new Error (${file})", "new Error (${file} ${problem})"] },
   "client/client-configuration.ts": { why: "the configuration file's path, with nothing the file holds", values: ["report (${file})", "console.error (line)"] },
+  "client/firefox-watch.ts": {
+    why: "how many minutes the page was silent and how many times Firefox was started again, counts of the client's own, and the kind of an error",
+    values: [
+      "report (line: string)", "report (${silentMinutes} ${Math.round((time - last.at) / minute)} ${pause / minute} ${inRow})",
+      "report (${silentMinutes} ${errorName(error)})", "report (${silentMinutes} ${inRow + 1})",
+    ],
+  },
   "client/idle-link.ts": {
     why: "off, on or show; the kind of an error; powered up or powered off and how many tries it took, a count of the client's own; and why idle settings were refused, in the client's own words without the settings",
     values: ["report (${command} ${errorName(error)})", "report (${done} ${tries})", "report (${done})", "report (${errorName(error)})", "report (${message.refused})"],
@@ -407,9 +414,9 @@ const carriedValues: Record<string, { why: string; values: string[] }> = {
     ],
   },
   "client/launcher.ts": {
-    why: "the versions of Node and the client, its usage and port, and the server's address on the household's network, by which a display that opens the wrong server is found",
+    why: "the versions of Node and the client, its usage and port, and the server's address on the household's network, by which a display that opens the wrong server is found; and the lines of firefox-watch.ts, listed above",
     values: [
-      "console.error", "report (refused)", "report (clientUsage)", "report (${port})", "report (${applicationVersion} ${pages.origin})",
+      "console.error", "report (refused)", "report (clientUsage)", "report (${line})", "report (${port})", "report (${applicationVersion} ${pages.origin})",
       "report (${applicationVersion} ${saved.serverAddress})",
     ],
   },

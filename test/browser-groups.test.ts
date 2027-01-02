@@ -75,16 +75,17 @@ test("the measurement harness's runs in Firefox, against the whole benchmark hou
   assert.deepEqual(filesOf(group), ["test/browser/measurement.test.ts"]);
 });
 
-test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), are, with a chore pressed as the server is lost, a group of their own, apart from the navigation bar, and the meals and chores pages when the server is lost, with the meal plan at narrow widths, are another, so each stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
-  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts"]);
+  // A chore pressed as the server is lost (#469) is here because the group of the disconnected calendar had no more room.
+  assert.deepEqual(filesOf(lists), ["test/browser/chores-outage.test.ts", "test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts"]);
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
   const meals = groupOf("test/browser/meals-disconnected.test.ts");
   assert.ok(meals);
   // What the wall page tells the packaged client (#405) is here because CI had the most room in this group (run 52433303613).
-  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(meals), ["test/browser/chores-disconnected.test.ts", "test/browser/kiosk-link.test.ts", "test/browser/meal-plan-width.test.ts", "test/browser/meals-disconnected.test.ts", "test/browser/signs-of-life.test.ts"]);
 });
 
 test("reconnecting, with a lists page that answers a form, is a group apart from the disconnected calendar, and what the event panel keeps of an unfinished event, with a save whose answer was lost, is a group apart from the panel, so each stays well under the limit", () => {
@@ -95,7 +96,9 @@ test("reconnecting, with a lists page that answers a form, is a group apart from
   assert.ok(reconnect && drafts && panel);
   assert.deepEqual(filesOf(reconnect), ["test/browser/all-day-place-kept.test.ts", "test/browser/lists-posted-page.test.ts", "test/browser/reconnect.test.ts"]);
   // The saves whose answer was lost (#456) are here for the room this group has: they are of the same forms and drafts.
-  assert.deepEqual(filesOf(drafts), ["test/browser/event-panel-drafts.test.ts", "test/browser/lost-answer.test.ts"]);
+  // The content a page opens with (#466) is here because CI had the most room in this group, and so is the review of an
+  // event that another wall display changed (#469).
+  assert.deepEqual(filesOf(drafts), ["test/browser/content-at-once.test.ts", "test/browser/event-panel-drafts.test.ts", "test/browser/lost-answer.test.ts", "test/browser/review-changed-event.test.ts"]);
   assert.deepEqual(filesOf(panel), ["test/browser/all-day-place.test.ts", "test/browser/event-panel.test.ts", "test/browser/on-screen-keyboard.test.ts"]);
 });
 
@@ -103,6 +106,12 @@ test("the bars that float over the calendar, whose check walks every control of 
   const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
   assert.ok(bars);
   assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts", "test/browser/meal-that-just-fits.test.ts"]);
+});
+
+test("a page with a draft or a password, pressed while the server is lost or slow, which takes longer than an answer may, is a group of its own (#472)", () => {
+  const lost = groups.find((group) => filesOf(group).includes("test/browser/lost-server-drafts.test.ts"));
+  assert.ok(lost);
+  assert.deepEqual(filesOf(lost), ["test/browser/lost-server-drafts.test.ts", "test/browser/lost-server-passwords.test.ts"]);
 });
 
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
@@ -124,8 +133,9 @@ test("the month view, the install check and the certificate setup are a group of
   const monthFit = groupOf("test/browser/month-fit.test.ts");
   assert.ok(monthFit);
   assert.deepEqual(filesOf(monthFit), ["test/browser/month-fit.test.ts", "test/browser/month-never-scrolls.test.ts", "test/browser/profile-filter.test.ts"]);
-  assert.deepEqual(filesOf(connection), ["test/browser/chores-outage.test.ts", "test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/wall-display.test.ts"]);
+  // Today's number (#515), in both themes and on the disconnected calendar too, is here: CI had the most room in this group.
+  assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/disconnected-calendar.test.ts",
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/today-number.test.ts", "test/browser/wall-display.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
@@ -139,7 +149,8 @@ test("the month view, the install check and the certificate setup are a group of
   assert.deepEqual(filesOf(night), ["test/browser/all-day-low-window.test.ts", "test/browser/idle-night.test.ts"]);
   const places = groupOf("test/browser/idle-picture-places.test.ts");
   assert.ok(places);
-  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts"]);
+  // The narrow week, on the page and in the picture (#534), is here because CI had room in this group (run 52882939816).
+  assert.deepEqual(filesOf(places), ["test/browser/idle-picture-places.test.ts", "test/browser/narrow-week.test.ts"]);
   const changed = groupOf("test/browser/idle-changed-calendar.test.ts");
   assert.ok(changed);
   assert.deepEqual(filesOf(changed), ["test/browser/idle-changed-calendar.test.ts"]);

@@ -110,13 +110,15 @@ export function toolbarOf(page: string) {
 }
 
 /**
- * A wall page without its calendar-only switch's return address, which is the address the page was asked for
- * (spec #82), and without the calendar view its navigation bar carries to the other destinations, which is the view
- * that address names, with or without its date (the owner's ruling: follow today), and without the address that the
- * message of a script that failed opens again, so that two addresses of the one calendar view can be compared.
+ * A wall page without its calendar-only switch's return address, which is the address the page was asked for (spec
+ * #82), without the view of that address in the ones its switches are posted to (#470), and without the calendar view
+ * its navigation bar carries to the other destinations, which is the view that address names, with or without its date
+ * (the owner's ruling: follow today), and without the address that the message of a script that failed opens again, so
+ * that two addresses of the one calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
   return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/g, "")
+    .replace(/(<form method="post" action="\/wall\/(?:calendar-only|meals\/overlay))\?[^"]*"/g, '$1"')
     .replace(/<a class="retry" href="[^"]*">/, '<a class="retry">')
     .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }

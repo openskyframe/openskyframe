@@ -22,7 +22,9 @@ import { reportCrashes } from "../error-name.ts";
 import { nodeVersionRefusal } from "../node-runtime.ts";
 import { clientDirectories, readClientConfiguration, savedCertificateAuthority, takeSetupRequest } from "./client-configuration.ts";
 import { certutil, prepareClientProfile, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
-import { idleLinkOf } from "./idle-session.ts";
+import { firefoxWatch, looksEvery } from "./firefox-watch.ts";
+import { idleLinkOf, machineUptime, silentRestarts } from "./idle-session.ts";
+import type { IdleLinkAdapters } from "./idle-link.ts";
 import { clientPages, clientPort, startSetupScreen } from "./setup-screen.ts";
 
 export const clientUsage = [
@@ -36,16 +38,24 @@ export const clientUsage = [
 /** The distribution's Firefox ESR, which the client launches and does not ship. */
 export const firefoxProgram = "firefox-esr";
 
-/** Starts Firefox with the arguments given and resolves with its exit status once it has exited. */
-export type FirefoxStarter = (args: string[]) => Promise<number>;
+/** Starts Firefox with the arguments given and resolves with its exit status once it has exited. It is ended when `hangs` is aborted. */
+export type FirefoxStarter = (args: string[], hangs?: AbortSignal) => Promise<number>;
 
-export const startFirefox: FirefoxStarter = (args) => new Promise((resolve, reject) => {
+/** `longestEnd` is how long a Firefox that hangs is given to end once it is asked to. */
+export const startFirefox = (args: string[], hangs?: AbortSignal, longestEnd = 15_000) => new Promise<number>((resolve, reject) => {
   const firefox = spawn(firefoxProgram, args, { stdio: "inherit" });
   const forward = (signal: NodeJS.Signals) => () => { firefox.kill(signal); };
   const forwarded = (["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => [signal, forward(signal)] as const);
   for (const [signal, handler] of forwarded) process.on(signal, handler);
+  // Asked first, so that it saves its profile, which holds the display pairing.
+  let killing: ReturnType<typeof setTimeout> | undefined;
+  hangs?.addEventListener("abort", () => {
+    firefox.kill("SIGTERM");
+    killing = setTimeout(() => { firefox.kill("SIGKILL"); }, longestEnd);
+  });
   firefox.on("error", reject);
   firefox.on("exit", (code, signal) => {
+    clearTimeout(killing);
     for (const [name, handler] of forwarded) process.off(name, handler);
     resolve(code ?? (signal ? 128 : 1));
   });
@@ -73,11 +83,22 @@ export interface ClientOptions {
   certificateTool?: CertificateTool;
   nodeVersion?: string;
   report?: (line: string) => void;
+  /** Runs the kiosk session's display-power, and the clock by which its Firefox is watched. */
+  displayPower?: IdleLinkAdapters["displayPower"];
+  clock?: { now(): number; every(milliseconds: number, does: () => void): () => void };
 }
+
+const watchClock = {
+  now: machineUptime,
+  every(milliseconds: number, does: () => void) {
+    const timer = setInterval(does, milliseconds);
+    return () => { clearInterval(timer); };
+  },
+};
 
 /** Runs the launcher with its arguments. Resolves with the exit status: Firefox's own once it has exited. */
 export async function runClient(args: readonly string[], {
-  environment = process.env, firefox = startFirefox, certificateTool = certutil, nodeVersion, report = console.error,
+  environment = process.env, firefox = startFirefox, certificateTool = certutil, nodeVersion, report = console.error, displayPower, clock = watchClock,
 }: ClientOptions = {}) {
   const refused = nodeVersionRefusal(nodeVersion);
   if (refused) {
@@ -97,14 +118,20 @@ export async function runClient(args: readonly string[], {
 
   // The port is fixed, as the wall pages' policy names it (#405). Only a test's client is given another, to run beside others.
   const port = environment.OPENSKYFRAME_CLIENT_PORT === undefined ? clientPort : Number(environment.OPENSKYFRAME_CLIENT_PORT);
+  // Only the kiosk session starts a client again that ends.
+  const runtime = environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION === "1" ? environment.XDG_RUNTIME_DIR : undefined;
+  const restarts = runtime ? silentRestarts(runtime) : undefined;
+  const watch = restarts && firefoxWatch({ now: clock.now, restarts, report: (line) => report(`openskyframe-client: ${line}`) });
   let pages;
   try {
-    pages = await startSetupScreen({ configuration, profile, certificateTool, port, idle: idleLinkOf(environment) });
+    pages = await startSetupScreen({ configuration, profile, certificateTool, port, idle: { ...idleLinkOf(environment, displayPower), firefox: watch } });
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
     report(`The OpenSkyframe client is running already, or another program uses port ${port} of 127.0.0.1.`);
     return 1;
   }
+  const hangs = new AbortController();
+  const stopLooking = watch && clock.every(looksEvery, () => { if (watch.look()) hangs.abort(); });
   try {
     // A request is used only by a launch that opens Firefox: not by one that found the client running already.
     const setup = takeSetupRequest(configuration) || asked.setup;
@@ -112,9 +139,10 @@ export async function runClient(args: readonly string[], {
     if (setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
     else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
     // Firefox does not wait for the screen.
-    void pages.clientStarted();
-    return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)));
+    void pages.clientStarted({ afterHang: restarts?.afterHang() ?? false });
+    return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)), hangs.signal);
   } finally {
+    stopLooking?.();
     await pages.close();
   }
 }

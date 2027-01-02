@@ -7,7 +7,7 @@
 import { cutPiece, drawCard, drawCount, fillRounded, lettering, middleOf, paintingOf, profileColours, typeSizes, writeLine } from "./calendar-painting.ts";
 import type { EntryLook, Piece, Sight } from "./calendar-painting.ts";
 import { paintGlass } from "./glass-painting.ts";
-import type { Brush, CalendarData, CalendarDay, CalendarEntry, CalendarPlace, PlaceBox, ScreensaverTheme } from "./screensaver.ts";
+import type { Brush, CalendarData, CalendarDay, CalendarEntry, CalendarPlace, EntryPlace, PlaceBox, ScreensaverTheme } from "./screensaver.ts";
 
 /** The page's sizes, in px (design-tokens.ts): the room at the sides of a view, the gap and the hours at the left of a week and of a day, and the least height of a line that can be touched. */
 export const viewSizes = { side: 24, gap: 8, hourAxis: 88, touch: 48, weekHeading: 88 } as const;
@@ -20,7 +20,7 @@ const looseRadius = 18;
 const timeRoom = { top: 7, side: 16 } as const;
 
 type DatePlace = NonNullable<CalendarPlace["calendar"]["dates"]>[number];
-type LaidDate = { day: CalendarDay; dayIndex: number; row: PlaceBox; heading: PlaceBox; words: string; entries: { entry: CalendarEntry; box: PlaceBox; beyond: number }[]; counts: { more: number; stays: boolean; box: PlaceBox }[] };
+type LaidDate = { day: CalendarDay; dayIndex: number; row: PlaceBox; heading: PlaceBox; words: string; lines?: DatePlace["lines"]; entries: { entry: CalendarEntry; box: PlaceBox; beyond: number; words?: EntryPlace["words"] }[]; counts: { more: number; stays: boolean; box: PlaceBox }[] };
 
 /** Where the page's heading ends over a calendar that is scrolled under it, from the window's top. */
 export function headingEnds({ title, rem }: CalendarPlace) {
@@ -60,13 +60,13 @@ function measured(data: CalendarData, places: DatePlace[]): LaidDate[] {
   const { calendar } = data.place;
   const top = Math.max(0, headingEnds(data.place) - calendar.y);
   return data.days.flatMap((day, dayIndex) => {
-    const { row, heading, shown, events, counts } = places[dayIndex];
+    const { row, heading, shown, lines, events, counts } = places[dayIndex];
     if (data.view === "agenda" && (row.y + row.height <= top || row.y >= calendar.bottom - calendar.y)) return [];
     // What the page does not draw has no size.
-    const drawn = <Item>(items: readonly Item[], boxes: readonly PlaceBox[]) => items.flatMap((item, at) => boxes[at]?.width > 0 ? [{ item, box: onWholePixels(boxes[at], calendar), from: boxes[at] }] : []);
+    const drawn = <Item, Box extends PlaceBox>(items: readonly Item[], boxes: readonly Box[]) => items.flatMap((item, at) => boxes[at]?.width > 0 ? [{ item, box: onWholePixels(boxes[at], calendar), from: boxes[at] }] : []);
     return [{
-      day, dayIndex, row, heading, words: shown ?? day.heading,
-      entries: drawn(day.events, events).map(({ item, box, from }) => ({ entry: item, box, beyond: from.y - box.y })),
+      day, dayIndex, row, heading, words: shown ?? day.heading, lines,
+      entries: drawn(day.events, events).map(({ item, box, from }) => ({ entry: item, box, beyond: from.y - box.y, words: from.words })),
       counts: drawn(day.counts ?? [], counts).map(({ item, box }) => ({ more: item.more, stays: item.from === null, box })),
     }];
   });
@@ -85,7 +85,9 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
   const { colours } = theme;
   const { rem, calendar } = data.place;
   const type = typeSizes(rem);
-  const { side, gap, hourAxis } = viewSizes;
+  const { gap, hourAxis } = viewSizes;
+  /** A week too narrow for its text has no room at its sides. */
+  const side = calendar.dates && calendar.hours?.narrow !== undefined ? 0 : viewSizes.side;
   const titleRow = Math.round(5.1 * rem);
   const width = Math.max(7, calendar.width);
   const colourOf = profileColours(data, theme);
@@ -123,33 +125,41 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
    * and in a list under it. Each line stands at whole px, as the browser sets it. `beyond` is how far under the card's
    * edge, which is at whole px too, the page has its place.
    */
-  function wordsOf(entry: CalendarEntry, inList: boolean, box: { width: number; height: number }, isLoose: boolean, beyond = 0) {
-    const room = Math.max(1, box.width - 24);
+  function wordsOf(entry: CalendarEntry, inList: boolean, box: { width: number; height: number }, isLoose: boolean, beyond = 0, words?: EntryPlace["words"]) {
+    const start = words?.start ?? 16;
+    const room = Math.max(1, box.width - start - (words?.end ?? 8));
     // The time has room above it and at its sides, which in a list the title has too.
-    const besides = inList ? 0 : timeRoom.side;
+    const besides = inList ? 0 : words?.indent ?? timeRoom.side;
+    // A bar of the week's all-day region has its two lines in its middle, and on the page a gap after its time.
+    const bar = ofWeek && entry.from === null;
+    // An entry too narrow for a letter has an ellipsis alone, no larger than its room.
+    const alone = words?.title === 0;
+    const titleSize = alone ? Math.min(type.event, room) : words?.title ?? type.event;
     const tall = 1.25 * (type.event + type.secondary);
-    const top = ofWeek && entry.from === null ? timeRoom.top / 2 : timeRoom.top;
+    const top = bar ? timeRoom.top / 2 : timeRoom.top;
     // The page cuts the time of a short block. On its own it has less room above it instead.
     const above = inList ? 0 : isLoose ? Math.min(top, Math.max(0, box.height - tall - 8)) : top;
-    const timeLines = inList ? onLines(entry.time, type.secondary, 600, room) : [fitted(entry.time, type.secondary, 600, Math.max(1, room - 24))];
-    let titleLines = inList ? onLines(entry.title, type.event, 600, room) : [fitted(entry.title, type.event, 600, room)];
+    const timeLines = inList ? onLines(entry.time, type.secondary, 600, room) : alone ? [] : [fitted(entry.time, type.secondary, 600, Math.max(1, room - 1.5 * besides - (words && bar ? gap : 0)))];
+    let titleLines = inList ? onLines(entry.title, type.event, 600, room) : [alone ? "…" : fitted(entry.title, titleSize, 600, room)];
     // On the page a card in a list is as tall as its title. A loose one has as many lines of it as there is room for.
     const holds = Math.max(1, Math.floor((box.height - 14 - 1.25 * type.secondary * timeLines.length) / (1.25 * type.event)));
     if (inList && isLoose && titleLines.length > holds) titleLines = [...titleLines.slice(0, holds - 1), fitted(titleLines.slice(holds - 1).join(" "), type.event, 600, room)];
-    const [title, time] = [{ size: type.event, lines: titleLines, first: true }, { size: type.secondary, lines: timeLines, first: false }];
-    // A bar of the week's all-day region has its two lines in its middle.
-    let y = inList ? 7 : ofWeek && entry.from === null ? Math.max(0, (box.height - tall) / 2) : 4;
+    const [title, time] = [{ size: titleSize, lines: titleLines, first: true }, { size: type.secondary, lines: timeLines, first: false }];
+    let y = inList ? 7 : bar ? Math.max(0, (box.height - tall) / 2) : 4;
+    // A smaller title stands at the top of the usual one's room on a block, and in the middle of it on a bar.
+    const over = bar ? 0.625 * (type.event - titleSize) : 0;
     const lines = (inList ? [time, title] : [title, time]).flatMap(({ size, lines, first }, at) => {
       if (at === 1) y += inList ? 3.5 : above;
       return lines.map((words) => {
-        y += 1.25 * size;
-        return { words, size, x: first ? 16 : 16 + besides, y: Math.round(beyond + y - 1.25 * size + middleOf(1.25 * size, size)), title: first };
+        const top = y + (first ? over : 0);
+        y += 1.25 * (first ? type.event : size);
+        return { words, size, x: first ? start : start + besides, y: Math.round(beyond + top + middleOf(1.25 * size, size)), title: first };
       });
     });
     // Whom it is for, each name on a surface of its own, as far as there is room beside each other.
     const chip = { height: (inList ? 1.25 * type.secondary + 8 : 1.25 * type.secondary), pad: inList ? 12 : 8 };
-    const besideTime = !inList && ofWeek && entry.from === null;
-    let x = besideTime ? 16 + besides + widthOf(lines[1].words, type.secondary, 600) + 2 * gap : 16;
+    const besideTime = !inList && bar;
+    let x = besideTime ? start + besides + widthOf(lines[1]?.words ?? "", type.secondary, 600) + 2 * gap : start;
     const chips = entry.profiles.flatMap((id) => {
       const name = names.get(id) ?? "";
       const wide = widthOf(name, type.secondary, 600) + 24 + 2 * chip.pad;
@@ -161,12 +171,12 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     return { lines, chips, chip };
   }
 
-  function addEntry(entry: CalendarEntry, dayIndex: number, box: PlaceBox, beyond: number) {
+  function addEntry({ entry, box, beyond, words }: LaidDate["entries"][number], dayIndex: number) {
     const { width: across, height } = box;
     const inList = data.view === "agenda" || data.view === "day" && entry.from === null;
     const loose = { width: Math.min(across, largestLoose.width), height: Math.min(largestLoose.height, Math.max(leastLoose, height)) };
     const radius = Math.min(looseRadius, loose.height / 2);
-    const [onPage, onItsOwn] = [wordsOf(entry, inList, box, false, beyond), wordsOf(entry, inList, loose, true)];
+    const [onPage, onItsOwn] = [wordsOf(entry, inList, box, false, beyond, words), wordsOf(entry, inList, loose, true, 0, words)];
     add(entry.from === null && !axis?.allDay, {
       id: entry.id, kind: "entry", dayIndex, x: box.x, y: box.y, width: across, height, loose, radius, profile: entry.profiles[0],
       draw(brush: Brush, look: EntryLook, isLoose: boolean) {
@@ -191,19 +201,19 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
     });
   }
 
-  function addHeading({ day, dayIndex, heading, words, row }: LaidDate) {
+  function addHeading({ day, dayIndex, heading, words, lines: onPage, row }: LaidDate) {
     const weight = day.today ? 700 : ofWeek && day.weekend ? 400 : 600;
     const colour = day.today ? colours.surface : ofWeek && day.weekend ? colours.secondary : colours.text;
     // A loose date is a piece of glass with room round its words, which on the page only today's has.
     const inside = day.today ? ofWeek ? 4 : 16 : 8;
     const reach = day.today ? 0 : inside;
     const room = Math.max(1, ofWeek ? Math.min(heading.width, row.width) - 2 * (inside - reach) + 1 : heading.width - 2 * (inside - reach) + 1);
-    const lines = onLines(words, type.heading, weight, room);
-    const line = 1.2 * type.heading;
-    const taken = Math.min(heading.width, Math.max(...lines.map((each) => widthOf(each, type.heading, weight))) + 2 * (inside - reach));
+    const lines = onPage ?? onLines(words, type.heading, weight, room).map((words) => ({ words, size: type.heading }));
+    const tall = lines.reduce((sum, { size }) => sum + 1.2 * size, 0);
+    const taken = Math.min(heading.width, Math.max(...lines.map(({ words, size }) => widthOf(words, size, weight))) + 2 * (inside - reach));
     // The page's own box, where that is no wider than its words.
     const across = (places ? heading.width : taken) + 2 * reach;
-    const radius = lines.length > 1 ? 14 : heading.height / 2;
+    const radius = lines.length > 1 ? Math.min(14, across / 5) : heading.height / 2;
     add(true, {
       id: day.date ?? "", kind: "date", dayIndex, x: heading.x - reach, y: heading.y, width: across, height: heading.height, radius,
       draw(brush, _look, loose) {
@@ -211,15 +221,18 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
         if (loose) paintGlass(brush, box, radius, theme, { moves: true, ...day.today && { fill: colours.accent } });
         else if (day.today) fillRounded(brush, 0, 0, across, heading.height, radius, colours.accent);
         const centred = day.today && ofWeek;
-        lines.forEach((words, at) => writeLine(brush, words, centred ? across / 2 : inside, (heading.height - lines.length * line) / 2 + at * line + middleOf(line, type.heading),
-          { size: type.heading, weight, colour, align: centred ? "center" : "left" }));
+        let y = (heading.height - tall) / 2;
+        for (const { words, size } of lines) {
+          writeLine(brush, words, centred ? across / 2 : inside, y + middleOf(1.2 * size, size), { size, weight, colour, align: centred ? "center" : "left" });
+          y += 1.2 * size;
+        }
       },
     });
   }
 
   for (const date of dates) {
     addHeading(date);
-    for (const { entry, box, beyond } of date.entries) addEntry(entry, date.dayIndex, box, beyond);
+    for (const entry of date.entries) addEntry(entry, date.dayIndex);
     date.counts.forEach(({ more, stays, box }, at) => {
       const loose = { width: Math.min(box.width, largestLoose.width / 2), height: Math.min(leastLoose, Math.max(leastLoose / 2, box.height)) };
       const radius = loose.height / 2;
@@ -274,7 +287,9 @@ export function paintedView(data: CalendarData, theme: ScreensaverTheme, wordles
         const y = axis.top + at * axis.height;
         brush.fillStyle = colours.border;
         brush.fillRect(side + 1, Math.round(y), width - 2 * side - 2, 1);
-        writeLine(brush, label, side + 1 + gap, y + 1 + middleOf(1.45 * type.secondary, type.secondary), { size: type.secondary, weight: 600, colour: colours.secondary });
+        const size = axis.narrow ?? type.secondary;
+        (axis.narrow === undefined ? [label] : label.split(" ")).forEach((words, line) => writeLine(brush, words, side + 1 + (axis.narrow === undefined ? gap : 2),
+          y + 1 + 1.45 * size * line + middleOf(1.45 * size, size), { size, weight: 600, colour: colours.secondary }));
       });
       brush.fillStyle = colours.border;
       if (ofWeek) for (const { row } of dates) brush.fillRect(Math.round(row.x), datesFrom, 1, hoursEnd - datesFrom);

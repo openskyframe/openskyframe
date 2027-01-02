@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { Script } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { changeReplyStatus, readChangeReply } from "../src/browser/change-reply.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
-import { wallRenderings } from "./wall-renderings.ts";
+import { wallRenderings, type PageScript } from "./wall-renderings.ts";
 import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-recording.ts";
 
 const source = new URL("../src/", import.meta.url);
@@ -181,13 +182,14 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts"];
 // Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
 // display's password check waits its turn, the health command's pause before it asks the server again, how long a command waits for a line at its prompt, the
-// backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen,
+// backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen, and of its launcher, which watches over Firefox,
 // how long the address of a wall display that waits to pair is held, and the name of the Sec-Fetch-Site header, by which
 // administration tells a request sent by a page of another origin.
 const notTheBrowsers: Record<string, string[]> = {
   "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout", "fetch"], "command.ts": ["setTimeout", "clearTimeout"],
-  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout"],
+  "backup-schedule.ts": ["setTimeout", "clearTimeout"], "display-pairing.ts": ["setTimeout", "clearTimeout"],
   "client/idle-session.ts": ["setTimeout"], "client/kiosk-idle.ts": ["setTimeout"],
+  "client/launcher.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // The names of the timers that a screensaver plugin is left.
   "screensaver-frame.ts": ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   // Of the worker of a screensaver plugin, which it keeps to functions.
@@ -216,25 +218,27 @@ test("browser storage, timers, network requests and connectivity events are used
 test("each page shown to a wall display without access carries the hook that clears the kept snapshot", async () => {
   const { pages } = await rendered();
 
-  for (const name of ["connect", "pairing-code", "display-access-required"]) {
+  for (const name of ["connect", "pairing-code", "pairing-code-expired", "display-access-required"]) {
     assert.equal(pages[name].split(wallHooks.clearCalendarSnapshot).length - 1, 1, name);
   }
   const others = Object.keys(pages).filter((name) => pages[name].includes(wallHooks.clearCalendarSnapshot));
-  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
+  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code", "pairing-code-expired"]);
 });
 
 test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet and one that says the calendar is not shown without the wall script, an event form over one, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, which has one in its head that waits for the stylesheet and one that says the calendar is not shown without the wall script, an event page over one, which waits for the stylesheet too, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script, and before an event form the one that shows it without the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
-  // The script that shows the form should the wall script not get as far (#417).
-  const withFormFallback = ["<script data-form-fallback>", "<script>"];
+  // The first does nothing: with it the page has no body until its stylesheet has arrived (#466). The second shows the
+  // form should the wall script not get as far (#417).
+  const withFormFallback = ["<script>", "<script data-form-fallback>", "<script>"];
+  const eventDetailsScripts = ["<script>", "<script>"];
   const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
-  // The first does nothing: with it the page has no body until its stylesheet has arrived. The second says that the
+  // The first is the one of an event page. The second says that the
   // calendar is not shown should the wall script not get as far as showing it (#468).
   const calendarViewScripts = ["<script>", "<script data-calendar-fallback>", "<script>"];
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
@@ -248,7 +252,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "agenda-view-busy-only": calendarViewScripts,
     "agenda-view-with-meals": calendarViewScripts,
     "agenda-view-with-profiles": calendarViewScripts,
-    "changed-occurrence-details": ["<script>"],
+    "changed-occurrence-details": eventDetailsScripts,
     "connect": wallScriptAtItsAddress,
     "day-view": calendarViewScripts,
     "day-view-busy-only": calendarViewScripts,
@@ -261,8 +265,8 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "edit-form": withFormFallback,
     "edit-form-after-stale-save": withFormFallback,
     "edit-form-from-agenda": withFormFallback,
-    "event-details": ["<script>"],
-    "event-details-with-profiles": ["<script>"],
+    "event-details": eventDetailsScripts,
+    "event-details-with-profiles": eventDetailsScripts,
     "layout-editor": layoutEditorScriptAtItsAddress,
     "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": withFormFallback,
@@ -304,12 +308,13 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "month-view-with-series": calendarViewScripts,
     "occurrence-cancellation": withFormFallback,
     "occurrence-cancellation-after-stale-cancellation": withFormFallback,
-    "occurrence-details": ["<script>"],
-    "occurrence-details-from-agenda": ["<script>"],
+    "occurrence-details": eventDetailsScripts,
+    "occurrence-details-from-agenda": eventDetailsScripts,
     "occurrence-form": withFormFallback,
     "occurrence-form-after-stale-save": withFormFallback,
     "occurrence-form-with-profiles": withFormFallback,
     "pairing-code": wallScriptAtItsAddress,
+    "pairing-code-expired": wallScriptAtItsAddress,
     "remove-checked-confirmation": wallScriptAtItsAddress,
     "rename-list-form": wallScriptAtItsAddress,
     "rename-list-form-after-stale-save": wallScriptAtItsAddress,
@@ -338,6 +343,82 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
     "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
+});
+
+/** Whether the browser would read this as a script. Nothing of it is run. */
+function isScript(text: string) {
+  try {
+    new Script(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Those of the names that a script declares in the scope it shares with the page's other scripts. The language has no
+ * script that declares a name there, in whichever way, and declares it again with `let`. So this needs nothing of how an
+ * engine keeps the names of a script that ran, which differs between versions of Node. Each half of the names is asked
+ * about only when the script declares one of the whole. A function inside a block is not found.
+ */
+function declaredAmong(names: string[], script: string): string[] {
+  if (names.length === 0 || isScript(`${script}\nlet ${names.join(", ")};`)) return [];
+  if (names.length === 1) return names;
+  const half = names.length / 2;
+  return [...declaredAmong(names.slice(0, half), script), ...declaredAmong(names.slice(half), script)];
+}
+
+/** The names that both scripts declare in the scope they share. */
+function declaredByBoth(earlier: string, later: string) {
+  for (const script of [earlier, later]) assert.ok(isScript(script), "Expected a script");
+  const words = (script: string) => new Set(script.match(/[A-Za-z_$][\w$]*/g));
+  const inLater = words(later);
+  // A word of the language is no name in the browser source, which is strict.
+  const names = [...words(earlier)].filter((word) => inLater.has(word) && isScript(`"use strict"; let ${word};`));
+  return declaredAmong(declaredAmong(names, later), earlier);
+}
+
+/** The names that two scripts of one page both declare in the scope they share, with the page and the two scripts. */
+function namesDeclaredTwice(pages: Record<string, PageScript[]>) {
+  const known = new Map<string, string[]>();
+  const bothDeclare = (earlier: string, later: string) => {
+    const pair = JSON.stringify([earlier, later]);
+    const names = known.get(pair) ?? declaredByBoth(earlier, later);
+    known.set(pair, names);
+    return names;
+  };
+  return Object.entries(pages).flatMap(([page, scripts]) => scripts.flatMap((later, index) => scripts.slice(0, index).flatMap((earlier) => {
+    const both = bothDeclare(earlier.text, later.text);
+    return both.length > 0 ? [`${page}: ${earlier.script} and ${later.script} both declare ${both.join(", ")}`] : [];
+  })));
+}
+
+test("no two scripts of a wall page declare the same name in the scope they share, where the browser may refuse the later one whole", async () => {
+  const { pages, scripts } = await rendered();
+  assert.deepEqual(Object.keys(scripts), Object.keys(pages));
+  assert.deepEqual(scripts["wall-layout-editor"].map(({ script }) => script), ["/wall/client.js", "/layout-editor.js"]);
+
+  assert.deepEqual(namesDeclaredTwice(scripts), []);
+});
+
+test("a name that two scripts of one page share is found whichever way each declares it, two functions of one name among them, and not one that a script keeps in a scope of its own", () => {
+  const declared = (first: string, second: string) => namesDeclaredTwice({ page: [{ script: "first", text: first }, { script: "second", text: second }] });
+  const found = ["page: first and second both declare shown"];
+
+  assert.deepEqual(declared("function shown() {}", "function shown() {}"), found);
+  assert.deepEqual(declared("const shown = 1;", "document.title; const shown = 2;"), found);
+  assert.deepEqual(declared("const { title: shown } = document;", "class shown {}"), found);
+  assert.deepEqual(declared("var shown = 1;", "async function shown() {}"), found);
+  assert.deepEqual(declared("let shown;", "(() => {\nconst shown = 1;\n})();"), []);
+  assert.deepEqual(declared("let shown;", "let hidden; shown = 1;"), []);
+  for (const declaration of [
+    "function shown() {}", "async function shown() {}", "function* shown() {}", "var shown = 1;", "let shown;", "const shown = 1;", "class shown {}",
+    "const { title: shown } = document;", "const [hidden, shown] = [1, 2];",
+  ]) {
+    assert.deepEqual(declared(declaration, "let shown;"), found, declaration);
+    assert.deepEqual(declared("let shown;", declaration), found, declaration);
+    assert.deepEqual(declared(declaration, "shown = 1; { let shown; } (() => { var shown; })();"), [], declaration);
+  }
 });
 
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {

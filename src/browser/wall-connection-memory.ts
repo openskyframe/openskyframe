@@ -17,6 +17,9 @@ export function inMemoryStorage() {
   let lastHolder: Promise<unknown> = Promise.resolve();
   let available = true;
   let locksRefused = false;
+  let letGo = (): void => undefined;
+  // What refuses each request for the lock that nobody has been granted yet.
+  const waiting = new Set<(reason: Error) => void>();
   const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
   const whileAvailable = <T>(action: () => T) => {
     if (!available) throw new Error("This browser refuses storage");
@@ -28,9 +31,12 @@ export function inMemoryStorage() {
     removeItem: (key) => whileAvailable(() => { entries.delete(key); }),
     lock(_name, action) {
       if (locksRefused) return Promise.reject(new Error("This browser refuses the lock"));
-      const held = lastHolder.then(action);
-      lastHolder = held.catch(() => undefined);
-      return held;
+      return new Promise((resolve, reject) => {
+        waiting.add(reject);
+        const held = lastHolder.then(() => waiting.delete(reject) ? action() : undefined);
+        lastHolder = held.catch(() => undefined);
+        held.then((done) => resolve(done as Awaited<ReturnType<typeof action>>), reject);
+      });
     },
     onChange(listener) { changeListeners.push(listener); },
   };
@@ -41,8 +47,21 @@ export function inMemoryStorage() {
     refuse() { available = false; },
     /** The browser refuses every lock asked for from now on: the promise of the request is rejected. */
     refuseLocks() { locksRefused = true; },
-    /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
-    changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
+    /** The browser refuses, now, every lock that is being waited for, and grants none of them later. */
+    refuseWaiting() {
+      for (const refuse of waiting) refuse(new Error("This browser refuses the lock"));
+      waiting.clear();
+    },
+    /** Another of this display's pages holds the lock from now until `letGoOfLock`, so that nobody else is granted it. */
+    holdLock() { void storage.lock("held", () => new Promise<void>((resolve) => { letGo = resolve; })); },
+    letGoOfLock() { letGo(); },
+    /**
+     * The browser tells this display's open pages that another of its pages changed what is kept under `key`, or cleared
+     * everything, with no key. It can do so late, when something is kept there again.
+     */
+    changedElsewhere(key: string | null) {
+      for (const listener of changeListeners) listener(key, key === null ? null : entries.get(key) ?? null);
+    },
     /** Another of this display's pages clears everything kept at once: the browser reports that with no key. */
     clearedElsewhere() {
       entries.clear();
@@ -78,11 +97,13 @@ export function inMemoryClock(startingAt: number) {
         const next = timers.filter((timer) => timer.due <= end).sort((a, b) => a.due - b.due)[0];
         if (!next) break;
         timers = timers.filter((timer) => timer !== next);
-        time = next.due;
+        time = Math.max(time, next.due);
         next.action();
       }
       time = end;
     },
+    /** The display sleeps for this long: the clock goes on, and no timer runs before time next passes awake. */
+    sleep(duration: number) { time += duration; },
     /** How many timers are waiting. */
     waiting: () => timers.length,
     /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */
@@ -124,7 +145,7 @@ export type InMemoryRequest = {
 
 /**
  * The network of one page. `disconnectedPage` says whether the browser can open the disconnected calendar page
- * without the server: "ready", "installing" (until `installed()` is called) or "unsupported".
+ * without the server: "ready", "installing" (until `installed()` or `refuseInstallation()` is called) or "unsupported".
  */
 export function inMemoryNetwork(
   clock: WallClock,
@@ -132,9 +153,12 @@ export function inMemoryNetwork(
 ) {
   const requests: InMemoryRequest[] = [];
   const listeners: ((online: boolean) => void)[] = [];
+  const unansweredPostListeners: (() => void)[] = [];
   let installed = (): void => undefined;
-  const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve) => {
+  let refused = (_reason: Error): void => undefined;
+  const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve, reject) => {
     installed = resolve;
+    refused = reject;
     if (disconnectedPage === "ready") resolve();
   });
   const network: WallNetwork = {
@@ -174,6 +198,7 @@ export function inMemoryNetwork(
       });
     },
     onConnectivity(listener) { listeners.push(listener); },
+    onUnansweredPost(listener) { unansweredPostListeners.push(listener); },
   };
   return {
     ...network,
@@ -181,6 +206,10 @@ export function inMemoryNetwork(
     requests,
     /** The browser's service worker becomes active. */
     installed: () => installed(),
+    /** The browser refuses to install its service worker, as one that keeps nothing for a site does. */
+    refuseInstallation: () => refused(new Error("This browser refuses the service worker")),
+    /** A form with a draft that the browser posted got no answer, and the browser stays on the page. */
+    leavePostUnanswered() { for (const listener of unansweredPostListeners) listener(); },
     /** The browser reports that it is offline. */
     goOffline() { for (const listener of listeners) listener(false); },
     /** The browser reports that it is online. */
@@ -196,6 +225,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
   let holds = covered;
   let ended = false;
   let serverLost = false;
+  let touchesKept = false;
   let settingsChanged = 0;
   const calendars: CalendarSnapshot[] = [];
   const listeners: (() => void)[] = [];
@@ -215,7 +245,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     loseServer() { serverLost = true; },
     // As the idle module does: the page is let go, with no touch.
     endPicture() { if (holds) wake(); },
-    keepTouchesFromPage() {},
+    keepTouchesFromPage() { touchesKept = true; },
+    giveTouchesToPage() { touchesKept = false; },
     end() { ended = true; holds = false; },
   };
   return {
@@ -228,6 +259,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     ended: () => ended,
     /** Whether the picture says that the server is lost. */
     saysServerLost: () => holds && serverLost,
+    /** Whether nothing that is done to the display reaches the page, as it is to be replaced. */
+    keepsTouches: () => touchesKept,
     /** Nobody has touched the display for a while: a picture covers the page. */
     start() { holds = true; },
     /** A touch has ended the picture, and is over itself. */
@@ -238,7 +271,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "focus <field>", "put current",
- * "put page" and "submit natively" on a form, "show editor" on the layout editor, and "show read-only <title>" and "say not shown" on a calendar view.
+ * "put page" and "submit natively" on a form, "show editor" on the layout editor, "show read-only <title>" and
+ * "say not shown" on a calendar view, and "say connection lost" on any other page.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
@@ -249,7 +283,7 @@ export type PageInstruction = string;
  * rendered, and `pageContent` what the page shows around the form as rendered, on the index or a list's page.
  */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
-  & Partial<Pick<FormView, "renderedError" | "renderedFieldInError" | "renderedCurrent">>
+  & Partial<Pick<FormView, "renderedError" | "renderedFieldInError" | "renderedCurrent" | "cancelPosts">>
   /**
    * `calendarBehind`: the revision of the calendar the server rendered behind the form's panel, which has one then.
    * `draftAfterLostAnswer`: whether the draft the panel was opened with was kept after a save whose answer never came.
@@ -269,7 +303,7 @@ export type RenderedView =
   | ListsConfirmationView
   | ChoresView
   | AboutView
-  | Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">
+  | Pick<DisconnectedView, "kind" | "shows" | "unansweredPress">
   | WithoutAccessView;
 
 /**
@@ -277,19 +311,19 @@ export type RenderedView =
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
  * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
  * `idleSettings` are the display's as the server stated them on the page, or undefined where it stated none.
- * With `followsReadOnly` it comes in place of a page that showed its calendar for reading only.
  */
 export function inMemoryPage(
   rendered: RenderedView | undefined,
   told: (instruction: PageInstruction) => void = () => undefined,
   stated?: Appearance,
-  { followsReadOnly = false, idleSettings: statedIdleSettings }: { followsReadOnly?: boolean; idleSettings?: IdleSettings } = {},
+  { idleSettings: statedIdleSettings }: { idleSettings?: IdleSettings } = {},
 ) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
   let revealUndertaken = false;
   let notShown = false;
+  let connectionLost = false;
   let appearance = stated;
   let idleSettings = statedIdleSettings;
   let screen: DisconnectedScreen | undefined;
@@ -300,6 +334,8 @@ export function inMemoryPage(
     told(instruction);
   };
   const submitListeners: (() => void)[] = [];
+  const cancelListeners: (() => boolean)[] = [];
+  const editorPostListeners: ((post: "save" | "step") => void)[] = [];
   const dismissListeners: ((dismissal: PanelDismissal) => void)[] = [];
   /** What is on screen behind and in place of an event panel, and what became of the draft in it. */
   const panel = {
@@ -340,6 +376,8 @@ export function inMemoryPage(
     nativeSubmissions: 0,
     /** Whether the last of those said that the answer to an earlier save never came. */
     submittedAfterLostAnswer: false,
+    /** Whether the last Cancel that sends a form of its own said so. */
+    cancelledAfterLostAnswer: false,
     /**
      * The name of every field whose value the connection module has read, oldest first and once for each read. A
      * field it is not named in was never read: on a form about an entire series, that is the administrator password.
@@ -421,7 +459,11 @@ export function inMemoryPage(
         form.nativeSubmissions++;
         form.submittedAfterLostAnswer = answerLost;
         tell("submit natively");
+        return true;
       },
+      cancelPosts: view.cancelPosts ?? false,
+      onCancelPost(listener) { cancelListeners.push(listener); },
+      forgetPassword() { delete form.fields.password; },
       ...inPanel(calendarBehind, draftAfterLostAnswer),
     };
   }
@@ -430,13 +472,23 @@ export function inMemoryPage(
    * The layout editor of a page whose view is one: what it was last told to show. Its form is the browser's to send,
    * as `form` is for a form the browser sends: a test types into `form.fields`, and the module never reads them.
    */
-  const editor = { shown: undefined as LayoutEditorState | undefined };
+  const editor = {
+    shown: undefined as LayoutEditorState | undefined,
+    /** Whether the draft says that a Save of it got no answer. */
+    saveUnanswered: false,
+  };
 
   function layoutEditorView(view: Pick<LayoutEditorView, "kind" | "month" | "draftChanged">): LayoutEditorView {
-    return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
+    return {
+      ...view,
+      show(state) { editor.shown = state; tell("show editor"); },
+      onPost(listener) { editorPostListeners.push(listener); },
+      forgetPin() { delete form.fields.pin; },
+      markSaveUnanswered() { editor.saveUnanswered = true; },
+    };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "nothingSaved">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows" | "unansweredPress">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -459,10 +511,10 @@ export function inMemoryPage(
     applyIdleSettings(applied) { idleSettings = applied; },
     undertakeReveal() { revealUndertaken = true; },
     sayCalendarNotShown() { notShown = true; revealed = false; readOnly = undefined; tell("say not shown"); },
+    sayConnectionLost() { connectionLost = true; revealed = false; panel.calendar = undefined; tell("say connection lost"); },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
-    followsReadOnly: () => followsReadOnly,
     showReadOnly(calendar) { revealed = false; readOnly = calendar; tell("show read-only " + calendar.title); },
     goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },
@@ -475,6 +527,18 @@ export function inMemoryPage(
     editor,
     /** The household closes the event panel: with Cancel, or with Escape or a press outside it. */
     dismiss(dismissal: PanelDismissal) { for (const listener of dismissListeners) listener(dismissal); },
+    /** The household presses the series review's Cancel, which the browser posts. */
+    pressCancelPost() {
+      if (form.shown?.awaitsServer || form.shown?.isSending) return;
+      for (const listener of cancelListeners) form.cancelledAfterLostAnswer = listener();
+      happens("about to leave");
+    },
+    /** The household presses a button of the layout editor or drags a widget, and the browser posts the draft. */
+    pressEditor(post: "save" | "step") {
+      if (editor.shown?.canPost === false) return;
+      for (const listener of editorPostListeners) listener(post);
+      happens("about to leave");
+    },
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;
@@ -507,6 +571,8 @@ export function inMemoryPage(
     revealed: () => revealed,
     /** Whether a calendar view says that its calendar is not shown, in place of the calendar. */
     saysNotShown: () => notShown,
+    /** Whether the page says that the connection is lost in place of everything it held. */
+    saysConnectionLost: () => connectionLost,
     /** Whether the page was told that it will be revealed. Until then a form page would show its form by itself, and a calendar view say that its calendar is not shown. */
     revealUndertaken: () => revealUndertaken,
     /**

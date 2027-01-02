@@ -39,6 +39,7 @@ import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { snapshotKey } from "../../src/browser/calendar-snapshot.ts";
 import { assertWindow, describedSession, sessionProcessesScript, windowListed } from "./kiosk-state.ts";
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -143,6 +144,31 @@ export async function kioskShows(port: number, prefix: string, seconds: number, 
       throw new Error(`the kiosk did not show a page at ${prefix}${wanted === undefined ? "" : ` headed "${wanted}"`} within ${seconds} seconds; it showed: ${seen}`);
     }
     await pause(2_000);
+  }
+}
+
+/** The text of the first element of the selector on the page that the kiosk shows, or what its attribute given holds. */
+export async function kioskText(port: number, selector: string, attribute?: string) {
+  const session = await BiDiSession.open(port);
+  try {
+    const shown = (await session.pages()).find(({ url }) => url !== "about:blank");
+    if (!shown) throw new Error("the kiosk's Firefox shows no page");
+    return (await session.evaluate(shown.context, `document.querySelector(${JSON.stringify(selector)})?.${attribute ? `getAttribute(${JSON.stringify(attribute)})` : "textContent"} ?? ""`)).trim();
+  } finally {
+    await session.end();
+  }
+}
+
+/** Whether the kiosk's Firefox can show the disconnected calendar: its service worker runs, and a snapshot is kept. */
+export async function kioskCanLoseItsServer(port: number) {
+  const session = await BiDiSession.open(port);
+  try {
+    const shown = (await session.pages()).find(({ url }) => url !== "about:blank");
+    if (!shown) throw new Error("the kiosk's Firefox shows no page");
+    return await session.evaluate(shown.context, `navigator.serviceWorker.getRegistration().then((worker) =>
+      worker?.active?.state === "activated" && localStorage.getItem(${JSON.stringify(snapshotKey)}) !== null ? "yes" : "no")`) === "yes";
+  } finally {
+    await session.end();
   }
 }
 

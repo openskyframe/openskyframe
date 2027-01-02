@@ -17,14 +17,15 @@ const server = "https://192.168.1.20:8443";
 const settings: KioskIdleSettings = { darkAfterMinutes: 360, nightHours: { from: "22:00", to: "06:30", timezone: "America/Chicago" } };
 
 /** The page server of a client with the address saved, and everything a post to it can change. */
-async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0, powerOffFails = 0 } = {}) {
+async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullDisk = false, watched = true, powerUpFails = 0, powerOffFails = 0, off = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-idle-link-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   if (saved) saveClientConfiguration(directory, { serverAddress: server, idleMinutes: 10 });
   const session = {
     remembered: undefined as KioskIdleSettings | undefined, saves: 0, powered: [] as string[], heardAt: undefined as number | undefined, darkAt: undefined as number | undefined,
-    restartedAt: undefined as number | undefined,
+    restartedAt: undefined as number | undefined, darkStartAt: undefined as number | undefined,
   };
+  const signs: string[] = [];
   const lines: string[] = [];
   const watcher = { there: watched, wokenAt: -Infinity };
   const write = () => { if (fullDisk) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); };
@@ -44,6 +45,10 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
         forget() { session.remembered = undefined; },
       },
       async displayPower(command) {
+        if (command === "is-off") {
+          if (!off) throw new Error("exit status 1");
+          return;
+        }
         session.powered.push(command);
         if (powerTakes) await wait(powerTakes);
         if (command === "on" && powerUpFails-- > 0) throw new Error("wlopm did not end");
@@ -53,11 +58,13 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
         heard() { write(); session.heardAt = now; },
         dark() { write(); session.darkAt = now; },
         restart() { write(); session.restartedAt = now; },
+        darkStart() { write(); session.darkStartAt = now; },
         watched: () => watcher.there,
         wokenSince: (at) => watcher.wokenAt >= at,
       },
       clock: { now: () => now, wait },
       report: (line) => { lines.push(line); },
+      firefox: { alive: (page) => { signs.push(`alive ${page}`); }, left: (page) => { signs.push(page === undefined ? "left" : `left ${page}`); } },
     },
   });
   t.after(() => pages.close());
@@ -79,7 +86,10 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
     });
   }
   return {
-    session, send, lines, watcher,
+    session, send, lines, watcher, signs,
+    /** The client starts, after one that ended a Firefox that hung or not. */
+    clientStarted: (afterHang: boolean) => pages.clientStarted({ afterHang }),
+    origin: pages.origin,
     /** A touch begins, and the backstop notes it. It ends when `watcher.there` is true again. */
     touch() { Object.assign(watcher, { there: false, wokenAt: now }); },
     says: (message: unknown) => send({ body: JSON.stringify(message) }),
@@ -103,7 +113,7 @@ async function clientPages(t: TestContext, { saved = true, powerTakes = 0, fullD
   };
 }
 
-const untouched = { remembered: undefined, saves: 0, powered: [], heardAt: undefined, darkAt: undefined, restartedAt: undefined };
+const untouched = { remembered: undefined, saves: 0, powered: [], heardAt: undefined, darkAt: undefined, restartedAt: undefined, darkStartAt: undefined };
 
 test("a post from the saved server's wall page saves the display's idle settings, and is answered with CORS for that server alone", async (t) => {
   const { session, says, now } = await clientPages(t);
@@ -116,8 +126,8 @@ test("a post from the saved server's wall page saves the display's idle settings
 });
 
 test("a post from anywhere else is refused, whatever its body claims, saves nothing and powers nothing", async (t) => {
-  const { session, send } = await clientPages(t);
-  for (const kind of ["heartbeat", "dark", "awake", "no settings"]) {
+  const { session, send, signs } = await clientPages(t);
+  for (const kind of ["heartbeat", "dark", "awake", "no settings", "alive", "leaving"]) {
     const body = JSON.stringify({ kind, ...kind === "heartbeat" && { settings } });
     for (const [what, from] of Object.entries({
       "another site": { origin: "https://elsewhere.example" }, "a page with no origin of its own": { origin: "null" }, "no Origin": { origin: "none" },
@@ -130,7 +140,7 @@ test("a post from anywhere else is refused, whatever its body claims, saves noth
       assert.equal(reply.headers["access-control-allow-origin"], undefined, `${kind} from ${what}`);
     }
   }
-  assert.deepEqual(session, untouched);
+  assert.deepEqual([session, signs], [untouched, []]);
 });
 
 test("before a server is saved nobody may post, and nobody's preflight is answered", async (t) => {
@@ -643,4 +653,75 @@ test("whatever idle settings the administrator can save, the client takes what t
     assert.deepEqual(session.remembered?.nightHours, { from: "23:59", to: "00:00", timezone });
   }
     assert.deepEqual(lines, []);
+});
+
+test("a page's sign of life and its leaving reach the watch over Firefox and nothing else: neither the settings, nor the backstop, nor the screen (#512)", async (t) => {
+  const { session, says, signs } = await clientPages(t);
+  assert.equal((await says({ kind: "alive", page: "p1" })).status, 204);
+  assert.equal((await says({ kind: "leaving", page: "p1" })).status, 204);
+  assert.deepEqual([signs, session], [["alive p1", "left p1"], untouched]);
+});
+
+test("a sign of life with no id of its page, or with one that is none, is refused: the client could not tell whose it is (#512)", async (t) => {
+  const { says, signs } = await clientPages(t);
+  for (const kind of ["alive", "leaving"]) for (const page of [undefined, null, 1, "", "a b", "p".repeat(65)]) assert.equal((await says({ kind, page })).status, 400, `${kind} ${page}`);
+  assert.deepEqual(signs, []);
+});
+
+test("the client's own pages count as ones that say nothing: the setup screen, and the start page that sends Firefox to the server (#512)", async (t) => {
+  const { origin, signs } = await clientPages(t);
+  for (const path of ["/", "/setup"]) await fetch(origin + path, { redirect: "manual" });
+  assert.deepEqual(signs, ["left", "left"]);
+});
+
+test("a client that starts after a Firefox that hung leaves a screen without power off, tells the backstop, and has the window hidden with the page's first word, whichever it is (#512)", async (t) => {
+  for (const first of [{ kind: "heartbeat", settings }, { kind: "alive", page: "p1" }, { kind: "no settings" }]) {
+    const { session, says, clientStarted, pass, now } = await clientPages(t, { off: true });
+    const started = now();
+    await clientStarted(true);
+    await pass(10_000);
+    assert.deepEqual([session.powered, session.darkStartAt, session.restartedAt, session.darkAt], [[], started, undefined, undefined]);
+    await says(first);
+    await says({ kind: "alive", page: "p1" });
+    await pass(10_000);
+    assert.deepEqual([session.powered, session.restartedAt, session.darkAt], [["off"], undefined, undefined], first.kind);
+  }
+});
+
+test("a client that starts after a Firefox that hung lights and shows a screen that is on, or cannot be read, and so does any other client that starts, also with the screen off (#512)", async (t) => {
+  for (const [afterHang, off] of [[true, false], [false, true]] as const) {
+    const { session, clientStarted, says, pass } = await clientPages(t, { off });
+    await clientStarted(afterHang);
+    await says({ kind: "alive", page: "p1" });
+    await pass(10_000);
+    assert.deepEqual([session.powered, session.darkStartAt], [["on", "show"], undefined]);
+    assert.notEqual(session.restartedAt, undefined);
+  }
+});
+
+test("a client that cannot tell the backstop that it starts behind a screen without power lights it, as the backstop would not as the night ends (#512)", async (t) => {
+  const { session, clientStarted, pass } = await clientPages(t, { off: true, fullDisk: true });
+  await clientStarted(true);
+  await pass(10_000);
+  assert.deepEqual(session.powered, ["on", "show"]);
+});
+
+test("a touch while Firefox starts behind a screen without power wins: its page's first word hides nothing (#512)", async (t) => {
+  const { session, clientStarted, says, pass, touch } = await clientPages(t, { off: true });
+  await clientStarted(true);
+  await pass(3_000);
+  touch();
+  await pass(3_000);
+  await says({ kind: "alive", page: "p1" });
+  await pass(10_000);
+  assert.deepEqual(session.powered, []);
+});
+
+test("a page that says that it is awake, as its first word behind a screen without power, has it lit (#512)", async (t) => {
+  const { session, clientStarted, says, pass } = await clientPages(t, { off: true });
+  await clientStarted(true);
+  await says({ kind: "awake" });
+  await says({ kind: "alive", page: "p1" });
+  await pass(10_000);
+  assert.deepEqual(session.powered, ["on", "show"]);
 });

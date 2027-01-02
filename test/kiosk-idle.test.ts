@@ -54,10 +54,12 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
     /** Whether powering the screen off fails from here on, with the window hidden before it. */
     offFails(now: boolean) { offFails = now; },
     /** The wall page posts to the client's own page server, which shares the screen and the session with the backstop. */
-    async pagePosts(kind: "dark" | "awake") {
-      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
+    async pagePosts(kind: "dark" | "awake" | "alive") {
+      const posted = Object.assign(Readable.from([Buffer.from(JSON.stringify({ kind, ...kind === "alive" && { page: "p1" } }))]), { method: "POST", headers: { origin: "https://192.168.1.20:8443" } });
       await client.answer(posted as unknown as IncomingMessage, { writeHead() {}, end() {} } as unknown as ServerResponse, "https://192.168.1.20:8443");
     },
+    /** The client starts again after it ended a Firefox that hung. */
+    startsAfterHang: () => client.clientStarted({ afterHang: true }),
     /** Happens once, while the next change of the screen's power is under way. */
     duringPower(happens: () => void) { duringPower = happens; },
     /** The next change of the kind given is made only once `until` is over. */
@@ -102,7 +104,11 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
       }
     },
   };
-  async function displayPower(command: "off" | "on" | "show") {
+  async function displayPower(command: "off" | "on" | "show" | "is-off") {
+    if (command === "is-off") {
+      if (power !== "off") throw new Error("exit status 1");
+      return;
+    }
     done.push(command);
     const happens = duringPower;
     duringPower = () => {};
@@ -118,7 +124,7 @@ function session({ settings, savedIdleMinutes = 360, time = "12:00" }: { setting
   const client = idleLink({
     remembered: { read: () => kiosk.settings, save() {}, forget() {} }, displayPower,
     backstop: {
-      heard() { said.heardAt = now; }, dark() { said.darkAt = now; }, restart() { said.awakeAt = now; },
+      heard() { said.heardAt = now; }, dark() { said.darkAt = now; }, restart() { said.awakeAt = now; }, darkStart() { said.darkStartAt = now; },
       watched: () => noted, wokenSince: (at) => notedWoken !== undefined && notedWoken >= at,
     },
     clock: {
@@ -197,6 +203,40 @@ for (const [name, time, dark] of [["in the night hours", "22:00", 2], ["on its i
     assert.deepEqual([kiosk.power(), kiosk.done], ["off", ["on", "show", "off"]]);
   });
 }
+
+for (const dark of ["by the page", "by the backstop"] as const) {
+  test(`a Firefox that hung and is started again behind a screen powered off ${dark} lights no room in the night, and the calendar has the lit screen as the night ends, with no touch, though the page came too late to go dark itself (#512)`, async () => {
+    const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "23:00" });
+    if (dark === "by the page") {
+      await kiosk.pass(2 * minutes, { heard: true });
+      await kiosk.pagePosts("dark");
+    } else await kiosk.pass(5 * minutes);
+    await kiosk.pass(5_000);
+    assert.equal(kiosk.power(), "off");
+    // The night ends at 06:30. The page that comes at about 06:28 is heard from then on, and has not said that it is dark.
+    await kiosk.pass((7 * 60 + 23) * minutes);
+    await kiosk.startsAfterHang();
+    await kiosk.pass(5_000);
+    await kiosk.pagePosts("alive");
+    await kiosk.pass(5_000);
+    assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done.includes("on")], ["off", false, false]);
+    await kiosk.pass(10 * minutes, { heard: true });
+    assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done.filter((command) => command === "on").length], ["on", true, 1]);
+  });
+}
+
+test("a Firefox that is started again by day behind a screen that went dark on its idle time leaves it off until a touch (#512)", async () => {
+  const kiosk = session({ settings: { darkAfterMinutes: 5, nightHours: null }, time: "10:00" });
+  await kiosk.pass(5 * minutes, { heard: true });
+  await kiosk.pagePosts("dark");
+  await kiosk.pass(5 * minutes);
+  await kiosk.startsAfterHang();
+  await kiosk.pagePosts("alive");
+  await kiosk.pass(24 * 60 * minutes, { heard: true });
+  assert.deepEqual([kiosk.power(), kiosk.done.includes("on")], ["off", false]);
+  kiosk.touch();
+  assert.equal(kiosk.power(), "on");
+});
 
 test("a page that is heard to the end of the night hours and no more has its screen powered up a few minutes after them; one that is heard says so itself", async () => {
   const kiosk = session({ settings: { darkAfterMinutes: 360, nightHours: overnight }, time: "22:00" });
@@ -288,6 +328,50 @@ test("with the server lost, the disconnected calendar page says nothing: its pic
   kiosk.touch();
   await kiosk.pass(361 * minutes);
   assert.deepEqual([kiosk.power(), kiosk.done], ["on", ["off"]]);
+});
+
+test("a display approved after its screen was powered off is lit and shown with no touch, and its own dark time counts from then, not from before (#513)", async () => {
+  const kiosk = session({ savedIdleMinutes: 1 });
+  await kiosk.pass(10 * 60 * minutes);
+  assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done], ["off", false, ["off"]]);
+  // The calendar page says its settings as it opens, and that it is awake 2 seconds later.
+  kiosk.settings = { darkAfterMinutes: 5, nightHours: null };
+  kiosk.wallPage.heard();
+  await kiosk.pass(5_000);
+  await kiosk.pagePosts("awake");
+  await kiosk.pass(10_000);
+  assert.deepEqual([kiosk.power(), kiosk.windowShown(), kiosk.done], ["on", true, ["off", "on", "show"]]);
+  await kiosk.pass(6.5 * minutes);
+  assert.equal(kiosk.power(), "on");
+  await kiosk.pass(60_000);
+  assert.equal(kiosk.power(), "off");
+});
+
+test("a lit display that waited for approval longer than its own dark time is not powered off as it is approved, before its page says that it is awake (#513)", async () => {
+  const kiosk = session({ savedIdleMinutes: 0 });
+  await kiosk.pass(24 * 60 * minutes);
+  kiosk.settings = { darkAfterMinutes: 360, nightHours: null };
+  kiosk.wallPage.heard();
+  await kiosk.pass(10_000);
+  assert.deepEqual(kiosk.done, []);
+  // Were that word lost, the display's own time would still count from the approval.
+  await kiosk.pass(362 * minutes - 20_000);
+  assert.deepEqual(kiosk.done, []);
+  await kiosk.pass(20_000);
+  assert.deepEqual(kiosk.done, ["off"]);
+});
+
+test("a display that was revoked, waits lit and is approved again counts that approval as a touch too (#513)", async () => {
+  const settings = { darkAfterMinutes: 360, nightHours: null };
+  const kiosk = session({ savedIdleMinutes: 0, settings });
+  await kiosk.pass(10 * minutes, { heard: true });
+  kiosk.settings = undefined;
+  await kiosk.pass(24 * 60 * minutes);
+  assert.deepEqual(kiosk.done, []);
+  kiosk.settings = settings;
+  kiosk.wallPage.heard();
+  await kiosk.pass(10_000);
+  assert.deepEqual(kiosk.done, []);
 });
 
 test("what the page sends is followed from the next look on, and once forgotten the setup screen's saved time holds again", async () => {

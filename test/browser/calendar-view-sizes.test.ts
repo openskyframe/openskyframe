@@ -552,9 +552,14 @@ for (const textSize of [100, 200]) {
           const headings = [...week.querySelectorAll<HTMLElement>(".week h2")].map((heading) => {
             const time = heading.querySelector("time")!;
             const shown = [...time.querySelectorAll<HTMLElement>("span")].find((form) => form.checkVisibility())!;
-            const range = document.createRange();
-            range.selectNodeContents(shown);
-            const lines = [...range.getClientRects()].filter(({ width }) => width > 1);
+            // The room of its words, and not of the box that a weekday over its number has.
+            const texts = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+            const lines: DOMRect[] = [];
+            while (texts.nextNode()) {
+              const range = document.createRange();
+              range.selectNodeContents(texts.currentNode);
+              lines.push(...[...range.getClientRects()].filter(({ width }) => width > 1));
+            }
             const pill = time.getBoundingClientRect();
             const lineHeight = parseFloat(getComputedStyle(time).lineHeight);
             const tops = [...new Set(lines.map(({ top }) => Math.round(top)))];

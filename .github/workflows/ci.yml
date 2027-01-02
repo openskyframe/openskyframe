@@ -92,7 +92,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing", "measurement"]
+        group: ["pages", "connection-and-dark", "reconnect-and-posted-page", "month-view-and-install", "month-fit", "appearance-and-view-sizes", "events", "event-panel", "event-panel-drafts", "event-details-panel", "light-walk", "light-walk-continued", "light-walk-last", "dark-walk", "dark-walk-continued", "dark-walk-last", "navigation-bar", "layout", "idle-display", "idle-dark", "idle-night", "idle-picture", "idle-views", "idle-changed", "screensaver-plugin", "screensaver-plugin-reach", "floating-bars", "lost-server", "lists-disconnected", "meals-and-chores", "soak", "soak-server-and-pairing", "measurement"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
@@ -123,6 +123,7 @@ jobs:
           - { node: pinned, group: screensaver-plugin, runner: ubuntu-24.04-arm }
           - { node: pinned, group: screensaver-plugin-reach, runner: ubuntu-24.04-arm }
           - { node: pinned, group: floating-bars, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: lost-server, runner: ubuntu-24.04-arm }
           - { node: pinned, group: lists-disconnected, runner: ubuntu-24.04-arm }
           - { node: pinned, group: meals-and-chores, runner: ubuntu-24.04-arm }
           - { node: pinned, group: soak, runner: ubuntu-24.04-arm }
@@ -787,8 +788,9 @@ jobs:
   # session's own client, against a Compose server, and the kiosk session powers its display down when the wall page goes
   # dark, or by itself when the page is silent, and wakes it on a touch (#237, #405). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
   # session on a console.
+  # A second job for each architecture has the session's Firefox hang (#512), and takes about as long.
   kiosk-autostart:
-    name: kiosk autostart (${{ matrix.architecture }})
+    name: kiosk ${{ matrix.check || 'autostart' }} (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     strategy:
@@ -797,11 +799,14 @@ jobs:
         include:
           - { architecture: amd64, runner: ubuntu-24.04 }
           - { architecture: arm64, runner: ubuntu-24.04-arm }
+          - { architecture: amd64, runner: ubuntu-24.04, check: hang }
+          - { architecture: arm64, runner: ubuntu-24.04-arm, check: hang }
     env:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       COMPOSE_PROJECT_NAME: openskyframe-kiosk-autostart
       IMAGE: openskyframe-kiosk-autostart-openskyframe
       ARCHITECTURE: ${{ matrix.architecture }}
+      KIOSK_CHECK: ${{ matrix.check }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

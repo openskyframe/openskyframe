@@ -15,6 +15,7 @@ test/https-listener.test.ts
 test/integration-secret-store.test.ts
 test/log-audit.test.ts
 test/operational-log.test.ts
+test/pairing-code-replacement.test.ts
 test/recovery-documentation.test.ts
 test/recovery-key-check.test.ts
 test/restore.test.ts

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { wallScreensaverFramePath } from "../../src/browser/wall-addresses.ts";
+import type { PluginCall } from "../../src/browser/screensaver-plugin.ts";
 import { idleWall, jump, minutes } from "./idle-wall.ts";
 import type { HouseholdOptions } from "./support.ts";
 
@@ -52,6 +53,44 @@ export async function reportOn(wall: Page, reader: Page) {
   return text === undefined ? undefined : JSON.parse(text);
 }
 
+/**
+ * Follows, from before a wall page's plugin starts, what the page asks of it and what it has answered. A plugin that has
+ * a call to answer is given a few seconds for it by the display's clock, however fast this machine is: a test that has
+ * the clock jump waits until each is answered, or the page would take the plugin for one that hangs.
+ * It is for one plugin on each page: the calls are counted in the plugin's frame, and the answers on the page.
+ */
+export async function followPlugin(wall: Page) {
+  // For a test that reads what was sent: `sent`, in the frame's window.
+  await wall.context().addInitScript(() => {
+    if (parent === window) return;
+    const sent: unknown[] = [];
+    Object.assign(globalThis, { sent });
+    addEventListener("message", ({ data }) => { sent.push(data); });
+  });
+  await wall.evaluate(() => {
+    const answers: string[] = [];
+    Object.assign(globalThis, { answers });
+    addEventListener("message", ({ data }) => { if (["started", "done"].includes(data?.status)) answers.push(data.status); });
+  });
+  /** The calls that the plugin's frame was sent, as its window was told them: none before the frame is there. */
+  const calls = async (): Promise<PluginCall[]> => await wall.frames().find((opened) => opened.url().endsWith(wallScreensaverFramePath))
+    ?.evaluate(() => (globalThis as unknown as { sent: PluginCall[] }).sent.filter(({ call }) => call !== undefined)) ?? [];
+  return {
+    calls,
+    /** The plugin has drawn its first frame, and has nothing left to answer. The display's clock stands still meanwhile. */
+    async allAnswered() {
+      const until = performance.now() + 20_000;
+      for (;;) {
+        const asked = (await calls()).length;
+        const answers = await wall.evaluate(() => (globalThis as unknown as { answers: string[] }).answers);
+        if (answers.includes("done") && answers.length === asked) return;
+        assert.ok(performance.now() < until, `The plugin was asked ${asked} times and answered ${answers.length} times`);
+        await wall.waitForTimeout(20);
+      }
+    },
+  };
+}
+
 /** A month view with three events today on a wall display that runs the plugin given, whose clock the test alone moves. */
 export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: string, options: HouseholdOptions = {}) {
   const household = await idleWall(t, { hasTouch: true, ...options, screensaverPlugin: plugin });
@@ -96,14 +135,14 @@ export async function pluginWall(t: Parameters<typeof idleWall>[0], plugin: stri
    * That was so of one in thirty with a plugin that had nothing else to do, of one in three while a plugin tried ways to
    * the network, and is so of each while a plugin hangs. So the time alone does not end the wait before five were taken.
    */
-  const report = async <Report>(ready: (report: Report) => boolean = () => true): Promise<Report> => {
+  const report = async <Report>(ready: (report: Report) => boolean | Promise<boolean> = () => true): Promise<Report> => {
     const until = performance.now() + 20_000;
     let last: unknown;
     let pictures = 0;
     for (; pictures < 5 || performance.now() < until; pictures++) {
       await passes(40);
       last = await reportOn(wall, admin) ?? last;
-      if (last !== undefined && ready(last as Report)) return last as Report;
+      if (last !== undefined && await ready(last as Report)) return last as Report;
     }
     assert.fail(`The plugin did not draw what was waited for, but ${JSON.stringify(last)}, in ${pictures} pictures; the page heard "done" ${await heard("done")} times and "failed" ${await heard("failed")} times`);
   };

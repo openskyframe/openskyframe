@@ -1,6 +1,7 @@
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
-import { linkBrowserScript } from "./browser-script.ts";
-import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
+import { inScopeOfItsOwn, linkBrowserScript } from "./browser-script.ts";
+import { pairingCodeWarning } from "./browser/pairing-approval.ts";
+import { wallConnectPath, wallNewPairingCodePath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
 import type { FormFallbackPage } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -19,12 +20,33 @@ export function connectDisplayPage(error?: PageError<typeof wallFormFields.serve
     </form>`, wallScriptPath);
 }
 
-export function waitingForDisplayApprovalPage(code: string) {
+const newCodeButton = '<button type="submit">Show a new code</button>';
+
+/**
+ * The page of a wall display that shows its pairing code, which has `left` milliseconds. The server says how long that is
+ * as the script does, so that a browser without scripts reads it by choosing Check approval.
+ */
+export function waitingForDisplayApprovalPage({ code, left }: { code: string; left: number }, error?: PageError) {
   return adminPage("Pair this wall display", `
-    <p ${wallHooks.clearCalendarSnapshot}>Approve this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <p ${wallHooks.clearCalendarSnapshot}>Approve this code in Household administration. It works for ${pairingDurationMinutes} minutes after it is first shown.</p>
+    ${errorMessage(error?.message)}
     <output ${wallHooks.pairingCode}><code>${shownPairingCode(code)}</code></output>
-    <p>This page opens the calendar when the administrator approves the display.</p>
-    <a href="${wallPairingPath}">Check approval</a>`, wallScriptPath);
+    <div role="status" ${wallHooks.pairingCodeWarning}="${left}">${pairingCodeWarning(left)}</div>
+    <p>This page opens the calendar when the administrator approves the display. If it does not, choose Check approval.</p>
+    <form method="post" action="${wallNewPairingCodePath}" class="actions pairing-actions">
+      ${newCodeButton}
+      <a class="cancel" href="${wallPairingPath}">Check approval</a>
+    </form>`, wallScriptPath);
+}
+
+/** The page of a wall display whose pairing code expired before it was approved. One press gets it another. */
+export function pairingCodeExpiredPage(error?: PageError) {
+  return adminPage("Pairing code expired", `
+    <p ${wallHooks.clearCalendarSnapshot}>This wall display was not approved in time. A new code works for ${pairingDurationMinutes} minutes.</p>
+    ${errorMessage(error?.message)}
+    <form method="post" action="${wallNewPairingCodePath}" ${wallHooks.pairingCodeExpired}>
+      ${newCodeButton}
+    </form>`, wallScriptPath);
 }
 
 // Every live wall page runs the same script: the small page behaviours and the connection module, which are browser
@@ -34,9 +56,9 @@ export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstar
 /**
  * What an event form's page runs besides, from before its form: it shows the form when the wall script did not get as
  * far as undertaking to (browser/form-fallback.ts). It is a script of its own, inline, so that it is there whatever
- * becomes of the wall script and of the rest of the page.
+ * becomes of the wall script and of the rest of the page, and in a scope of its own, since both declare the same names.
  */
-export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nshowFormWithoutWallScript(globalThis, ${JSON.stringify({
+export const formFallbackScript = inScopeOfItsOwn(linkBrowserScript("form-fallback.ts") + `\nshowFormWithoutWallScript(globalThis, ${JSON.stringify({
   fallback: hookSelector(wallHooks.formFallback),
   form: `form${hookSelector(wallHooks.eventMutation)}`,
   afterForm: hookSelector(wallHooks.calendarBehind),
@@ -44,20 +66,16 @@ export const formFallbackScript = linkBrowserScript("form-fallback.ts") + `\nsho
   statusText: `${hookSelector(wallHooks.mutationStatus)} span`,
   returnToCalendar: hookSelector(wallHooks.returnToCalendar),
   longestDeparture,
-} satisfies FormFallbackPage)});\n`;
+} satisfies FormFallbackPage)});`);
 
 /**
  * What a calendar view's page runs besides, from its head: it says that the calendar is not shown when the wall script
  * did not get as far as undertaking to show it (browser/calendar-fallback.ts). Inline as the one of an event form is,
  * and in a scope of its own, since the wall script declares the same names.
  */
-export const calendarFallbackScript = `(() => {
-${linkBrowserScript("calendar-fallback.ts")}
-sayCalendarNotShown(globalThis, ${JSON.stringify({
+export const calendarFallbackScript = inScopeOfItsOwn(linkBrowserScript("calendar-fallback.ts") + `\nsayCalendarNotShown(globalThis, ${JSON.stringify({
   fallback: hookSelector(wallHooks.calendarFallback), ...calendarNotShownParts, ...calendarRetryTimes,
-} satisfies CalendarFallbackPage)});
-})();
-`;
+} satisfies CalendarFallbackPage)});`);
 
 /**
  * For the head of a calendar view's page: what its centre says should the wall script fail, laid out as the

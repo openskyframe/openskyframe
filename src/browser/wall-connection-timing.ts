@@ -8,6 +8,21 @@ import { longestReplacement } from "./last-touch.ts";
  */
 export const serverAnswerTimeout = 4000;
 
+/**
+ * How long the server lets a password check wait for its turn before it answers that another password is being checked.
+ * The server's own limit, named here because the wall display has to wait for at least as long.
+ */
+export const passwordWaitLimit = 10_000;
+
+/**
+ * How long the server has to begin its answer to a post that can carry a password or a wall PIN: the check may wait for
+ * its turn, and what follows has the time that any answer has.
+ */
+export const passwordAnswerTimeout = passwordWaitLimit + serverAnswerTimeout;
+
+/** How long after a form with a draft was sent the page says that it waits for the server: a quick answer shows nothing. */
+export const postWaitShownAfter = 1000;
+
 /** How long after a snapshot request has its outcome a live wall page asks again. */
 export const refreshInterval = 15_000;
 
@@ -25,6 +40,14 @@ export const longestWaitBetweenExpiryChecks = 60_000;
  * again; and how long after a press the page the household pressed for is waited for before a check can replace the page.
  */
 export const longestDeparture = 30_000;
+
+/**
+ * How often, and how many times, a page looks whether what its checks wait for has come, before it stops standing there as
+ * current: two minutes, for the lock on what the display keeps, or for the service worker. A service worker that was being
+ * replaced has held the lock for a minute (#538). The looks are counted and not the time, since nothing comes to a display
+ * that sleeps.
+ */
+export const longestWaitForChecks = { between: 15_000, times: 8 } as const;
 
 /** How long after it says that the calendar is not shown, and after each try, a calendar view tries to open it again (calendar-fallback.ts). */
 export const calendarRetryInterval = 60_000;

@@ -13,6 +13,9 @@ export type LayoutEditorWindow = { document: Document; innerHeight: number; scro
 /** How near the top or bottom of the window a drag scrolls the page, in CSS px: the editor is taller than a screen. */
 const dragScrollEdge = 64;
 
+/** Whether the wall display's connection module has paused the editor, which can also be while a widget is dragged. */
+const cannotBePressed = (handle: HTMLElement) => handle.getAttribute("aria-disabled") === "true";
+
 /** Where a drag is over: a region, and how many of that region's widgets are listed above the pointer. */
 type DropPlace = { region: HTMLElement; before: number };
 
@@ -70,7 +73,10 @@ export function startLayoutEditor(browser: LayoutEditorWindow) {
     const outcome = dropOutcome(widget, place.region.dataset[regionKey] ?? "", place.before);
     if (!outcome) return;
     if ("refusal" in outcome) {
+      // Said where the widget was dropped: the editor is taller than a screen, and its top may be out of view.
+      place.region.append(status);
       say(outcome.refusal);
+      status.scrollIntoView({ block: "nearest" });
       return;
     }
     const action = document.createElement("input");
@@ -79,6 +85,9 @@ export function startLayoutEditor(browser: LayoutEditorWindow) {
     action.value = outcome.action;
     form?.append(action);
     form?.requestSubmit();
+    // The form holds it only as it is sent. The editor can stay on screen, when the server is lost, and the next post is
+    // of another step.
+    action.remove();
   }
 
   for (const region of regions) {
@@ -100,7 +109,7 @@ export function startLayoutEditor(browser: LayoutEditorWindow) {
         markPlace(undefined);
       };
       handle.addEventListener("pointerdown", (event) => {
-        if (!event.isPrimary || event.button !== 0) return;
+        if (!event.isPrimary || event.button !== 0 || cannotBePressed(handle)) return;
         event.preventDefault();
         try {
           handle.setPointerCapture(event.pointerId);
@@ -122,7 +131,7 @@ export function startLayoutEditor(browser: LayoutEditorWindow) {
         if (event.pointerId !== dragging) return;
         const dropped = placeAt(event.clientX, event.clientY);
         stop();
-        if (dropped) drop(widget, dropped);
+        if (dropped && !cannotBePressed(handle)) drop(widget, dropped);
       });
       handle.addEventListener("pointercancel", stop);
     }

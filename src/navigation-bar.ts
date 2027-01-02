@@ -3,7 +3,7 @@
 // the calendar's own controls, which stay in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
 import {
-  aboutPath, carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CarriedCalendarView,
+  aboutPath, calendarViewOf, carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields } from "./browser/wall-markup.ts";
 import type { WallFrame } from "./wall-frame.ts";
@@ -61,12 +61,13 @@ export const editLayoutLink = "Edit layout";
 export const aboutLink = "About";
 
 /**
- * The navigation bar at the position given, for the main screen of the destination named `current`: the calendar,
- * then the registered destinations that are turned on, in their declared order. The calendar's own screen gives
- * `calendar`, and its bar ends with the calendar-only switch, which returns to the calendar address given. While a
- * wall PIN is set (`editLayout`), "Edit layout" comes after the destinations, beside the switch: it is no destination,
- * and is never marked current. "About" follows, on every bar, carrying the view as the destinations do: it leads to
- * the About page, which is no destination either. Last comes whether the display may edit (`canEdit`), as text that is no control: it
+ * The navigation bar at the position given, for the main screen of the destination named `current`: the calendar, then
+ * the registered destinations that are turned on, in their declared order. The calendar's own screen gives `calendar`,
+ * and its bar ends with the calendar-only switch, which returns to the calendar address given and is posted to an
+ * address that carries the view that one names, for a press that cannot reach the server. While a wall PIN is set
+ * (`editLayout`), "Edit layout" comes after the destinations, beside the switch: it is no destination, and is never
+ * marked current. "About" follows, on every bar, carrying the view as the destinations do: it leads to the About page,
+ * which is no destination either. Last comes whether the display may edit (`canEdit`), as text that is no control: it
  * holds for every screen, and is no live region, since it does not change while a page is shown (a change to it gives
  * the page a new revision, and the page is loaded again).
  *
@@ -93,7 +94,7 @@ export function navigationBar(
     markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}${editLayout
       ? `<a href="${wallLayoutEditorPath}">${editLayoutLink}</a>` : ""}<a href="${escapeHtml(carryingCalendarView(aboutPath, view))}">${
       aboutLink}</a>${calendar
-      ? calendarOnlySwitch(wallCalendarOnlyPath, calendar.calendarOnly, { [wallFormFields.returnTo]: calendar.returnTo }) : ""}<p class="access">${
+      ? calendarOnlySwitch(carryingCalendarView(wallCalendarOnlyPath, calendarViewOf(calendar.returnTo)), calendar.calendarOnly, { [wallFormFields.returnTo]: calendar.returnTo }) : ""}<p class="access">${
       canEdit ? wallEditingState.permitted : wallEditingState.readOnly}</p></nav>`,
   };
 }

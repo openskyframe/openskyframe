@@ -114,11 +114,11 @@ const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + 
 
 /** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
 const deletingAllowed: FormState = {
-  message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+  message: "", canSubmit: true, awaitsServer: false, isSending: false, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
   showsDraft: true, showsCurrentEvent: true, error: "", fieldInError: undefined, subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
-  ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,
+  ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
 };
 const eventGone: FormState = {
   ...deletingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true,
@@ -217,7 +217,7 @@ test("a server error reply pauses deleting and hides the reviewed event, without
 
   assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
   assert.deepEqual(moments[2].shown, {
-    ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false,
+    ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
   });
   assert.equal(moments[2].markedDisconnected, false);
   assert.equal(form.shown, moments[2].shown);
@@ -226,7 +226,7 @@ test("a server error reply pauses deleting and hides the reviewed event, without
 
 const unreadable = "<html>not a snapshot</html>";
 const deletingPaused: FormState = {
-  ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false,
+  ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, awaitsServer: true, isSending: false, showsCurrentEvent: false,
 };
 
 test("a snapshot reply that cannot be read as JSON pauses deleting as a server error does, and the confirmation asks again 3 seconds later", async () => {
@@ -654,7 +654,7 @@ test("a deletion that was stored and answered with a server error by something i
     const { display, network, deletion, form, deletionRequests } = await deletingConfirmation();
     deletion.reply(status, "<h1>Bad gateway</h1>");
     await settled();
-    assert.deepEqual(form.shown, { ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false });
+    assert.deepEqual(form.shown, { ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, awaitsServer: true, showsCurrentEvent: false });
 
     display.clock.advance(15_000);
     await settled();

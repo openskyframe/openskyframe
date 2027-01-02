@@ -68,6 +68,8 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
   let goneSince: number | undefined;
   /** What came of that was said already. */
   let saidGone = false;
+  /** Idle settings were remembered at the last look: a wall display was paired. */
+  let paired = remembered() !== undefined;
   let endWatching = () => {};
 
   /** Counts this moment as input, and starts watching anew. swayidle does not report a pause twice with no input between. */
@@ -134,7 +136,13 @@ export function kioskBackstop({ savedIdleMinutes, remembered, link, watchInput, 
       if (inputGoesOn) lastInput = now;
       const settings = remembered();
       const time = clock.time();
-      const screen = off ? "off" : (said.darkAt ?? -Infinity) > lastInput ? "off by the page" : "on";
+      // A page that came behind a screen without power does not know that it is to light it as the night ends.
+      const darkAt = said.darkAt ?? -Infinity;
+      const screen = off ? "off" : darkAt > lastInput ? (said.darkStartAt ?? -Infinity) > darkAt ? "off" : "off by the page" : "on";
+      // An approval counts as a touch. Its page says so 2 seconds after these settings: too late for a screen that is lit
+      // and was not touched for longer than they allow.
+      if (settings && !paired) lastInput = now;
+      paired = settings !== undefined;
       nightSince = screen !== "on" && (nightSince || isKioskNight(settings, time));
       const heard = said.heardAt === undefined ? "was never heard" : `was last heard ${Math.round((now - said.heardAt) / 1_000)} seconds ago`;
       const decided = backstopDecides({

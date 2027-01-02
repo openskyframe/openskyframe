@@ -8,8 +8,13 @@
   <script src="/wall/client.js" defer></script>
 </head>
 <body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Pair this wall display</h1>
-    <p data-clear-calendar-snapshot>Approve this code in Household administration within 5 minutes.</p>
+    <p data-clear-calendar-snapshot>Approve this code in Household administration. It works for 5 minutes after it is first shown.</p>
+    
     <output data-pairing-code><code>RANDOM</code></output>
-    <p>This page opens the calendar when the administrator approves the display.</p>
-    <a href="/wall">Check approval</a></section></main></body>
+    <div role="status" data-pairing-code-warning="300000"></div>
+    <p>This page opens the calendar when the administrator approves the display. If it does not, choose Check approval.</p>
+    <form method="post" action="/wall/pairing-code" class="actions pairing-actions">
+      <button type="submit">Show a new code</button>
+      <a class="cancel" href="/wall">Check approval</a>
+    </form></section></main></body>
 </html>

@@ -129,7 +129,7 @@ function mealsByDate(page: string) {
 }
 
 function overlayControl(page: string) {
-  const form = page.match(/<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">(.*?)<\/form>/)?.[1];
+  const form = page.match(/<form method="post" action="\/wall\/meals\/overlay(?:\?[^"]*)?" class="meal-overlay-switch">(.*?)<\/form>/)?.[1];
   if (!form) return undefined;
   return {
     asks: form.match(/name="overlay" value="([^"]+)"/)?.[1],
@@ -569,7 +569,7 @@ const otherViews = ["week", "day", "agenda"] as const;
 
 test("the week, day and agenda views have the month view's control, whether the calendar may be edited or not, which returns to the view and period it was pressed on", async (t) => {
   const home = await viewsHousehold(t);
-  const controlOf = (page: string) => page.match(/<nav aria-label="Calendar navigation">[\s\S]*?<\/span>\s*(<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">.*?<\/form>)\s*<span class="month-steps">/)?.[1];
+  const controlOf = (page: string) => page.match(/<nav aria-label="Calendar navigation">[\s\S]*?<\/span>\s*(<form method="post" action="\/wall\/meals\/overlay(?:\?[^"]*)?" class="meal-overlay-switch">.*?<\/form>)\s*<span class="month-steps">/)?.[1];
   for (const wallEditing of ["on", ""]) {
     assert.equal((await home.post("/admin/calendar", { visibility: "public", ...(wallEditing ? { wallEditing } : {}) }, home.admin)).status, 303);
     for (const view of otherViews) {
@@ -577,9 +577,10 @@ test("the week, day and agenda views have the month view's control, whether the 
         for (const [pressed, asks] of [["false", "shown"], ["true", "hidden"]]) {
           const page = await home.page(address);
           assert.deepEqual(overlayControl(page), { asks, returnTo: address, button: "Meals", pressed, name: "Meals on the calendar" }, address);
-          // The month view's own, but for the address it returns to.
-          assert.equal(controlOf(page)?.replace(address.replace("&", "&amp;"), june), controlOf(await home.page(june)), address);
-          const { path, fields } = postedBy(page.match(/<form method="post" action="\/wall\/meals\/overlay"[\s\S]*?<\/form>/)?.[0] ?? "");
+          // The month view's own, but for the address it returns to and the view its own address carries.
+          const [carried, returnsTo] = [address.replace("/wall/calendar", overlay), address].map((shown) => shown.replace("&", "&amp;"));
+          assert.equal(controlOf(page)?.replace(carried, overlay + "?month=2027-06").replace(returnsTo, june), controlOf(await home.page(june)), address);
+          const { path, fields } = postedBy(page.match(/<form method="post" action="\/wall\/meals\/overlay(?:\?[^"]*)?"[\s\S]*?<\/form>/)?.[0] ?? "");
           const response = await home.post(path, fields, home.wall);
           assert.equal(response.status, 303, address);
           assert.equal(response.headers.get("location"), address);
@@ -742,8 +743,8 @@ test("the overlay's control is a toggle button named Meals beside the view selec
     const page = await home.page();
     const toolbar = page.match(/<nav aria-label="Calendar navigation">([\s\S]*?)<\/nav>/)?.[1] ?? "";
     // The view selector's group, then the toggle, then the month steps.
-    assert.match(toolbar, /<span class="view-selector" role="group" aria-label="Calendar view">[\s\S]*?<\/span>\s*<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">[\s\S]*?<\/form>\s*<span class="month-steps">/);
-    const form = toolbar.match(/<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">([\s\S]*?)<\/form>/)?.[1] ?? "";
+    assert.match(toolbar, /<span class="view-selector" role="group" aria-label="Calendar view">[\s\S]*?<\/span>\s*<form method="post" action="\/wall\/meals\/overlay(?:\?[^"]*)?" class="meal-overlay-switch">[\s\S]*?<\/form>\s*<span class="month-steps">/);
+    const form = toolbar.match(/<form method="post" action="\/wall\/meals\/overlay(?:\?[^"]*)?" class="meal-overlay-switch">([\s\S]*?)<\/form>/)?.[1] ?? "";
     assert.equal(form, `<input type="hidden" name="overlay" value="${asks}"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="${pressed}" aria-label="Meals on the calendar">Meals</button>`);
   }
 });

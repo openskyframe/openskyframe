@@ -1,0 +1,2 @@
+test/browser/lost-server-drafts.test.ts
+test/browser/lost-server-passwords.test.ts

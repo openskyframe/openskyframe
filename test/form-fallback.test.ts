@@ -20,9 +20,10 @@ async function deletionScripts(t: TestContext) {
   const { open, addresses } = await seriesHousehold(t);
   const { page } = await open(addresses(lesson, "2027-06-14").seriesDeletion);
   const scripts = inlineScripts(page);
-  assert.equal(scripts.length, 2);
+  // The first is the one in the head that waits for the stylesheet.
+  assert.equal(scripts.length, 3);
   assert.ok(page.indexOf("<script data-form-fallback>") < page.indexOf('data-event-mutation="'), "the fallback is there before the form");
-  return { fallback: scripts[0], wallScript: scripts[1] };
+  return { fallback: scripts[1], wallScript: scripts[2] };
 }
 
 /**
@@ -162,14 +163,15 @@ test("an event form whose wall script runs is shown only once the snapshot is cl
   assert.deepEqual([page.status.hidden, page.requests], [true, []]);
 });
 
-test("the policy of an event form's page names its two inline scripts by hash, and allows no other inline script but the two in the head of a calendar view", async (t) => {
+test("the policy of an event form's page names its three inline scripts by hash, and allows no other inline script but the fallback in the head of a calendar view", async (t) => {
   const { send, wall, addresses } = await seriesHousehold(t);
   const response = await send(addresses(lesson, "2027-06-14").seriesDeletion, wall);
   const own = inlineScripts(await response.text());
-  assert.equal(own.length, 2);
-  // Every wall page has the same policy. A calendar view waits for its stylesheet with the first of these, and says with
-  // the second that its calendar is not shown.
-  const hashes = [...own, stylesheetFirst, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+  assert.equal(own.length, 3);
+  assert.equal(own[0], stylesheetFirst);
+  // Every wall page has the same policy. A calendar view waits for its stylesheet with the first of these too, and
+  // says with a script of its own that its calendar is not shown.
+  const hashes = [...own, calendarFallbackScript].map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
   const sources = /(?:^|; )script-src ([^;]*)/.exec(response.headers.get("Content-Security-Policy") ?? "")?.[1].split(" ") ?? [];
   assert.deepEqual(sources.sort(), ["'self'", ...hashes].sort());
 });

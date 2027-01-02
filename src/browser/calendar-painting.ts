@@ -242,11 +242,12 @@ export function paintingOf(all: LaidOut, data: CalendarData, theme: ScreensaverT
   const { rem } = data.place;
   const type = typeSizes(rem);
   const name = data.place.title.shown ?? data.title;
+  const titleSize = data.place.title.size ?? type.title;
 
   /** Where the page has the capsule of its heading, from the corner of the title's row. A page without one gives its name one here. */
   const { heading, title: words } = data.place;
   const capsule = heading ? { x: heading.x - words.x + 33, y: heading.y - words.y + 0.65 * rem, width: heading.width, height: heading.height }
-    : { x: 0, y: 0.15 * rem, width: Math.min(width, widthOf(name, type.title, 700) + 66), height: 4 * rem };
+    : { x: 0, y: 0.15 * rem, width: Math.min(width, widthOf(name, titleSize, 700) + 66), height: 4 * rem };
 
   function paintLoose(brush: Brush, piece: Piece, density: number) {
     brush.translate(shadowRoom, shadowRoom);
@@ -308,13 +309,15 @@ export function paintingOf(all: LaidOut, data: CalendarData, theme: ScreensaverT
     /** The view's name, on the capsule that the page has it on, and at the other end of its row the time and the date, where there is room, on one of their own. Or one of the two. */
     drawTitle(brush: Brush, now: ScreensaverNow, part?: "name" | "time") {
       const timeTakes = Math.max(widthOf(now.date, type.label, 600), widthOf(now.time, type.time, 700)) + 66;
-      const nameTakes = widthOf(name, type.title, 700) + 66;
+      const nameTakes = widthOf(name, titleSize, 700) + 66;
       const inside = capsule.x + capsule.width > width - timeTakes - 16;
       if (part !== "time") {
         paintGlass(brush, capsule, 2 * rem, theme, { atLeft: true });
         brush.save();
-        brush.letterSpacing = `${-0.02 * type.title}px`;
-        writeLine(brush, fitted(name, type.title, 700, width - 66), 33, 1.15 * type.title, { size: type.title, weight: 700, colour: colours.text });
+        brush.letterSpacing = `${-0.02 * titleSize}px`;
+        // The page's letters stand closer together than they are measured here, and end only at the capsule's padding.
+        const room = Math.max(width - 66, capsule.width - 41) + 0.02 * titleSize * name.length;
+        writeLine(brush, fitted(name, titleSize, 700, room), 33, 0.92 * titleSize + 0.23 * type.title, { size: titleSize, weight: 700, colour: colours.text });
         brush.restore();
       }
       if (part === "name" || !now.time && !now.date) return;
