@@ -36,6 +36,8 @@ export const wallScriptPath = wallRootPath + "/client.js";
  * It is outside the wall's addresses because it is served to both.
  */
 export const aboutPath = "/about";
+/** The script of the worker that reckons the rounds of the built-in screensaver. */
+export const wallFallingWorkerPath = wallRootPath + "/falling-worker.js";
 /** The page of the frame that a screensaver plugin runs in, and the plugin's text, which the wall page posts into it. */
 export const wallScreensaverFramePath = wallRootPath + "/screensaver/frame";
 export const wallScreensaverPluginPath = wallRootPath + "/screensaver/plugin";

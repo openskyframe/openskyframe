@@ -66,7 +66,7 @@ test("the check fails on an exception without its reason, and on one for a page 
 const unauditedPages = unwalkedPages.filter(({ address }) => !auditedBeyondTheWalk.has(address));
 
 test("every page the application serves, to an unclaimed installation, a browser that is not signed in or paired, the administrator and a paired wall display, is opened by the touch-target walk and by the automated audit, or has its written reason not to be", { timeout: 120_000 }, async (t) => {
-  const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t);
+  const { admin, wall, origin, setupCode, dataDirectory, now } = await unclaimedHousehold(t);
   assert.ok(setupCode);
   const as = (name: string, page: Page) => browserVisitor(name, page.context(), origin);
   const served = new Map<PageAddress, string>();
@@ -86,7 +86,7 @@ test("every page the application serves, to an unclaimed installation, a browser
   await admin.getByRole("button", { name: "Set wall PIN" }).click();
   await admin.getByRole("status").filter({ hasText: "Wall PIN saved." }).waitFor();
   const hour = 60 * 60 * 1000;
-  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const at = (offset: number) => new Date(now() + offset).toISOString();
   withDatabase(dataDirectory, (database) => {
     const profiles = prepareHouseholdProfiles(database);
     for (const name of ["Parent", "Teen"]) assert.equal(profiles.add(name, firstUnusedPaletteKey(profiles.list())).status, "saved");
@@ -94,7 +94,7 @@ test("every page the application serves, to an unclaimed installation, a browser
     const lists = prepareSharedLists(database);
     lists.create("groceries", "Groceries");
     for (const [id, text] of [["milk", "Milk"], ["bread", "Bread"], ["eggs", "Eggs"]]) lists.addItem("groceries", id, text);
-    lists.mark("groceries", "bread", Date.now());
+    lists.mark("groceries", "bread", now());
     database.exec("COMMIT");
     database.exec(`
       INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)

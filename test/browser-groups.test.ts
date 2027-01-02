@@ -31,6 +31,12 @@ test("each group runs the files of its own list and stops itself after 10 minute
   assert.deepEqual(readdirSync(new URL("groups/browser/", import.meta.url)).sort(), groups.map((group) => `${group}.txt`).sort());
 });
 
+test("the README names the command of every group, and no other", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const named = Array.from(readme.matchAll(/`npm run test:browser:([a-z-]+)`/g), ([, group]) => group);
+  assert.deepEqual([...new Set(named)].sort(), [...groups].sort());
+});
+
 test("every file of the Firefox suite is in exactly one group", () => {
   assert.ok(groups.length > 1, "Expected the Firefox suite in more than one group");
   const grouped = groups.flatMap(filesOf);
@@ -144,6 +150,10 @@ test("the month view, the install check and the certificate setup are a group of
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
+  // Its rounds go on for minutes of the picture with the server stopped (#573).
+  const reckoning = groupOf("test/browser/idle-reckoning.test.ts");
+  assert.ok(reckoning);
+  assert.deepEqual(filesOf(reckoning), ["test/browser/idle-reckoning.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);

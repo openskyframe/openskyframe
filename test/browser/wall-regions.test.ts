@@ -176,12 +176,12 @@ test("in a window 600 px wide, where the navigation bar wraps onto more rows, a 
 });
 
 test("the clock shows the time the server's household clock gives, on a wall display whose own clock is hours out, and advances to the next minute", { timeout: 60_000 }, async (t) => {
-  const { wall: paired, origin } = await pairedEditingWall(t);
+  const { wall: paired, origin, now } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
   await wall.setViewportSize({ width: 1920, height: 1080 });
   // The wall display's clock reads seven hours and some seconds behind the server's.
-  await wall.clock.install({ time: Date.now() - 7 * 60 * 60 * 1000 - 23_456 });
-  const opened = Date.now();
+  await wall.clock.install({ time: now() - 7 * 60 * 60 * 1000 - 23_456 });
+  const opened = now();
   await wall.goto(origin + "/wall/calendar");
   const time = wall.locator("[data-clock-time]");
   await time.waitFor();
@@ -189,7 +189,7 @@ test("the clock shows the time the server's household clock gives, on a wall dis
 
   const household = (instant: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" })
     .format(instant).replace(/\s/g, " ");
-  const possible = [household(opened - 60_000), household(opened), household(Date.now())];
+  const possible = [household(opened - 60_000), household(opened), household(now())];
   assert.ok(possible.includes(shown), `The clock shows ${shown}; the server's household time was ${possible.join(" to ")}`);
 
   // The minutes around the load, in order, as the household reads them.
@@ -201,9 +201,9 @@ test("the clock shows the time the server's household clock gives, on a wall dis
 });
 
 test("with the server stopped, the disconnected calendar page shows the right region with nothing to tap, the clock advances, and an entry whose end has passed is no longer shown", { timeout: 90_000 }, async (t) => {
-  const { wall: paired, origin, dataDirectory, stopServer } = await pairedEditingWall(t);
+  const { wall: paired, origin, dataDirectory, stopServer, now: householdTime } = await pairedEditingWall(t);
   const minute = 60_000;
-  const now = Date.now();
+  const now = householdTime();
   // One event that ends in two minutes, and one in an hour.
   const ending = new Date(now + 2 * minute).toISOString();
   withDatabase(dataDirectory, (database) => database.exec(`

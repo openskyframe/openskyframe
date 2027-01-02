@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairedEditingWall, pairWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
@@ -25,12 +26,14 @@ test("a wall display drops to the disconnected calendar when its browser goes of
 
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  const { now } = ordinaryClock();
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, now };
   server = await startAdministrationServer(configuration);
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(join(directory, "wall-firefox"), certificates.caPath);
+  await giveTime(display, now);
   const admin = await administrator.newPage();
   // The test never navigates a live wall page itself: it replaces it with a new page (see replaceWithNewPage).
   let wall = await display.newPage();

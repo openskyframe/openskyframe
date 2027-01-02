@@ -300,10 +300,10 @@ test("as the server is lost with an event's details open, the display goes to th
 });
 
 test("a wall display that may not edit has the details with the way back alone, and those opened from a widget close on the calendar beside it with focus on the widget's entry", { timeout: 90_000 }, async (t) => {
-  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const { admin, wall: paired, origin, now } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   const wall = await replaceWithNewPage(paired, origin + june);
   // Tomorrow, which Up next shows beside a month that does not, and beside one that has an entry of its own for it.
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleDateString("sv-SE", { timeZone: "America/Chicago" });
+  const tomorrow = new Date(now() + 24 * 60 * 60 * 1000).toLocaleDateString("sv-SE", { timeZone: "America/Chicago" });
   await addEvent(wall, "Dentist", tomorrow);
   await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
   await admin.getByRole("button", { name: "Save calendar settings" }).click();

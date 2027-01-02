@@ -13,6 +13,7 @@ import type { IdleSettings } from "../../src/browser/idle-settings.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 
 export { testCertificates };
 
@@ -233,11 +234,11 @@ export async function takeEveryWaitingPlace(page: Page, origin: string) {
   assert.deepEqual(answers.filter((status) => status !== 0), [429], "Expected codes until every place was taken, and then a refusal");
 }
 
-/** Has the pairing codes that wait for approval last so much longer from now, as the server of this data directory keeps them. */
-export function pairingCodesLast(dataDirectory: string, milliseconds: number) {
+/** Has the pairing codes that wait for approval last so much longer from the household's time `now`, as the server of this data directory keeps them. */
+export function pairingCodesLast(dataDirectory: string, milliseconds: number, now: number) {
   const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
   try {
-    database.prepare("UPDATE wall_display SET pairing_expires_at = ? WHERE pairing_code IS NOT NULL").run(Date.now() + milliseconds);
+    database.prepare("UPDATE wall_display SET pairing_expires_at = ? WHERE pairing_code IS NOT NULL").run(now + milliseconds);
   } finally {
     database.close();
   }
@@ -272,7 +273,7 @@ export async function approvePairingUnlessKept(admin: Page, wall: Page, { timeou
 /**
  * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
  * household profile is deleted, the text of the screensaver plugin the wall displays run, the clock that the server has and
- * that the wall displays' browsers start at, in place of the real one, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * that Playwright's, installed in the wall displays' browsers, starts at, how far the wall displays' own are `slow` against it, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
  * before Firefox first starts on it.
  */
 export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks" | "screensaverPlugin" | "now">
@@ -281,12 +282,16 @@ export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof start
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
+ * Unless `options` brings a clock, it is about noon on January 14, 2027 for the server and for the browsers (household-clock.ts).
  */
 export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, screensaverPlugin, now, slow = 0, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now };
+  const ordinary = ordinaryClock();
+  const time = now ?? ordinary.now;
+  const showTime = (context: BrowserContext) => now ? context.clock.install({ time: now() - slow }) : giveTime(context, time);
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks, screensaverPlugin, now: time };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -302,18 +307,23 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
   // Before any page of it opens: a wall page keeps when it was last touched.
-  if (now) await contexts[1].clock.install({ time: now() - slow });
+  await showTime(contexts[1]);
+  if (!now) await showTime(contexts[0]);
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
     admin, wall, origin, setupCode, certificates, display: contexts[1], wallProfile: join(directory, "wall"),
     /** The running server's data directory, for a test that stores something directly in the household database. */
     dataDirectory: configuration.directory,
+    /** The household's time, as the server has it. */
+    now: time,
+    /** Sets the time of a household that was given no clock, for the server alone. It runs on from there. */
+    setTime: ordinary.setTime,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
-      if (now) await context.clock.install({ time: now() - slow });
+      await showTime(context);
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
@@ -336,7 +346,7 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
     async restartWallBrowser() {
       await contexts[1].close();
       contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
-      if (now) await contexts[1].clock.install({ time: now() - slow });
+      await showTime(contexts[1]);
       return contexts[1].newPage();
     },
     async restartServer() {

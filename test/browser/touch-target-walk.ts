@@ -21,7 +21,6 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import { explainLoadTimeouts } from "./load-record.ts";
 import type { Exception, PageAddress } from "./page-coverage.ts";
-import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
   allowWallEditing, holdAttribute, idleControls, pairingCodesLast, pairWall, replaceWithNewPage, setWallAppearance, setWallIdleSettings, signInTestAdministrator, takeEveryWaitingPlace,
   testAdministratorPassword, unclaimedHousehold, type BrowserPreferences,
@@ -430,11 +429,12 @@ const eventActions = (wall: Page) => [
   wall.getByRole("link", { name: "Return to calendar" }),
 ];
 const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
-// The months the walk looks at widgets and meals in, and the week it plans its dinner in, whatever the date today. They
-// are past, so the event in progress now is never in them: between two regions, or beside an event, "+N more" may take a
-// meal's or an event's place. The first has six weeks, and two events on one date, which the walk stores so that the
-// date has a "+N more". The second has five, and one event, which the walk stores on another date of the week of the
-// dinner, so that its views show a meal and an event.
+// The months the walk looks at widgets and meals in, and the week it plans its dinner in. They are before the household's
+// date, so the event in progress now is not in them: between two regions, beside an event, "+N more" takes a meal's place.
+// The first has six weeks, and two events on one date, which the walk stores so that the date has a "+N more". The second
+// has five, and one event, which the walk stores on another date of the week of the dinner. The week and agenda views have
+// an event on the dinner's date too, stored once the month and day views are measured: in the day view an event's text is
+// wider than a window of 320 CSS px leaves it, and a meal's is not.
 const lowWeeksMonth = "/wall/calendar?month=2026-08";
 const plannedMonth = "/wall/calendar?month=2026-09";
 const plannedWeek = "/wall/meals?week=2026-09-06";
@@ -1216,22 +1216,15 @@ const entries: Entry[] = [
 
   // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
   // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
-  // walk's other events are in 2027, too far ahead for either widget. The event keeps inside the household's date
-  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is less than a minute away.
+  // walk's other events are months from its household's date (household-clock.ts), too far for either widget.
   { screen: "month view with profile labels in its widgets", address: "/wall/calendar", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
-    let hours = eventInProgressAt(Date.now(), "America/Chicago");
-    if ("notBefore" in hours) {
-      const wait = Date.parse(hours.notBefore) - Date.now() + 1000;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-      hours = eventInProgressAt(Date.now(), "America/Chicago");
-    }
-    assert.ok("startsAt" in hours, "Expected the walk's event to have its hours after midnight");
+    const [startsAt, endsAt] = [-1, 1].map((hours) => new Date(walk.now() + hours * 60 * 60 * 1000).toISOString());
     const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
     try {
       const id = "7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b";
       database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
         VALUES (?, 'timed', ?, ?, 'Family swim', '', '', 'America/Chicago')`)
-        .run(id, hours.startsAt, hours.endsAt);
+        .run(id, startsAt, endsAt);
       database.prepare(`INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT ?, id FROM household_profiles`).run(id);
     } finally {
       database.close();
@@ -1627,21 +1620,27 @@ const entries: Entry[] = [
     assertTouchSized(await target(hide), await target(meal));
     return wall;
   } },
-  // The same meal in the week, day and agenda views, with the same control, pressed (#179). The week is opened with the
+  // The same meal in the day, week and agenda views, with the same control, pressed (#179). The week is opened with the
   // widgets hidden: between the two regions now on, its columns would show the short dates of the record's F12.
-  ...(["week", "day", "agenda"] as const).map((view): Entry => ({
+  ...(["day", "week", "agenda"] as const).map((view): Entry => ({
     screen: `${view} view with meals shown`, address: "/wall/calendar",
     sizes: { h1: 36, [view === "week" ? ".week h2" : "h2"]: 24, "nav a": 16, ".meals a": 16, ".meal-slot-name": 14 },
-    async arrive({ wall, origin }) {
+    async arrive({ wall, origin, dataDirectory }) {
       const link = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
       const date = new URL(await link.getAttribute("href") ?? "", origin).searchParams.get("meal-date");
+      if (view === "week") withDatabase(dataDirectory, (database) => database.exec(`
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+          VALUES ('7a8b9c0d-0005-4f60-8a9b-1c2d3e4f5a6b', 'timed', '2026-09-06T17:00:00.000Z', '2026-09-06T19:00:00.000Z', 'Bike ride', '', '', 'America/Chicago');
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT '7a8b9c0d-0005-4f60-8a9b-1c2d3e4f5a6b', id FROM household_profiles;
+      `));
       await wall.goto(`${origin}/wall/calendar?view=${view}&date=${date}`);
-      if (view !== "agenda") {
+      if (view !== "day") {
         const [press, then] = view === "week" ? ["Hide widgets", "Show widgets"] : ["Show widgets", "Hide widgets"];
         await wall.getByRole("button", { name: press }).click();
         await wall.getByRole("button", { name: then }).waitFor();
       }
       await link.waitFor();
+      if (view !== "day") await wall.getByRole("link", { name: /^Bike ride/ }).first().waitFor();
       const hide = wall.getByRole("navigation", { name: "Calendar navigation" }).getByRole("button", { name: "Meals on the calendar", exact: true, pressed: true });
       assertTouchSized(await target(hide), await target(link));
       return wall;
@@ -1769,8 +1768,8 @@ const entries: Entry[] = [
   } },
   // A chore scheduled every day from two household dates ago, which nobody read since, so that its two earlier
   // occurrences are overdue; then one of them completed.
-  { screen: "chores page with overdue occurrences", address: "/wall/chores", async arrive({ wall, dataDirectory }) {
-    const today = calendarDateFormat("America/Chicago").format(Date.now());
+  { screen: "chores page with overdue occurrences", address: "/wall/chores", async arrive({ wall, dataDirectory, now }) {
+    const today = calendarDateFormat("America/Chicago").format(now());
     withDatabase(dataDirectory, (database) => database.prepare(`
       INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision)
       VALUES ('b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', 'Water the plants', '', 'daily', ?, '', NULL, 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f')
@@ -1805,13 +1804,11 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 2);
     return wall;
   } },
-  { screen: "chore history", address: "/admin/chores/history", async arrive({ admin }) {
+  { screen: "chore history", address: "/admin/chores/history", async arrive({ admin, now }) {
     await admin.getByRole("link", { name: "Chore history" }).click();
     await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
-    // History opens on today's month. The skipped occurrence was due yesterday: on the first of a month, in the one before.
-    const today = calendarDateFormat("America/Chicago").format(Date.now());
-    const due = dateOf(dayOf(today) - 1);
-    if (due.slice(0, 7) !== today.slice(0, 7)) await admin.getByRole("link", { name: "Previous month" }).click();
+    // History opens on today's month. The skipped occurrence was due yesterday.
+    const due = dateOf(dayOf(calendarDateFormat("America/Chicago").format(now())) - 1);
     const dueInWords = new Date(due).toLocaleDateString("en-US", { dateStyle: "full", timeZone: "UTC" });
     await admin.getByRole("button", { name: `Undo skip of Water the plants, Household, due ${dueInWords}`, exact: true }).waitFor();
     return admin;
@@ -2056,16 +2053,16 @@ const entries: Entry[] = [
     return unpaired;
   } },
   // The same page in the code's last minute, which the server is told has begun, and the page once the code has expired.
-  { screen: "pairing code about to expire", address: "/wall", async arrive({ unpaired, dataDirectory }) {
+  { screen: "pairing code about to expire", address: "/wall", async arrive({ unpaired, dataDirectory, now }) {
     assert.ok(unpaired);
-    pairingCodesLast(dataDirectory, 59_000);
+    pairingCodesLast(dataDirectory, 59_000, now());
     await unpaired.reload();
     await unpaired.getByRole("status").filter({ hasText: /This code expires in less than/ }).waitFor();
     return unpaired;
   } },
-  { screen: "pairing code expired", address: "/wall", async arrive({ unpaired, dataDirectory }) {
+  { screen: "pairing code expired", address: "/wall", async arrive({ unpaired, dataDirectory, now }) {
     assert.ok(unpaired);
-    pairingCodesLast(dataDirectory, 0);
+    pairingCodesLast(dataDirectory, 0, now());
     await unpaired.getByRole("heading", { name: "Pairing code expired" }).waitFor();
     return unpaired;
   } },

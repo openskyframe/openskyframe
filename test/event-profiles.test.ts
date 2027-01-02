@@ -333,10 +333,12 @@ test("a wall display whose calendar is not wall-editable is shown an event's pro
 test("a database from before profiles could be assigned is brought forward with its events and profiles as they were and no event assigned, and an event can then be assigned", async (t) => {
   const directory = privateDataDirectory(t);
   writeDatabase(directory, recordedDatabase("schema-version-7"));
+  // Months before the household's events, so that no widget beside the agenda shows one too.
+  const now = () => Date.parse("2027-01-14T18:00:00Z");
   const rows = () => withDatabase(directory, (database) => ["native_calendar_events", "household_profiles"].map((table) =>
     database.prepare(`SELECT * FROM ${table} ORDER BY id`).all()));
   const before = rows();
-  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  const app = openAdministration({ directory, origin, now, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
 

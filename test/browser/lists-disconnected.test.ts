@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import {
   claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, serverSilentAfterPress, testAdministratorPassword, testCertificates, unclaimedHousehold,
 } from "./support.ts";
@@ -20,10 +21,12 @@ test("when the server stops with text typed into a list's item field, the text s
   });
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  server = await startAdministrationServer({ directory: join(directory, "data"), host, port: 0, ...certificates });
+  const { now } = ordinaryClock();
+  server = await startAdministrationServer({ directory: join(directory, "data"), host, port: 0, ...certificates, now });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   for (const role of ["admin", "wall"]) contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
+  await giveTime(contexts[1], now);
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
@@ -281,8 +284,8 @@ test("with the server stopped, the meal overlay switch pressed on a month other 
   const { origin } = household;
   let wall = await replaceWithNewPage(household.wall, origin + "/wall/calendar");
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // The month after next, by this computer's clock: never the household's month of today, whatever its timezone.
-  const today = new Date();
+  // The month after next: never the household's month of today.
+  const today = new Date(household.now());
   const otherMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 2, 1)).toISOString().slice(0, 7);
 
   const posts: string[] = [];

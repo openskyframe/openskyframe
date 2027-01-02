@@ -2,6 +2,8 @@
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
 import type { IdleInput, IdleInputs, IdleLabel, IdleLayer, IdlePage, IdleScreen, PluginRun, PluginSays } from "./idle-display.ts";
+import { reckonRound } from "./falling-round.ts";
+import type { GivenRound, ReckonedRound, RoundReckoner } from "./falling-round.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import type { IdleSettings } from "./idle-settings.ts";
@@ -255,6 +257,48 @@ export function inMemoryPlugin({ takes = {} }: { takes?: Partial<PluginTakes> } 
         covers,
         end() { run.running = false; },
       };
+    },
+  };
+}
+
+/**
+ * What reckons the rounds of Falling pieces, in place of a worker. It answers as soon as it is asked, or with `waits`
+ * only when a test says so. What goes in and out is copied as a worker's messages are, which fails for anything but plain values.
+ */
+export function inMemoryReckoner({ waits = false }: { waits?: boolean } = {}) {
+  const asked: { given: GivenRound; fails?: () => void; outcome?: ReckonedRound | "none"; stopped: boolean }[] = [];
+  function answer(one: (typeof asked)[number], outcome?: "none") {
+    if (one.stopped) return;
+    const work = reckonRound(one.given);
+    let step = work.next();
+    while (!outcome && !step.done) step = work.next();
+    one.outcome = outcome ?? (step.done ? structuredClone(step.value) : undefined);
+  }
+  const reckoner: RoundReckoner = {
+    reckon(given, fails) {
+      const one: (typeof asked)[number] = { given: structuredClone(given), fails, stopped: false };
+      // One that answers at once keeps nothing, as a worker that has ended does.
+      if (waits) asked.push(one);
+      else answer(one);
+      return { outcome: () => one.outcome, stop() { one.stopped = true; } };
+    },
+  };
+  const open = () => asked.filter(({ outcome, stopped }) => !outcome && !stopped);
+  return {
+    ...reckoner,
+    /** All that one that waits was asked so far, in order, and how many of these it still has to answer. */
+    asked: () => asked.map(({ given }) => given),
+    open: () => open().length,
+    /** It is done with what it was asked last. */
+    answers() { for (const one of open()) answer(one); },
+    /** It found no round. */
+    fails() { for (const one of open()) answer(one, "none"); },
+    /** It cannot reckon, as a worker whose script does not arrive. */
+    breaks() {
+      for (const one of open()) {
+        one.stopped = true;
+        one.fails?.();
+      }
     },
   };
 }
