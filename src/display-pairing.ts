@@ -131,8 +131,8 @@ export function pairedDisplayCount(database: DatabaseSync) {
 
 export function prepareDisplayPairing(database: DatabaseSync, now: () => number) {
   const prune = database.prepare(`
-    DELETE FROM wall_display WHERE pairing_expires_at <= ?1 AND id NOT IN (
-      SELECT id FROM wall_display WHERE pairing_expires_at <= ?1 ORDER BY pairing_expires_at DESC, id DESC LIMIT ?2
+    DELETE FROM wall_display WHERE pairing_expires_at <= :requestedAt AND id NOT IN (
+      SELECT id FROM wall_display WHERE pairing_expires_at <= :requestedAt ORDER BY pairing_expires_at DESC, id DESC LIMIT :kept
     )
   `);
   const insert = database.prepare(`
@@ -141,8 +141,8 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
   `);
   // Of a display that is not paired, in one statement with the new code: one that was approved meanwhile stays paired.
   const replace = database.prepare(`
-    UPDATE OR IGNORE wall_display SET pairing_code = ?1, pairing_expires_at = ?2
-    WHERE credential_hash = ?3 AND pairing_code IS NOT NULL AND pairing_code <> ?1
+    UPDATE OR IGNORE wall_display SET pairing_code = :code, pairing_expires_at = :expiresAt
+    WHERE credential_hash = :credentialHash AND pairing_code IS NOT NULL AND pairing_code <> :code
   `);
   const unpaired = database.prepare(`
     SELECT pairing_code, pairing_expires_at FROM wall_display WHERE credential_hash = ? AND pairing_code IS NOT NULL
@@ -204,7 +204,7 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       if (address === null || !places.hasFree(address)) return false;
       const requestedAt = now();
       const expiresAt = requestedAt + pairingDurationMinutes * 60_000;
-      prune.run(requestedAt, keptExpiredDisplays);
+      prune.run({ requestedAt, kept: keptExpiredDisplays });
       giveCode((code) => insert.run(credentialHash, code, expiresAt).changes === 1);
       places.take(credentialHash, address, expiresAt);
       return true;
@@ -223,7 +223,7 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       if (place === undefined && !places.hasFree(address)) return "refused";
       const expiresAt = now() + pairingDurationMinutes * 60_000;
       // A display that another process took out of the database meanwhile gets none.
-      giveCode((code) => replace.run(code, expiresAt, credentialHash).changes === 1 || !unpairedCode(credentialHash));
+      giveCode((code) => replace.run({ code, expiresAt, credentialHash }).changes === 1 || !unpairedCode(credentialHash));
       places.take(credentialHash, place ?? address, expiresAt);
       return "replaced";
     },
