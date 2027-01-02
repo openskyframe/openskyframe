@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { localTimeAfter } from "../../src/browser/event-time.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { holdAttribute, holdButton, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
 
@@ -172,16 +173,20 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
 
   // Sideways, so that the finger does not scroll the fields.
   await finger.press();
-  await stepped(`2027-06-08T${String(hour + (minutes >= 45 ? 1 : 0)).padStart(2, "0")}:${String((minutes + 15) % 60).padStart(2, "0")}`);
+  await stepped(localTimeAfter(lifted, 15)!);
+  // That another pointer leaves the button does not end the finger's press. Sent by a script: Firefox tells the page nothing
+  // of Playwright's mouse while a finger is down.
+  await later.evaluate((button) => button.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 7, pointerType: "mouse" })));
+  await stepped(localTimeAfter(await startsNow(), 15)!);
   const [x, y] = finger.at;
   await finger.move([x + 20, y]);
   await finger.move([x + 200, y]);
-  await settled("the finger slid off the button");
+  const slidOff = await settled("the finger slid off the button");
   await finger.lift([x + 200, y]);
 
   // The panel closed with the keyboard while a finger holds the button: what it keeps is what the form held then.
   await finger.press();
-  await wall.waitForTimeout(900);
+  await stepped(localTimeAfter(slidOff, 5)!);
   const keptOn = wall.waitForURL(/\/wall\/calendar/);
   await wall.keyboard.press("Escape");
   await wall.waitForFunction(() => document.querySelector("[data-event-panel]")?.closest<HTMLElement>(".sheet")?.hidden !== false);
@@ -190,7 +195,7 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
   await wall.goto(origin + addressOfNewEvent);
   await wall.getByText("What you typed before is back.").waitFor();
   const back = await settled("the form opened again");
-  assert.ok(back > lifted && back < "2027-06-08T13:00", `Expected the draft's time, got ${back}`);
+  assert.ok(back > slidOff && back < "2027-06-08T13:00", `Expected the draft's time, got ${back}`);
 });
 
 test("the end is a length after the start, over midnight too, or a day and a time of its own, and an end that is not after the start stays and is said", { timeout: 90_000 }, async (t) => {

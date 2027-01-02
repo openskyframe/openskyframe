@@ -85,6 +85,8 @@ The wait above ended only that of a page as it opens. Two more things stopped th
 
 A browser that has no service workers at all is still left alone: its pages are the server's own, and never ask.
 
+**A press without a service worker (#568).** A link leads to the browser's own page too when the server is gone, so one on a live wall page is tried first while there is no service worker ready: the page asks the server for the link's address, with the four seconds that a check has, and opens it once the server has answered, whatever it answers. Until then the press counts as one whose page is still arriving, so no check replaces the page, and the link has a dashed ring. Without an answer the server is lost, as it is when a check fails, and the page says that the local server is unreachable, also when it said so already. The navigation bar stays, as the owner decided. Closing an event panel is tried in the same way, and when it cannot be closed its draft is kept, after Cancel too. The page then does what it does when a check fails: a form opened from the month view stays with what was typed, one opened from another view says that the connection is lost and opens again with its draft, and so, with nothing to keep, do an event's details. With a service worker ready the browser opens a link at once. A calendar view whose wall script failed (above) does not try its links.
+
 Not chosen:
 
 - **Asking on without keeping the answer.** The page would be current, but what the display keeps for an outage would fall behind without anybody knowing, and another page that learned of a revoked pairing could not be told apart from one that is stuck.
