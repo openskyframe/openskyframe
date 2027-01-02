@@ -1,6 +1,7 @@
 test/browser/all-day-event-over-several-days.test.ts
 test/browser/all-day-length.test.ts
 test/browser/list-items.test.ts
+test/browser/month-forced-colours.test.ts
 test/browser/native-event-editing.test.ts
 test/browser/native-event.test.ts
 test/browser/occurrence.test.ts
