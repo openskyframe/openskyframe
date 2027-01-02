@@ -13,6 +13,7 @@ import { serverCertificates } from "./update-household.ts";
 const manifest: { engines: { node: string } } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const pinned = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
 const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 
 test("a Node version below the supported range is refused, naming the version found and the range", () => {
   assert.equal(nodeVersionRefusal("22.17.1"), "OpenSkyframe 0.1.0-dev cannot run on Node 22.17.1: it runs on Node >=22.18.0 <25.");
@@ -110,6 +111,16 @@ test("the server's entry point prints its version as its first line, so a start 
 test("the package manifest's supported range is the one the runtime check holds", () => {
   assert.equal(manifest.engines.node, ">=22.18.0 <25");
   assert.equal(supportedNodeRange, manifest.engines.node);
+});
+
+// The other Node 22 jobs run the newest 22, which hid a query that only the lowest version refuses (#572).
+test("CI's lowest-node job runs exactly the lowest Node version that the manifest allows, and its failure fails CI", () => {
+  const job = workflow.match(/^  lowest-node:\n((?: {4}.*\n|\n)*)/m)?.[1];
+  assert.ok(job, "Expected a lowest-node job in the CI workflow");
+  const versions = [...job.matchAll(/^ {10}node-version.*$/gm)].map(([line]) => line.trim());
+
+  assert.deepEqual(versions, [`node-version: "${/^>=(\S+) /.exec(manifest.engines.node)?.[1]}"`]);
+  assert.doesNotMatch(job, /continue-on-error/);
 });
 
 test("the pinned Node version recorded in the repository is one exact Node 24 version inside the manifest's supported range", () => {
