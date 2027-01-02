@@ -15,6 +15,7 @@ import { versionGrammar } from "../packaging/version.ts";
 const tags = [
   { tag: "v1.4.2", version: "1.4.2", packaged: "1.4.2" },
   { tag: "v0.1.0-rc.1", version: "0.1.0-rc.1", packaged: "0.1.0~rc.1" },
+  { tag: "v0.1.0-dev.10", version: "0.1.0-dev.10", packaged: "0.1.0~dev.10" },
   { tag: "v0.1.0-ci.4-failing-migration", version: "0.1.0-ci.4-failing-migration", packaged: "0.1.0~ci.4~failing~migration" },
   { tag: "v10.20.30-A.b-9", version: "10.20.30-A.b-9", packaged: "10.20.30~A.b~9" },
   { tag: "v1.4.2+build.7" },
