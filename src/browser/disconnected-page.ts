@@ -1,6 +1,7 @@
 // What the disconnected calendar page runs: the connection module, and the idle module with the built-in screensaver,
 // whichever one is chosen for the live pages, since this page has to work with the server unreachable.
 // Browser source (ADR-0013). The Firefox suite is what proves it.
+import { eventDrafts } from "./event-drafts.ts";
 import { fallingPieces } from "./falling-pieces.ts";
 import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { openedByClient } from "./kiosk-link.ts";
@@ -22,5 +23,5 @@ export function startDisconnectedPage(browser: BrowserWindow) {
     displayTimeAtRefresh: clock.now(),
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);
-  connectBrowserWallDisplay(browser, idleness);
+  connectBrowserWallDisplay(browser, eventDrafts({ clock, session: browserSession(browser) }), idleness);
 }

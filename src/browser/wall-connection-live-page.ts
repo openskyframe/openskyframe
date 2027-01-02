@@ -378,6 +378,7 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     lastReply = undefined;
     if (idleness?.holdsPage()) hideHeld();
     startLeaving();
+    page.forgetDrafts();
     idleness?.end();
     await snapshots.clearDisconnected(true);
     page.goTo(wallPairingPath);

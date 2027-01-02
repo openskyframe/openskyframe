@@ -290,5 +290,5 @@ export function startWallPage(browser: WallPageWindow) {
     },
   }, fallingPieces);
 
-  connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
+  connectBrowserWallDisplay(browser, drafts, idleness, fitRegions, panel?.start());
 }

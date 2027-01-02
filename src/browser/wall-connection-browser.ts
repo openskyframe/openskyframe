@@ -26,6 +26,7 @@ import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { markReplacements } from "./last-touch.ts";
 import { controlToFocus, forgetFocusLeft, leaveFocusOn, rememberEntry } from "./focus-return.ts";
+import type { eventDrafts } from "./event-drafts.ts";
 import type { OpenedPanel } from "./event-panel-browser.ts";
 
 export type PageElement = {
@@ -1215,7 +1216,10 @@ function addressOf({ location }: BrowserWindow) {
   return location.pathname + location.search;
 }
 
-function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: OpenedPanel): WallPage {
+/** What the module needs of the event drafts. */
+type WindowDrafts = Pick<ReturnType<typeof eventDrafts>, "forgetAll">;
+
+function browserPage(browser: BrowserWindow, drafts: WindowDrafts, fitRegions?: () => void, opened?: OpenedPanel): WallPage {
   const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
   const calendar = find(wallHooks.pairedCalendar);
   const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
@@ -1496,6 +1500,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
       if (readOnlyDrawings > 0 || showedHours()) leavePlaceFor(addressOf(browser));
       browser.location.reload();
     },
+    forgetDrafts: drafts.forgetAll,
     listen(listener) {
       // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
       browser.addEventListener("beforeunload", () => listener("about to leave"));
@@ -1514,11 +1519,12 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void, opened?: O
 
 /**
  * Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it
- * has one. `fitRegions` is called when the page has been given other regions, which may not fit the window. `opened` is
- * the event panel, on the page of one.
+ * has one. `drafts` are the event drafts of this window, the same ones that the panel is opened with. `fitRegions` is
+ * called when the page has been given other regions, which may not fit the window. `opened` is the event panel, on the
+ * page of one.
  */
-export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness, fitRegions?: () => void, opened?: OpenedPanel) {
+export function connectBrowserWallDisplay(browser: BrowserWindow, drafts: WindowDrafts, idleness?: WallIdleness, fitRegions?: () => void, opened?: OpenedPanel) {
   const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
-  const page = markReplacements(browserPage(browser, fitRegions, opened), () => browser.document.hidden, { clock, session });
+  const page = markReplacements(browserPage(browser, drafts, fitRegions, opened), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
 }
