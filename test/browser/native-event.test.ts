@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import { assertPageStays, claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, pairWall, testCertificates } from "./support.ts";
 
 test("a paired wall creates timed and all-day events that persist across a server restart", { timeout: 60_000 }, async (t) => {
@@ -20,12 +21,14 @@ test("a paired wall creates timed and all-day events that persist across a serve
   });
 
   const certificates = testCertificates(directory);
-  const configuration = { directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates };
+  const { now } = ordinaryClock();
+  const configuration = { directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates, now };
   server = await startAdministrationServer(configuration);
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(join(directory, "wall-firefox"), certificates.caPath);
+  await giveTime(display, now);
   const admin = await administrator.newPage();
   // The test opens each address of its own in a new page, so it never navigates a live wall page (see replaceWithNewPage).
   let wall = await display.newPage();
@@ -92,7 +95,8 @@ test("a wall display reviews an event another wall display changed before saving
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-edit-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  const { now } = ordinaryClock();
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, now };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -107,6 +111,7 @@ test("a wall display reviews an event another wall display changed before saving
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
   }
   const [administrator, display, otherDisplay] = contexts;
+  for (const wallBrowser of [display, otherDisplay]) await giveTime(wallBrowser, now);
   const admin = await administrator.newPage();
   // The test opens each address of its own in a new page, so it never navigates a live wall page (see replaceWithNewPage).
   let wall = await display.newPage();

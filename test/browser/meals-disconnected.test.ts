@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
+import { giveTime, ordinaryClock } from "./household-clock.ts";
 import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates, unclaimedHousehold } from "./support.ts";
 
 test("when the server stops with text typed into a meal slot's form, the text stays in the visible field, Save meal is disabled and the form says saving is paused, while a plan page and a slot's form with nothing typed leave for the disconnected calendar (#178)", { timeout: 90_000 }, async (t) => {
@@ -18,10 +19,12 @@ test("when the server stops with text typed into a meal slot's form, the text st
   });
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  server = await startAdministrationServer({ directory: join(directory, "data"), host, port: 0, ...certificates });
+  const { now } = ordinaryClock();
+  server = await startAdministrationServer({ directory: join(directory, "data"), host, port: 0, ...certificates, now });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   for (const role of ["admin", "wall"]) contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
+  await giveTime(contexts[1], now);
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);

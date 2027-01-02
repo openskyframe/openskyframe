@@ -50,7 +50,7 @@ test("a pairing code page warns at least 20 seconds before the code expires with
 });
 
 test("two quick presses of Show a new code leave the wall display with the one code that its page shows, and a page whose code expired offers a new one in place of the server address form", { timeout: 90_000 }, async (t) => {
-  const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t);
+  const { admin, wall, origin, setupCode, dataDirectory, now } = await unclaimedHousehold(t);
   await claimHousehold(admin, origin, setupCode);
   await connect(wall, origin);
   const old = await shownCode(wall);
@@ -63,7 +63,7 @@ test("two quick presses of Show a new code leave the wall display with the one c
   const code = await shownCode(wall);
   assert.equal(await listed.getAttribute("aria-label"), `Approve the wall display showing ${code}`);
 
-  pairingCodesLast(dataDirectory, 0);
+  pairingCodesLast(dataDirectory, 0, now());
   await wall.getByRole("heading", { name: "Pairing code expired" }).waitFor({ timeout: 15_000 });
   assert.equal(await wall.getByLabel("Server URL").count(), 0);
   // It waits for a press: it is not the packaged client's browser.
@@ -75,7 +75,7 @@ test("two quick presses of Show a new code leave the wall display with the one c
 });
 
 test("a press of Show a new code is not lost when the page learns at the same moment that the code expired", { timeout: 60_000 }, async (t) => {
-  const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t);
+  const { admin, wall, origin, setupCode, dataDirectory, now } = await unclaimedHousehold(t);
   await claimHousehold(admin, origin, setupCode);
   // The page's checks are answered when the test says so: that the code is gone, right behind the press.
   await wall.addInitScript(() => {
@@ -90,7 +90,7 @@ test("a press of Show a new code is not lost when the page learns at the same mo
   });
   await connect(wall, origin);
   const old = await shownCode(wall);
-  pairingCodesLast(dataDirectory, 0);
+  pairingCodesLast(dataDirectory, 0, now());
   await newCodeButton(wall).evaluate((button: HTMLElement) => {
     button.click();
     (window as unknown as { answerChecks: () => void }).answerChecks();
@@ -101,7 +101,7 @@ test("a press of Show a new code is not lost when the page learns at the same mo
 });
 
 test("in a browser without scripts, Check approval shows the warning in the code's last minute, and Show a new code replaces a code that lasts and one that expired", { timeout: 90_000 }, async (t) => {
-  const { admin, origin, setupCode, dataDirectory, certificates } = await unclaimedHousehold(t);
+  const { admin, origin, setupCode, dataDirectory, certificates, now } = await unclaimedHousehold(t);
   await claimHousehold(admin, origin, setupCode);
   const context = await launchTrustedFirefox(join(dataDirectory, "..", "without-scripts"), certificates.caPath, { javaScriptEnabled: false });
   try {
@@ -109,13 +109,13 @@ test("in a browser without scripts, Check approval shows the warning in the code
     await connect(wall, origin);
     const first = await shownCode(wall);
     await wall.getByText("If it does not, choose Check approval.").waitFor();
-    pairingCodesLast(dataDirectory, 55_000);
+    pairingCodesLast(dataDirectory, 55_000, now());
     await wall.getByRole("link", { name: "Check approval" }).click();
     await wall.getByRole("status").filter({ hasText: "This code expires in less than 1 minute." }).waitFor();
     await newCodeButton(wall).click();
     await wall.locator("output code").filter({ hasNotText: first }).waitFor();
     const second = await shownCode(wall);
-    pairingCodesLast(dataDirectory, 0);
+    pairingCodesLast(dataDirectory, 0, now());
     await wall.getByRole("link", { name: "Check approval" }).click();
     await wall.getByRole("heading", { name: "Pairing code expired" }).waitFor();
     await newCodeButton(wall).click();
@@ -126,7 +126,7 @@ test("in a browser without scripts, Check approval shows the warning in the code
 });
 
 test("at doubled text size in a window 320 CSS px wide, in both fonts a wall display is most often drawn in, the pairing code page with its warning and the page of an expired code keep everything of the sheet in the window and the text of each button inside it", { timeout: 60_000 }, async (t) => {
-  const { admin, wall, origin, setupCode, dataDirectory } = await unclaimedHousehold(t, { viewport: { width: 320, height: 640 }, textSize: 200 });
+  const { admin, wall, origin, setupCode, dataDirectory, now } = await unclaimedHousehold(t, { viewport: { width: 320, height: 640 }, textSize: 200 });
   await claimHousehold(admin, origin, setupCode);
   await connect(wall, origin);
   const assertFits = async (screen: string) => {
@@ -146,11 +146,11 @@ test("at doubled text size in a window 320 CSS px wide, in both fonts a wall dis
     }
   };
   await assertFits("pairing code");
-  pairingCodesLast(dataDirectory, 58_000);
+  pairingCodesLast(dataDirectory, 58_000, now());
   await wall.reload();
   await wall.getByRole("status").filter({ hasText: "This code expires in less than 1 minute." }).waitFor();
   await assertFits("pairing code about to expire");
-  pairingCodesLast(dataDirectory, 0);
+  pairingCodesLast(dataDirectory, 0, now());
   await wall.getByRole("heading", { name: "Pairing code expired" }).waitFor({ timeout: 15_000 });
   await assertFits("pairing code expired");
 });

@@ -105,7 +105,7 @@ test("a day that was scrolled is at its place after the browser loads the page a
 });
 
 test("a scrolled place is kept for the dates it was scrolled at: after midnight today's day view opens anew, and today's week view in the next week", { timeout: 150_000 }, async (t) => {
-  const { wall, open } = await household(t, wide);
+  const { wall, open, setTime } = await household(t, wide);
   // The server's clock alone, at 10 AM in America/Chicago.
   const at = (day: string) => Date.parse(`${day}T15:00:00Z`);
   const showsDate = async (day: string) => {
@@ -113,25 +113,21 @@ test("a scrolled place is kept for the dates it was scrolled at: after midnight 
     await settled(wall);
     return (await measured(wall)).scrollTop;
   };
-  t.mock.timers.enable({ apis: ["Date"], now: at(date) });
-  try {
-    await open("/wall/calendar?view=day");
-    await scrollTo(wall, 100);
-    t.mock.timers.setTime(at("2027-06-24"));
-    assert.equal(await showsDate("2027-06-24"), 0, "the next day");
-    await scrollTo(wall, 100);
-    await wall.reload();
-    assert.equal(await showsDate("2027-06-24"), 100, "the same day, loaded again");
+  setTime(at(date));
+  await open("/wall/calendar?view=day");
+  await scrollTo(wall, 100);
+  setTime(at("2027-06-24"));
+  assert.equal(await showsDate("2027-06-24"), 0, "the next day");
+  await scrollTo(wall, 100);
+  await wall.reload();
+  assert.equal(await showsDate("2027-06-24"), 100, "the same day, loaded again");
 
-    await open("/wall/calendar?view=week");
-    await scrollTo(wall, 100);
-    t.mock.timers.setTime(at("2027-06-26"));
-    assert.equal(await showsDate("2027-06-26"), 100, "the same week, on its Saturday");
-    t.mock.timers.setTime(at("2027-06-27"));
-    assert.equal(await showsDate("2027-06-27"), 0, "the next week");
-  } finally {
-    t.mock.timers.reset();
-  }
+  await open("/wall/calendar?view=week");
+  await scrollTo(wall, 100);
+  setTime(at("2027-06-26"));
+  assert.equal(await showsDate("2027-06-26"), 100, "the same week, on its Saturday");
+  setTime(at("2027-06-27"));
+  assert.equal(await showsDate("2027-06-27"), 0, "the next week");
 });
 
 test("without scripts the all-day events scroll away with the hours, so that every hour can be reached", { timeout: 60_000 }, async (t) => {

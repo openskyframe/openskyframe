@@ -30,7 +30,6 @@ test/stylesheet.test.ts
 test/text-size-fit.test.ts
 test/timed-region.test.ts
 test/upcoming-widget.test.ts
-test/walk-event-hours.test.ts
 test/wall-clock.test.ts
 test/wall-connection-chores.test.ts
 test/wall-connection-event-panel.test.ts

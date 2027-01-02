@@ -262,8 +262,10 @@ test("a series form and an occurrence form posted with a profile the household d
 test("a database from before occurrences had profiles is brought forward at start, and its recurrence exceptions are read back as changed occurrences with no profiles, with everything else as it was", async (t) => {
   const directory = privateDataDirectory(t);
   writeDatabase(directory, recordedDatabase("schema-version-8"));
+  // Months before the series, so that no widget beside the agenda shows it too.
+  const now = () => Date.parse("2027-01-14T18:00:00Z");
   const before = storedExceptions(directory);
-  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  const app = openAdministration({ directory, origin, now, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
 
