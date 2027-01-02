@@ -173,9 +173,9 @@ test("no markup, request-handling or browser source spells a wall display addres
 
 // The names by which a script reaches the browser's storage, timers, network and connectivity signals.
 const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setInterval|clearTimeout|clearInterval|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|navigator|onLine)\b|["'`](?:online|offline|storage)["'`]/g;
-// The only source that may use them: the connection module's browser adapters, the kiosk link's, the service worker, and the
+// The only source that may use them: the connection module's browser adapters, the kiosk link's, those that reckon the built-in screensaver's rounds, the service worker, and the
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
-const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts"];
+const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts", "browser/kiosk-link-browser.ts", "browser/falling-reckoner-browser.ts"];
 // Uses of one of the names that are not the browser's own: how long the HTTP server lets a socket stay idle, and how long a wall
 // display's password check waits its turn, the health command's pause before it asks the server again, how long a command waits for a line at its prompt, the
 // backup scheduler's wait for its next check, the waits of the packaged client's two programs that power the screen, and of its launcher, which watches over Firefox,

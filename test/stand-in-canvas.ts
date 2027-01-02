@@ -3,7 +3,7 @@
 // how much of it shows, from canvas to canvas, so that a test can say where a date or an entry is on the screen.
 // Words are bars of their colour, or strokes where there are pixels enough for them; corners are square, and shadows
 // are not drawn. A screen of full size need not have every pixel: see `every` in onStandInScreen.
-import type { Brush, PaintedCanvas, RunningScreensaver, ScreensaverStart } from "../src/browser/screensaver.ts";
+import type { Brush, PaintedCanvas, RunningScreensaver, ScreensaverStart, ScreenSize } from "../src/browser/screensaver.ts";
 
 type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
 type Colour = [r: number, g: number, b: number, a: number];
@@ -418,6 +418,14 @@ export class StandInCanvas implements PaintedCanvas {
   }
 }
 
+/** The canvas of a stand-in screen, for a picture that something else starts. See onStandInScreen. */
+export function standInScreen(size: ScreenSize, every = 1) {
+  Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
+  const [width, height] = [size.width, size.height].map((length) => Math.round(length * size.pixelRatio));
+  screen = { width, height, every };
+  return new StandInCanvas(width, height);
+}
+
 /**
  * Runs a screensaver on a stand-in screen, `pixelRatio` of its pixels to a CSS px, with stand-ins for the canvases it
  * makes. With `every`, one of so many of the screen's pixels is kept across, and down, and no words: each is what it is
@@ -425,10 +433,7 @@ export class StandInCanvas implements PaintedCanvas {
  * `Infinity` there are words and no pixels. Two screens in use at once are of the same size and keep the same.
  */
 export function onStandInScreen<Running extends RunningScreensaver>(screensaver: { start(options: ScreensaverStart): Running }, { size, every = 1, replaces = false, ...options }: Omit<ScreensaverStart, "canvas" | "notice" | "moved" | "replaces"> & { every?: number; replaces?: boolean }) {
-  Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
-  const [width, height] = [size.width, size.height].map((length) => Math.round(length * size.pixelRatio));
-  screen = { width, height, every };
-  const canvas = new StandInCanvas(width, height);
+  const canvas = standInScreen(size, every);
   const running = screensaver.start({ canvas, size, ...options, notice: { shown: false }, replaces, moved() {} });
   return { canvas, running, words: (share?: number) => canvas.shown(size.pixelRatio, share) };
 }

@@ -1571,7 +1571,7 @@ test("a pairing revoked while the page is dark powers the screen up first, and t
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);
   const names = Object.keys(inMemoryAdapters);
-  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryScreen", "inMemoryScreensaver"]);
+  assert.deepEqual(names.sort(), ["inMemoryInputs", "inMemoryLayer", "inMemoryPage", "inMemoryPlugin", "inMemoryReckoner", "inMemoryScreen", "inMemoryScreensaver"]);
   assert.deepEqual(names.filter((name) => wallScript.includes(name)), []);
   assert.doesNotThrow(() => linkBrowserScript("idle-display.ts"));
 });
