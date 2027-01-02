@@ -330,7 +330,8 @@ export function showEventTimeControls(page: EventTimePage) {
     });
 
     standInFor(endsAt, (name) => {
-      // Asked for with "Other", or needed because no length fits.
+      // Asked for with "Other", or needed because no length fits. It then stays until a length is chosen or "Other" is
+      // pressed: a step that reaches a length is on its way to the next, and would take the pressed button away.
       let asked = false;
       const fits = () => fittingLength(startsAt.value, endsAt.value);
       const row = make("div", "event-lengths");
@@ -359,11 +360,11 @@ export function showEventTimeControls(page: EventTimePage) {
         const fitting = fits();
         // Without a start no end is chosen either: the start, once it is, brings one.
         const ofItsOwn = !fitting && isLocalTime(startsAt.value);
-        const open = asked || ofItsOwn;
+        if (ofItsOwn) asked = true;
         for (const { length, button } of lengths) button.setAttribute("aria-pressed", String(length === fitting));
         other.setAttribute("aria-pressed", String(ofItsOwn));
-        other.setAttribute("aria-expanded", String(open));
-        own.hidden = !open;
+        other.setAttribute("aria-expanded", String(asked));
+        own.hidden = !asked;
         ends.textContent = ending();
         ends.classList.toggle("event-ends-early", !endsAfterStart());
       });
