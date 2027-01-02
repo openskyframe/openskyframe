@@ -105,6 +105,21 @@ test("a saved form's draft is forgotten and any other stays, one whose form is o
   assert.equal(session.getItem("openskyframe.wall.eventDrafts"), null);
 });
 
+test("once every draft is forgotten, as on a display whose pairing was revoked, the page keeps none any more, whatever is done to its form", () => {
+  const { session, drafts } = display();
+  drafts.keep({}, titled("Typed before"));
+  const form = addForm("2027-06-01");
+  const panel = openedPanel(drafts, form.fields);
+  form.type({ title: "Typed" });
+  drafts.forgetAll();
+  const stored = () => session.getItem("openskyframe.wall.eventDrafts");
+  assert.equal(stored(), null);
+  panel.submit();
+  assert.equal(stored(), null, "sent by the browser");
+  drafts.keep({}, titled("Typed"));
+  assert.equal(stored(), null, "kept as the panel closes");
+});
+
 test("what is not a draft is none, and a browser without session storage keeps none", () => {
   const { session, clock } = display();
   for (const broken of ["{", "null", '{"[\\"\\",\\"\\",\\"\\"]":{"units":["title"],"entries":[[1,2]],"keptAt":1}}']) {

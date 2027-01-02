@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
+import { firefox } from "playwright-core";
 import { startAdministrationServer } from "../src/server.ts";
 import {
-  containerAdapter, firefoxWallDisplay, InstallCheckFailure, installCheckFlows, installCheckFlowsFor, packagedClientFlows,
+  containerAdapter, failureReason, firefoxOutput, firefoxWallDisplay, InstallCheckFailure, installCheckFlows, installCheckFlowsFor, packagedClientFlows,
   readInstallCheckArguments, runInstallCheck, serviceAdapter, type InstallationAdapter,
 } from "./install-check.ts";
 import { testCertificates } from "./test-certificates.ts";
@@ -54,6 +55,43 @@ test("the install check fails at the health check when the server's certificate 
     (error) => error instanceof InstallCheckFailure && error.step === "the installation answers its health check"
       && /does not verify against the certificate authority/.test(error.message),
   );
+});
+
+test("a Firefox that does not launch is reported with what it wrote, its last lines, without control characters or the values in an address", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-launch-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const program = (name: string, script: string) => {
+    const path = join(directory, name);
+    writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return path;
+  };
+  // Started as the administrator's Firefox is and as the packaged client is (channel moz-firefox). No Firefox runs.
+  const failing = async (executablePath: string, channel?: string) => firefox.launchPersistentContext(join(directory, `profile-${Math.random()}`), {
+    executablePath, channel, headless: true, timeout: 3_000,
+  }).then(() => assert.fail("it launched"), (error: unknown) => error);
+
+  const ends = program("ends", `i=0; while [ $i -lt 60 ]; do echo "line $i"; i=$((i+1)); done
+printf '\\033[31mError: no display\\007\\033[0m at https://wall.test/wall?code=12345#connect=secret\\n' >&2; printf '%0999d\\n' 0 >&2; exit 3`);
+  for (const channel of [undefined, "moz-firefox"]) {
+    const error = await failing(ends, channel);
+    assert.equal(failureReason(error), "browserType.launchPersistentContext: Failed to launch the browser process.");
+    const output = firefoxOutput(error);
+    const lines = output.split("\n").slice(2);
+    assert.match(output, /^\nThe last of what Firefox wrote:\n/);
+    assert.equal(lines.length, 30);
+    assert.ok(lines.includes("  [err] Error: no display at https://wall.test/wall"), output);
+    assert.ok(lines.includes("  [out] line 59") && !lines.includes("  [out] line 0"), output);
+    assert.match(output, /exitCode=3/);
+    assert.ok(lines.every((line) => line.length <= 310), "a long line is cut");
+    assert.doesNotMatch(output.replaceAll("\n", ""), /[\u0000-\u001f\u007f-\u009f]/);
+  }
+
+  const hangs = await failing(program("hangs", "echo 'waiting for a lock' >&2; exec sleep 20"));
+  assert.equal(failureReason(hangs), "browserType.launchPersistentContext: Timeout 3000ms exceeded.");
+  assert.equal(firefoxOutput(hangs), "\nThe last of what Firefox wrote:\n  [err] waiting for a lock");
+  assert.equal(firefoxOutput(await failing(program("silent", "exec sleep 20"))), "\nFirefox wrote nothing.");
+
+  assert.equal(firefoxOutput(new Error("locator.waitFor: Timeout 100ms exceeded.\nCall log:\n  - [pid=1][err] the household's words")), "");
 });
 
 test("the install check, run as a command, fails when certificate verification is turned off", async (t) => {

@@ -1490,6 +1490,7 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   /* The chosen half of the day, length or day of the month, whose filling is not drawn. */
   .event-time-control button[aria-pressed="true"] { border-width: 4px; }
+  .event-ends-early { border: 1px solid; }
   :root { --wash: none; --rim: none; --glass: var(--glass-opaque); --glass-backdrop: none; --frosted: var(--frosted-opaque); --frosted-backdrop: none;
     --panel: var(--panel-opaque); --dim: var(--color-background); --behind: none; }
   :is(${glass}, .widget, ${panel}) { outline: 1px solid; outline-offset: -1px; }

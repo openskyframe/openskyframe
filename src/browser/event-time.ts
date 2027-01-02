@@ -19,6 +19,9 @@ export const eventLengths = [
   { minutes: 90, says: "1½ hours" }, { minutes: 120, says: "2 hours" }, { minutes: 180, says: "3 hours" },
 ];
 
+/** The length a new event opens with, in minutes. */
+const usualLength = 60;
+
 /** A time's calendar date and its minutes since midnight, or undefined for text that is no time. */
 function partsOf(value: string) {
   const [, date, hour, minute] = dayAndTime.exec(value) ?? [];
@@ -102,22 +105,31 @@ export function saidDay(date: string) {
 
 export type TimedEventTimes = {
   /** The "Start" field. Its value is a time, or something else while a person is changing it. */
-  startsAt: { value: string; addEventListener(type: "change" | "input", listener: () => void): void };
-  endsAt: { value: string };
+  startsAt: { value: string; defaultValue: string; addEventListener(type: "change" | "input", listener: () => void): void };
+  endsAt: { value: string; defaultValue: string };
   /** Calls the listener each time the page is shown, including when the browser restores it with its fields filled. */
   whenPageShown(listener: () => void): void;
 };
 
-/** Moves a timed event's end with its start, so that the event keeps its length. An end that is not after the start stays. */
+/**
+ * Moves a timed event's end with its start, so that the event keeps its length. An end that is not after the start stays.
+ * A form shown with no start, as a draft can hold, has no length to keep: the start it is given comes with the length that
+ * the server rendered, or else with the usual one.
+ */
 export function keepEventLength({ startsAt, endsAt, whenPageShown }: TimedEventTimes) {
-  // The start the end was last measured from. An emptied or half-typed start does not replace it.
+  // The start the end was last measured from. One that is emptied or half typed meanwhile does not replace it.
   let knownStart = startsAt.value;
   function readStart() {
-    if (isLocalTime(startsAt.value)) knownStart = startsAt.value;
+    knownStart = startsAt.value;
+  }
+
+  function renderedLength() {
+    const length = minutesBetween(startsAt.defaultValue, endsAt.defaultValue);
+    return length !== undefined && length > 0 ? length : usualLength;
   }
 
   function moveEnd() {
-    const length = minutesBetween(knownStart, endsAt.value);
+    const length = isLocalTime(knownStart) ? minutesBetween(knownStart, endsAt.value) : renderedLength();
     if (!isLocalTime(startsAt.value)) return;
     knownStart = startsAt.value;
     if (length !== undefined && length > 0) endsAt.value = localTimeAfter(startsAt.value, length) ?? endsAt.value;

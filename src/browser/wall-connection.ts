@@ -476,6 +476,11 @@ export type WallPage = {
   /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
   goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
+  /**
+   * Forgets every event draft this window keeps, and keeps none from now on: the pairing was revoked. The page does so
+   * itself before it leaves, since the script of the pairing page comes after that page is shown, or not at all.
+   */
+  forgetDrafts(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
 };

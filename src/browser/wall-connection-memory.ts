@@ -315,6 +315,7 @@ export function inMemoryPage(
 ) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
+  let draftsForgotten = false;
   let revealed = false;
   let revealUndertaken = false;
   let notShown = false;
@@ -382,7 +383,7 @@ export function inMemoryPage(
         calendarRevision,
         showCalendar({ title }) { panel.calendar = title; tell("show " + title + " behind"); },
         hideCalendar() { panel.calendar = undefined; tell("show nothing behind"); },
-        keepDraft(sent) { Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
+        keepDraft(sent) { if (!draftsForgotten) Object.assign(panel, { keptDraft: { ...form.fields }, keptAsSent: sent !== undefined }); },
         discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because === "gone" ? "every draft of what is gone" : because ? "every draft of the event" : "this draft" }); },
         close() { revealed = false; panel.closed = true; tell("close panel"); },
         onDismiss(listener) { dismissListeners.push(listener); },
@@ -497,6 +498,7 @@ export function inMemoryPage(
     showReadOnly(calendar) { revealed = false; readOnly = calendar; tell("show read-only " + calendar.title); },
     goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },
+    forgetDrafts() { draftsForgotten = true; panel.keptDraft = undefined; },
     listen(listener) { listeners.push(listener); },
   };
   return {
@@ -546,6 +548,8 @@ export function inMemoryPage(
     instructions,
     /** The calendar the page shows for reading only, in place of its own. Undefined while it shows none. */
     readOnly: () => readOnly,
+    /** Whether the page was told to forget every event draft of the window, and so keeps none any more. */
+    draftsForgotten: () => draftsForgotten,
     /** Whether the household can see the view. */
     revealed: () => revealed,
     /** Whether a calendar view says that its calendar is not shown, in place of the calendar. */

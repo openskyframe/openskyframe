@@ -228,6 +228,8 @@ function isDraft(value: unknown): value is KeptDraft {
 }
 
 export function eventDrafts({ clock, session }: DraftKeeping) {
+  let keepsNone = false;
+
   /** The occurrence a series form was reached from does not tell its draft from another of that series. */
   const keyOf = ({ event = "", occurrence = "", scope = "" }: DraftSubject) =>
     JSON.stringify([event, scope === "series" ? "" : occurrence, scope]);
@@ -263,6 +265,7 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     },
     /** `sent`: the browser is sending the form, and the page that answers says whether it was saved. */
     keep(subject: DraftSubject, draft: Draft, sent = false) {
+      if (keepsNone) return;
       write(read().set(keyOf(subject), { ...draft, keptAt: clock.now(), sent }));
     },
     forget(subject: DraftSubject) {
@@ -290,6 +293,10 @@ export function eventDrafts({ clock, session }: DraftKeeping) {
     forgetSent() {
       write(new Map([...read()].filter(([, { sent }]) => !sent)));
     },
-    forgetAll() { write(new Map()); },
+    /** The display has no access any more: every draft is forgotten, and this page keeps none from now on, whatever its form is told yet. */
+    forgetAll() {
+      keepsNone = true;
+      write(new Map());
+    },
   };
 }
