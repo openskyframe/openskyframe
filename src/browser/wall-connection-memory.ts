@@ -6,7 +6,7 @@ import type { IdleSettings } from "./idle-settings.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, EventPanel, FormState, FormView, LayoutEditorState, LayoutEditorView, PanelDismissal, PressedLink,
   ChoresView, ListsConfirmationView, MealPlanView, WallClock, WallIdleness, WallNetwork, WallPage, WallPageEvent, ReadOnlyCalendar, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -270,8 +270,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "hide everything", "reload", "go to <address>",
  * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
- * "submit natively" on a form, "show editor" on the layout editor, "show read-only <title>" and "say not shown" on a calendar view, and
- * "say connection lost" on any other page.
+ * "submit natively" on a form, "show editor" on the layout editor, "show read-only <title>" and "say not shown" on a calendar view,
+ * "say connection lost" on any other page, and "say unreachable" on one that says either. "open <address>" is a link's page.
  * On an event panel: "show <title> behind", "show nothing behind" and "close panel".
  */
 export type PageInstruction = string;
@@ -323,6 +323,9 @@ export function inMemoryPage(
   let idleSettings = statedIdleSettings;
   let screen: DisconnectedScreen | undefined;
   let readOnly: ReadOnlyCalendar | undefined;
+  const linkListeners: ((pressed: PressedLink) => boolean)[] = [];
+  const tried = new Set<string>();
+  const showTrying = (link: string, trying: boolean) => { if (trying) tried.add(link); else tried.delete(link); };
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
     instructions.push(instruction);
@@ -386,6 +389,7 @@ export function inMemoryPage(
         discardDraft(because) { Object.assign(panel, { keptDraft: undefined, discarded: because === "gone" ? "every draft of what is gone" : because ? "every draft of the event" : "this draft" }); },
         close() { revealed = false; panel.closed = true; tell("close panel"); },
         onDismiss(listener) { dismissListeners.push(listener); },
+        showTrying(trying) { showTrying("the panel's way out", trying); },
       },
     };
   }
@@ -491,6 +495,8 @@ export function inMemoryPage(
     undertakeReveal() { revealUndertaken = true; },
     sayCalendarNotShown() { notShown = true; revealed = false; readOnly = undefined; tell("say not shown"); },
     sayConnectionLost() { connectionLost = true; revealed = false; panel.calendar = undefined; tell("say connection lost"); },
+    sayServerUnreachable() { if (notShown || connectionLost) tell("say unreachable"); },
+    onLinkPress(listener) { linkListeners.push(listener); },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide"); },
     hideEverything() { revealed = false; readOnly = undefined; panel.calendar = undefined; tell("hide everything"); },
@@ -506,6 +512,18 @@ export function inMemoryPage(
     editor,
     /** The household closes the event panel: with Cancel, or with Escape or a press outside it. */
     dismiss(dismissal: PanelDismissal) { for (const listener of dismissListeners) listener(dismissal); },
+    /**
+     * The household presses a link to another wall page. Returns whether the browser opens it there and then: the page
+     * can take the press, and open the link later or not at all.
+     */
+    pressLink(url: string) {
+      const open = () => { tell("open " + url); happens("about to leave"); };
+      if (linkListeners.some((listener) => listener({ url, open, showTrying: (trying) => showTrying(url, trying) }))) return false;
+      open();
+      return true;
+    },
+    /** The links that show that they are being tried, by address, and "the panel's way out" for that of an event panel. */
+    tried: () => [...tried],
     /** The household presses the series review's Cancel, which the browser posts. */
     pressCancelPost() {
       if (form.shown?.awaitsServer || form.shown?.isSending) return;
