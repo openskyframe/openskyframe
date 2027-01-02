@@ -242,3 +242,41 @@ test("with its service worker refused and the server stopped a pressed link, and
   await wall.keyboard.press("Escape");
   await event(wall, "Dentist").waitFor();
 });
+
+test("with its service worker refused and the server stopped an event form opened from the week says as it is closed that the connection is lost, and has what was typed again once the server is back", { timeout: 120_000 }, async (t) => {
+  const { wall, other, origin, stopServer, restartServer } = await wallWithDentist(t);
+  await refuseServiceWorker(wall, other);
+  const week = "/wall/calendar?view=week&date=2027-06-09";
+  const viewport = wall.viewportSize()!;
+  const typed = "Dentist, 4 pm";
+  const title = wall.getByLabel("Title");
+  for (const [what, close] of Object.entries({
+    Escape: () => wall.keyboard.press("Escape"),
+    "a press outside": () => wall.touchscreen.tap(viewport.width - 8, viewport.height - 8),
+    Cancel: () => wall.getByRole("link", { name: "Cancel", exact: true }).tap(),
+  })) {
+    await wall.goto(origin + week);
+    await wall.locator("main").getByRole("link", { name: /Dentist/ }).first().tap();
+    const checked = firstCheck(wall);
+    await wall.getByRole("link", { name: "Edit", exact: true }).tap();
+    await (await checked).finished();
+    await wall.waitForLoadState("networkidle");
+    assert.equal(new URL(wall.url()).searchParams.get("view"), "week", "the form was opened from the week");
+    assert.equal(await title.inputValue(), "Dentist", what);
+    await title.fill(typed);
+
+    await stopServer();
+    await close();
+    await connectionLost(wall).waitFor();
+    assert.equal(await wall.getByRole("main").getByRole("status").innerText(), "The local server is unreachable.", what);
+    assert.equal(await title.count(), 0, what);
+
+    await restartServer();
+    await wall.clock.runFor(4_000);
+    await wall.getByText("What you typed before is back.").waitFor();
+    assert.deepEqual([await title.inputValue(), await title.isVisible()], [typed, true], what);
+    // With the server there Cancel discards it, so that the next round begins with the event as it is.
+    await wall.getByRole("link", { name: "Cancel", exact: true }).tap();
+    await wall.waitForURL(origin + week);
+  }
+});
