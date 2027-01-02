@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changeLasts, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
 import { heapFrom } from "../src/browser/falling-motion.ts";
+import { answersWithin, workerOrPage } from "../src/browser/falling-reckoner.ts";
 import { mostSteps, reckonRound, type GivenRound } from "../src/browser/falling-round.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage, inMemoryReckoner, inMemoryScreen } from "../src/browser/idle-display-memory.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
@@ -18,14 +19,15 @@ const noon = Date.UTC(2027, 5, 10, 17);
 const titles = june.days.flatMap(({ events }) => events.map(({ title }) => title));
 const pieces = [...titles, ...Array.from({ length: 30 }, (_, at) => String(at + 1))];
 
-/** A wall display whose screensaver, Falling pieces, has just started, and the worker that reckons its rounds. */
-function idle(reckoner = inMemoryReckoner({ waits: true })) {
+/** A live page whose screensaver, Falling pieces, has just started, the worker that reckons its rounds, and the page that does when the worker does not. */
+function idle() {
   const clock = inMemoryClock(noon);
+  const [reckoner, onPage] = [inMemoryReckoner({ waits: true }), inMemoryReckoner({ waits: true })];
   const [inputs, shown, layer] = [inMemoryInputs(), inMemoryPage({ calendar: june }), inMemoryLayer()];
   shown.follow(clock);
   let canvas: StandInCanvas | undefined;
   const idleness = startIdleDisplay({
-    clock, storage: inMemoryStorage(), session: inMemoryStorage(), inputs, screen: inMemoryScreen(), screensaver: fallingPieces(reckoner),
+    clock, storage: inMemoryStorage(), session: inMemoryStorage(), inputs, screen: inMemoryScreen(), screensaver: fallingPieces(workerOrPage(reckoner, onPage, clock)),
     page: { ...shown, theme: () => themeOf("light") },
     layer: { ...layer, cover() { return { ...layer.cover(), canvas: canvas = standInScreen(layer.size(), Infinity) }; } },
   });
@@ -43,7 +45,7 @@ function idle(reckoner = inMemoryReckoner({ waits: true })) {
   const home = places();
   assert.equal(home.size, pieces.length);
   const wall = {
-    clock, inputs, page: shown, layer, idleness, reckoner, places,
+    clock, inputs, page: shown, layer, idleness, reckoner, onPage, places,
     words: (share = 0) => (canvas?.shown(1, share) as Words[]).map(({ text }) => text),
     /** How many pieces are not in the place that they have on the page, or are gone. */
     away: () => {
@@ -116,7 +118,7 @@ test("the next round is reckoned while the present one runs, and begins with no 
   assert.ok(longest > 4 && longest < 25, `${longest} s`);
 });
 
-test("when the worker fails or finds no round within its steps, the calendar stays whole, says nothing of it, and the next numbers are tried", () => {
+test("when no round is found within its steps, the calendar stays whole, says nothing of it, and the next numbers are tried", () => {
   const wall = idle();
   wall.draws(openingLasts + 1);
   const before = wall.words();
@@ -134,7 +136,7 @@ test("when the worker fails or finds no round within its steps, the calendar sta
   assert.ok(wall.away() > 0.9 * pieces.length, `${wall.away()}`);
 });
 
-test("a worker that always fails is not asked again with every frame", () => {
+test("with a round that is never found, the worker is not asked again with every frame", () => {
   const wall = idle();
   for (let second = 0; second < 300; second++) {
     wall.draws(1);
@@ -179,7 +181,7 @@ test("a change reaches the screen though no round is ever found: what is added c
   wall.draws(10);
   wall.reckoner.answers();
   wall.draws(heapFrom);
-  assert.ok(wall.reckoner.asked().find(({ pieces }) => pieces.some(({ id }) => id.includes("new"))));
+  assert.ok(wall.reckoner.asked().find(({ pieces }) => pieces.length > wall.reckoner.asked()[0].pieces.length));
   assert.notEqual(wall.away(), 0);
 });
 
@@ -235,6 +237,154 @@ test("a window of another size has the calendar whole at once, and the round beg
   wall.reckoner.answers();
   wall.draws(heapFrom);
   assert.notEqual(wall.away(), 0);
+});
+
+test("with no worker to be had, as when the server is gone, the page reckons each round itself, and the pieces go on falling", () => {
+  const wall = idle();
+  wall.draws(openingLasts - 3);
+  for (let round = 0; round < 3; round++) {
+    assert.deepEqual([wall.reckoner.open(), wall.onPage.open()], [1, 0]);
+    wall.reckoner.breaks();
+    assert.deepEqual([wall.reckoner.open(), wall.onPage.open()], [0, 1]);
+    wall.onPage.answers();
+    // To the end of the round, when all are back.
+    let away = 0;
+    for (let second = 0; second < 300 && (away === 0 || wall.away() > 0); second++) {
+      wall.draws(1);
+      away = Math.max(away, wall.away());
+    }
+    assert.ok(away > 0.9 * pieces.length, `round ${round}: ${away}`);
+    assert.equal(wall.away(), 0);
+  }
+  assert.deepEqual(wall.onPage.asked(), wall.reckoner.asked().slice(0, 3));
+});
+
+test("with no worker to be had, a change in a round that runs comes all the same, reckoned on the page", () => {
+  const wall = idle();
+  wall.draws(openingLasts - 3);
+  wall.reckoner.breaks();
+  wall.onPage.answers();
+  wall.draws(3 + 15);
+  wall.reckoner.breaks();
+  wall.onPage.answers();
+  wall.idleness.showCalendar(replyWith(withNewEvent));
+  for (let second = 0; second < 20; second++) {
+    wall.draws(1);
+    wall.reckoner.breaks();
+    wall.onPage.answers();
+  }
+  assert.equal(wall.reckoner.asked().filter(({ underWay }) => underWay).length, 1);
+  wall.draws(changeLasts);
+  assert.ok(wall.words().includes("New event"));
+});
+
+for (const [name, first] of [["the page", "onPage"], ["the worker, late", "reckoner"]] as const) {
+  test(`a worker that neither answers nor fails has the page reckon as well after a while, and whichever is first gives the round: ${name}`, () => {
+    const wall = idle();
+    wall.draws(openingLasts + 1);
+    wall.clock.advance(answersWithin - 1);
+    assert.deepEqual([wall.reckoner.open(), wall.onPage.open()], [1, 0]);
+    wall.clock.advance(1);
+    assert.deepEqual([wall.reckoner.open(), wall.onPage.open()], [1, 1]);
+    wall.staysWhole(1);
+    wall[first].answers();
+    wall.draws(0.1);
+    // Neither goes on with what the other has done. The worker has the next round now.
+    assert.deepEqual([wall.reckoner.open(), wall.onPage.open()], [1, 0]);
+    assert.deepEqual(wall.reckoner.asked().map(({ round }) => round), [0, 1]);
+    wall.draws(2 * heapFrom);
+    assert.ok(wall.away() > 0.9 * pieces.length, `${wall.away()}`);
+  });
+}
+
+test("a worker that answers in time leaves the page nothing to reckon, and a touch leaves neither anything", () => {
+  const wall = idle();
+  wall.draws(openingLasts - 3);
+  wall.reckoner.answers();
+  wall.draws(3 + 15);
+  wall.reckoner.answers();
+  wall.clock.advance(answersWithin);
+  assert.deepEqual(wall.onPage.asked(), []);
+  for (const fails of [true, false]) {
+    const touched = idle();
+    touched.draws(openingLasts - 3);
+    if (fails) touched.reckoner.breaks();
+    else touched.clock.advance(answersWithin);
+    assert.equal(touched.onPage.open(), 1);
+    touched.inputs.press().lift();
+    assert.deepEqual([touched.reckoner.open(), touched.onPage.open()], [0, 0]);
+    // Nor does one that is not wanted any more begin.
+    const early = idle();
+    early.draws(openingLasts - 3);
+    early.inputs.press().lift();
+    early.reckoner.breaks();
+    early.clock.advance(answersWithin);
+    assert.deepEqual(early.onPage.asked(), []);
+  }
+});
+
+test("nothing that is written on the calendar is sent to be reckoned, neither for a round nor for a change of it", () => {
+  const wall = idle();
+  wall.draws(openingLasts - 3);
+  wall.reckoner.answers();
+  wall.draws(3 + 15);
+  wall.reckoner.answers();
+  wall.idleness.showCalendar(replyWith(withNewEvent));
+  wall.draws(1.5);
+  const asked = wall.reckoner.asked();
+  assert.deepEqual(asked.map(({ round, underWay }) => [round, underWay !== undefined]), [[0, false], [1, false], [0, true]]);
+  const words = (value: unknown): string[] => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(words) : [];
+  assert.deepEqual(new Set(words(asked)), new Set(["date", "entry", "more"]));
+  // A piece has the number in the change that it has in the round, and no two have the same.
+  const [round, , change] = asked.map(({ pieces }) => pieces);
+  const at = ({ place: { x }, dayIndex }: typeof round[number]) => `${dayIndex} ${x}`;
+  const same = (data: typeof round) => data.filter(({ kind, dayIndex }) => kind === "date" && dayIndex > 14).map((piece) => [at(piece), piece.id]);
+  assert.deepEqual(same(change), same(round));
+  assert.equal(new Set(change.map(({ id }) => id)).size, change.length);
+  const known = new Set(round.map(({ id }) => id));
+  assert.equal(change.filter(({ id }) => !known.has(id)).length, 1);
+});
+
+test("a change that is not wanted any more takes its reckoning with it, and the next round of the calendar before is not reckoned beside it", () => {
+  for (const ends of [
+    (wall) => wall.idleness.showCalendar(replyWith(june.days)),
+    (wall) => wall.inputs.press().lift(),
+    (wall) => { wall.layer.resizeTo({ width: 1700, height: 1080, pixelRatio: 1 }); wall.page.resize(); },
+  ] as ((wall: ReturnType<typeof idle>) => void)[]) {
+    const wall = idle();
+    wall.draws(openingLasts - 3);
+    wall.reckoner.answers();
+    wall.draws(3 + 15);
+    assert.deepEqual(wall.reckoner.asked().map(({ round }) => round), [0, 1]);
+    wall.idleness.showCalendar(replyWith(withNewEvent));
+    wall.draws(1.5);
+    // That of round 1 has ended, and that of the change is under way.
+    assert.equal(wall.reckoner.asked().length, 3);
+    assert.equal(wall.reckoner.open(), 1);
+    ends(wall);
+    assert.equal(wall.reckoner.open(), 0);
+  }
+});
+
+test("a change whose round never comes is asked for again and again, and at most about half a minute passes in between", () => {
+  const wall = idle();
+  wall.draws(openingLasts - 3);
+  wall.reckoner.answers();
+  wall.draws(3 + 15);
+  wall.reckoner.answers();
+  wall.idleness.showCalendar(replyWith(withNewEvent));
+  const asked = () => wall.reckoner.asked().filter(({ underWay }) => underWay).length;
+  const at: number[] = [];
+  // Rounds are reckoned, and changes are not.
+  for (let second = 0; second < 600; second++) {
+    const before = asked();
+    wall.draws(1);
+    if (asked() > before) at.push(second);
+    if (!wall.reckoner.asked().at(-1)?.underWay) wall.reckoner.answers();
+  }
+  const waits = at.slice(1).map((second, index) => second - at[index]);
+  assert.ok(at.length > 6, at.join(" "));
+  assert.ok(waits.filter((wait) => wait > 30 && wait < 36).length >= 2, waits.join(" "));
 });
 
 /** Reckons a round, as far as a machine gets before it turns to something else each time. */

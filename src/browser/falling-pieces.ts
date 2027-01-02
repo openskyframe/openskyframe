@@ -233,8 +233,11 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
    * Has a round reckoned, all of whose pieces it has looked at. With one under way it goes on from a bin of that, on the
    * same paths and no faster, and takes its place as the front of a change goes. Each time that there was none the lots are others.
    */
-  function reckon(round: number, failed: number, underWay?: ReckonedRound & { from: number }) {
+  function reckon(round: number, failed: number, underWay?: ReckonedRound & { from: number; pieces: readonly Piece[] }) {
     const { month: { pieces }, home, edges } = scene;
+    // What is written on the calendar is in the name of a piece, so what reckons gets a number for it: that of the round under way for one that is in it.
+    const numbers = new Map(underWay?.falls.map(({ id, index }) => [underWay.pieces[index].id, id]));
+    let free = Math.max(-1, ...numbers.values());
     const { width, height } = size;
     return reckoner.reckon({
       round, seed: round + failed * 1009,
@@ -242,7 +245,7 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
         const sizes = sizesOf(piece);
         const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
         return {
-          id: piece.id, kind: piece.kind, dayIndex: piece.dayIndex, ...sizes, lane: lane < 0 ? undefined : lane,
+          id: numbers.get(piece.id) ?? ++free, kind: piece.kind, dayIndex: piece.dayIndex, ...sizes, lane: lane < 0 ? undefined : lane,
           // Of a piece that is smaller once loose, what is left of it has the same upper left corner.
           place: { x: home.x + piece.x + sizes.width / 2, y: home.y + piece.y + sizes.height / 2 },
         };
@@ -252,7 +255,7 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
       // The more a month holds, the longer it stands whole, and lies in its heap.
       least: limited(1.2 + data.days.reduce((sum, { events }) => sum + events.length, 0) / 14, 1.2, 2.4),
       most: data.view === "month" ? mostInASecond : mostInOtherViews,
-      underWay, steps: mostSteps(pieces.length),
+      underWay: underWay && { falls: underWay.falls, counts: underWay.counts, seconds: underWay.seconds, from: underWay.from }, steps: mostSteps(pieces.length),
     });
   }
 
@@ -323,8 +326,9 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
     const { from, at } = changeBegins();
     // It took so long that this part has no time left for it.
     if (!(at + changeLasts < partEnds())) return dropComing();
-    const { round, falls, counts, seconds: paced } = part;
-    inPicture(next, () => { next.reckoning = reckon(round, next.late, { falls, counts, seconds: paced, from }); });
+    const { round, ...underWay } = part;
+    const { pieces } = scene.month;
+    inPicture(next, () => { next.reckoning = reckon(round, next.late, { ...underWay, from, pieces }); });
     next.at = at;
   }
 
@@ -384,7 +388,7 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
    */
   function prepareChange() {
     if (!part.stands && !(changeBegins().at + changeLasts < partEnds())) return;
-    // What is reckoned of the next round is not that of the calendar that comes.
+    // What is reckoned of the next round is not that of the calendar that comes. Until the change is over no other is asked for.
     dropAhead();
     const next = { ...latest, wordless: new Set<string>(), scene, bigClock, part };
     inPicture(next, () => {
@@ -409,7 +413,6 @@ function startFallingPieces(reckoner: RoundReckoner, { canvas, size, data, now, 
     before = { data, theme, wordless, scene, bigClock, part, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: next.at ?? shownAt };
     ({ data, theme, wordless, scene, bigClock, part } = next);
     coming = undefined;
-    dropAhead();
     // What was told since the change was begun can have taken words away.
     takeWordsOff(latest.data);
     waits = toChange();

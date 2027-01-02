@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { inScopeOfItsOwn, linkBrowserScript } from "./browser-script.ts";
 import { pairingCodeWarning } from "./browser/pairing-approval.ts";
-import { wallConnectPath, wallNewPairingCodePath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
+import { wallConnectPath, wallFallingWorkerPath, wallNewPairingCodePath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import type { CalendarFallbackPage } from "./browser/calendar-fallback.ts";
 import type { FormFallbackPage } from "./browser/form-fallback.ts";
 import { calendarNotShownParts, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -49,12 +50,14 @@ export function pairingCodeExpiredPage(error?: PageError) {
     </form>`, wallScriptPath);
 }
 
-// Every live wall page runs the same script: the small page behaviours and the connection module, which are browser
-// source (ADR-0013), linked together with the line that hands them the page.
-export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstartWallPage(globalThis);\n";
-
 /** The worker that reckons the rounds of the built-in screensaver for a live wall page (ADR-0025). */
 export const fallingWorkerScript = linkBrowserScript("falling-round.worker.ts") + "\nreckonForPage(self);\n";
+/** Says which worker it is. A page that is held under the picture while the server is updated asks for the one it knows, and gets no other. */
+export const fallingWorkerVersion = createHash("sha256").update(fallingWorkerScript).digest("hex").slice(0, 16);
+
+// Every live wall page runs the same script: the small page behaviours and the connection module, which are browser
+// source (ADR-0013), linked together with the line that hands them the page.
+export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + `\nstartWallPage(globalThis, ${JSON.stringify(`${wallFallingWorkerPath}?version=${fallingWorkerVersion}`)});\n`;
 
 /**
  * What an event form's page runs besides, from before its form: it shows the form when the wall script did not get as

@@ -28,14 +28,14 @@ function monthByLot(next: () => number, screen: Screen, dense = false) {
   const [width, column] = [205 * scale, 225 * scale];
   const pieces: FallingPiece[] = [];
   const edges: Edges[] = [];
-  const add = (id: string, kind: FallingPiece["kind"], dayIndex: number, wide: number, high: number, down: number) => {
+  const add = (id: number, kind: FallingPiece["kind"], dayIndex: number, wide: number, high: number, down: number) => {
     const place = { x: (dayIndex % 7 + 0.5) * column + (screen.width - 7 * column) / 2, y: (Math.floor(dayIndex / 7) + 0.6) * screen.height / 5.5 + down };
     pieces.push({ id, kind, dayIndex, width: wide, height: high, place, lane: kind === "date" || next() < 0.2 ? undefined : forOne ? 1 : Math.floor(next() * 3) });
     edges.push({ along: high * (1 + next() * written), across: wide * (1 + next() * written / 2) });
   };
   for (let day = 0; day < 31; day++) {
-    add(`${day}`, "date", day, 48 * scale, 48 * scale, 0);
-    for (let entry = 0; entry < perDate; entry++) if (next() < 0.9) add(`${day} ${entry} ${Math.round(tall)}`, "entry", day, width, tall * scale, (56 + entry * (tall + 4)) * scale);
+    add(day * 1e6, "date", day, 48 * scale, 48 * scale, 0);
+    for (let entry = 0; entry < perDate; entry++) if (next() < 0.9) add(day * 1e6 + (entry + 1) * 1000 + Math.round(tall), "entry", day, width, tall * scale, (56 + entry * (tall + 4)) * scale);
   }
   return { pieces, edges };
 }

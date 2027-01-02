@@ -266,7 +266,7 @@ export function inMemoryPlugin({ takes = {} }: { takes?: Partial<PluginTakes> } 
  * only when a test says so. What goes in and out is copied as a worker's messages are, which fails for anything but plain values.
  */
 export function inMemoryReckoner({ waits = false }: { waits?: boolean } = {}) {
-  const asked: { given: GivenRound; outcome?: ReckonedRound | "none"; stopped: boolean }[] = [];
+  const asked: { given: GivenRound; fails?: () => void; outcome?: ReckonedRound | "none"; stopped: boolean }[] = [];
   function answer(one: (typeof asked)[number], outcome?: "none") {
     if (one.stopped) return;
     const work = reckonRound(one.given);
@@ -275,8 +275,8 @@ export function inMemoryReckoner({ waits = false }: { waits?: boolean } = {}) {
     one.outcome = outcome ?? (step.done ? structuredClone(step.value) : undefined);
   }
   const reckoner: RoundReckoner = {
-    reckon(given) {
-      const one: (typeof asked)[number] = { given: structuredClone(given), stopped: false };
+    reckon(given, fails) {
+      const one: (typeof asked)[number] = { given: structuredClone(given), fails, stopped: false };
       // One that answers at once keeps nothing, as a worker that has ended does.
       if (waits) asked.push(one);
       else answer(one);
@@ -291,7 +291,14 @@ export function inMemoryReckoner({ waits = false }: { waits?: boolean } = {}) {
     open: () => open().length,
     /** It is done with what it was asked last. */
     answers() { for (const one of open()) answer(one); },
-    /** It failed, or found no round. */
+    /** It found no round. */
     fails() { for (const one of open()) answer(one, "none"); },
+    /** It cannot reckon, as a worker whose script does not arrive. */
+    breaks() {
+      for (const one of open()) {
+        one.stopped = true;
+        one.fails?.();
+      }
+    },
   };
 }

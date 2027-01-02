@@ -124,7 +124,11 @@ test("the month view, the install check and the certificate setup are a group of
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
-  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-reckoning.test.ts", "test/browser/idle-server-lost.test.ts"]);
+  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts", "test/browser/idle-server-lost.test.ts"]);
+  // Its rounds go on for minutes of the picture with the server stopped (#573).
+  const reckoning = groupOf("test/browser/idle-reckoning.test.ts");
+  assert.ok(reckoning);
+  assert.deepEqual(filesOf(reckoning), ["test/browser/idle-reckoning.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
   assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-picture-look.test.ts", "test/browser/idle-settings.test.ts"]);

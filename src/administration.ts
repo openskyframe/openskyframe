@@ -68,7 +68,7 @@ import { pageStyleSources, statingAppearance, statingIdleSettings, stylesheetFir
 import { profilesShown, readProfileFilterChange, showsEveryone } from "./profile-filter.ts";
 import { screensaverFrame } from "./screensaver-frame.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
-import { calendarFallbackScript, connectDisplayPage, fallingWorkerScript, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { calendarFallbackScript, connectDisplayPage, fallingWorkerScript, fallingWorkerVersion, formFallbackScript, pairingCodeExpiredPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
@@ -2333,6 +2333,7 @@ export function openAdministration({
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
     }
     if (request.method === "GET" && path === wallFallingWorkerPath) {
+      if (url.searchParams.get("version") !== fallingWorkerVersion) return new Response(null, { status: 404, headers });
       return new Response(fallingWorkerScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8", "Content-Security-Policy": "default-src 'none'" } });
     }
     if (request.method === "GET" && path === wallSnapshotWorkerPath) {

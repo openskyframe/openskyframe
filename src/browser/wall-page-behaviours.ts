@@ -10,7 +10,8 @@ import { keepEventLength } from "./event-time.ts";
 import { showEventTimeControls } from "./event-time-control.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { fallingPieces } from "./falling-pieces.ts";
-import { workerReckoner } from "./falling-reckoner-browser.ts";
+import { workerOrPage } from "./falling-reckoner.ts";
+import { slicedReckoner, workerReckoner } from "./falling-reckoner-browser.ts";
 import { defaultIdleSettings } from "./idle-settings.ts";
 import { statedIdleSettings } from "./stated-idle-settings.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
@@ -22,7 +23,7 @@ import { awaitPairingApproval, warnBeforeCodeExpires } from "./pairing-approval.
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
-import { wallFallingWorkerPath, wallScreensaverPluginPath } from "./wall-addresses.ts";
+import { wallScreensaverPluginPath } from "./wall-addresses.ts";
 import { serverAnswerTimeout } from "./wall-connection-timing.ts";
 import { keepBarClear, keepEndRegionsInRoom, markRowEnds } from "./text-size-fit.ts";
 import {
@@ -64,7 +65,8 @@ type SizedElement = PageElement & {
 
 type FilterRow = PageElement & Parameters<typeof markRowEnds>[0]["row"] & { addEventListener(type: "scroll", listener: () => void): void };
 
-export function startWallPage(browser: WallPageWindow) {
+/** Starts the page's script. The page passes its own global object, and the address of the worker that is of the same version as the script. */
+export function startWallPage(browser: WallPageWindow, fallingWorkerAddress: string) {
   const find = (selector: string) => browser.document.querySelector(selector);
   // The display's clock when the script began, which is taken for its clock at the page's refresh.
   const displayTimeAtRefresh = browser.Date.now();
@@ -269,6 +271,7 @@ export function startWallPage(browser: WallPageWindow) {
 
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
   // month view starts it. The disconnected calendar page, which this does not run on, has its own (disconnected-page.ts).
+  const reckoning = browser as unknown as ReckoningWindow;
   const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
     clock: browserClock(browser),
     storage: browserStorage(browser),
@@ -290,7 +293,7 @@ export function startWallPage(browser: WallPageWindow) {
       pluginText: () => browser.fetch(wallScreensaverPluginPath, { cache: "no-store", signal: browser.AbortSignal.timeout(serverAnswerTimeout) })
         .then((reply) => reply.status === 200 ? reply.text() : undefined).catch(() => undefined),
     },
-  }, fallingPieces(workerReckoner(browser as unknown as ReckoningWindow, wallFallingWorkerPath)));
+  }, fallingPieces(workerOrPage(workerReckoner(reckoning, fallingWorkerAddress), slicedReckoner(reckoning), browserClock(browser))));
 
   connectBrowserWallDisplay(browser, idleness, fitRegions, panel?.start());
 }

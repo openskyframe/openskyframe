@@ -1,7 +1,8 @@
 // What reckons the rounds of "Falling pieces" in a browser, so that no frame waits for it and a touch is never kept
-// waiting. A live wall page has a worker for it. The disconnected calendar page cannot have one: its policy lets it
-// load nothing, and the server that a worker would come from may be gone. There it is reckoned on the page, in slices
-// that are short and leave room between them. Both give the same round for the same values. ADR-0025 has why.
+// waiting. A live wall page has a worker for it, as long as it gets one (falling-reckoner.ts). The disconnected calendar
+// page cannot have one: its policy lets it load nothing, and the server that a worker would come from may be gone. There,
+// and where no worker is to be had, it is reckoned on the page, in slices that are short and leave room between them.
+// Both give the same round for the same values. ADR-0025 has why.
 // Browser source (ADR-0013). The Firefox suite is what proves it.
 import { reckonRound } from "./falling-round.ts";
 import type { GivenRound, Reckoning, RoundReckoner } from "./falling-round.ts";
@@ -14,6 +15,7 @@ type RoundWorker = {
   postMessage(given: GivenRound): void;
   terminate(): void;
   onmessage: ((event: { data: ReturnType<Reckoning["outcome"]> }) => void) | null;
+  onmessageerror: (() => void) | null;
   onerror: ((event: { preventDefault(): void }) => void) | null;
 };
 /** The parts of a browser window that are used here. A page passes its own global object. */
@@ -24,31 +26,34 @@ export type ReckoningWindow = {
   clearTimeout(timer: number): void;
 };
 
-/** Reckons each round in a worker of its own, which ends with it. */
+/** Reckons each round in a worker of its own, which ends with it. It fails where the worker does not start, breaks off, or says what cannot be read. */
 export function workerReckoner(browser: Pick<ReckoningWindow, "Worker">, address: string): RoundReckoner {
   return {
-    reckon(given) {
+    reckon(given, fails) {
       let outcome: ReturnType<Reckoning["outcome"]>;
       let worker: RoundWorker | undefined;
       const end = () => {
         worker?.terminate();
         worker = undefined;
       };
-      const ends = (how: typeof outcome) => {
-        outcome = how;
+      const failed = () => {
         end();
+        fails?.();
       };
       try {
         worker = new browser.Worker(address);
-        worker.onmessage = ({ data }) => ends(data);
-        // Its script did not arrive, or broke off.
+        worker.onmessage = ({ data }) => {
+          outcome = data;
+          end();
+        };
+        worker.onmessageerror = failed;
         worker.onerror = (event) => {
           event.preventDefault();
-          ends("none");
+          failed();
         };
         worker.postMessage(given);
       } catch {
-        ends("none");
+        failed();
       }
       return { outcome: () => outcome, stop: end };
     },

@@ -42,11 +42,11 @@ export type ReckonedRound = {
 
 /** What rounds are reckoned with, away from the picture. */
 export type RoundReckoner = {
-  /** Has a round reckoned from now on, and says nothing of it until it is asked. */
-  reckon(given: GivenRound): Reckoning;
+  /** Has a round reckoned from now on, and says nothing of it until it is asked. One that cannot reckon at all, now or later, says so by `fails`, once. */
+  reckon(given: GivenRound, fails?: () => void): Reckoning;
 };
 export type Reckoning = {
-  /** The round, or that there is none: it was not found within its steps, or what reckons failed. Until then nothing. */
+  /** The round, or that there is none: it was not found within its steps. Until then nothing. */
   outcome(): ReckonedRound | "none" | undefined;
   /** It is not needed any more, and ends. */
   stop(): void;

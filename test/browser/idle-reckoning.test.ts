@@ -68,7 +68,7 @@ function fillCalendar(dataDirectory: string) {
 }
 
 /** The picture goes on in real time, until its first round is reckoned, and then by the test's clock until that runs. */
-async function reckonsFirstRound(t: TestContext, wall: Page) {
+async function reckonsFirstRound(t: TestContext, wall: Page, { looksLong = true } = {}) {
   await wall.clock.resume();
   await wall.waitForTimeout(10_000);
   await holdClock(wall);
@@ -78,41 +78,89 @@ async function reckonsFirstRound(t: TestContext, wall: Page) {
   const looking = frames.filter(({ looks }) => looks);
   const [waited, sliced] = [Math.max(...frames.map(({ waited }) => waited)), Math.max(0, ...timers)];
   t.diagnostic(`${looking.length} of ${frames.length} frames looked at pieces, and the one that waited longest did for ${waited.toFixed(1)} ms; ${timers.length} timers, the longest ${sliced.toFixed(1)} ms`);
-  assert.ok(looking.length > 1, "no piece was looked at");
+  assert.ok(looking.length > (looksLong ? 1 : 0), "no piece was looked at");
   assert.ok(waited <= 50, `a frame waits ${waited} ms`);
   assert.ok(sliced <= 50, `a frame can wait ${sliced} ms`);
   assert.ok(turned > 0, "no piece has come loose");
   return { timers };
 }
 
-test("a live page reckons a round in a worker under its own policy, which ends with it, also after one that failed, and no frame waits for it", { timeout: 90_000 }, async (t) => {
-  const { wall: first, origin, dataDirectory } = await runningPicture(t);
-  fillCalendar(dataDirectory);
-  const wall = await first.context().newPage();
-  await first.close();
-  await wall.clock.install();
+/** A live page on whose calendar, `filled` or with three events, the picture has just started, and the workers that it has had and has. */
+async function livePicture(t: TestContext, { filled = true } = {}) {
+  const household = await runningPicture(t);
+  if (filled) fillCalendar(household.dataDirectory);
+  const wall = await household.wall.context().newPage();
+  // Its clock goes on from that of the page before it: one that was set back has no picture once the server is lost.
+  const time = await household.wall.evaluate(() => Date.now());
+  await household.wall.close();
+  await wall.clock.install({ time });
   await watchTime(wall);
   const workers: string[] = [];
   let running = 0;
   wall.on("worker", (worker) => {
-    workers.push(new URL(worker.url(), origin).pathname);
+    workers.push(new URL(worker.url(), household.origin).pathname);
     running++;
     worker.on("close", () => running--);
   });
-  // The first worker gets no script, and the next one reckons the round all the same.
-  let asked = 0;
-  await wall.route(`**${wallFallingWorkerPath}`, (route) => asked++ ? route.continue() : route.abort());
-  await wall.goto(origin + "/wall/calendar");
+  await wall.goto(household.origin + "/wall/calendar");
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  // A display that could not open the disconnected calendar page has no picture either once the server is lost.
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await wall.clock.fastForward(10 * minutes);
   await wall.locator("canvas").waitFor();
   await answered(wall);
+  return { ...household, wall, workers, running: () => running };
+}
+
+test("a live page reckons a round in a worker under its own policy, which ends with it, and no frame waits for it", { timeout: 90_000 }, async (t) => {
+  const { wall, workers, running } = await livePicture(t);
   await reckonsFirstRound(t, wall);
-  assert.ok(asked >= 2, `${asked}`);
   assert.ok(workers.length >= 1 && workers.every((path) => path === wallFallingWorkerPath), workers.join(", "));
   await wall.waitForTimeout(500);
-  assert.equal(running, 0);
+  assert.equal(running(), 0);
 });
+
+for (const lost of ["before the first round", "during it"] as const) {
+  test(`with the server stopped ${lost}, the pieces on a live page go on coming loose round after round, and no frame waits long for it`, { timeout: 240_000 }, async (t) => {
+    const during = lost === "during it";
+    // A calendar with little on it has shorter rounds.
+    const { wall, stopServer } = await livePicture(t, { filled: !during });
+    /** At which second of the picture's going on each worker was asked for. */
+    const asked: number[] = [];
+    const failed: string[] = [];
+    let second = 0;
+    const isWorker = (request: { url(): string }) => new URL(request.url()).pathname === wallFallingWorkerPath;
+    wall.on("request", (request) => { if (isWorker(request)) asked.push(second); });
+    wall.on("requestfailed", (request) => { if (isWorker(request)) failed.push(request.url()); });
+    const stop = async () => {
+      await answered(wall);
+      await stopServer();
+    };
+    if (!during) await stop();
+    const { timers } = await reckonsFirstRound(t, wall, { looksLong: !during });
+    if (during) await stop();
+    else assert.ok(timers.length > 1);
+    /** Lets the picture go on for a second, in frames as far apart as the longest that it takes as such. */
+    const goesOn = async () => {
+      await answered(wall);
+      for (let frame = 0; frame < 10; frame++) await wall.clock.fastForward(100);
+      second++;
+    };
+    // A round has begun once the one after it is asked for. That of the third worker was asked for with no server in either case.
+    const begun = during ? 4 : 3;
+    while (asked.length < begun && second < 400) await goesOn();
+    t.diagnostic(`workers asked for at ${asked.join(", ")} s`);
+    assert.equal(await wall.locator("canvas.idle-layer").count(), 1, "the picture is over");
+    assert.equal(asked.length, begun);
+    // None was asked for twice, as one that nothing else took the place of would be.
+    for (let at = 2; at < begun; at++) assert.ok(asked[at] - asked[at - 1] > 50, asked.join(", "));
+    const { turned } = await spent(wall);
+    for (let more = 0; more < 20; more++) await goesOn();
+    assert.ok((await spent(wall)).turned > turned, "no piece comes loose any more");
+    await wall.locator(".idle-label").waitFor();
+    assert.ok(failed.length >= 2, `${failed.length}`);
+  });
+}
 
 test("the disconnected calendar page, which may load nothing, reckons a round itself with the server gone, in slices that no frame waits long for", { timeout: 90_000 }, async (t) => {
   const { wall, stopServer, dataDirectory, nextCheck } = await runningPicture(t);

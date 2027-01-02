@@ -28,8 +28,8 @@ export type Spot = { x: number; y: number };
 
 /** What the motion needs to know of a piece: its size, and its place in the calendar. */
 export type FallingPiece = {
-  /** The same for a piece that has not changed. */
-  id: string;
+  /** The same for a piece that has not changed, and a number, since what is written on a piece is nothing to the motion. */
+  id: number;
   kind: "date" | "entry" | "more";
   dayIndex: number;
   /** Its size once it is loose. */
@@ -326,7 +326,7 @@ function traffic(screen: { width: number; height: number }) {
 
 /** What a piece does in one round. It comes back to where it came from, unless the calendar has changed meanwhile. */
 export type Fall = {
-  id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
+  id: number; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
   leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; foldsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
   dealtAt: number; fliesFor: number;
   /** When it would have come loose in its turn. The pieces of a round are in this order, each in the heap over those before it. */

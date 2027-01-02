@@ -14,7 +14,7 @@ type Shape = Pick<FallingPiece, "kind" | "width" | "height" | "inPlace">;
 function fallsOf(shape: Shape, round: number, underWay?: { falls: Fall[]; time: number }) {
   const pieces = Array.from({ length: 20 }, (_, at): FallingPiece => {
     const from = { x: 300 + at % 4 * 430, y: 120 + Math.floor(at / 4) * 150 };
-    return { id: `${shape.kind} ${shape.inPlace?.width} ${at}`, dayIndex: at, ...shape, place: from, lane: at % 3 };
+    return { id: (shape.inPlace?.width ?? 0) * 100 + at, dayIndex: at, ...shape, place: from, lane: at % 3 };
   });
   const work = planRound(pieces, { round, lanes: 3, screen, time, underWay });
   let step = work.next();
@@ -109,7 +109,7 @@ test("a piece at the foot of the screen dangles down from its corner, no lower t
   for (const [name, shape] of Object.entries<Shape>({ bar, wide: { kind: "entry", width: 420, height: 116 }, line: { kind: "entry", width: 208, height: 48 }, date: { kind: "date", width: 48, height: 48 } })) {
     for (const round of rounds) {
       // Alone, so that it has the floor under it and no others to lie on.
-      const work = planRound([{ id: "1", dayIndex: 0, ...shape, place: { x: 260 + round % 4 * 460, y: 965 - shape.height / 2 }, lane: 0 }], { round, lanes: 3, screen, time });
+      const work = planRound([{ id: 1, dayIndex: 0, ...shape, place: { x: 260 + round % 4 * 460, y: 965 - shape.height / 2 }, lane: 0 }], { round, lanes: 3, screen, time });
       let step = work.next();
       while (!step.done) step = work.next();
       const [fall] = step.value;

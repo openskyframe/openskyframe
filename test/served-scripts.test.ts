@@ -39,7 +39,11 @@ async function servedToWallDisplay(t: TestContext) {
   const monthPage = await send("/wall/calendar", wall);
   assert.equal(monthPage.status, 200);
   const worker = await (await send("/wall/snapshot-worker.js")).text();
-  const fallingWorker = await send("/wall/falling-worker.js");
+  const wallScript = await (await send("/wall/client.js")).text();
+  // The address is in the script that asks for it.
+  const fallingWorkerAddress = /"(\/wall\/falling-worker\.js\?version=\w+)"/.exec(wallScript)?.[1] ?? "";
+  const fallingWorker = await send(fallingWorkerAddress);
+  const otherFallingWorkers = await Promise.all(["/wall/falling-worker.js", "/wall/falling-worker.js?version=0123456789abcdef"].map(async (address) => (await send(address)).status));
   const editorPage = await send("/admin/layout", admin);
   return {
     layoutEditor: {
@@ -47,10 +51,10 @@ async function servedToWallDisplay(t: TestContext) {
       page: await editorPage.text(),
       policy: editorPage.headers.get("content-security-policy") ?? "",
     },
-    wallScript: await (await send("/wall/client.js")).text(),
+    wallScript,
     monthPage: await monthPage.text(),
     worker,
-    fallingWorker: { script: await fallingWorker.text(), type: fallingWorker.headers.get("content-type"), policy: fallingWorker.headers.get("content-security-policy") },
+    fallingWorker: { others: otherFallingWorkers, script: await fallingWorker.text(), type: fallingWorker.headers.get("content-type"), policy: fallingWorker.headers.get("content-security-policy") },
     disconnectedPage: await pageDeliveredWhileUnreachable(worker),
   };
 }
@@ -120,9 +124,10 @@ test("no script sent to a wall display's browser contains the in-memory adapters
   assert.deepEqual(found, []);
 });
 
-test("the worker of Falling pieces, as it is served, reckons the same round as anywhere else, and may load nothing", async (t) => {
+test("the worker of Falling pieces, as it is served, reckons the same round as anywhere else, and may load nothing, and a page of another version gets none", async (t) => {
   const { fallingWorker } = await servedToWallDisplay(t);
   assert.deepEqual([fallingWorker.type, fallingWorker.policy], ["text/javascript; charset=utf-8", "default-src 'none'"]);
+  assert.deepEqual(fallingWorker.others, [404, 404]);
   let hears: ((event: { data: GivenRound }) => void) | undefined;
   const said: unknown[] = [];
   runInNewContext(fallingWorker.script, { self: {
@@ -131,7 +136,7 @@ test("the worker of Falling pieces, as it is served, reckons the same round as a
   } });
   const given: GivenRound = {
     round: 1, seed: 1, lanes: 1, screen: { width: 1920, height: 1080 }, time: { left: 700, right: 1200, date: 500, bottom: 560 }, least: 1.2, most: 1.75, steps: mostSteps(2),
-    pieces: [0, 1].map((at) => ({ id: String(at), kind: "entry", dayIndex: at, width: 200, height: 48, place: { x: 400 + 300 * at, y: 400 }, lane: 0 })),
+    pieces: [0, 1].map((at) => ({ id: at, kind: "entry", dayIndex: at, width: 200, height: 48, place: { x: 400 + 300 * at, y: 400 }, lane: 0 })),
     edges: [0, 1].map(() => ({ along: 300, across: 300 })),
   };
   hears?.({ data: given });
