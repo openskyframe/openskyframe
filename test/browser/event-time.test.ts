@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
-import { fingersOn, holdAttribute, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
+import { holdAttribute, holdButton, pairedEditingWall, tabTo, testAdministratorPassword } from "./support.ts";
 
 const touchScreen = { hasTouch: true, viewport: { width: 1920, height: 1080 } };
 const month = "/wall/calendar?month=2027-06";
@@ -139,12 +139,6 @@ test("by taps alone the days of an all-day event, of one occurrence of it and th
 test("a button held steps on until the finger lifts, slides off or the panel closes, and the new time is said once it is over", { timeout: 90_000 }, async (t) => {
   const { wall, origin } = await pairedEditingWall(t, touchScreen);
   await openNewEvent(wall, origin);
-  const fingers = fingersOn(wall);
-  const middle = async (button: Locator): Promise<[number, number]> => {
-    const box = await button.boundingBox();
-    assert.ok(box);
-    return [box.x + box.width / 2, box.y + box.height / 2];
-  };
   const later = wall.getByRole("button", { name: "Start, 5 minutes later", exact: true });
   // What a screen reader is told from now on.
   await wall.evaluate(() => {
@@ -161,15 +155,15 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
     assert.equal(await startsNow(), now, `Expected no step after ${what}`);
     return now;
   };
-  const stepped = (from: string) => wall.waitForFunction((from) => document.querySelector<HTMLInputElement>("[name=startsAt]")!.value >= from, from);
-
-  const at = await middle(later);
   // A mouse that rests on the button leaves it as the finger comes, which does not end the finger's press.
-  await wall.mouse.move(...at);
-  await fingers.press(at);
+  const finger = await holdButton(wall, later);
+  const stepped = (from: string) => finger.reaches(from, () =>
+    wall.waitForFunction((from) => document.querySelector<HTMLInputElement>("[name=startsAt]")!.value >= from, from));
+
+  await finger.press();
   await stepped("2027-06-08T09:20");
   assert.deepEqual(await heard(), [], "Expected nothing said while the button is held");
-  await fingers.lift(at);
+  await finger.lift();
   const lifted = await settled("the finger lifted");
   const [hour, minutes] = lifted.slice(11).split(":").map(Number);
   const said = await heard();
@@ -177,21 +171,22 @@ test("a button held steps on until the finger lifts, slides off or the panel clo
   assert.ok(said[0].startsWith(`Start, ${hour}:${String(minutes).padStart(2, "0")} AM. Ends ${hour + 1}:`), said[0]);
 
   // Sideways, so that the finger does not scroll the fields.
-  await fingers.press(at);
+  await finger.press();
   await stepped(`2027-06-08T${String(hour + (minutes >= 45 ? 1 : 0)).padStart(2, "0")}:${String((minutes + 15) % 60).padStart(2, "0")}`);
-  await fingers.move([at[0] + 20, at[1]]);
-  await fingers.move([at[0] + 200, at[1]]);
+  const [x, y] = finger.at;
+  await finger.move([x + 20, y]);
+  await finger.move([x + 200, y]);
   await settled("the finger slid off the button");
-  await fingers.lift([at[0] + 200, at[1]]);
+  await finger.lift([x + 200, y]);
 
   // The panel closed with the keyboard while a finger holds the button: what it keeps is what the form held then.
-  await fingers.press(at);
+  await finger.press();
   await wall.waitForTimeout(900);
   const keptOn = wall.waitForURL(/\/wall\/calendar/);
   await wall.keyboard.press("Escape");
   await wall.waitForFunction(() => document.querySelector("[data-event-panel]")?.closest<HTMLElement>(".sheet")?.hidden !== false);
   await keptOn;
-  await fingers.lift(at).catch(() => undefined);
+  await finger.lift().catch(() => undefined);
   await wall.goto(origin + addressOfNewEvent);
   await wall.getByText("What you typed before is back.").waitFor();
   const back = await settled("the form opened again");
@@ -265,14 +260,10 @@ test("the end's own day and time stay open while they are changed, past every le
   await wall.goto(origin + month);
   await openForm();
   const earlier = wall.getByRole("button", { name: "End, an hour earlier", exact: true });
-  await earlier.scrollIntoViewIfNeeded();
-  const box = await earlier.boundingBox();
-  assert.ok(box);
-  const at: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
-  const fingers = fingersOn(wall);
-  await fingers.press(at);
-  await wall.waitForFunction(() => document.querySelector<HTMLInputElement>("[name=endsAt]")!.value <= "2027-06-08T10:00");
-  await fingers.lift(at);
+  const finger = await holdButton(wall, earlier);
+  await finger.press();
+  await finger.reaches("10:00", () => wall.waitForFunction(() => document.querySelector<HTMLInputElement>("[name=endsAt]")!.value <= "2027-06-08T10:00"));
+  await finger.lift();
   assert.deepEqual(await isOpen(), open);
 
   // With the keyboard.
